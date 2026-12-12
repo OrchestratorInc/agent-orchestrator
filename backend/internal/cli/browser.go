@@ -26,6 +26,7 @@ type browserStatusDTO struct {
 	ConnectedAt time.Time `json:"connectedAt,omitempty"`
 	Transport   string    `json:"transport"`
 	Target      string    `json:"target,omitempty"`
+	RunsOn      string    `json:"runsOn,omitempty"`
 	// Profile is the browser profile this session's browser uses; nil when the
 	// desktop app could not report it.
 	Profile *browserProfileDTO `json:"profile,omitempty"`
@@ -103,6 +104,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			target := ""
 			if status.Target == "chrome" {
 				target = ", target: your Chrome"
+			}
+			if status.RunsOn != "" {
+				target = ", runs on " + status.RunsOn
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser runtime: %s (%s%s)\n", state, status.Transport, target)
 			if err == nil && status.Profile != nil {

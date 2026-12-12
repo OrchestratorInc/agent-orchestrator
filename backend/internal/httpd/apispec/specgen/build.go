@@ -645,26 +645,26 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SystemcheckRequirement":        "SystemRequirement",
 	"ControllersInstallTargetParam": "InstallTargetParam",
 	// service/computeruse: the Cua Driver integration behind Settings and the computer-use tools.
-	"ComputeruseStatus":                              "ComputerUseStatus",
-	"ComputerusePermissions":                         "ComputerUsePermissions",
-	"ComputeruseCallRequest":                         "ComputerUseCallRequest",
-	"ComputeruseCallResult":                          "ComputerUseCallResult",
-	"ComputeruseImage":                               "ComputerUseImage",
-	"ControllersComputerUseDoctorResponse":           "ComputerUseDoctorResponse",
-	"ComputeruseAgentTool":                           "ComputerUseAgentTool",
-	"ControllersComputerUseAgentToolsResponse":       "ComputerUseAgentToolsResponse",
-	"ComputeruseRemoteSettings":                      "ComputerUseRemoteSettings",
-	"ComputeruseRemoteTarget":                        "ComputerUseRemoteTarget",
-	"ComputeruseRemoteActivity":                      "ComputerUseRemoteActivity",
-	"ControllersUpdateComputerUseRemoteAllowRequest": "UpdateComputerUseRemoteAllowRequest",
-	"ComputeruseSetRemoteTargetRequest":              "SetComputerUseRemoteTargetRequest",
-	"ComputeruseRemoteOffer":                         "RemoteComputerUseOffer",
-	"ComputeruseRemoteCallRequest":                   "RemoteComputerUseCallRequest",
-	"ComputeruseRemoteCallResult":                    "RemoteComputerUseCallResult",
-	"ComputeruseRemoteImage":                         "RemoteComputerUseImage",
-	"ComputeruseTimelineEntry":                       "ComputerUseTimelineEntry",
-	"ControllersComputerUseTimelineResponse":         "ComputerUseTimelineResponse",
-	"ControllersComputerUseSessionTargetResponse":    "ComputerUseSessionTargetResponse",
+	"ComputeruseStatus":                               "ComputerUseStatus",
+	"ComputerusePermissions":                          "ComputerUsePermissions",
+	"ComputeruseCallRequest":                          "ComputerUseCallRequest",
+	"ComputeruseCallResult":                           "ComputerUseCallResult",
+	"ComputeruseImage":                                "ComputerUseImage",
+	"ControllersComputerUseDoctorResponse":            "ComputerUseDoctorResponse",
+	"ComputeruseAgentTool":                            "ComputerUseAgentTool",
+	"ControllersComputerUseAgentToolsResponse":        "ComputerUseAgentToolsResponse",
+	"ComputeruseRemoteSettings":                       "ComputerUseRemoteSettings",
+	"ComputeruseRemoteTarget":                         "ComputerUseRemoteTarget",
+	"ComputeruseRemoteActivity":                       "ComputerUseRemoteActivity",
+	"ControllersUpdateComputerUseRemoteDeviceRequest": "UpdateComputerUseRemoteDeviceRequest",
+	"ComputeruseRemoteDevice":                         "ComputerUseRemoteDevice",
+	"ComputeruseRemoteOffer":                          "RemoteComputerUseOffer",
+	"ComputeruseRemoteCallRequest":                    "RemoteComputerUseCallRequest",
+	"ComputeruseRemoteCallResult":                     "RemoteComputerUseCallResult",
+	"ComputeruseRemoteImage":                          "RemoteComputerUseImage",
+	"ComputeruseTimelineEntry":                        "ComputerUseTimelineEntry",
+	"ControllersComputerUseTimelineResponse":          "ComputerUseTimelineResponse",
+	"ControllersComputerUseSessionTargetResponse":     "ComputerUseSessionTargetResponse",
 	// service/systeminstall: Job backs both StartInstallResponse and
 	// InstallStatusResponse (they're the same Go type), so it reflects to one
 	// shared component — name it after the domain concept, not either alias.
@@ -1462,7 +1462,7 @@ func computerUseOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/call", id: "callComputerUseTool", tag: "computer-use",
-			summary: "Run one Cua Driver tool, here or on the computer chosen under Run computer use on; screenshots are saved to files and returned as paths",
+			summary: "Run one Cua Driver tool, here or on the computer computer use runs on; screenshots are saved to files and returned as paths",
 			reqBody: controllers.ComputerUseCallRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ComputerUseCallResponse{}},
@@ -1514,22 +1514,22 @@ func computerUseOperations() []operation {
 			resps:   remoteResps(),
 		},
 		{
-			method: http.MethodPut, path: "/api/v1/computer-use/remote/allow", id: "setComputerUseRemoteAllow", tag: "computer-use",
-			summary: "Let agents on the user's other computers use this computer's Cua Driver, or stop",
-			reqBody: controllers.UpdateComputerUseRemoteAllowRequest{},
-			resps:   remoteResps(http.StatusBadRequest, http.StatusConflict),
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/computer-use/remote/target", id: "setComputerUseRemoteTarget", tag: "computer-use",
-			summary: "Run this computer's agents' computer use on another computer; the desktop app sends the credential it holds for it",
-			reqBody: controllers.SetComputerUseRemoteTargetRequest{},
-			resps:   remoteResps(http.StatusBadRequest),
+			method: http.MethodPut, path: "/api/v1/computer-use/remote/devices/{deviceId}", id: "setComputerUseRemoteDevice", tag: "computer-use",
+			summary:    "Let one paired computer's agents use this computer's screen, or stop",
+			pathParams: []any{controllers.ComputerUseRemoteDevicePath{}},
+			reqBody:    controllers.UpdateComputerUseRemoteDeviceRequest{},
+			resps:      remoteResps(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/computer-use/remote/target", id: "clearComputerUseRemoteTarget", tag: "computer-use",
-			summary:    "Run this computer's agents' computer use on this computer again",
-			pathParams: []any{controllers.ClearComputerUseRemoteTargetQuery{}},
-			resps:      remoteResps(http.StatusBadRequest),
+			summary: "Run this computer's agents' computer use on this computer again",
+			resps:   remoteResps(),
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/computer-use/remote/target", id: "updateComputerUseRemoteTarget", tag: "computer-use",
+			summary: "Give the stored target a saved host's new address and credential",
+			reqBody: controllers.UpdateComputerUseRemoteTargetRequest{},
+			resps:   remoteResps(http.StatusBadRequest),
 		},
 	}
 }
@@ -1563,7 +1563,8 @@ func remoteComputerUseOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/remote-computer-use/agent-tools", id: "listRemoteComputerUseAgentTools", tag: "computer-use",
-			summary: "List the computer-use tools agents on other computers paired as devices get here",
+			summary:    "List the computer-use tools agents on other computers paired as devices get here",
+			pathParams: []any{controllers.RemoteComputerUseToolsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
 				{http.StatusForbidden, envelope.APIError{}},
@@ -1576,6 +1577,32 @@ func remoteComputerUseOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/remote-computer-use/call", id: "callRemoteComputerUseTool", tag: "computer-use",
 			summary: "Run one Cua Driver tool for an agent on another computer paired as a device; screenshots come back inline",
 			reqBody: controllers.RemoteComputerUseCallRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.RemoteComputerUseCallResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/lent/tools", id: "listLentComputerUseAgentTools", tag: "computer-use",
+			summary: "List the computer-use tools this desktop offers to the computers it lends its screen to",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/computer-use/lent/call", id: "callLentComputerUseTool", tag: "computer-use",
+			summary:    "Run one Cua Driver tool for an agent on a computer this desktop lends its screen to; screenshots come back inline",
+			pathParams: []any{lentComputerUseQuery{}},
+			reqBody:    controllers.RemoteComputerUseCallRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.RemoteComputerUseCallResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -1969,6 +1996,10 @@ func approvalOperations() []operation {
 			},
 		},
 	}
+}
+
+type lentComputerUseQuery struct {
+	HostID string `query:"hostId" description:"The computer whose agent made the call."`
 }
 
 type terminalShellCheckQuery struct {
