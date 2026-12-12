@@ -105,6 +105,10 @@ func TestAOMCPServerFollowsComputerUseSetting(t *testing.T) {
 	if servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-2"}); servers[0].Env[config.EnvComputerUseTarget] != "host-mac" {
 		t.Fatalf("remote target env = %v", servers[0].Env)
 	}
+	cli := map[string]string{EnvSessionID: "mer-3"}
+	if servers := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, "mer", "/work", cli); len(servers) != 0 || cli[config.EnvComputerUseTarget] != "host-mac" {
+		t.Fatalf("CLI-only chat: servers = %v, target = %q", servers, cli[config.EnvComputerUseTarget])
+	}
 }
 
 // Terminal sessions on macOS under a desktop-started daemon learn that macOS

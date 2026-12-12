@@ -258,6 +258,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao actions ls":           {},
 	"ao actions show":         {},
 	"ao call":                 {},
+	"ao computer":             {},
 	"ao token":                {},
 	"ao token create":         {},
 	"ao token ls":             {},
