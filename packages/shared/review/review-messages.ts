@@ -236,10 +236,13 @@ function shareRoom(sizes: readonly number[], room: number): number[] {
  * PR tab's Reply writes it, so the reply nests under it on the provider.
  */
 export function replyQuote(author: string, body: string): string {
+	const limit = 240;
 	let excerpt = body.trim().split(/\n\s*\n/)[0] ?? "";
-	if (excerpt.length > 240) {
-		const space = excerpt.lastIndexOf(" ", 240);
-		excerpt = excerpt.slice(0, space > 0 ? space : 240);
+	if (excerpt.length > limit) {
+		const space = excerpt.lastIndexOf(" ", limit);
+		const end = space > 0 ? space : limit;
+		const splitsPair = excerpt.codePointAt(end - 1)! > 0xffff;
+		excerpt = excerpt.slice(0, splitsPair ? end - 1 : end);
 	}
 	const quoted = excerpt.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
 	return `${quoted}\n\n@${author} `;
