@@ -3830,6 +3830,30 @@ func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testin
 	}
 }
 
+// An admitted teardown has been dropping activity signals; skipping it when the
+// setting turns off afterwards would leave a running worker recorded as idle.
+func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	reads := 0
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool {
+		reads++
+		return reads == 1
+	})
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+	if terminator.calls != 1 || reads != 1 {
+		t.Fatalf("terminator calls = %d, setting reads = %d; want 1 and 1 (read once, at admission)", terminator.calls, reads)
+	}
+}
+
 func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
