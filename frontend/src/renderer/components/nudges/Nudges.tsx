@@ -8,6 +8,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleArrowUp, Clock, Cloud, Gauge } from "@/components/app-icons";
@@ -185,9 +186,11 @@ function NearLimitActions({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 	const { t } = useTranslation();
 	const { nudge } = shown;
 	const credits = useContinueOnCredits(shown);
+	const navigate = useNavigate();
+	// See usage opens Usage on Cloud > AO Cloud (the plan's hours), not Plans: Upgrade is its own button.
 	const seeUsage = () => {
 		shown.act("see_usage");
-		openCloudUpgrade("nudge");
+		void navigate({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
 	};
 	if (nudge.level === "warn") {
 		return <Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs" onClick={seeUsage}>{t("nudges.seeUsage")}</Button>;

@@ -39,10 +39,10 @@ import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
 /** Spend and Limits in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
-type UsageTab = "spend" | "limits" | "aoCloud";
+export type UsageTab = "spend" | "limits" | "aoCloud";
 const LOCAL_VIEWS: UsageTab[] = ["spend", "limits"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
-type UsageScope = "local" | "cloud";
+export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
@@ -52,10 +52,11 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-export function UsageView() {
+/** `initialScope`/`initialView` open a given view (e.g. a nudge's See usage opens Cloud > AO Cloud). */
+export function UsageView({ initialScope = "local", initialView = "spend" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<UsageTab>("spend");
-	const [selectedScope, setScope] = useState<UsageScope>("local");
+	const [tab, setTab] = useState<UsageTab>(initialView);
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
