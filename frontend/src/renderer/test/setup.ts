@@ -621,6 +621,8 @@ if (typeof window !== "undefined") {
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
+			takePendingAddLink: async () => null,
+			onAddLink: () => () => undefined,
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },
 			disconnect: async () => undefined,
 			hostUpdate: async () => null,

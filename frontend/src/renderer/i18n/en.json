@@ -4929,6 +4929,7 @@
 	"remote.editHost": "Edit {{label}}",
 	"remote.removeHost": "Remove {{label}}",
 	"remote.setupHint": "Run ao remote pair on the other machine to get its address and a one-time pairing code. If remote access is off, run ao remote on there first.",
+	"remote.filledFromLink": "Filled in from a link another app opened. Check the name and address before you add the host.",
 	"remote.keepPassword": "Leave blank to keep the current password",
 	"remote.saving": "Saving…",
 	"remote.saveHost": "Save host",

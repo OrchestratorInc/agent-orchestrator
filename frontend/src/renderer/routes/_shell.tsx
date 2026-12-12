@@ -1570,7 +1570,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		() => aoBridge.app.onOpenSettingsShortcut((section) => {
 			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
 			if (billing) noteUpgradeSource("checkout_return");
-			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
+			useUiStore.getState().openGlobalSettings(billing ? "billing" : section === "remoteHosts" ? "remoteHosts" : undefined);
 		}),
 		[queryClient],
 	);

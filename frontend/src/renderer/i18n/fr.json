@@ -5080,6 +5080,7 @@
 	"remote.editHost": "Modifier {{label}}",
 	"remote.removeHost": "Supprimer {{label}}",
 	"remote.setupHint": "Exécutez ao remote pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao remote on sur cette machine.",
+	"remote.filledFromLink": "Rempli à partir d’un lien ouvert par une autre app. Vérifiez le nom et l’adresse avant d’ajouter l’hôte.",
 	"remote.keepPassword": "Laissez vide pour conserver le mot de passe actuel",
 	"remote.saving": "Enregistrement…",
 	"remote.saveHost": "Enregistrer l’hôte",

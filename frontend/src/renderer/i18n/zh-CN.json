@@ -4928,6 +4928,7 @@
 	"remote.editHost": "编辑 {{label}}",
 	"remote.removeHost": "移除 {{label}}",
 	"remote.setupHint": "在另一台机器上运行 ao remote pair，获取地址和一次性配对码。如果远程访问已关闭，请先在该机器上运行 ao remote on。",
+	"remote.filledFromLink": "已根据另一个应用打开的链接填写。添加主机前请检查名称和地址。",
 	"remote.keepPassword": "留空则保留当前密码",
 	"remote.saving": "正在保存…",
 	"remote.saveHost": "保存主机",

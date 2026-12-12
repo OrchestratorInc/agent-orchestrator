@@ -4929,6 +4929,7 @@
 	"remote.editHost": "{{label}} makinesini düzenle",
 	"remote.removeHost": "{{label}} makinesini kaldır",
 	"remote.setupHint": "Adresini ve tek kullanımlık eşleştirme kodunu almak için diğer makinede ao remote pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce o makinede ao remote on komutunu çalıştırın.",
+	"remote.filledFromLink": "Başka bir uygulamanın açtığı bağlantıdan dolduruldu. Ana bilgisayarı eklemeden önce adı ve adresi kontrol edin.",
 	"remote.keepPassword": "Geçerli parolayı korumak için boş bırakın",
 	"remote.saving": "Kaydediliyor…",
 	"remote.saveHost": "Makineyi kaydet",
