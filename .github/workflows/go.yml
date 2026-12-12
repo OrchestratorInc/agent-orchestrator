@@ -215,6 +215,9 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
+      - name: Test workspace path classification
+        run: go test -race -count=1 -v -run '^TestResolveWorkspacePathClassifiesPaths$' ./internal/service/session
+
       # Scoped to teardown and kill by name rather than running these packages
       # whole: running them on Windows for the first time surfaced ten
       # pre-existing failures (agent switching, handoff artifacts, spawn PATH
