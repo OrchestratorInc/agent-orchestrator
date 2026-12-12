@@ -12157,6 +12157,7 @@ export interface components {
             needsResume: boolean;
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
+            ownerName?: string;
             parentSessionId?: string;
             /** Format: date-time */
             pinnedAt?: null | string;

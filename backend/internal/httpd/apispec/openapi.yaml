@@ -34799,6 +34799,8 @@ components:
           - artifact
           - pr_artifact
           type: string
+        ownerName:
+          type: string
         parentSessionId:
           type: string
         pinnedAt:
