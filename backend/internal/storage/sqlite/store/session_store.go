@@ -884,8 +884,6 @@ func (s *Store) SetSessionOwner(ctx context.Context, id domain.SessionID, ownerI
 	return rows > 0, nil
 }
 
-// SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
-// policy. It returns ok=false when the session id does not exist.
 // SetSessionParent records which session started this one; nil clears it.
 func (s *Store) SetSessionParent(ctx context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
@@ -896,11 +894,13 @@ func (s *Store) SetSessionParent(ctx context.Context, id domain.SessionID, paren
 		UpdatedAt:       updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set parent for session %s: %w", id, err)
+		return false, errors.Errorf("set parent for session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
 
+// SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
+// policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

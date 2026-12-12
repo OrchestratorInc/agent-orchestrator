@@ -1840,7 +1840,7 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 	var link *domain.SessionID
 	if parent != "" {
 		if rec, ok, err := s.store.GetSession(ctx, id); err != nil {
-			return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+			return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
 		} else if ok && rec.Kind == domain.KindOrchestrator {
 			return domain.Session{}, apierr.Invalid("ORCHESTRATOR_HAS_NO_PARENT", "An orchestrator is the root of its project and has no parent", map[string]any{"sessionId": id})
 		}
@@ -1852,7 +1852,7 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 			seen[ancestor] = true
 			rec, ok, err := s.store.GetSession(ctx, ancestor)
 			if err != nil {
-				return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+				return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
 			}
 			if !ok {
 				if ancestor == parent {
@@ -1869,7 +1869,7 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 	}
 	updated, err := s.store.SetSessionParent(ctx, id, link, s.now())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1915,7 +1915,7 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 	}
 	all, err := s.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("list the sessions %s started: %w", id, err)
+		return errors.Errorf("list the sessions %s started: %w", id, err)
 	}
 	var self domain.SessionRecord
 	for _, rec := range all {
@@ -1955,13 +1955,13 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		}
 		if choice == ArchiveChildrenReparent {
 			if _, err := s.store.SetSessionParent(ctx, child, &self.ParentSessionID, s.now()); err != nil {
-				failed = append(failed, fmt.Errorf("move %s up from %s: %w", child, id, err))
+				failed = append(failed, errors.Errorf("move %s up from %s: %w", child, id, err))
 			}
 			continue
 		}
 		queue = append(queue, children[child]...)
 		if _, err := s.RequestKill(ctx, child); err != nil {
-			failed = append(failed, fmt.Errorf("archive %s with %s: %w", child, id, err))
+			failed = append(failed, errors.Errorf("archive %s with %s: %w", child, id, err))
 		}
 	}
 	return errors.Join(failed...)
