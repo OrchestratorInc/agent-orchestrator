@@ -2153,6 +2153,26 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/settings/claude-in-chrome", id: "getClaudeInChrome", tag: "settings",
+			summary: "Read Claude in Chrome: the choice, what it gives a chat, Claude's sign-in, restart progress and project overrides",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ClaudeInChromeStatusResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/claude-in-chrome", id: "updateClaudeInChrome", tag: "settings",
+			summary: "Choose Claude in Chrome for Claude Code: follow Claude's setting, on, or off",
+			reqBody: controllers.UpdateClaudeInChromeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},

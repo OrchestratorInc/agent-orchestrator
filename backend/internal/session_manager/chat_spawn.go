@@ -801,6 +801,11 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				started.CommitProviderHistory, providerHandoff, started.LiveReconnect,
 			)
 			if commitErr == nil {
+				// A new provider process has this launch's environment; an
+				// adopted live one keeps the launch it was recorded with.
+				if !started.LiveReconnect {
+					m.forgetClaudeChatLaunch(rec.ID)
+				}
 				// Chat retains this callback for controller rebuilds. Consume the
 				// reservation after publication so those rebuilds resume normally.
 				providerHandoff = nil

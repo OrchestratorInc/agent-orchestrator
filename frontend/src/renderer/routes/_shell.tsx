@@ -76,6 +76,7 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
+import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -404,6 +405,7 @@ function ShellLayout() {
 	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
+	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();

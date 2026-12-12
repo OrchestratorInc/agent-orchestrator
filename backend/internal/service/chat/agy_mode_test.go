@@ -46,11 +46,17 @@ func TestSetConfigOptionHonorsAgyAcceptEditsSelection(t *testing.T) {
 		configID string
 		value    string
 		want     domain.PermissionMode
+		reported string
 	}{
-		{"explicit from auto", domain.PermissionModeAuto, "mode", "accept-edits", domain.PermissionModeAcceptEdits},
-		{"explicit from bypass", domain.PermissionModeBypassPermissions, "mode", "accept-edits", domain.PermissionModeAcceptEdits},
-		{"passive echo keeps auto", domain.PermissionModeAuto, "model", "model-pick", domain.PermissionModeAuto},
-		{"passive echo keeps bypass", domain.PermissionModeBypassPermissions, "model", "model-pick", domain.PermissionModeBypassPermissions},
+		{"explicit from auto", domain.PermissionModeAuto, "mode", "accept-edits", domain.PermissionModeAcceptEdits, "accept-edits"},
+		{"explicit from bypass", domain.PermissionModeBypassPermissions, "mode", "accept-edits", domain.PermissionModeAcceptEdits, "accept-edits"},
+		{"passive echo keeps auto", domain.PermissionModeAuto, "model", "model-pick", domain.PermissionModeAuto, "accept-edits"},
+		{"passive echo keeps bypass", domain.PermissionModeBypassPermissions, "model", "model-pick", domain.PermissionModeBypassPermissions, "accept-edits"},
+		{"AO auto-approve from accept-edits", domain.PermissionModeAcceptEdits, "mode", "ao-auto-approve", domain.PermissionModeAuto, "accept-edits"},
+		{"AO auto-approve from default", domain.PermissionModeDefault, "mode", "ao-auto-approve", domain.PermissionModeAuto, "default"},
+		{"AO auto-approve keeps bypass", domain.PermissionModeBypassPermissions, "mode", "ao-auto-approve", domain.PermissionModeBypassPermissions, "accept-edits"},
+		{"default echo keeps auto", domain.PermissionModeAuto, "model", "model-pick", domain.PermissionModeAuto, "default"},
+		{"explicit default from auto", domain.PermissionModeAuto, "mode", "default", domain.PermissionModeDefault, "accept-edits"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -63,7 +69,7 @@ func TestSetConfigOptionHonorsAgyAcceptEditsSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := created.ID
-			conv := &agyModeConversation{fakeConversation: newFakeConversation(), mode: "accept-edits"}
+			conv := &agyModeConversation{fakeConversation: newFakeConversation(), mode: tc.reported}
 			svc := chatsvc.New(chatsvc.Options{
 				Store: st, Sessions: st,
 				Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
@@ -85,6 +91,9 @@ func TestSetConfigOptionHonorsAgyAcceptEditsSelection(t *testing.T) {
 			}
 			if stored.Settings.ApprovalMode != tc.want {
 				t.Fatalf("stored approval = %q, want %q", stored.Settings.ApprovalMode, tc.want)
+			}
+			if tc.value == "ao-auto-approve" && conv.mode != tc.reported {
+				t.Fatalf("agy mode = %q, want AO's choice kept from Antigravity", conv.mode)
 			}
 		})
 	}

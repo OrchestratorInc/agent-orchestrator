@@ -126,6 +126,10 @@ const previewIdlePollInterval = 5 * time.Second
 
 const chatHibernateSweepTick = 30 * time.Second
 
+// claudeInChromeCheckTick is how often a change to Claude's own Claude in
+// Chrome setting is looked for.
+const claudeInChromeCheckTick = 15 * time.Second
+
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
 const workspaceCleanupSweepTick = 10 * time.Minute
@@ -941,6 +945,30 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	// Claude in Chrome applies to every Claude Code launch; a change restarts
+	// open Claude chats in the background.
+	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
+		claudecodeagent.New().ApplyClaudeInChrome(env, mode)
+		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
+	}
+	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
+	chromeStatus := claudeInChromeStatus{
+		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,
+		progress: sessMgr.ClaudeInChromeProgress, projects: store.ListProjects, signIn: claudeSignIn,
+	}
+	// Record the choice before any change can be saved, so the first change
+	// is compared with it. Restarts wait for boot reconciliation.
+	sessMgr.RefreshClaudeInChrome(ctx)
+	claudeInChromeReady := make(chan struct{})
+	settingsSvc.SetClaudeInChromeObserver(func() {
+		go func() {
+			select {
+			case <-claudeInChromeReady:
+				sessMgr.RefreshClaudeInChrome(ctx)
+			case <-ctx.Done():
+			}
+		}()
+	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
@@ -1554,6 +1582,7 @@ func Run(buildVersion string) (retErr error) {
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
+		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
@@ -1788,6 +1817,27 @@ func Run(buildVersion string) (retErr error) {
 					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
+				}
+			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			// After boot reconciliation, so reattached providers are not
+			// restarted; then a change to Claude's own setting is picked up.
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			close(claudeInChromeReady)
+			ticker := time.NewTicker(claudeInChromeCheckTick)
+			defer ticker.Stop()
+			for {
+				sessMgr.RefreshClaudeInChrome(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
 				}
 			}
 		}()

@@ -30,6 +30,9 @@ type AppSettings struct {
 	// ComputerUse gives new chat sessions tools to drive desktop apps through
 	// Cua Driver.
 	ComputerUse bool
+	// ClaudeInChrome overrides Claude's own Claude in Chrome setting for every
+	// Claude Code launch; empty follows Claude's.
+	ClaudeInChrome domain.ClaudeInChromeMode
 	// CommitAttribution is the Orchestrator attribution beta: new sessions
 	// credit Orchestrator on their commits and PRs.
 	CommitAttribution bool
@@ -64,6 +67,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
 		VersionRefresh:       row.VersionRefresh,
 		ComputerUse:          row.ComputerUse,
+		ClaudeInChrome:       domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:    row.CommitAttribution,
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
@@ -112,6 +116,22 @@ func (s *Store) SetComputerUse(ctx context.Context, enabled bool, now time.Time)
 		UpdatedAt:   now,
 	}); err != nil {
 		return errors.Errorf("set computer use: %w", err)
+	}
+	return nil
+}
+
+// SetClaudeInChrome persists the app's Claude in Chrome choice.
+func (s *Store) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode, now time.Time) error {
+	if !mode.Valid() {
+		return errors.Errorf("invalid Claude in Chrome mode %q", mode)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetClaudeInChrome(ctx, gen.SetClaudeInChromeParams{
+		ClaudeInChrome: string(mode),
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set claude in chrome: %w", err)
 	}
 	return nil
 }

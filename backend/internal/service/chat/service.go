@@ -130,6 +130,9 @@ type Service struct {
 	// updateStops are sessions stopped so an update could replace their
 	// executable; the update starts them again, so their queue is kept.
 	updateStops map[domain.SessionID]bool
+	// launchStops are sessions stopped so a changed launch setting applies;
+	// their background start owns the queue until the provider runs again.
+	launchStops map[domain.SessionID]bool
 	otherWriter func(context.Context, domain.SessionRecord, time.Time) (bool, bool)
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
@@ -3133,7 +3136,13 @@ func (s *Service) SetConfigOption(
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
 	previous := controller.Settings()
-	options, err := configurer.SetConfigOption(ctx, configID, value)
+	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
+	var options []ports.ChatConfigOption
+	if aoAutoApprove {
+		options, err = configurer.ListConfigOptions(ctx)
+	} else {
+		options, err = configurer.SetConfigOption(ctx, configID, value)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -3148,6 +3157,9 @@ func (s *Service) SetConfigOption(
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
 		}
+	}
+	if aoAutoApprove && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
+		settings.ApprovalMode = domain.PermissionModeAuto
 	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// A picked "default" is saved so a relaunch passes --model default and gets
@@ -3228,10 +3240,11 @@ func settingsFromConfigOptions(
 	for _, option := range options {
 		for _, choice := range option.Choices {
 			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
-				// agy acp reports accept-edits for AO's auto and bypass tiers too,
-				// so a passive echo must not downgrade them. An explicit mode
-				// selection is applied by explicitModeApproval.
-				if harness == domain.HarnessAgy && choice.Value == "accept-edits" &&
+				// agy acp runs AO's auto and bypass tiers in accept-edits, and until
+				// the next turn applies one it still reports the mode before it, so a
+				// passive echo must not downgrade them. An explicit mode selection is
+				// applied by explicitModeApproval.
+				if harness == domain.HarnessAgy && choice.PermissionMode != domain.PermissionModeAuto &&
 					(settings.ApprovalMode == domain.PermissionModeAuto || settings.ApprovalMode == domain.PermissionModeBypassPermissions) {
 					continue
 				}
@@ -3572,8 +3585,32 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				}
 			}
 		}
+		if harness == domain.HarnessAgy && out[i].ID == "mode" {
+			out[i].Choices = withAgyAutoApprove(out[i].Choices)
+		}
 	}
 	return out
+}
+
+// agyAOApprovalChoice stands for AO's auto tiers on agy acp, which has no mode
+// that never asks: AO runs them in accept-edits and approves the rest itself.
+// Picking it sets AO's approval and is never sent to Antigravity.
+const agyAOApprovalChoice = "ao-auto-approve"
+
+func withAgyAutoApprove(choices []ports.ChatConfigOptionChoice) []ports.ChatConfigOptionChoice {
+	acceptEdits := false
+	for _, choice := range choices {
+		if choice.PermissionMode == domain.PermissionModeAuto {
+			return choices
+		}
+		acceptEdits = acceptEdits || choice.Value == "accept-edits"
+	}
+	if !acceptEdits {
+		return choices
+	}
+	return append(choices, ports.ChatConfigOptionChoice{
+		Value: agyAOApprovalChoice, Name: "Auto-approve", PermissionMode: domain.PermissionModeAuto,
+	})
 }
 
 // copilotComposerOptions removes the Copilot controls that would bypass AO's
@@ -3707,7 +3744,7 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 		return domain.PermissionModeDefault, "Use agent permissions", true
 	case "accept-edits", "auto_edit":
 		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo":
+	case "yolo", "auto":
 		return domain.PermissionModeAuto, "Auto-approve", true
 	default:
 		return "", "", false

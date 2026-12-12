@@ -649,6 +649,9 @@ type Manager struct {
 	// canvas reports the design canvas setting; nil is off.
 	canvasMu sync.Mutex
 	canvas   func(context.Context) bool
+	// claudeInChrome applies the app's Claude in Chrome choice; see
+	// claude_in_chrome.go.
+	claudeInChrome claudeInChromeState
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool
@@ -8583,6 +8586,11 @@ func (m *Manager) augmentAgentRuntimeEnv(agent ports.Agent, env map[string]strin
 		AugmentRuntimeEnv(map[string]string, string)
 	}); ok {
 		augmenter.AugmentRuntimeEnv(env, m.dataDir)
+	}
+	if applier, ok := agent.(interface {
+		ApplyClaudeInChrome(map[string]string, domain.ClaudeInChromeMode)
+	}); ok {
+		applier.ApplyClaudeInChrome(env, m.claudeInChromeMode(m.versionContext()))
 	}
 	// Every agent, not only Cursor: CLIs that follow the terminal theme (Claude
 	// Code's "auto", Codex) otherwise fall back to dark when their OSC 11 probe
