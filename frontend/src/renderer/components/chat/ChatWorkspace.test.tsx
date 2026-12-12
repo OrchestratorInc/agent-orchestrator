@@ -3486,6 +3486,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(onDecide).not.toHaveBeenCalled();
 
 		approval.focus();
+		expect(fireEvent.keyDown(approval, { key: "Enter", repeat: true })).toBe(false);
+		expect(onDecide).not.toHaveBeenCalled();
 		fireEvent.keyDown(approval, { key: "Enter" });
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "allow_once");
 		fireEvent.keyDown(approval, { key: "Escape" });
@@ -3494,9 +3496,9 @@ describe("ChatWorkspace timeline", () => {
 
 		const deny = within(approval).getByRole("button", { name: /Deny/ });
 		deny.focus();
-		fireEvent.keyDown(deny, { key: "Enter" });
+		expect(fireEvent.keyDown(deny, { key: "Enter", repeat: true })).toBe(false);
 		expect(onDecide).not.toHaveBeenCalled();
-		fireEvent.click(deny);
+		await user.keyboard("{Enter}");
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "deny");
 		onDecide.mockClear();
 

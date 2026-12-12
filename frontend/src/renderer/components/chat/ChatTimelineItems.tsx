@@ -4923,6 +4923,12 @@ export function ApprovalCard({
 				"cursor-chat-activity-panel",
 				embedded ? "px-1 py-0.5" : "rounded-lg border border-border px-3 py-2.5",
 			)}
+			onKeyDownCapture={(event) => {
+				if (event.key === "Enter" && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
