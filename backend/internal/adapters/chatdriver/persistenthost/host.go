@@ -730,14 +730,13 @@ func Run(ctx context.Context, cfg Config) error {
 		defer func() { _ = adapterLog.Close() }()
 		child.Stderr = adapterLog
 	}
-	closeProviderTree, err := startProviderProcess(child)
+	tree, err := startProviderProcess(child)
 	if err != nil {
 		return err
 	}
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and before releasing the host lock.
-	closeProviderTree = sync.OnceFunc(closeProviderTree)
-	defer closeProviderTree()
+	defer tree.close()
 
 	d := Descriptor{
 		Version: ProtocolVersion, SessionID: cfg.SessionID, Protocol: cfg.Protocol,
@@ -745,7 +744,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Address:              listener.Addr().String(), Token: token, PID: os.Getpid(), StartedAt: time.Now().UTC(),
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
-		_ = killProviderProcess(context.WithoutCancel(ctx), child)
+		_ = tree.kill(context.WithoutCancel(ctx))
 		return err
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
@@ -759,7 +758,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Protocol == ProtocolACP {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
-			_ = killProviderProcess(context.WithoutCancel(ctx), child)
+			_ = tree.kill(context.WithoutCancel(ctx))
 			return err
 		}
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
@@ -800,7 +799,7 @@ func Run(ctx context.Context, cfg Config) error {
 			// process tree is the ownership boundary, so explicit shutdown reaps
 			// any descendant that did not follow stdin closure.
 			reapProvider()
-			_ = killProviderProcess(context.WithoutCancel(ctx), child)
+			_ = tree.kill(context.WithoutCancel(ctx))
 			return
 		case <-time.After(grace):
 		}
@@ -824,13 +823,13 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		}
 		reapProvider()
-		_ = killProviderProcess(context.WithoutCancel(ctx), child)
+		_ = tree.kill(context.WithoutCancel(ctx))
 	}
 	var runErr error
 	select {
 	case runErr = <-providerDone:
 		reapProvider()
-		_ = killProviderProcess(context.WithoutCancel(ctx), child)
+		_ = tree.kill(context.WithoutCancel(ctx))
 	case <-h.shutdown:
 		stopProvider()
 	case <-ctx.Done():
@@ -838,14 +837,14 @@ func Run(ctx context.Context, cfg Config) error {
 		stopProvider()
 	case err := <-acceptDone:
 		if err != nil && !errors.Is(err, net.ErrClosed) {
-			_ = killProviderProcess(context.WithoutCancel(ctx), child)
+			_ = tree.kill(context.WithoutCancel(ctx))
 			return err
 		}
 	}
 	_ = listener.Close()
 	// A surviving descendant can keep child.Wait blocked on the stderr-copy
 	// goroutine after the provider exits. Reap the job before that final wait.
-	closeProviderTree()
+	tree.close()
 	_ = wait()
 	return runErr
 }
