@@ -1236,6 +1236,10 @@ function ChatWorkspaceContent({
 	const openingTurnId = hasStartup
 		? snapshot.turns[0]?.id
 		: undefined;
+	// A queued message with nothing running and the agent ready waits only because
+	// nothing started the queue, as when a failed turn holds it. It can be sent now,
+	// and Stop has no turn to stop.
+	const queueWaiting = turn?.state === "queued" && snapshot.controller.state === "ready" && !hasStartup && !accountMoveQueues;
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
@@ -1538,8 +1542,15 @@ function ChatWorkspaceContent({
 	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
+	const [pendingQueueReorders, setPendingQueueReorders] = useState(0);
 	const reorderQueuedTurns = useCallback(
-		(dockOrder: string[]) => onReorderQueuedTurns?.(fullQueuedTurnOrder(snapshot, dockOrder)) ?? Promise.resolve(),
+		(dockOrder: string[]) => {
+			if (!onReorderQueuedTurns) return Promise.resolve();
+			setPendingQueueReorders((count) => count + 1);
+			return onReorderQueuedTurns(fullQueuedTurnOrder(snapshot, dockOrder)).finally(() =>
+				setPendingQueueReorders((count) => count - 1),
+			);
+		},
 		[onReorderQueuedTurns, snapshot],
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
@@ -2249,6 +2260,16 @@ function ChatWorkspaceContent({
 	);
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
+	// Starting the queue sends its earliest turn, which may be one the dock does not
+	// show. Offer Send now only on that turn, and not while a promotion or reorder is on its way.
+	const queueHeadTurnId = fullQueuedTurnOrder(snapshot, [])[0];
+	const canSendQueuedMessageNow =
+		Boolean(onPromoteQueuedTurn) &&
+		can(snapshot, "steer") &&
+		queueWaiting &&
+		!promoteQueuedTurnPendingTurnId &&
+		pendingQueueReorders === 0 &&
+		visibleQueuedMessages.find((message) => !message.pending)?.turnId === queueHeadTurnId;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.
 	const queuedSteerFailures = useMemo(
@@ -2274,6 +2295,7 @@ function ChatWorkspaceContent({
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
+					canSendNow={canSendQueuedMessageNow}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2295,6 +2317,7 @@ function ChatWorkspaceContent({
 			canCancelQueuedMessage,
 			canEditQueuedMessage,
 			canSteerQueuedMessage,
+			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
 			draftPersistenceAvailable,
 			handleCancelQueuedTurn,
@@ -2949,7 +2972,7 @@ function ChatWorkspaceContent({
 										queuedDraftScope={queueEdit ? draftScope : undefined}
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
-										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										onInterrupt={turn && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}

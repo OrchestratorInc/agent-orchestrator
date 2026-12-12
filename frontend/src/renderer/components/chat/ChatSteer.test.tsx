@@ -951,6 +951,123 @@ describe("ChatWorkspace steering", () => {
 		).not.toHaveClass("opacity-0");
 	});
 
+	// A failed turn holds the queue with nothing running, so the next message is
+	// sent now rather than steered, and there is no turn for Stop to stop.
+	it("offers Send now on the next queued message when nothing is running", async () => {
+		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const snapshot = {
+			...withQueuedMessages(),
+			controller: { state: "ready" as const },
+			turns: withQueuedMessages().turns.map((turn) =>
+				turn.state === "running" ? { ...turn, state: "failed" as const } : turn,
+			),
+		};
+		render(
+			<ChatWorkspace
+				snapshot={snapshot}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+				onInterrupt={vi.fn()}
+			/>,
+		);
+
+		const sendNow = within(screen.getByTestId("queued-message-queued-1")).getByRole("button", {
+			name: "Send this queued message now",
+		});
+		expect(
+			within(screen.getByTestId("queued-message-queued-2")).queryByRole("button", {
+				name: "Send this queued message now",
+			}),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Steer this queued message into the running turn" }),
+		).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
+
+		await userEvent.click(sendNow);
+		expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1");
+	});
+
+	// Starting the queue sends its earliest turn. When that is an automation item the
+	// dock does not show, Send now on the first docked message would send the wrong one.
+	it("offers no Send now when the next turn to send is not in the dock", () => {
+		const queued = withQueuedMessages();
+		const snapshot = {
+			...queued,
+			controller: { state: "ready" as const },
+			turns: [
+				...queued.turns
+					.filter((turn) => turn.state !== "queued")
+					.map((turn) => (turn.state === "running" ? { ...turn, state: "failed" as const } : turn)),
+				{ id: "queued-ci", state: "queued" as const, requestedAt: "2026-08-11T10:00:30Z" },
+				...queued.turns.filter((turn) => turn.state === "queued"),
+			],
+			items: [
+				...queued.items,
+				{
+					kind: "message" as const,
+					id: "queued-message-ci",
+					turnId: "queued-ci",
+					sequence: 99,
+					revision: 0,
+					role: "user" as const,
+					origin: "automation" as const,
+					text: "ci failed",
+					streaming: false,
+					createdAt: "2026-08-11T10:00:30Z",
+				},
+			],
+		};
+		render(<ChatWorkspace snapshot={snapshot} onSteer={vi.fn()} onPromoteQueuedTurn={vi.fn()} />);
+
+		expect(within(screen.getByTestId("queued-message-dock")).getByText("first queued")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Send this queued message now" })).not.toBeInTheDocument();
+	});
+
+	// While one Send now is on its way, the row under it would be offered the same
+	// button for a message that is no longer next.
+	it("offers no Send now while a queued message is being sent", () => {
+		const snapshot = {
+			...withQueuedMessages(),
+			controller: { state: "ready" as const },
+			turns: withQueuedMessages().turns.map((turn) =>
+				turn.state === "running" ? { ...turn, state: "failed" as const } : turn,
+			),
+		};
+		render(
+			<ChatWorkspace
+				snapshot={snapshot}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={vi.fn()}
+				promoteQueuedTurnPendingTurnId="queued-1"
+			/>,
+		);
+
+		expect(screen.queryByRole("button", { name: "Send this queued message now" })).not.toBeInTheDocument();
+	});
+
+	// The agent can still own a turn the snapshot does not show running. Stop acts
+	// on that turn, and the queue goes when it ends.
+	it("keeps Stop and offers no Send now while the agent is busy", () => {
+		const snapshot = {
+			...withQueuedMessages(),
+			turns: withQueuedMessages().turns.map((turn) =>
+				turn.state === "running" ? { ...turn, state: "failed" as const } : turn,
+			),
+		};
+		render(
+			<ChatWorkspace
+				snapshot={snapshot}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={vi.fn()}
+				onInterrupt={vi.fn()}
+			/>,
+		);
+
+		expect(screen.queryByRole("button", { name: "Send this queued message now" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Stop turn" })).toBeInTheDocument();
+	});
+
 	it("does not show delivery indicators in the composer for a running turn without a pending approval", () => {
 		const snapshot = {
 			...chatFixture,

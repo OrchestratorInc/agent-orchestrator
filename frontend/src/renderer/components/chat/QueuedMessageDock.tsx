@@ -142,6 +142,7 @@ function sortableRowStyle({
 function QueuedMessageRowContent({
 	message,
 	showPersistentSteer,
+	sendNow = false,
 	enterSteers = false,
 	showHoverSteer = false,
 	canSteer,
@@ -164,6 +165,8 @@ function QueuedMessageRowContent({
 	message: ConversationMessage;
 	attachmentSource?: QueuedAttachmentSource;
 	showPersistentSteer?: boolean;
+	/** Nothing is running and this row goes next: it can be sent now instead of steered. */
+	sendNow?: boolean;
 	/** Cmd/Ctrl+Enter in the empty composer steers this row; the button shows the key. */
 	enterSteers?: boolean;
 	showHoverSteer?: boolean;
@@ -335,6 +338,22 @@ function QueuedMessageRowContent({
 						Steer
 					</Button>
 				) : null}
+				{sendNow && onPromoteQueuedTurn ? (
+					<Button
+						type="button"
+						variant="quiet"
+						size="sm"
+						disabled={busy}
+						className={steadyClass}
+						onClick={() => {
+							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
+						}}
+						aria-label="Send this queued message now"
+						title="Nothing is running: send it now"
+					>
+						Send now
+					</Button>
+				) : null}
 				{onBeginQueuedEdit && editable ? (
 					<Button
 						type="button"
@@ -387,6 +406,7 @@ function SortableQueuedMessageRow({
 	message,
 	hiddenFromView,
 	showPersistentSteer,
+	sendNow,
 	enterSteers,
 	canSteer,
 	suppressHoverSteer,
@@ -412,6 +432,7 @@ function SortableQueuedMessageRow({
 	attachmentSource?: QueuedAttachmentSource;
 	hiddenFromView?: boolean;
 	showPersistentSteer?: boolean;
+	sendNow?: boolean;
 	enterSteers?: boolean;
 	canSteer?: boolean;
 	suppressHoverSteer?: boolean;
@@ -483,6 +504,7 @@ function SortableQueuedMessageRow({
 				reorderEnabled={reorderEnabled}
 				showHoverSteer={frozenActions?.showHoverSteer}
 				showPersistentSteer={frozenActions?.showPersistentSteer ?? showPersistentSteer}
+				sendNow={sendNow}
 				suppressHoverSteer={suppressHoverSteer && !isDragging}
 				turnId={turnId}
 			/>
@@ -506,6 +528,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending,
 	editingTurnId,
 	canSteer,
+	canSendNow,
 	canSteerNext,
 	steerNextRequest,
 	onPromoteQueuedTurn,
@@ -528,6 +551,8 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending?: boolean;
 	editingTurnId?: string;
 	canSteer?: boolean;
+	/** Nothing is running, so the next message can be sent now rather than steered. */
+	canSendNow?: boolean;
 	canSteerNext?: boolean;
 	steerNextRequest?: number;
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
@@ -842,6 +867,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											// turn can be steered: typing or sending never makes them blink.
 											showPersistentSteer={Boolean(canSteer)}
 											enterSteers={Boolean(canSteer && isNextQueuedTurn)}
+											sendNow={Boolean(canSendNow && isNextQueuedTurn)}
 											busy={busy}
 											steady={busy && !rowBusy}
 											dragSnapshot={dragSnapshot}
@@ -852,7 +878,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering ? { onPromoteQueuedTurn: undefined, showPersistentSteer: false, enterSteers: false } : null)}
+											{...(steering ? { onPromoteQueuedTurn: undefined, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}

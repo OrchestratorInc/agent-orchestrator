@@ -2921,6 +2921,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		AuthoredByUser:      row.AuthoredByUser != 0,
 		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
 }
@@ -3012,7 +3013,8 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
+			SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
+			ProviderSwitchJSON: row.ProviderSwitchJson,
 		})
 	}
 	return batch, nil
@@ -3048,7 +3050,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-				SenderDisplayName: row.SenderDisplayName,
+				SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
 			})
 		}
 		if dispatch && len(batch) > 0 {
