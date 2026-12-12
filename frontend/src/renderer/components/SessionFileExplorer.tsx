@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-	FolderTree,
 	Folders,
+	FolderTree,
 	GitCompareArrows,
 	Maximize2,
 	Minimize2,
@@ -43,6 +43,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
+import { DiffLayoutIcon } from "./icons/DiffLayoutIcon";
 import { FileTree, FileTreeSkeleton } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -113,6 +114,7 @@ function SessionFileExplorerContent({
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
+	const [filterOpen, setFilterOpen] = useState(false);
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -294,24 +296,83 @@ function SessionFileExplorerContent({
 	// the tree toggle, so the header doesn't carry two file-tree buttons.
 	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? t("files.hideFileTree") : t("files.showFileTree")) : t("files.allFiles");
 
+	// Docked in the inspector's own toolbar row, the whole header shares that one
+	// row, so the filter waits behind a search button until it is asked for or
+	// already holds text.
+	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
+	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
+	const filterShown = !toolbarRow || filterOpen || filter !== "";
 	const filterField = (
-		<label className={cn("relative min-w-0", filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
-				className="inspector-field-input pl-8"
-				onChange={(event) => {setFilter(event.target.value);filtersBySource.current.set(filterKey,event.target.value);}}
+				autoFocus={toolbarRow && filterOpen}
+				className={cn("inspector-field-input pl-8", toolbarRow && "h-control-sm! text-xs!")}
+				onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
+				onChange={(event) => setFilterValue(event.target.value)}
+				onKeyDown={toolbarRow ? (event) => {
+					if (event.key !== "Escape") return;
+					event.stopPropagation();
+					setFilterValue("");
+					setFilterOpen(false);
+				} : undefined}
 				placeholder={t("files.explorer.filterPlaceholder")}
 				value={filter}
 			/>
 		</label>
+	);
+	const filterButton = (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={t("files.explorer.filter")} className="shrink-0" onClick={() => setFilterOpen(true)} size="icon-sm" type="button" variant="ghost">
+					<Search aria-hidden="true" className="size-icon-md" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t("files.explorer.filter")}</TooltipContent>
+		</Tooltip>
 	);
 
 	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
 	// Everything about how the diff reads, in one menu. The preview beside the
 	// tree has no review under it, so there it is only the layout and wrapping.
+	const layoutToggle = showLayout ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
+					aria-pressed={split}
+					onClick={() => setLayout(!split)}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					<DiffLayoutIcon aria-hidden="true" className="size-icon-md" split={split} />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
+		</Tooltip>
+	) : null;
+	// A button only where there is no View options menu to hold it.
+	const collapseButton = showCollapse ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
+					onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-md" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-md" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
+		</Tooltip>
+	) : null;
 	const viewMenu = prView ? (showLayout ? (
+		<>
 		<DropdownMenu>
 			<Tooltip>
 				{/* A closing menu hands focus back here, and a tooltip that opens on
@@ -346,41 +407,11 @@ function SessionFileExplorerContent({
 				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
+		</>
 	) : null) : (
 		<>
-			{showLayout ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
-							aria-pressed={split}
-							onClick={() => setLayout(!split)}
-							size="icon-sm"
-							type="button"
-							variant="ghost"
-						>
-							{split ? <Columns2 aria-hidden="true" className="size-icon-md" /> : <Rows3 aria-hidden="true" className="size-icon-md" />}
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
-				</Tooltip>
-			) : null}
-			{showCollapse ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
-							onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
-							size="icon-sm"
-							type="button"
-							variant="ghost"
-						>
-							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-md" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-md" />}
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
-				</Tooltip>
-			) : null}
+			{layoutToggle}
+			{collapseButton}
 		</>
 	);
 
@@ -447,55 +478,52 @@ function SessionFileExplorerContent({
 	// pickers at its start, the filter centred, the view controls and minimize
 	// at its end, so the review needs no row of its own.
 	const headerInTitlebar = isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
-	const headerInFrame = showHeader && !headerInTitlebar;
+	const headerInFrame = showHeader && !headerInTitlebar && !toolbarRow;
 
 	// What to review, then which branch: the changes picker truncates last,
 	// the branch picker first. -ml-1.5 cancels the first trigger's own 6px
 	// inline padding so its label starts on the 12px gutter.
 	const pickers = showChangesTrigger || branchMenu ? (
-		<div className="-ml-1.5 flex min-w-0 shrink items-center gap-1">
-			{showChangesTrigger ? <ReviewChangesMenu {...review.changesMenu} /> : null}
+		<div className={cn("flex min-w-0 shrink items-center gap-1", toolbarRow ? "ml-1" : "-ml-1.5")}>
+			{/* In the row the picker gives way in full: its default barely shrinks, and ran under the buttons. */}
+			{showChangesTrigger ? <ReviewChangesMenu {...review.changesMenu} className={toolbarRow ? "min-w-12 shrink" : undefined} /> : null}
 			{branchMenu ? <ReviewBranchMenu {...branchMenu} /> : null}
+		</div>
+	) : null;
+
+	// Changes or Files, as two icons named by tooltip: the row has no room for words. In the preview + tree split the (already
+	// selected) Files segment doubles as the tree toggle and is named for that.
+	const viewTab = "inline-flex h-5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[active=true]:bg-secondary data-[active=true]:text-foreground";
+	const viewTabs = hasViewTabs ? (
+		<div aria-label={t("files.viewMode")} className="inline-flex h-6 shrink-0 items-center rounded-(--radius-control) bg-interactive-active p-0.5" role="tablist">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<button aria-label={t("files.reviewChanges")} aria-selected={showChanges} className={viewTab} data-active={showChanges} onClick={() => handleViewChange(true)} role="tab" type="button">
+						<GitCompareArrows aria-hidden="true" className="size-icon-sm" />
+					</button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
+			</Tooltip>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<button
+						aria-label={allFilesTabLabel}
+						aria-selected={!showChanges} className={viewTab} data-active={!showChanges} role="tab"
+						onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
+						type="button"
+					>
+						<Folders aria-hidden="true" className="size-icon-sm" />
+					</button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
+			</Tooltip>
 		</div>
 	) : null;
 
 	const viewControls = (
 		<>
 			{viewMenu}
-			{hasViewTabs ? (
-				<div aria-label={t("files.viewMode")} className="flex shrink-0 items-center gap-1" role="tablist">
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								aria-label={t("files.reviewChanges")}
-								aria-selected={showChanges} data-active={showChanges} role="tab"
-								onClick={() => handleViewChange(true)}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<GitCompareArrows aria-hidden="true" className="size-icon-md" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
-					</Tooltip>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								aria-label={allFilesTabLabel}
-								aria-selected={!showChanges} data-active={!showChanges} role="tab"
-								onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<Folders aria-hidden="true" className="size-icon-md" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
-					</Tooltip>
-				</div>
-			) : null}
+			{toolbarRow ? null : viewTabs}
 			{showTreeToggle ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -523,7 +551,16 @@ function SessionFileExplorerContent({
 			    filter, and maximize sits at the top bar's trailing edge; the
 			    overlay's titlebar also takes the pickers and view controls. Without
 			    hosts they all stay in this header. */}
-			{filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
+			{toolbarRow && filesTopbarHost ? createPortal(
+				<div className="@container/files-header flex min-w-0 items-center gap-1" data-telemetry-zone="files.header">
+					{showHeader ? viewTabs : null}
+					{showHeader ? pickers : null}
+					<span aria-hidden="true" className="min-w-0 flex-1" />
+					{filterShown ? filterField : filterButton}
+					{showHeader ? viewControls : null}
+				</div>,
+				filesTopbarHost,
+			) : filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
 			{headerInTitlebar && filesTopbarHost ? (
 				<>
 					{createPortal(<div className="files-popout-titlebar__start">{showHeader ? pickers : null}</div>, filesTopbarHost)}
