@@ -10,8 +10,11 @@ export const Route = createFileRoute("/_shell/bots/$botId")({
 	validateSearch: (search: Record<string, unknown>): BotSearch => (search.panel === true || search.panel === "true" ? { panel: true } : {}),
 	// The page being left (a session the bot started, say) stays up until the
 	// bot's chat can draw, instead of an empty frame and then a loading chat.
-	loader: async ({ context, params, preload }) => {
-		if (!preload) await readBotPageAhead(context.queryClient, params.botId);
+	loader: {
+		handler: async ({ context, params, preload }) => {
+			if (!preload) await readBotPageAhead(context.queryClient, params.botId);
+		},
+		staleReloadMode: "blocking",
 	},
 	pendingMs: Number.POSITIVE_INFINITY,
 	component: BotRoute,
