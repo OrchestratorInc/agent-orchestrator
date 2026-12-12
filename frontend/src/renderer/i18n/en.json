@@ -3978,6 +3978,7 @@
 	"files.copyCode": "Copy code",
 	"files.retry": "Retry",
 	"files.reviewPollingStopped": "Stopped checking after repeated failures.",
+	"files.diff.removed": "Removed",
 	"files.status.added": "Added",
 	"files.status.deleted": "Deleted",
 	"files.status.modified": "Modified",

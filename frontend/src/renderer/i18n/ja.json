@@ -3413,6 +3413,7 @@
 	"files.copyCode": "コードをコピー",
 	"files.retry": "再試行",
 	"files.reviewPollingStopped": "失敗が続いたため、自動確認を停止しました。",
+	"files.diff.removed": "削除",
 	"files.status.added": "追加",
 	"files.status.deleted": "削除",
 	"files.status.modified": "変更",

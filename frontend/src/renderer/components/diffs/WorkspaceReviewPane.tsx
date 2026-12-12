@@ -39,7 +39,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
@@ -1019,7 +1019,7 @@ export function WorkspaceReviewPane({
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + (prView ? pierreCalmCSS(t) : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;

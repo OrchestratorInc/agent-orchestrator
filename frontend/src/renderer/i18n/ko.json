@@ -3413,6 +3413,7 @@
 	"files.copyCode": "코드 복사",
 	"files.retry": "다시 시도",
 	"files.reviewPollingStopped": "실패가 반복되어 자동 확인을 중지했습니다.",
+	"files.diff.removed": "제거됨",
 	"files.status.added": "추가됨",
 	"files.status.deleted": "삭제됨",
 	"files.status.modified": "수정됨",

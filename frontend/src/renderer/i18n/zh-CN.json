@@ -3483,6 +3483,7 @@
 	"files.copyCode": "复制代码",
 	"files.retry": "重试",
 	"files.reviewPollingStopped": "多次失败后已停止自动检查。",
+	"files.diff.removed": "已移除",
 	"files.status.added": "已添加",
 	"files.status.deleted": "已删除",
 	"files.status.modified": "已修改",

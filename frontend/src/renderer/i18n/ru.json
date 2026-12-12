@@ -4067,6 +4067,7 @@
 	"files.copyCode": "Копировать код",
 	"files.retry": "Повторить",
 	"files.reviewPollingStopped": "Автоматическая проверка остановлена после повторных сбоев.",
+	"files.diff.removed": "Удалён",
 	"files.status.added": "Добавлен",
 	"files.status.deleted": "Удалён",
 	"files.status.modified": "Изменён",

@@ -3978,6 +3978,7 @@
 	"files.copyCode": "Kodu kopyalayın",
 	"files.retry": "Yeniden dene",
 	"files.reviewPollingStopped": "Tekrarlanan hatalardan sonra otomatik kontrol durduruldu.",
+	"files.diff.removed": "Kaldırıldı",
 	"files.status.added": "Eklendi",
 	"files.status.deleted": "Silindi",
 	"files.status.modified": "Değiştirildi",

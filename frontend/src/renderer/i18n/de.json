@@ -3413,6 +3413,7 @@
 	"files.copyCode": "Code kopieren",
 	"files.retry": "Erneut versuchen",
 	"files.reviewPollingStopped": "Nach wiederholten Fehlern nicht mehr automatisch geprüft.",
+	"files.diff.removed": "Entfernt",
 	"files.status.added": "Hinzugefügt",
 	"files.status.deleted": "Gelöscht",
 	"files.status.modified": "Geändert",

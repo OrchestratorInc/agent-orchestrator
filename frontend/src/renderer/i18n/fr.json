@@ -3485,6 +3485,7 @@
 	"files.copyCode": "Copier le code",
 	"files.retry": "Réessayer",
 	"files.reviewPollingStopped": "Vérification arrêtée après plusieurs échecs.",
+	"files.diff.removed": "Supprimé",
 	"files.status.added": "Ajouté",
 	"files.status.deleted": "Supprimé",
 	"files.status.modified": "Modifié",
