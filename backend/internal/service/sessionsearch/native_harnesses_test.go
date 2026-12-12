@@ -206,6 +206,11 @@ func TestOpenCodeLegacySchemaIsIndexed(t *testing.T) {
 		'{"role":"user","content":[{"type":"text","text":"legacy schema probe"}]}')`); err != nil {
 		t.Fatalf("seed legacy message: %v", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_id TEXT NOT NULL, data TEXT NOT NULL);
+		INSERT INTO message VALUES ('m2', 'sess-opencode', 2, 2, '{"role":"assistant"}');
+		INSERT INTO part VALUES ('p1', 'sess-opencode', 'm2', '{"type":"text","text":"standalonelegacypart"}')`); err != nil {
+		t.Fatalf("seed legacy part: %v", err)
+	}
 	_ = db.Close()
 
 	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
@@ -216,6 +221,9 @@ func TestOpenCodeLegacySchemaIsIndexed(t *testing.T) {
 	}
 	if got := search(t, f.svc, "legacy schema probe"); len(got.Results) != 1 {
 		t.Fatalf("legacy opencode message missing: %+v", got.Results)
+	}
+	if got := search(t, f.svc, "standalonelegacypart"); len(got.Results) != 1 {
+		t.Fatalf("legacy opencode stored part missing: %+v", got.Results)
 	}
 }
 
