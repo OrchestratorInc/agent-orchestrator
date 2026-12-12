@@ -12,7 +12,7 @@ for (const mode of ["light", "dark"]) {
 		}, mode);
 		await page.goto("/#/projects/ao-demo/sessions/demo-working");
 		await expect(page.locator(".workspace-topbar-actions").first()).toBeVisible({ timeout: 20_000 });
-		await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, mode);
+		await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
 		const actions = page.locator(".center-panel-shell--floating-topbar .workspace-topbar-actions");
 		const button = actions.locator("button.group\\/button:not(:disabled)").first();
 		await expect(button).toBeVisible();
@@ -31,16 +31,18 @@ for (const mode of ["light", "dark"]) {
 		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
 		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
 		await button.hover();
-		const hoverFill = await button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
-		const expectedHover = await button.evaluate((element) => {
-			const reference = document.createElement("span");
-			reference.style.backgroundColor = "var(--color-interactive-hover)";
-			element.append(reference);
-			const color = getComputedStyle(reference).backgroundColor;
-			reference.remove();
-			return color;
-		});
-		expect(hoverFill).toBe(expectedHover);
+		await expect(async () => {
+			const { hoverFill, expectedHover } = await button.evaluate((element) => {
+				const reference = document.createElement("span");
+				reference.style.backgroundColor = "var(--color-interactive-hover)";
+				element.append(reference);
+				const expectedHover = getComputedStyle(reference).backgroundColor;
+				const hoverFill = getComputedStyle(element, "::before").backgroundColor;
+				reference.remove();
+				return { hoverFill, expectedHover };
+			});
+			expect(hoverFill).toBe(expectedHover);
+		}).toPass({ timeout: 5000 });
 		await expect(actions.getByRole("button", { name: "Open in Cursor", exact: true })).toHaveCount(0);
 		await button.evaluate((element) => {
 			const clone = element.cloneNode(true) as HTMLButtonElement;

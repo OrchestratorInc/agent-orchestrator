@@ -300,11 +300,11 @@ export function KeyboardShortcutsContent({
 				endRecording(false);
 				return;
 			}
-			// Own Escape before Radix's document listener, so it cancels capture
+			// Own Escape before Radix's document listener, so bare Escape cancels capture
 			// without dismissing the surrounding settings dialog.
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			if (event.key === "Escape") {
+			if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
 				endRecording();
 				return;
 			}

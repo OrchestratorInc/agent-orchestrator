@@ -118,7 +118,7 @@ export function useAppShortcut(
 	useEffect(() => {
 		if (!enabled) return;
 		const isMac = isMacPlatform();
-		const onKeyDown = (event: KeyboardEvent, beforeTerminal = false) => {
+		const onKeyDown = (event: KeyboardEvent, inCapture = false) => {
 			if ((event.defaultPrevented && !claimedEvents.has(event)) || event.isComposing || event.repeat) return;
 			const chord = {
 				key: event.key,
@@ -133,10 +133,9 @@ export function useAppShortcut(
 			if (!shouldHandleRef.current()) return;
 			const target = event.target instanceof Element ? event.target : null;
 			const userOverrode = matchedByUserOverride(id, chord, isMac, overrides);
-			// xterm consumes Ctrl+letter keydowns before they can bubble to the
-			// window. Claim a custom contextual Find here only when a chat can
-			// handle it. Defaults, IME and ineligible contexts still reach xterm.
-			if (beforeTerminal && (!userOverrode || !target?.closest(".xterm"))) return;
+			// Claim custom Find chords before xterm or the chat's Escape handlers consume them.
+			const captureScope = event.key === "Escape" ? ".xterm, [data-chat-find-scope]" : ".xterm";
+			if (inCapture && (!userOverrode || !target?.closest(captureScope))) return;
 			if (
 				!isMac &&
 				shortcutYieldsToTerminal(id, chord, userOverrode) &&
@@ -149,7 +148,7 @@ export function useAppShortcut(
 			if (!claimedEvents.has(event)) uiUsage.shortcutUsed(id, "key");
 			claimedEvents.add(event);
 			event.preventDefault();
-			if (beforeTerminal) event.stopPropagation();
+			if (inCapture) event.stopPropagation();
 			handlerRef.current(id === "jump-to-session" ? { id, index: Number(event.key) - 1 } : { id });
 		};
 		const bubble = (event: KeyboardEvent) => onKeyDown(event);
