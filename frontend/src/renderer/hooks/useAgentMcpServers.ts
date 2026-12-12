@@ -6,6 +6,25 @@ import { clientForSessionHost } from "../lib/host-clients";
 export type AgentMcpServer = components["schemas"]["AgentMCPServer"];
 export type AgentMcpSignIn = components["schemas"]["AgentMCPSignIn"];
 
+export const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
+
+export const MCP_SERVER_SOURCES = [
+	{ source: "user", title: "settings.harness.mcp.yours" },
+	{ source: "plugin", title: "settings.harness.mcp.plugins" },
+	{ source: "claude.ai", title: "settings.harness.mcp.claudeAi" },
+] as const;
+
+export function serverSource(name: string): string {
+	if (name.startsWith("plugin:")) return "plugin";
+	return name.startsWith("claude.ai ") ? "claude.ai" : "user";
+}
+
+export function serverLabel(server: Pick<AgentMcpServer, "name" | "source">): string {
+	if (server.source === "plugin") return server.name.split(":").slice(2).join(":") || server.name;
+	if (server.source === "claude.ai") return server.name.replace(/^claude\.ai /, "");
+	return server.name;
+}
+
 export const agentMcpServersQueryKey = (agentId: string, hostId?: string) => ["agent-mcp-servers", hostId ?? "local", agentId] as const;
 
 function ok<T>({ data, error }: { data?: T; error?: unknown }): T {
@@ -36,8 +55,9 @@ export const agentMcpApi = {
 		ok(await clientForSessionHost(hostId).DELETE("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: agentId, signInId } } })),
 };
 
-export function useAgentMcpServers(agentId: string, hostId?: string) {
+export function useAgentMcpServers(agentId: string, hostId?: string, options: { enabled?: boolean; retry?: boolean } = {}) {
 	return useQuery({
+		...options,
 		queryKey: agentMcpServersQueryKey(agentId, hostId),
 		queryFn: () => agentMcpApi.list(agentId, hostId),
 		staleTime: 60_000,

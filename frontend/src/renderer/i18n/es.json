@@ -182,7 +182,6 @@
 	"chat.connectors.failed": "Falló",
 	"chat.connectors.added": "En este chat",
 	"chat.connectors.fromOrchestrator": "De Orchestrator",
-	"chat.connectors.fromAgent": "De la configuración propia de {{agent}}",
 	"chat.connectors.signIn": "Iniciar sesión en {{name}}",
 	"chat.connectors.toggle": "Usar {{name}} en este proyecto",
 	"chat.connectors.toggleFailed": "No se pudo cambiar {{name}}",

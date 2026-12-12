@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
-import { agentMcpApi, agentMcpServersQueryKey, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
+import { agentMcpApi, agentMcpServersQueryKey, CLAUDE_CONNECTORS_URL, MCP_SERVER_SOURCES, serverLabel, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { aoBridge } from "../../../lib/bridge";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -16,14 +16,6 @@ import { Switch } from "../../ui/switch";
 import { ConnectorSignInDialog } from "../ConnectorSignInDialog";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText, type HarnessTone } from "./harness-ui";
 
-const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-
-const SOURCES = [
-	{ source: "user", title: "settings.harness.mcp.yours" },
-	{ source: "plugin", title: "settings.harness.mcp.plugins" },
-	{ source: "claude.ai", title: "settings.harness.mcp.claudeAi" },
-] as const;
-
 const STATES: Record<string, { key: "settings.connectors.status.connected" | "settings.connectors.status.needsSignIn" | "chat.connectors.failed" | "settings.connectors.status.unchecked" | "settings.connectors.status.off"; tone: HarnessTone }> = {
 	connected: { key: "settings.connectors.status.connected", tone: "ok" },
 	"needs-auth": { key: "settings.connectors.status.needsSignIn", tone: "off" },
@@ -31,12 +23,6 @@ const STATES: Record<string, { key: "settings.connectors.status.connected" | "se
 	unchecked: { key: "settings.connectors.status.unchecked", tone: "off" },
 	off: { key: "settings.connectors.status.off", tone: "off" },
 };
-
-export function serverLabel(server: Pick<AgentMcpServer, "name" | "source">): string {
-	if (server.source === "plugin") return server.name.split(":").slice(2).join(":") || server.name;
-	if (server.source === "claude.ai") return server.name.replace(/^claude\.ai /, "");
-	return server.name;
-}
 
 type Action = { kind: "remove" | "signOut" } | { kind: "enabled"; enabled: boolean };
 
@@ -139,7 +125,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 
 	return (
 		<div className="flex min-w-0 flex-col gap-5 pb-4">
-			{SOURCES.map(({ source, title }) => {
+			{MCP_SERVER_SOURCES.map(({ source, title }) => {
 				const group = servers.data.filter((server) => server.source === source);
 				if (source !== "user" && group.length === 0) return null;
 				return (

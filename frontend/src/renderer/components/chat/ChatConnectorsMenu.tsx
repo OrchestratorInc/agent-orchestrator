@@ -1,20 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug, Settings2 } from "@/components/app-icons";
+import { ExternalLink, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
+import { CLAUDE_CONNECTORS_URL, MCP_SERVER_SOURCES, serverLabel, serverSource, useAgentMcpServers } from "../../hooks/useAgentMcpServers";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { ConnectorSignInDialog } from "../settings/ConnectorSignInDialog";
 import type { ReadyConnector } from "../../stores/connector-restart-store";
 import { useUiStore } from "../../stores/ui-store";
 import type { McpServer } from "../../types/conversation";
 import { apiErrorMessage } from "../../lib/api-client";
-import { Button } from "../ui/button";
+import { aoBridge } from "../../lib/bridge";
+import { Button, buttonVariants } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Switch } from "../ui/switch";
 import { CHAT_MENU_CLASS, TRIGGER_CLASS } from "./TurnSettingsBar";
 
-type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "added";
+type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "connected" | "added";
 
 export function connectorRowState(connector: Pick<SessionConnector, "enabled" | "status">, reported?: Pick<McpServer, "status">): RowState {
 	if (!connector.enabled) return "off";
@@ -30,10 +32,16 @@ const stateKeys = {
 	failed: "chat.connectors.failed",
 	starting: "chat.connectors.starting",
 	loaded: "chat.connectors.loaded",
+	connected: "settings.connectors.status.connected",
 	added: "chat.connectors.added",
 } as const;
 
 const canSignInOwn = (server: McpServer) => server.status === "needs-auth" && server.failureReason !== "signInElsewhere";
+
+function ownRowState(server: McpServer): RowState {
+	const state = connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server);
+	return state === "loaded" ? "connected" : state;
+}
 
 const ORCHESTRATOR_SERVERS: ReadonlySet<string> = new Set(["ao"]);
 
@@ -58,9 +66,10 @@ function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	);
 }
 
-export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
 	sessionId: string;
 	hostId?: string;
+	agentId?: string;
 	agentName: string;
 	servers: readonly McpServer[];
 	ownSignIn?: boolean;
@@ -77,6 +86,8 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 		refetchInterval: open ? 3000 : false,
 		staleTime: 30_000,
 	});
+	const isCodex = agentId === "codex";
+	const inventory = useAgentMcpServers("codex", hostId, { enabled: isCodex, retry: false });
 	const serverCount = servers.length;
 	const { refetch } = query;
 	useEffect(() => {
@@ -85,11 +96,13 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	if (!query.data) return null;
 	const connectors = query.data;
 	const keys = new Set(connectors.map((connector) => connector.key));
-	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
+	const inventorySource = new Map(isCodex ? inventory.data?.map((server) => [server.name, server.source]) : []);
+	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"))
+		.map((server) => ({ ...server, source: inventorySource.get(server.name) ?? serverSource(server.name) }));
 	const toggleOwn = (name: string, enabled: boolean) => {
 		setToggling((pending) => new Set(pending).add(name));
 		connectorsApi.setOwnEnabled(sessionId, name, enabled, hostId)
-			.catch((error: unknown) => useUiStore.getState().showGlobalToast(apiErrorMessage(error, t("chat.connectors.toggleFailed", { name })), undefined, { tone: "error" }))
+			.catch((error: unknown) => useUiStore.getState().showGlobalToast(apiErrorMessage(error, t("chat.connectors.toggleFailed", { name: serverLabel({ name, source: serverSource(name) }) })), undefined, { tone: "error" }))
 			.finally(() => setToggling((pending) => {
 				const next = new Set(pending);
 				next.delete(name);
@@ -108,12 +121,14 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	};
 	const label = t("chat.connectors.chip", { count: total });
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
-	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
+	const ownGroups = MCP_SERVER_SOURCES
+		.map(({ source, title }) => ({ source, text: `${agentName} · ${t(title)}`, group: own.filter((server) => server.source === source) }))
+		.filter(({ group }) => group.length > 0);
 
 	return (
 		<>
 		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenuTrigger asChild>
+			<DropdownMenuTrigger asChild disabled={isCodex && inventory.isLoading}>
 				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
 					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
 					<span className="tabular-nums">{total}</span>
@@ -159,45 +174,56 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 							</div>
 						</>
 					) : null}
-					{own.length > 0 ? (
-						<>
-							{rows.length > 0 ? <DropdownMenuSeparator /> : null}
-							<GroupLabel text={fromAgent} count={own.length} />
-							<div role="list" aria-label={fromAgent} className="flex flex-col">
-								{own.map((server) => (
-									<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
-										<span className="min-w-0 flex-1 truncate text-foreground">{server.name}</span>
-										{ownSignIn && canSignInOwn(server) ? (
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												className="shrink-0"
-												aria-label={t("chat.connectors.signIn", { name: server.name })}
-												onClick={() => {
-													setOpen(false);
-													setSigningIn({ key: server.name, name: server.name, own: true });
-												}}
-											>
-												{t("settings.connectors.signIn")}
-											</Button>
-										) : (
-											<RowStateLabel state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
-										)}
-										{ownToggle ? (
-											<Switch
-												className="mt-0.5 shrink-0"
-												aria-label={t("chat.connectors.toggle", { name: server.name })}
-												checked={server.status !== "disabled"}
-												disabled={toggling.has(server.name)}
-												onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
-											/>
-										) : null}
-									</div>
-								))}
+					{rows.length > 0 && own.length > 0 ? <DropdownMenuSeparator /> : null}
+					{ownGroups.map(({ source, text, group }) => (
+						<Fragment key={source}>
+							<GroupLabel text={text} count={group.length} />
+							<div role="list" aria-label={text} className="flex flex-col">
+								{group.map((server) => {
+									const name = serverLabel(server);
+									return (
+										<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
+											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
+											{source === "claude.ai" && server.status === "needs-auth" ? (
+												<DropdownMenuItem
+													className={cn(buttonVariants({ variant: "secondary", size: "xs" }), "shrink-0 [&_svg]:size-icon-sm")}
+													onSelect={() => void aoBridge.app.openExternal(CLAUDE_CONNECTORS_URL)}
+												>
+													{t("settings.harness.mcp.connectOnClaude")}
+													<ExternalLink className="ml-auto" aria-hidden="true" />
+												</DropdownMenuItem>
+											) : ownSignIn && canSignInOwn(server) ? (
+												<Button
+													type="button"
+													variant="secondary"
+													size="xs"
+													className="shrink-0"
+													aria-label={t("chat.connectors.signIn", { name })}
+													onClick={() => {
+														setOpen(false);
+														setSigningIn({ key: server.name, name, own: true });
+													}}
+												>
+													{t("settings.connectors.signIn")}
+												</Button>
+											) : (
+												<RowStateLabel state={ownRowState(server)} error={server.error} />
+											)}
+											{ownToggle ? (
+												<Switch
+													className="mt-0.5 shrink-0"
+													aria-label={t("chat.connectors.toggle", { name })}
+													checked={server.status !== "disabled"}
+													disabled={toggling.has(server.name)}
+													onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
+												/>
+											) : null}
+										</div>
+									);
+								})}
 							</div>
-						</>
-					) : null}
+						</Fragment>
+					))}
 				</div>
 				{hostId ? null : (
 					<>

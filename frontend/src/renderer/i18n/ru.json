@@ -179,7 +179,6 @@
 	"chat.connectors.failed": "Сбой",
 	"chat.connectors.added": "В этом чате",
 	"chat.connectors.fromOrchestrator": "Из Orchestrator",
-	"chat.connectors.fromAgent": "Из собственных настроек {{agent}}",
 	"chat.connectors.signIn": "Войти в {{name}}",
 	"chat.connectors.toggle": "Использовать {{name}} в этом проекте",
 	"chat.connectors.toggleFailed": "Не удалось изменить {{name}}",
