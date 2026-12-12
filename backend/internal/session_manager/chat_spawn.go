@@ -408,6 +408,16 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
 func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+	delete(env, envComputerUseTarget)
+	if m.computerUseEnabled(ctx) && env != nil {
+		session := env[EnvSessionID]
+		target, _ := m.takeComputerUseTarget(ctx, domain.SessionID(session))
+		if target == "" {
+			target = "local"
+		}
+		env[envComputerUseTarget] = target
+		m.bindComputerUse(domain.SessionID(session), target)
+	}
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
 		return nil
@@ -428,14 +438,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 			serverEnv[key] = value
 		}
 	}
-	if m.computerUseEnabled(ctx) {
+	if target := env[envComputerUseTarget]; target != "" {
 		serverEnv[envComputerUse] = "1"
-		target := "local"
-		if hostID, _ := m.takeComputerUseTarget(ctx, domain.SessionID(env[EnvSessionID])); hostID != "" {
-			target = hostID
-		}
 		serverEnv[envComputerUseTarget] = target
-		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
 	}
 	if m.canvasEnabled(ctx) {
 		serverEnv[envCanvas] = "1"

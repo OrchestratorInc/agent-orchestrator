@@ -75,6 +75,9 @@ func newServer(daemon Daemon, version string) *server {
 		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+		if strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")) != "" {
+			mcp.AddTool(s.mcp, browserTool, callBrowser)
+		}
 	}
 	s.addCatalogTools()
 	s.addCanvasTools()
@@ -111,7 +114,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:

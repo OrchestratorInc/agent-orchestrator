@@ -102,6 +102,14 @@ func cuaInputSchema(schema map[string]any) map[string]any {
 	return withType
 }
 
+// ComputerCall binds a CLI or MCP action to the computer named at session start.
+func ComputerCall(tool string, arguments map[string]any) cuaCallRequest {
+	return cuaCallRequest{
+		Tool: tool, Arguments: arguments, SessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+		Target: strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
+	}
+}
+
 // callCua runs one Cua Driver tool through the daemon and returns its result
 // as text (the window line, the tree or the diff, and the stale snapshots)
 // with each screenshot as an image.
@@ -112,12 +120,7 @@ func (s *server) callCua(ctx context.Context, tool string, raw json.RawMessage) 
 			return mcpToolError(fmt.Errorf("invalid arguments: %w", err))
 		}
 	}
-	request := cuaCallRequest{
-		Tool: tool, Arguments: arguments, SessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
-		// Where this session was told computer use runs; the daemon refuses the
-		// call if that changed since.
-		Target: strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
-	}
+	request := ComputerCall(tool, arguments)
 	var response cuaCallResponse
 	if err := s.daemon.PostJSON(ctx, "computer-use/call", request, &response); err != nil {
 		return mcpToolError(err)

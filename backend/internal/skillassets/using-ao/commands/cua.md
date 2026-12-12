@@ -1,5 +1,7 @@
 # Computer use (Cua Driver)
 
+In an Orchestrator session, `ao computer tools` lists the same names and input schemas as MCP. Use `ao computer list_windows` or `ao computer get_window_state --input '{"pid":123,"window_id":456}'` with the returned IDs. The JSON result includes screenshot paths. Use `--input -` to read arguments from stdin. The same permissions and safety rules apply.
+
 Drive native desktop apps (read the screen, click, type) through
 [Cua Driver](https://cua.ai). The user installs Cua Driver and turns on **Let
 agents use this computer** in **Settings > Computer use agents**. Chat sessions

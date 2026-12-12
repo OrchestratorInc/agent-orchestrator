@@ -6052,7 +6052,7 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	cfg := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale"},
+		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale", "AO_COMPUTER_USE_TARGET": "host-mac"},
 		PrepareControllerEnv: prepare,
 	}
 	type startResult struct {
@@ -6089,6 +6089,9 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	}
 	if got := providerStarts.Load(); got != 1 {
 		t.Fatalf("provider starts = %d, want 1", got)
+	}
+	if got := launchedEnv["AO_COMPUTER_USE_TARGET"]; got != "host-mac" {
+		t.Fatalf("CLI computer target = %q, want the same host-mac as MCP", got)
 	}
 	if got := launchedEnv["AO_BROWSER_CAPABILITY"]; got != "token-1" {
 		t.Fatalf("provider capability = %q, want token-1", got)

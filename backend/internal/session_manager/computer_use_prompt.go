@@ -187,7 +187,7 @@ func computerUsePrompt(skillDir, remote string) string {
 	}
 	return "## Computer use\n\n" +
 		intro + "\n\n" +
-		"- Before your first computer-use action in this session, read `" + guide + "` and follow its workflow and safety rules. If you cannot see the tools, search your tools for them; if you find nothing, tell the user that computer use is not available in this session.\n" +
+		"- Before your first computer-use action in this session, read `" + guide + "` and follow its workflow and safety rules. If you cannot see the tools, search your tools for them or run `ao computer tools` and use `ao computer <tool> --input <json>`. If neither is available, tell the user that computer use is not available in this session.\n" +
 		"- If a tool reports that Cua Driver is missing or lacks permissions, ask the user to fix it in Settings > Computer use agents rather than working around it.\n" +
 		"- Use computer use only when the task needs a native app or the desktop. For web pages, use `ao browser`; if a page needs the user's sign-ins, ask them to give this session a signed-in browser profile (Settings > Browser can import one from their browser). Drive the user's own browser on " + computer + " only when they explicitly ask for it, and then follow the guide's section on it.\n" +
 		"- `bring_to_front` takes keyboard focus from the user: ask before using it, unless they said they are away from the computer. Orchestrator refuses foreground input (`delivery_mode` \"foreground\"), which could type into the user's own window.\n" +
