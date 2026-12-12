@@ -42,6 +42,16 @@ describe("stripAnsi", () => {
 		expect(stripAnsi(`${ESC}]8;;https://example.com${ESC}\\link`)).toBe("link");
 	});
 
+	it("keeps a bell inside non-OSC strings hidden until ST", () => {
+		expect(stripAnsi(`${ESC}Pq\u0007payload${ESC}\\done`)).toBe("done");
+		expect(stripAnsi(`${ESC}_data\u0007payload\u009cdone`)).toBe("done");
+	});
+
+	it("preserves output after CAN or SUB cancels a control string", () => {
+		expect(stripAnsi(`${ESC}]0;title\u0018done`)).toBe("done");
+		expect(stripAnsi(`${ESC}_data\u001adone`)).toBe("done");
+	});
+
 	it("removes a single-character escape", () => {
 		expect(stripAnsi(`a${ESC}Mb`)).toBe("ab");
 	});
@@ -86,6 +96,7 @@ describe("stripAnsi", () => {
 		expect(stripAnsi(`ok${ESC}`)).toBe("ok");
 		expect(stripAnsi(`ok${ESC}[`)).toBe("ok");
 		expect(stripAnsi(`ok${ESC}[3`)).toBe("ok");
+		expect(stripAnsi(`ok${ESC}Pq\u0007payload`)).toBe("ok");
 	});
 });
 
