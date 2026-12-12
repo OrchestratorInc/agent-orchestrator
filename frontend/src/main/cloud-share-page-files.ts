@@ -16,11 +16,16 @@
  */
 
 import path from "node:path";
+import { decodeHTMLAttribute } from "entities/decode";
 import { isUnplayableShareVideo } from "../shared/cloud-share";
-import { pageFileReferences, servedPath } from "../../../packages/shared/artifacts/page-files";
+import { pageFileReferences as scanPageFileReferences, servedPath } from "../../../packages/shared/artifacts/page-files";
 import { CloudShareError, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
 
-export { pageFileReferences, servedPath, type PageReference } from "../../../packages/shared/artifacts/page-files";
+export { servedPath, type PageReference } from "../../../packages/shared/artifacts/page-files";
+
+export function pageFileReferences(html: string) {
+	return scanPageFileReferences(html, decodeHTMLAttribute);
+}
 
 /** The most files a link serves beside its own (the control plane's limit). */
 export const MAX_PAGE_FILES = 200;

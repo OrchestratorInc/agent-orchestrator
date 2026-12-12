@@ -28,6 +28,7 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "@sentry/browser": "^10.37.0",
     "@sentry/react-native": "~7.11.0",
+    "entities": "9.0.0",
     "expo": "~57.0.34",
     "expo-application": "~57.0.3",
     "expo-asset": "~57.0.21",
