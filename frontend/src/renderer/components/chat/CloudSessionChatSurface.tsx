@@ -2887,7 +2887,11 @@ export function CloudSessionChatSurface({
 		ui.setInspectorView(sideUiSessionId, "sideChat");
 		ui.setInspectorOpen(sideUiSessionId, true);
 	}, [sideUiSessionId]);
-	const sideComposerOptions = useMemo(() => ({ filePaths: filesQuery.data?.paths, onFileQuery: setFileQuery, pasteAsFiles: true }), [filesQuery.data?.paths]);
+	const sideComposerOptions = useMemo(() => ({
+		filePaths: filesQuery.data?.paths,
+		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
+		pasteAsFiles: true,
+	}), [filesQuery.data?.paths]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
