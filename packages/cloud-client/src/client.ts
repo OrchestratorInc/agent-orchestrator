@@ -1383,6 +1383,9 @@ export class CloudClient {
     }
 
     const headers = new Headers(init.headers);
+    // Preserve fork-copy error codes across reads, retry responses and streams.
+    // The shared lifecycle handles them with explicit startup retry, not checkout on open.
+    headers.set("X-AO-Client-Features", "session-fork");
     headers.set("Authorization", `Bearer ${token}`);
     return this.fetch(`${this.baseUrl}${path}`, { ...init, headers });
   }

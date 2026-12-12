@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -50,6 +51,7 @@ describe("CloudClient", () => {
     });
 
     await expect(client.getCurrentAccount()).resolves.toEqual(account);
+    expect(requestHeaders(fetchMock, 0).get("X-AO-Client-Features")).toBe("session-fork");
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "https://cloud.example.com/api/cloud/v1/me",
     );
@@ -97,6 +99,7 @@ describe("CloudClient", () => {
     });
 
     await client.retrySessionStartup("org one", "session one");
+    expect(requestHeaders(fetchMock, 0).get("X-AO-Client-Features")).toBe("session-fork");
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "https://cloud.example.com/api/cloud/v1/orgs/org%20one/sessions/session%20one/startup-retry",
@@ -961,6 +964,7 @@ describe("CloudClient", () => {
     expect(requestHeaders(fetchMock, 0).get("Accept")).toBe(
       "text/event-stream",
     );
+    expect(requestHeaders(fetchMock, 0).get("X-AO-Client-Features")).toBe("session-fork");
   });
 
   it("reconnects event streams from the greatest consumed sequence", async () => {

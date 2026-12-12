@@ -2385,6 +2385,7 @@ paths:
       operationId: createGitHubScratchProject
       tags: [GitHub, Projects, Sessions]
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
@@ -2444,6 +2445,7 @@ paths:
         agent or is a member of it; anyone else reaches it through a share.
         Offered when offering.features lists standalone_agents.
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
@@ -2838,6 +2840,7 @@ paths:
       x-ao-key-level: read
       tags: [Sessions]
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
         - name: projectId
@@ -2858,6 +2861,7 @@ paths:
       x-ao-key-level: operate
       tags: [Sessions]
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
@@ -2918,6 +2922,8 @@ paths:
       operationId: getSession
       x-ao-key-level: read
       tags: [Sessions]
+      parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
       responses:
         "200":
           description: Session details.
@@ -2968,6 +2974,8 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateSession
+      parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
       tags: [Sessions]
       description: >-
         Renames the session: the title every viewer sees. Anyone who may write
@@ -2997,6 +3005,8 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: restoreSession
+      parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
       x-ao-key-level: operate
       tags: [Sessions]
       description: >-
@@ -3047,6 +3057,114 @@ paths:
             SESSION_CONTENT_EXPIRED. The session is older than its creator's
             data retention period (GET /me/data-retention), so its content is
             being deleted, and it cannot be restored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionForkOptions
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Whether the session can be forked now, and if not why, with where it
+        was forked from and the sessions forked from it. The shape and the
+        refusal codes and messages match the desktop daemon's fork options
+        for a local session, so a client's Fork controls work the same for
+        both. With turnId, whether that finished turn can be forked. An unknown
+        turn, an unfinished turn, or a turn with rolledBackAt returns 200 with
+        allowed false and refusal.code FORK_TURN_NOT_FINISHED; session-level
+        refusals such as FORK_SOURCE_BUSY may take precedence. An unknown
+        session returns 404. Offered when offering.features lists session-fork;
+        404 otherwise.
+      parameters:
+        - name: turnId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The session's fork options.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionForkOptions"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: forkSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Fork the session into a new session as one of its finished turns left
+        it: the conversation up to that turn, the files as that turn left them,
+        and the agent's memory of the conversation, copied natively by Claude
+        Code and Codex and as text for other agents. Without turnId the latest
+        finished turn is forked; a chat session with no finished turn is
+        refused with FORK_TURN_NOT_FINISHED. A terminal session has no turns,
+        so it is forked as it is now: its files and the agent's conversation
+        at the moment of the fork. The original is never changed. The fork is
+        named "Fork of <title>", or "Fork N of <title>" counted against the
+        first session forked. It belongs to the caller and runs on the
+        caller's default account for the session's agent; a fork of a
+        standalone agent is the caller's own standalone agent, with no access
+        to the original's repositories. A fork never owns, pushes to or
+        comments on the original's pull requests. The fork is returned while
+        its files and conversation are still being copied, with startupError
+        code fork_copy_in_progress. The agent does not start and messages
+        remain queued until copying succeeds and clears that code. A copy that
+        fails replaces it with its startupError (fork_capture_failed or
+        fork_seed_apply_failed for clients that send X-AO-Client-Features with
+        session-fork), and startup-retry copies again. Anyone who may create a
+        session in the original's project may fork it; for a standalone agent
+        only its owner and those it is shared with for writing. Replaying the
+        same Idempotency-Key returns the same fork with 200, as it is now
+        rather than as it was created, so a copy that failed since shows in
+        its startupError. Offered when offering.features lists session-fork;
+        404 otherwise.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientFeatures"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForkSessionInput"
+      responses:
+        "201":
+          description: The fork was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForkSessionResult"
+        "200":
+          description: The fork an earlier request with the same Idempotency-Key created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForkSessionResult"
+        "403":
+          description: forbidden. The caller may not create a session in the original's project, or only watches it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            The session can't be forked now. code is one of the
+            SessionForkRefusal codes and message says why, suitable to show
+            as-is.
           content:
             application/json:
               schema:
@@ -3228,6 +3346,8 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: retrySessionStartup
+      parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
       tags: [Sessions]
       description: >-
         Retries a session whose worker never started (its startupError explains
@@ -3236,9 +3356,23 @@ paths:
         bring-your-own workspace is never recreated. Returns 409
         startup_retry_unavailable when the worker has already checked in or the
         session is not meant to be running, except a session parked with
-        sandbox_unresponsive, which is retried as a fresh start. A worker-reported
-        startup error (see SessionStartupError) is retried with workspace/checkout
-        instead. While the session's work is moving
+        sandbox_unresponsive, which is retried as a fresh start, and a fork
+        whose startupError is fork_capture_failed or fork_seed_apply_failed (or
+        repository_checkout_failed reported for one of them): its worker may
+        have checked in, and the retry copies the original's files and
+        conversation again. These exceptions waive only the worker-check-in
+        condition: an archived or paused session is still unavailable for
+        startup retry. Restore an archived session or resume a paused session
+        first; isTerminated always takes precedence over a retained copy error.
+        Accepting a fork-copy retry atomically replaces its failure with
+        fork_copy_in_progress before returning 202 or scheduling any work.
+        While any initial or retried copy runs, another startup-retry or
+        workspace/checkout returns 409 SESSION_BUSY without starting or
+        restarting a copy. The error clears only on copy success, or is
+        replaced with a copy failure when that attempt ends. Any other
+        worker-reported startup error (see SessionStartupError) is retried
+        with workspace/checkout instead. While
+        the session's work is moving
         to another machine (SESSION_MOVING), its terminal agent is not started
         again; agent/restart abandons the move.
       responses:
@@ -3252,6 +3386,16 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        "409":
+          description: >-
+            SESSION_BUSY while the fork's initial or retried copy is in progress;
+            no additional copy is started. startup_retry_unavailable when the
+            session is archived, paused or otherwise not meant to be running,
+            or its worker has checked in without a fork-copy failure exception.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/checkout:
@@ -3271,8 +3415,19 @@ paths:
         completed, and a terminal agent start that failed after the workspace
         became ready (agent_start_failed) is started again instead. The
         startup error stays until the worker reports the workspace ready.
-        Answers 409 WORKER_UNAVAILABLE while no worker is connected (a woken
-        session's worker connects shortly after the wake) and 409
+        For a fork whose original copy failed, including a copy error exposed
+        as repository_checkout_failed to a legacy client, this request instead
+        retries copying the original's files and conversation, just like
+        startup-retry, even if checkout had already completed. This fork-copy
+        handling runs before the worker-availability checks. Accepting the
+        copy atomically replaces the previous failure with
+        fork_copy_in_progress; while it runs this operation and startup-retry
+        return 409 SESSION_BUSY without scheduling another copy. The same
+        running-session requirement and success/failure transitions as
+        startup-retry apply. This is the compatibility recovery
+        for clients that do not send X-AO-Client-Features with session-fork.
+        Otherwise, answers 409 WORKER_UNAVAILABLE while no worker is connected
+        (a woken session's worker connects shortly after the wake) and 409
         WORKER_STARTING, with Retry-After, while the worker is still starting.
       responses:
         "200":
@@ -3285,7 +3440,7 @@ paths:
                 properties:
                   requested:
                     type: boolean
-                    description: Whether the worker started a checkout or agent start.
+                    description: Whether a checkout, agent start or fork-copy retry was requested.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview:
@@ -3600,6 +3755,7 @@ paths:
         child's pull requests. Terminated children are included; a session
         that spawned nothing returns an empty page.
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -4141,6 +4297,8 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     patch:
       operationId: updateSessionPreferences
+      parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
       tags: [Sessions]
       requestBody:
         required: true
@@ -5237,6 +5395,93 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/SharedSessionParticipants"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/rollback:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/TurnId"
+    get:
+      operationId: previewTurnRollback
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        What rolling the session back to before turnId would do: the turns it
+        discards (turnId and every later turn) and, when the files from
+        before turnId were saved and can be restored, each file it would
+        change. When they can't, available is false and unavailable says why
+        in words a person can act on; rolling back then changes only the
+        conversation. Nothing changes. Offered when offering.features lists
+        session-rollback; 404 otherwise.
+      responses:
+        "200":
+          description: The rollback's preview.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RollbackPreview"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: rollbackTurn
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Roll the session back to before turnId: discard turnId and every later
+        turn from the agent's memory, and with filePlanId from the preview
+        restore the files as they were before turnId. latestTurnId from the
+        preview binds the request to the turns the preview listed: when a turn
+        finished since, nothing changes and the answer is 409
+        ROLLBACK_TURNS_CHANGED (preview again), so the rollback discards
+        exactly the preview's turns. Ignored files and
+        dependency folders are never touched. The files are restored only if
+        they still match the preview (409 ROLLBACK_FILES_CHANGED otherwise:
+        preview again); what a restore overwrites is kept so the rollback
+        doesn't lose it. The rolled-back turns get rolledBackAt and the
+        session's stream gets session.rolled_back. Refused with 409
+        SESSION_BUSY while a turn runs, a fork is copying the session, or an
+        interface transition is under way. Anyone who may write in the session
+        may roll it back; a viewer is refused. Offered when offering.features
+        lists session-rollback; 404 otherwise. Replaying a successful command
+        with the same Idempotency-Key returns its original 200 RollbackTurnResult
+        before checking latestTurnId, filePlanId or the discarded turns again;
+        it never rolls back twice. A key reused for a different command answers
+        409 IDEMPOTENCY_CONFLICT.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RollbackTurnInput"
+      responses:
+        "200":
+          description: The session was rolled back.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RollbackTurnResult"
+        "403":
+          description: forbidden. The caller only views the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            ROLLBACK_FILES_CHANGED: the files changed since the preview.
+            ROLLBACK_TURNS_CHANGED: a turn finished since the preview, so it
+            would discard more turns than the preview listed. Either way
+            nothing changed: preview again. SESSION_BUSY: a turn, a fork's
+            copy or an interface transition is running. SESSION_TERMINATED:
+            the session ended. IDEMPOTENCY_CONFLICT: the key was used for a
+            different command.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer:
@@ -6954,6 +7199,7 @@ paths:
         Lists this orchestrator's direct child sessions with their pull
         requests. Terminated children are hidden unless includeTerminated.
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
         - name: includeTerminated
@@ -6983,6 +7229,7 @@ paths:
       security:
         - workerAuth: []
       parameters:
+        - $ref: "#/components/parameters/ClientFeatures"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
@@ -8496,6 +8743,22 @@ components:
         items:
           type: string
           maxLength: 64
+    ClientFeatures:
+      name: X-AO-Client-Features
+      in: header
+      required: false
+      description: >-
+        Features this client understands, comma separated. With session-fork
+        the control plane reports a fork's startup errors with their own
+        codes, fork_capture_failed and fork_seed_apply_failed; without it, as
+        repository_checkout_failed with the same message; workspace/checkout
+        retries the original copy for that legacy error too. Applies to every
+        Session returned by the operation, directly, in a wrapper or a list,
+        including SessionResponse and SessionWithPullRequests. Each response
+        uses the current request's header consistently.
+      schema:
+        type: string
+        maxLength: 200
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -10023,7 +10286,9 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. Empty when none apply.
+            credits. session-fork when sessions can be forked (forkSession),
+            session-rollback when a turn can be rolled back with its files
+            (rollbackTurn). Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -12872,6 +13137,10 @@ components:
         completedAt:
           type: string
           format: date-time
+        rolledBackAt:
+          type: string
+          format: date-time
+          description: When the turn was rolled back (rollbackTurn). A rolled-back turn can't be forked.
         createdAt:
           type: string
           format: date-time
@@ -13339,7 +13608,7 @@ components:
           enum: [failed, ready]
         code:
           type: string
-          enum: [repository_checkout_failed, working_directory_unusable, project_setup_failed, working_directory_occupied, agent_start_failed, conversation_restore_failed]
+          enum: [repository_checkout_failed, working_directory_unusable, project_setup_failed, working_directory_occupied, agent_start_failed, conversation_restore_failed, fork_capture_failed, fork_seed_apply_failed]
           description: Required when status is failed.
         message:
           type: string
@@ -14949,6 +15218,248 @@ components:
             The effort the terminal agent starts at, as the Chat ran it. Chat
             to terminal handoff only; validated as a Chat turn's effort. With
             targetHarness, the effort the new agent starts at.
+    SessionForkOptions:
+      type: object
+      additionalProperties: false
+      required: [allowed]
+      description: >-
+        Whether a session can be forked now (getSessionForkOptions), with the
+        same fields as the desktop daemon's fork options.
+      properties:
+        allowed:
+          type: boolean
+        refusal:
+          $ref: "#/components/schemas/SessionForkRefusal"
+        suggestedName:
+          type: string
+          description: What the fork will be called.
+        anyTurn:
+          type: boolean
+          description: Every finished turn can be forked, not only the latest.
+        forkedFrom:
+          $ref: "#/components/schemas/SessionForkOrigin"
+        forks:
+          type: array
+          description: >-
+            Sessions forked from this one that the requesting principal is
+            currently authorized to open, oldest first. Reading or owning the
+            original grants no access to a caller-owned fork. Omit inaccessible
+            forks entirely, including their IDs, titles and deleted metadata;
+            re-evaluate authorization for every response.
+          items:
+            $ref: "#/components/schemas/SessionForkSummary"
+        sourcePRs:
+          type: array
+          description: >-
+            For a fork, the original's pull requests, shown read-only: a fork
+            never owns, pushes to or comments on them. Omitted when there are
+            none.
+          items:
+            $ref: "#/components/schemas/SessionForkSourcePR"
+    SessionForkSourcePR:
+      type: object
+      additionalProperties: false
+      required: [url, number, merged, closed]
+      description: One of a fork's original's pull requests.
+      properties:
+        url:
+          type: string
+          format: uri
+        number:
+          type: integer
+          minimum: 1
+        merged:
+          type: boolean
+        closed:
+          type: boolean
+    SessionForkRefusal:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      description: >-
+        Why a session can't be forked now. message is suitable to show as-is.
+        The codes and messages match the desktop daemon's where the meaning is
+        the same: FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY,
+        FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED, FORK_AGENT_UNSUPPORTED,
+        FORK_NATIVE_SESSION_MISSING, FORK_TURN_FILES_MISSING ("The files from
+        this turn weren't saved, so it can't be forked."),
+        FORK_OLDER_TURN_UNSUPPORTED, FORK_WORKSPACE_UNMANAGED and
+        FORK_TURN_HAS_REPOSITORY ("This turn's files include a git repository,
+        so it can be forked only from its latest turn."). Cloud adds
+        FORK_SOURCE_PAUSED ("Open this session to wake it, then fork it."),
+        FORK_WORKER_UNSUPPORTED ("This session's workspace runs an older
+        Orchestrator worker. Restart the session to fork it."),
+        FORK_TURN_FILES_EXPIRED ("This turn's saved files were removed after
+        200 newer turns, so it can't be forked.") and
+        FORK_AGENT_TOOLS_MISSING. Clients must tolerate codes added later and
+        show message.
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    SessionForkOrigin:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, sourceExists]
+      description: The session a fork was copied from.
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: The original's current name, or its name when forked if it was deleted since.
+        turnId:
+          type: string
+          description: The turn forked.
+        sourceExists:
+          type: boolean
+          description: False once the original has been deleted.
+        textHandoff:
+          type: boolean
+          description: >-
+            The fork's agent couldn't copy the original's conversation and was
+            given it as text instead.
+    SessionForkSummary:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, exists]
+      description: >-
+        One session forked from this one that the requesting principal is
+        currently authorized to open. Never returned solely because the
+        principal may read the original; inaccessible forks are omitted.
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        exists:
+          type: boolean
+          description: False once the fork has been deleted.
+    ForkSessionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        turnId:
+          type: string
+          description: The finished turn to fork; the latest finished turn when omitted.
+    ForkSessionResult:
+      type: object
+      additionalProperties: false
+      required: [session]
+      properties:
+        session:
+          $ref: "#/components/schemas/Session"
+    RollbackPreview:
+      description: >-
+        What rolling back to before a turn would do (previewTurnRollback):
+        with available true the files can be restored too, with filePlanId;
+        with available false only the conversation can, and unavailable says
+        why.
+      oneOf:
+        - $ref: "#/components/schemas/RollbackPreviewWithFiles"
+        - $ref: "#/components/schemas/RollbackPreviewWithoutFiles"
+    RollbackPreviewWithFiles:
+      type: object
+      additionalProperties: false
+      required: [available, files, filePlanId, turns, latestTurnId]
+      description: A rollback preview whose files can be restored.
+      properties:
+        available:
+          const: true
+          description: The files from before the turn can be restored.
+        files:
+          type: array
+          description: Each file restoring would change, by path within the workspace.
+          items:
+            $ref: "#/components/schemas/RollbackFileChange"
+        filePlanId:
+          type: string
+          minLength: 1
+          description: >-
+            Pass to rollbackTurn to restore the files. It stops matching as soon
+            as the files change, so nothing the preview didn't list is ever
+            overwritten. Omitted from rollbackTurn, only the conversation is
+            rolled back.
+        turns:
+          type: integer
+          minimum: 1
+          description: How many turns the rollback discards.
+        latestTurnId:
+          type: string
+          minLength: 1
+          description: The newest turn the rollback discards; pass to rollbackTurn.
+    RollbackPreviewWithoutFiles:
+      type: object
+      additionalProperties: false
+      required: [available, unavailable, files, turns, latestTurnId]
+      description: A rollback preview that can roll back only the conversation.
+      properties:
+        available:
+          const: false
+          description: The files from before the turn can't be restored.
+        unavailable:
+          type: string
+          minLength: 1
+          description: >-
+            Why they can't, in words a person can act on: for example that the
+            files from before the turn weren't saved, or that the workspace
+            holds too many or too large files to restore safely. The
+            conversation can still be rolled back.
+        files:
+          type: array
+          maxItems: 0
+          description: Empty; rolling back changes no files.
+          items:
+            $ref: "#/components/schemas/RollbackFileChange"
+        turns:
+          type: integer
+          minimum: 1
+          description: How many turns the rollback discards.
+        latestTurnId:
+          type: string
+          minLength: 1
+          description: The newest turn the rollback discards; pass to rollbackTurn.
+    RollbackFileChange:
+      type: object
+      additionalProperties: false
+      required: [path, change]
+      properties:
+        path:
+          type: string
+        change:
+          type: string
+          enum: [restored, reverted, removed]
+          description: >-
+            restored brings back a file deleted since, reverted puts back a
+            changed file's contents, removed deletes a file created since.
+    RollbackTurnInput:
+      type: object
+      additionalProperties: false
+      required: [latestTurnId]
+      properties:
+        latestTurnId:
+          type: string
+          minLength: 1
+          description: >-
+            The preview's latestTurnId. A turn that finished since the preview
+            makes the request 409 ROLLBACK_TURNS_CHANGED.
+        filePlanId:
+          type: string
+          description: >-
+            The preview's filePlanId, to restore the files too. Omitted, only
+            the conversation is rolled back.
+    RollbackTurnResult:
+      type: object
+      additionalProperties: false
+      required: [rolledBack]
+      properties:
+        rolledBack:
+          type: integer
+          minimum: 1
+          description: How many turns were discarded.
     Session:
       type: object
       additionalProperties: false
@@ -15079,6 +15590,9 @@ components:
           $ref: "#/components/schemas/SessionCompute"
         activeTurn:
           $ref: "#/components/schemas/Turn"
+        forkedFrom:
+          $ref: "#/components/schemas/SessionForkOrigin"
+          description: Set when the session is a fork, naming the session it was forked from.
         isTerminated:
           type: boolean
         movedAway:
@@ -16463,7 +16977,15 @@ components:
         the session's conversation or start the terminal agent, so the agent
         does not start; they stay until the worker reports the workspace
         ready (or the agent started) after the user retries or reopens the
-        session (a workspace checkout request).
+        session (a workspace checkout request). Fork-copy errors are a separate
+        exception: their worker may have checked in, but startup-retry must
+        copy again rather than prepare the workspace. Accepting a copy replaces
+        its failure with fork_copy_in_progress; success clears progress and
+        failure records a new copy error. Archived sessions require Restore,
+        paused sessions require resume, and a running copy refuses duplicate
+        recovery requests with 409 SESSION_BUSY. For legacy clients,
+        workspace/checkout retries the fork copy when its error is exposed as
+        repository_checkout_failed.
       properties:
         code:
           type: string
@@ -16484,7 +17006,25 @@ components:
             could not start in the ready workspace) or
             conversation_restore_failed (a session woken on a new sandbox could
             not get back its conversation, so its agent does not start without
-            it), all reported by the worker. Clients must tolerate codes added later.
+            it), all reported by the worker, and for a fork
+            fork_capture_failed (the original's files or conversation could
+            not be copied) or fork_seed_apply_failed (the copy could not be
+            put in the fork's workspace), both cleared by startup-retry and
+            sent only to clients that send X-AO-Client-Features with
+            session-fork; other clients get repository_checkout_failed with
+            the same message, recovered by workspace/checkout (which retries
+            the fork copy) as well as startup-retry. These copy errors persist
+            until a retry is accepted, when they are atomically replaced by
+            fork_copy_in_progress before any copy work is scheduled. This
+            progress code also represents an initial copy and is sent on reads
+            and events; it means retrying without a Retry action or automatic
+            workspace checkout, with messages held even after worker check-in.
+            Success clears it; failure replaces it with a copy failure code.
+            Copy failures can be retried after worker check-in regardless of
+            runtime state, but only while the session is meant to run: archived
+            sessions require Restore, paused sessions require resume. During a
+            copy both recovery endpoints return 409 SESSION_BUSY and never
+            start another copy. Clients must tolerate codes added later.
         message:
           type: string
           description: Human-readable explanation suitable for display as-is.
@@ -18441,6 +18981,75 @@ components:
         createdAt:
           type: string
           format: date-time
+    SessionForkedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        A fork of this session was created (forkSession). Delivered on the
+        original's stream only to a principal currently authorized to open the
+        fork. Authorization is checked for each live delivery and replay, not
+        just when this event was recorded; owning or reading the original alone
+        is insufficient. Suppress the entire event for other recipients rather
+        than exposing the fork ID or title. Filtered streams may have sequence
+        gaps; resume cursors still use the original durable sequence.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: session.forked
+        payload:
+          type: object
+          additionalProperties: false
+          required: [forkSessionId, title]
+          properties:
+            forkSessionId:
+              type: string
+              format: uuid
+            title:
+              type: string
+              description: The fork's name, such as "Fork 2 of Fix login".
+            turnId:
+              type: string
+              description: The turn forked; absent for a session with no turns, such as a terminal session.
+        createdAt:
+          type: string
+          format: date-time
+    SessionRolledBackEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: The session was rolled back to before a turn (rollbackTurn).
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: session.rolled_back
+        payload:
+          type: object
+          additionalProperties: false
+          required: [turnIds, filesRestored]
+          properties:
+            turnIds:
+              type: array
+              minItems: 1
+              description: The turns discarded, oldest first; the first is the turn rolled back to before.
+              items:
+                type: string
+            filesRestored:
+              type: boolean
+              description: The files were restored too, not only the conversation.
+        createdAt:
+          type: string
+          format: date-time
     AsideReplyEvent:
       type: object
       additionalProperties: false
@@ -18792,6 +19401,8 @@ components:
         - $ref: "#/components/schemas/TurnSteerFailedEvent"
         - $ref: "#/components/schemas/ScriptStepEvent"
         - $ref: "#/components/schemas/AgentSwitchedEvent"
+        - $ref: "#/components/schemas/SessionForkedEvent"
+        - $ref: "#/components/schemas/SessionRolledBackEvent"
         - $ref: "#/components/schemas/AsideReplyEvent"
         - $ref: "#/components/schemas/AsideCreatedEvent"
         - $ref: "#/components/schemas/AsideResolvedEvent"

@@ -1415,6 +1415,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the session can be forked now, and if not why, with where it was forked from and the sessions forked from it. The shape and the refusal codes and messages match the desktop daemon's fork options for a local session, so a client's Fork controls work the same for both. With turnId, whether that finished turn can be forked. An unknown turn, an unfinished turn, or a turn with rolledBackAt returns 200 with allowed false and refusal.code FORK_TURN_NOT_FINISHED; session-level refusals such as FORK_SOURCE_BUSY may take precedence. An unknown session returns 404. Offered when offering.features lists session-fork; 404 otherwise. */
+        get: operations["getSessionForkOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Fork the session into a new session as one of its finished turns left it: the conversation up to that turn, the files as that turn left them, and the agent's memory of the conversation, copied natively by Claude Code and Codex and as text for other agents. Without turnId the latest finished turn is forked; a chat session with no finished turn is refused with FORK_TURN_NOT_FINISHED. A terminal session has no turns, so it is forked as it is now: its files and the agent's conversation at the moment of the fork. The original is never changed. The fork is named "Fork of <title>", or "Fork N of <title>" counted against the first session forked. It belongs to the caller and runs on the caller's default account for the session's agent; a fork of a standalone agent is the caller's own standalone agent, with no access to the original's repositories. A fork never owns, pushes to or comments on the original's pull requests. The fork is returned while its files and conversation are still being copied, with startupError code fork_copy_in_progress. The agent does not start and messages remain queued until copying succeeds and clears that code. A copy that fails replaces it with its startupError (fork_capture_failed or fork_seed_apply_failed for clients that send X-AO-Client-Features with session-fork), and startup-retry copies again. Anyone who may create a session in the original's project may fork it; for a standalone agent only its owner and those it is shared with for writing. Replaying the same Idempotency-Key returns the same fork with 200, as it is now rather than as it was created, so a copy that failed since shows in its startupError. Offered when offering.features lists session-fork; 404 otherwise. */
+        post: operations["forkSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin": {
         parameters: {
             query?: never;
@@ -1507,7 +1547,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Retries a session whose worker never started (its startupError explains why). The startup window, repair count and startup error are reset and the worker bootstrap runs again against the existing sandbox; a bring-your-own workspace is never recreated. Returns 409 startup_retry_unavailable when the worker has already checked in or the session is not meant to be running, except a session parked with sandbox_unresponsive, which is retried as a fresh start. A worker-reported startup error (see SessionStartupError) is retried with workspace/checkout instead. While the session's work is moving to another machine (SESSION_MOVING), its terminal agent is not started again; agent/restart abandons the move. */
+        /** @description Retries a session whose worker never started (its startupError explains why). The startup window, repair count and startup error are reset and the worker bootstrap runs again against the existing sandbox; a bring-your-own workspace is never recreated. Returns 409 startup_retry_unavailable when the worker has already checked in or the session is not meant to be running, except a session parked with sandbox_unresponsive, which is retried as a fresh start, and a fork whose startupError is fork_capture_failed or fork_seed_apply_failed (or repository_checkout_failed reported for one of them): its worker may have checked in, and the retry copies the original's files and conversation again. These exceptions waive only the worker-check-in condition: an archived or paused session is still unavailable for startup retry. Restore an archived session or resume a paused session first; isTerminated always takes precedence over a retained copy error. Accepting a fork-copy retry atomically replaces its failure with fork_copy_in_progress before returning 202 or scheduling any work. While any initial or retried copy runs, another startup-retry or workspace/checkout returns 409 SESSION_BUSY without starting or restarting a copy. The error clears only on copy success, or is replaced with a copy failure when that attempt ends. Any other worker-reported startup error (see SessionStartupError) is retried with workspace/checkout instead. While the session's work is moving to another machine (SESSION_MOVING), its terminal agent is not started again; agent/restart abandons the move. */
         post: operations["retrySessionStartup"];
         delete?: never;
         options?: never;
@@ -1527,7 +1567,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Asks the session's connected worker to prepare its workspace again: an explicit session-open intent and the Retry for a worker-reported startup error (repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, conversation_restore_failed). The worker acknowledges at once; it retries the checkout and the project's Setup only if they have not completed, and a terminal agent start that failed after the workspace became ready (agent_start_failed) is started again instead. The startup error stays until the worker reports the workspace ready. Answers 409 WORKER_UNAVAILABLE while no worker is connected (a woken session's worker connects shortly after the wake) and 409 WORKER_STARTING, with Retry-After, while the worker is still starting. */
+        /** @description Asks the session's connected worker to prepare its workspace again: an explicit session-open intent and the Retry for a worker-reported startup error (repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, conversation_restore_failed). The worker acknowledges at once; it retries the checkout and the project's Setup only if they have not completed, and a terminal agent start that failed after the workspace became ready (agent_start_failed) is started again instead. The startup error stays until the worker reports the workspace ready. For a fork whose original copy failed, including a copy error exposed as repository_checkout_failed to a legacy client, this request instead retries copying the original's files and conversation, just like startup-retry, even if checkout had already completed. This fork-copy handling runs before the worker-availability checks. Accepting the copy atomically replaces the previous failure with fork_copy_in_progress; while it runs this operation and startup-retry return 409 SESSION_BUSY without scheduling another copy. The same running-session requirement and success/failure transitions as startup-retry apply. This is the compatibility recovery for clients that do not send X-AO-Client-Features with session-fork. Otherwise, answers 409 WORKER_UNAVAILABLE while no worker is connected (a woken session's worker connects shortly after the wake) and 409 WORKER_STARTING, with Retry-After, while the worker is still starting. */
         post: operations["requestWorkspaceCheckout"];
         delete?: never;
         options?: never;
@@ -2595,6 +2635,28 @@ export interface paths {
         get: operations["listSessionParticipants"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        /** @description What rolling the session back to before turnId would do: the turns it discards (turnId and every later turn) and, when the files from before turnId were saved and can be restored, each file it would change. When they can't, available is false and unavailable says why in words a person can act on; rolling back then changes only the conversation. Nothing changes. Offered when offering.features lists session-rollback; 404 otherwise. */
+        get: operations["previewTurnRollback"];
+        put?: never;
+        /** @description Roll the session back to before turnId: discard turnId and every later turn from the agent's memory, and with filePlanId from the preview restore the files as they were before turnId. latestTurnId from the preview binds the request to the turns the preview listed: when a turn finished since, nothing changes and the answer is 409 ROLLBACK_TURNS_CHANGED (preview again), so the rollback discards exactly the preview's turns. Ignored files and dependency folders are never touched. The files are restored only if they still match the preview (409 ROLLBACK_FILES_CHANGED otherwise: preview again); what a restore overwrites is kept so the rollback doesn't lose it. The rolled-back turns get rolledBackAt and the session's stream gets session.rolled_back. Refused with 409 SESSION_BUSY while a turn runs, a fork is copying the session, or an interface transition is under way. Anyone who may write in the session may roll it back; a viewer is refused. Offered when offering.features lists session-rollback; 404 otherwise. Replaying a successful command with the same Idempotency-Key returns its original 200 RollbackTurnResult before checking latestTurnId, filePlanId or the discarded turns again; it never rolls back twice. A key reused for a different command answers 409 IDEMPOTENCY_CONFLICT. */
+        post: operations["rollbackTurn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4897,7 +4959,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (forkSession), session-rollback when a turn can be rolled back with its files (rollbackTurn). Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6222,6 +6284,11 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             completedAt?: string;
+            /**
+             * Format: date-time
+             * @description When the turn was rolled back (rollbackTurn). A rolled-back turn can't be forked.
+             */
+            rolledBackAt?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -6460,7 +6527,7 @@ export interface components {
              * @description Required when status is failed.
              * @enum {string}
              */
-            code?: "repository_checkout_failed" | "working_directory_unusable" | "project_setup_failed" | "working_directory_occupied" | "agent_start_failed" | "conversation_restore_failed";
+            code?: "repository_checkout_failed" | "working_directory_unusable" | "project_setup_failed" | "working_directory_occupied" | "agent_start_failed" | "conversation_restore_failed" | "fork_capture_failed" | "fork_seed_apply_failed";
             /** @description User-facing explanation; required when status is failed. */
             message?: string;
             /** @description Redacted excerpt, for Setup the failed command's output tail. */
@@ -7228,6 +7295,113 @@ export interface components {
              */
             reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
         };
+        /** @description Whether a session can be forked now (getSessionForkOptions), with the same fields as the desktop daemon's fork options. */
+        SessionForkOptions: {
+            allowed: boolean;
+            refusal?: components["schemas"]["SessionForkRefusal"];
+            /** @description What the fork will be called. */
+            suggestedName?: string;
+            /** @description Every finished turn can be forked, not only the latest. */
+            anyTurn?: boolean;
+            forkedFrom?: components["schemas"]["SessionForkOrigin"];
+            /** @description Sessions forked from this one that the requesting principal is currently authorized to open, oldest first. Reading or owning the original grants no access to a caller-owned fork. Omit inaccessible forks entirely, including their IDs, titles and deleted metadata; re-evaluate authorization for every response. */
+            forks?: components["schemas"]["SessionForkSummary"][];
+            /** @description For a fork, the original's pull requests, shown read-only: a fork never owns, pushes to or comments on them. Omitted when there are none. */
+            sourcePRs?: components["schemas"]["SessionForkSourcePR"][];
+        };
+        /** @description One of a fork's original's pull requests. */
+        SessionForkSourcePR: {
+            /** Format: uri */
+            url: string;
+            number: number;
+            merged: boolean;
+            closed: boolean;
+        };
+        /** @description Why a session can't be forked now. message is suitable to show as-is. The codes and messages match the desktop daemon's where the meaning is the same: FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY, FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED, FORK_AGENT_UNSUPPORTED, FORK_NATIVE_SESSION_MISSING, FORK_TURN_FILES_MISSING ("The files from this turn weren't saved, so it can't be forked."), FORK_OLDER_TURN_UNSUPPORTED, FORK_WORKSPACE_UNMANAGED and FORK_TURN_HAS_REPOSITORY ("This turn's files include a git repository, so it can be forked only from its latest turn."). Cloud adds FORK_SOURCE_PAUSED ("Open this session to wake it, then fork it."), FORK_WORKER_UNSUPPORTED ("This session's workspace runs an older Orchestrator worker. Restart the session to fork it."), FORK_TURN_FILES_EXPIRED ("This turn's saved files were removed after 200 newer turns, so it can't be forked.") and FORK_AGENT_TOOLS_MISSING. Clients must tolerate codes added later and show message. */
+        SessionForkRefusal: {
+            code: string;
+            message: string;
+        };
+        /** @description The session a fork was copied from. */
+        SessionForkOrigin: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description The original's current name, or its name when forked if it was deleted since. */
+            title: string;
+            /** @description The turn forked. */
+            turnId?: string;
+            /** @description False once the original has been deleted. */
+            sourceExists: boolean;
+            /** @description The fork's agent couldn't copy the original's conversation and was given it as text instead. */
+            textHandoff?: boolean;
+        };
+        /** @description One session forked from this one that the requesting principal is currently authorized to open. Never returned solely because the principal may read the original; inaccessible forks are omitted. */
+        SessionForkSummary: {
+            /** Format: uuid */
+            sessionId: string;
+            title: string;
+            /** @description False once the fork has been deleted. */
+            exists: boolean;
+        };
+        ForkSessionInput: {
+            /** @description The finished turn to fork; the latest finished turn when omitted. */
+            turnId?: string;
+        };
+        ForkSessionResult: {
+            session: components["schemas"]["Session"];
+        };
+        /** @description What rolling back to before a turn would do (previewTurnRollback): with available true the files can be restored too, with filePlanId; with available false only the conversation can, and unavailable says why. */
+        RollbackPreview: components["schemas"]["RollbackPreviewWithFiles"] | components["schemas"]["RollbackPreviewWithoutFiles"];
+        /** @description A rollback preview whose files can be restored. */
+        RollbackPreviewWithFiles: {
+            /**
+             * @description The files from before the turn can be restored.
+             * @constant
+             */
+            available: true;
+            /** @description Each file restoring would change, by path within the workspace. */
+            files: components["schemas"]["RollbackFileChange"][];
+            /** @description Pass to rollbackTurn to restore the files. It stops matching as soon as the files change, so nothing the preview didn't list is ever overwritten. Omitted from rollbackTurn, only the conversation is rolled back. */
+            filePlanId: string;
+            /** @description How many turns the rollback discards. */
+            turns: number;
+            /** @description The newest turn the rollback discards; pass to rollbackTurn. */
+            latestTurnId: string;
+        };
+        /** @description A rollback preview that can roll back only the conversation. */
+        RollbackPreviewWithoutFiles: {
+            /**
+             * @description The files from before the turn can't be restored.
+             * @constant
+             */
+            available: false;
+            /** @description Why they can't, in words a person can act on: for example that the files from before the turn weren't saved, or that the workspace holds too many or too large files to restore safely. The conversation can still be rolled back. */
+            unavailable: string;
+            /** @description Empty; rolling back changes no files. */
+            files: components["schemas"]["RollbackFileChange"][];
+            /** @description How many turns the rollback discards. */
+            turns: number;
+            /** @description The newest turn the rollback discards; pass to rollbackTurn. */
+            latestTurnId: string;
+        };
+        RollbackFileChange: {
+            path: string;
+            /**
+             * @description restored brings back a file deleted since, reverted puts back a changed file's contents, removed deletes a file created since.
+             * @enum {string}
+             */
+            change: "restored" | "reverted" | "removed";
+        };
+        RollbackTurnInput: {
+            /** @description The preview's latestTurnId. A turn that finished since the preview makes the request 409 ROLLBACK_TURNS_CHANGED. */
+            latestTurnId: string;
+            /** @description The preview's filePlanId, to restore the files too. Omitted, only the conversation is rolled back. */
+            filePlanId?: string;
+        };
+        RollbackTurnResult: {
+            /** @description How many turns were discarded. */
+            rolledBack: number;
+        };
         Session: {
             /** Format: uuid */
             id: string;
@@ -7278,6 +7452,8 @@ export interface components {
             coderWorkspaceUrl?: string;
             compute?: components["schemas"]["SessionCompute"];
             activeTurn?: components["schemas"]["Turn"];
+            /** @description Set when the session is a fork, naming the session it was forked from. */
+            forkedFrom?: components["schemas"]["SessionForkOrigin"];
             isTerminated: boolean;
             /** @description The session moved to another computer: it was deleted by the conditional delete (?moveId=) that finished its move, and continues there. It cannot be restored (restoreSession answers 409 SESSION_MOVED_AWAY). Absent or false for any other session. */
             movedAway?: boolean;
@@ -7915,9 +8091,9 @@ export interface components {
             /** @description Every file the session has registered. */
             registered: string[];
         };
-        /** @description The latest user-facing reason the session's sandbox has not started. Present until the worker first checks in or the user retries. While runtimeState is "terminated" AO has stopped retrying; otherwise it is still trying in the background. The worker-reported codes repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, agent_start_failed and conversation_restore_failed are the exception: the worker has checked in but could not prepare the workspace, restore the session's conversation or start the terminal agent, so the agent does not start; they stay until the worker reports the workspace ready (or the agent started) after the user retries or reopens the session (a workspace checkout request). */
+        /** @description The latest user-facing reason the session's sandbox has not started. Present until the worker first checks in or the user retries. While runtimeState is "terminated" AO has stopped retrying; otherwise it is still trying in the background. The worker-reported codes repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, agent_start_failed and conversation_restore_failed are the exception: the worker has checked in but could not prepare the workspace, restore the session's conversation or start the terminal agent, so the agent does not start; they stay until the worker reports the workspace ready (or the agent started) after the user retries or reopens the session (a workspace checkout request). Fork-copy errors are a separate exception: their worker may have checked in, but startup-retry must copy again rather than prepare the workspace. Accepting a copy replaces its failure with fork_copy_in_progress; success clears progress and failure records a new copy error. Archived sessions require Restore, paused sessions require resume, and a running copy refuses duplicate recovery requests with 409 SESSION_BUSY. For legacy clients, workspace/checkout retries the fork copy when its error is exposed as repository_checkout_failed. */
         SessionStartupError: {
-            /** @description Stable reason code: workspace_not_ready, terminal_unavailable, unsupported_architecture, durable_root_unavailable, worker_never_started, bootstrap_failed, workspace_setup_not_ready (a Coder connection's workspace ready check never passed), working_directory_not_durable (the project's working folder is outside the Coder connection's durable root), sandbox_unresponsive (a worker that had checked in went silent and every repair of it failed, so AO stopped its compute and parked the session; startup-retry starts it again), repository_checkout_failed, working_directory_unusable (also reported when the Coder bootstrap cannot prepare the project's working folder), working_directory_occupied, project_setup_failed, agent_start_failed (the terminal agent could not start in the ready workspace) or conversation_restore_failed (a session woken on a new sandbox could not get back its conversation, so its agent does not start without it), all reported by the worker. Clients must tolerate codes added later. */
+            /** @description Stable reason code: workspace_not_ready, terminal_unavailable, unsupported_architecture, durable_root_unavailable, worker_never_started, bootstrap_failed, workspace_setup_not_ready (a Coder connection's workspace ready check never passed), working_directory_not_durable (the project's working folder is outside the Coder connection's durable root), sandbox_unresponsive (a worker that had checked in went silent and every repair of it failed, so AO stopped its compute and parked the session; startup-retry starts it again), repository_checkout_failed, working_directory_unusable (also reported when the Coder bootstrap cannot prepare the project's working folder), working_directory_occupied, project_setup_failed, agent_start_failed (the terminal agent could not start in the ready workspace) or conversation_restore_failed (a session woken on a new sandbox could not get back its conversation, so its agent does not start without it), all reported by the worker, and for a fork fork_capture_failed (the original's files or conversation could not be copied) or fork_seed_apply_failed (the copy could not be put in the fork's workspace), both cleared by startup-retry and sent only to clients that send X-AO-Client-Features with session-fork; other clients get repository_checkout_failed with the same message, recovered by workspace/checkout (which retries the fork copy) as well as startup-retry. These copy errors persist until a retry is accepted, when they are atomically replaced by fork_copy_in_progress before any copy work is scheduled. This progress code also represents an initial copy and is sent on reads and events; it means retrying without a Retry action or automatic workspace checkout, with messages held even after worker check-in. Success clears it; failure replaces it with a copy failure code. Copy failures can be retried after worker check-in regardless of runtime state, but only while the session is meant to run: archived sessions require Restore, paused sessions require resume. During a copy both recovery endpoints return 409 SESSION_BUSY and never start another copy. Clients must tolerate codes added later. */
             code: string;
             /** @description Human-readable explanation suitable for display as-is. */
             message: string;
@@ -8818,6 +8994,40 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description A fork of this session was created (forkSession). Delivered on the original's stream only to a principal currently authorized to open the fork. Authorization is checked for each live delivery and replay, not just when this event was recorded; owning or reading the original alone is insufficient. Suppress the entire event for other recipients rather than exposing the fork ID or title. Filtered streams may have sequence gaps; resume cursors still use the original durable sequence. */
+        SessionForkedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "session.forked";
+            payload: {
+                /** Format: uuid */
+                forkSessionId: string;
+                /** @description The fork's name, such as "Fork 2 of Fix login". */
+                title: string;
+                /** @description The turn forked; absent for a session with no turns, such as a terminal session. */
+                turnId?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description The session was rolled back to before a turn (rollbackTurn). */
+        SessionRolledBackEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "session.rolled_back";
+            payload: {
+                /** @description The turns discarded, oldest first; the first is the turn rolled back to before. */
+                turnIds: string[];
+                /** @description The files were restored too, not only the conversation. */
+                filesRestored: boolean;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
         /** @description A reply in an aside (replyToSessionAside). Everyone who can open the session receives it on the session's events, so an open aside updates live. It is hidden from the agent: no worker ever receives it, and it never enters a prompt, a prompt suggestion or the agent's context. */
         AsideReplyEvent: {
             sessionId: string;
@@ -9010,7 +9220,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["SessionForkedEvent"] | components["schemas"]["SessionRolledBackEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -9561,6 +9771,8 @@ export interface components {
         After: number;
         /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
         EventTypes: string[];
+        /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+        ClientFeatures: string;
         /** @description Reusing a key with the same command returns the original result.
          *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
          *      */
@@ -11891,6 +12103,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */
@@ -11955,6 +12169,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */
@@ -12359,7 +12575,10 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 projectId?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
             };
@@ -12383,6 +12602,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */
@@ -12451,7 +12672,10 @@ export interface operations {
     getSession: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -12515,7 +12739,10 @@ export interface operations {
     updateSession: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -12545,7 +12772,10 @@ export interface operations {
     restoreSession: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -12590,6 +12820,94 @@ export interface operations {
             };
             /** @description SESSION_CONTENT_EXPIRED. The session is older than its creator's data retention period (GET /me/data-retention), so its content is being deleted, and it cannot be restored. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionForkOptions: {
+        parameters: {
+            query?: {
+                turnId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's fork options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionForkOptions"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    forkSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkSessionInput"];
+            };
+        };
+        responses: {
+            /** @description The fork an earlier request with the same Idempotency-Key created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForkSessionResult"];
+                };
+            };
+            /** @description The fork was created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForkSessionResult"];
+                };
+            };
+            /** @description forbidden. The caller may not create a session in the original's project, or only watches it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The session can't be forked now. code is one of the SessionForkRefusal codes and message says why, suitable to show as-is. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12817,7 +13135,10 @@ export interface operations {
     retrySessionStartup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -12835,6 +13156,15 @@ export interface operations {
                     "application/json": {
                         session: components["schemas"]["Session"];
                     };
+                };
+            };
+            /** @description SESSION_BUSY while the fork's initial or retried copy is in progress; no additional copy is started. startup_retry_unavailable when the session is archived, paused or otherwise not meant to be running, or its worker has checked in without a fork-copy failure exception. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12859,7 +13189,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Whether the worker started a checkout or agent start. */
+                        /** @description Whether a checkout, agent start or fork-copy retry was requested. */
                         requested: boolean;
                     };
                 };
@@ -13113,7 +13443,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -13673,7 +14006,10 @@ export interface operations {
     updateSessionPreferences: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -14661,6 +14997,83 @@ export interface operations {
                     "application/json": {
                         sessions: components["schemas"]["SharedSessionParticipants"][];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewTurnRollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rollback's preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rollbackTurn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackTurnInput"];
+            };
+        };
+        responses: {
+            /** @description The session was rolled back. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackTurnResult"];
+                };
+            };
+            /** @description forbidden. The caller only views the session. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ROLLBACK_FILES_CHANGED: the files changed since the preview. ROLLBACK_TURNS_CHANGED: a turn finished since the preview, so it would discard more turns than the preview listed. Either way nothing changed: preview again. SESSION_BUSY: a turn, a fork's copy or an interface transition is running. SESSION_TERMINATED: the session ended. IDEMPOTENCY_CONFLICT: the key was used for a different command. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -16318,7 +16731,10 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 includeTerminated?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -16343,6 +16759,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Features this client understands, comma separated. With session-fork the control plane reports a fork's startup errors with their own codes, fork_capture_failed and fork_seed_apply_failed; without it, as repository_checkout_failed with the same message; workspace/checkout retries the original copy for that legacy error too. Applies to every Session returned by the operation, directly, in a wrapper or a list, including SessionResponse and SessionWithPullRequests. Each response uses the current request's header consistently. */
+                "X-AO-Client-Features"?: components["parameters"]["ClientFeatures"];
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */

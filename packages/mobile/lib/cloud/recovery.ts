@@ -12,7 +12,8 @@ import type { CloudSession } from "./types";
 // reported after checking in (its checkout, Setup or agent start) is retried
 // by the worker itself (workspace/checkout, after waking a paused session);
 // a start the control plane gave up on is retried by the control plane
-// (startup-retry), which refuses once a worker has checked in.
+// (startup-retry). A fork-copy failure also uses startup-retry, even after
+// worker check-in.
 
 type RecoveryClient = {
 	resumeSession(orgId: string, sessionId: string): Promise<unknown>;
@@ -44,8 +45,8 @@ export async function recoverCloudStartup(
 ): Promise<void> {
 	const problem = cloudStartupProblem(session);
 	if (problem?.kind === "workspace_failed") await wakeThenCheckout(client, orgId, session, options);
-	// Only a start the control plane gave up on: a runtime that just ended
-	// (unavailable) has no Retry, and startup-retry refuses it once a worker checked in.
+	// Fork-copy failures and starts the control plane gave up on use startup-retry.
+	// A runtime that just ended (unavailable) has no Retry.
 	else if (problem?.kind === "startup_failed") await client.retryStartup(orgId, session.id);
 }
 
