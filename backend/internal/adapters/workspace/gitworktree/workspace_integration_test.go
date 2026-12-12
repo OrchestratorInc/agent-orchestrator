@@ -640,6 +640,196 @@ func TestWorkspaceIntegrationDestroyDirtyWorktree(t *testing.T) {
 	}
 }
 
+func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
+	// Hide submodule content from the default status view; Destroy must still
+	// see it and refuse instead of deinitializing over uncommitted work.
+	runGit(t, git, repo, "config", "submodule.sm.ignore", "all")
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/submodule"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	if _, err := os.Stat(filepath.Join(info.Path, "sm", "SUB.md")); err != nil {
+		t.Fatalf("submodule not checked out: %v", err)
+	}
+
+	// Uncommitted submodule work must keep blocking teardown. Deinit is
+	// unforced, but the pre-probe has to catch this before it touches the tree.
+	dirty := filepath.Join(info.Path, "sm", "wip.txt")
+	if err := os.WriteFile(dirty, []byte("uncommitted\n"), 0o600); err != nil {
+		t.Fatalf("write submodule wip: %v", err)
+	}
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy dirty submodule error = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	if _, statErr := os.Stat(dirty); statErr != nil {
+		t.Fatalf("dirty submodule work was not preserved: %v", statErr)
+	}
+
+	// A clean checked-out submodule used to make `git worktree remove` refuse
+	// because the index still carried gitlinks. Destroy must now deinitialize
+	// it and reclaim the worktree without --force.
+	if err := os.Remove(dirty); err != nil {
+		t.Fatalf("remove submodule wip: %v", err)
+	}
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy with checked-out submodule: %v", err)
+	}
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("path after destroy stat err = %v, want not exist", err)
+	}
+}
+
+func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithNestedSubmodule(t, git, tmp)
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "nested", Branch: "feature/nested"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive")
+
+	if err := ws.preflightSubmodules(ctx, info.Path); err != nil {
+		t.Fatalf("preflightSubmodules: %v", err)
+	}
+	discarded, moved := ws.discard(info.Path)
+	if !moved {
+		t.Fatal("discard did not move the worktree")
+	}
+	defer ws.undiscard(discarded, info.Path)
+	submodules, err := ws.populatedSubmodules(ctx, discarded)
+	if err != nil {
+		t.Fatalf("populatedSubmodules: %v", err)
+	}
+	if len(submodules) != 2 {
+		t.Fatalf("discovered %d submodules, want 2 (sm and sm/nested)", len(submodules))
+	}
+	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); dirty || !conclusive {
+		t.Fatalf("clean moved worktree = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
+	}
+
+	wip := filepath.Join(discarded, "sm", "nested", "WIP.txt")
+	if err := os.WriteFile(wip, []byte("late write\n"), 0o600); err != nil {
+		t.Fatalf("write nested wip: %v", err)
+	}
+	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); !dirty || !conclusive {
+		t.Fatalf("nested write = dirty %v, conclusive %v; want dirty, conclusive", dirty, conclusive)
+	}
+	if err := os.Remove(wip); err != nil {
+		t.Fatalf("remove nested wip: %v", err)
+	}
+	ws.undiscard(discarded, info.Path)
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+}
+
+func TestWorkspaceIntegrationDestroySubmoduleKeepsSiblingWorktreeUsable(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, oldTip, newTip := setupOriginCloneWithSubmodule(t, git, tmp)
+	// Destroy must not perturb the shared submodule config, including entries
+	// deinit used to unset and a valueless boolean that matters under
+	// submodule.active=not-sm.
+	runGit(t, git, repo, "config", "submodule.sm.update", "checkout")
+	runGit(t, git, repo, "config", "submodule.active", "not-sm")
+	runGit(t, git, repo, "config", "--unset-all", "submodule.sm.active")
+	configPath := filepath.Join(repo, ".git", "config")
+	configBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read repo config: %v", err)
+	}
+	configBytes = append(configBytes, []byte("\n[submodule \"sm\"]\n\tactive\n")...)
+	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
+		t.Fatalf("write repo config: %v", err)
+	}
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	first, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "first", Branch: "feature/first"})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "second", Branch: "feature/second"})
+	if err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+	for _, info := range []ports.WorkspaceInfo{first, second} {
+		runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	}
+	// Park the surviving worktree on an older submodule commit so a later
+	// update has to move it back to the indexed tip.
+	runGit(t, git, filepath.Join(second.Path, "sm"), "checkout", oldTip)
+
+	if err := ws.Destroy(ctx, first); err != nil {
+		t.Fatalf("destroy first: %v", err)
+	}
+	if got := gitOutput(t, git, repo, "config", "--get", "submodule.sm.update"); got != "checkout" {
+		t.Fatalf("shared submodule update config = %q, want checkout", got)
+	}
+	if got := gitOutput(t, git, repo, "config", "--get", "--bool", "submodule.sm.active"); got != "true" {
+		t.Fatalf("shared submodule active config = %q, want true", got)
+	}
+	runGit(t, git, second.Path, "-c", "protocol.file.allow=always", "submodule", "update")
+	if got := gitOutput(t, git, filepath.Join(second.Path, "sm"), "rev-parse", "HEAD"); got != newTip {
+		t.Fatalf("surviving worktree submodule HEAD = %s, want %s", got, newTip)
+	}
+	if err := ws.Destroy(ctx, second); err != nil {
+		t.Fatalf("destroy second: %v", err)
+	}
+}
+
+func TestWorkspaceIntegrationDestroyLockedWorktreeKeepsSubmodules(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "locked", Branch: "feature/locked"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	runGit(t, git, repo, "worktree", "lock", info.Path)
+
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceLocked) {
+		t.Fatalf("destroy locked worktree error = %v, want ports.ErrWorkspaceLocked", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(info.Path, "sm", "SUB.md")); statErr != nil {
+		t.Fatalf("locked worktree submodule was modified: %v", statErr)
+	}
+
+	runGit(t, git, repo, "worktree", "unlock", info.Path)
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy after unlock: %v", err)
+	}
+}
+
 func TestWorkspaceIntegrationDestroyDeletesOnlyThatSessionsFileSnapshots(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -1722,6 +1912,59 @@ func setupOriginClone(t *testing.T, git, tmp string) string {
 	runGit(t, git, repo, "checkout", "main")
 	runGit(t, git, repo, "reset", "--hard", "HEAD")
 	return repo
+}
+
+func setupOriginCloneWithSubmodule(t *testing.T, git, tmp string) (repo, oldTip, newTip string) {
+	t.Helper()
+	return setupOriginCloneWithSubmoduleNested(t, git, tmp, false)
+}
+
+func setupOriginCloneWithNestedSubmodule(t *testing.T, git, tmp string) (repo, oldTip, newTip string) {
+	t.Helper()
+	return setupOriginCloneWithSubmoduleNested(t, git, tmp, true)
+}
+
+func setupOriginCloneWithSubmoduleNested(t *testing.T, git, tmp string, nested bool) (repo, oldTip, newTip string) {
+	t.Helper()
+	repo = setupOriginClone(t, git, tmp)
+	sub := filepath.Join(tmp, "sub")
+	run(t, git, "init", sub)
+	runGit(t, git, sub, "config", "user.email", "ao@example.com")
+	runGit(t, git, sub, "config", "user.name", "Ao Agents")
+	if err := os.WriteFile(filepath.Join(sub, "SUB.md"), []byte("sub seed\n"), 0o644); err != nil {
+		t.Fatalf("write sub seed: %v", err)
+	}
+	runGit(t, git, sub, "add", "SUB.md")
+	runGit(t, git, sub, "commit", "-m", "sub seed")
+	if nested {
+		nestedRepo := filepath.Join(tmp, "nested")
+		run(t, git, "init", nestedRepo)
+		runGit(t, git, nestedRepo, "config", "user.email", "ao@example.com")
+		runGit(t, git, nestedRepo, "config", "user.name", "Ao Agents")
+		if err := os.WriteFile(filepath.Join(nestedRepo, "NESTED.md"), []byte("nested seed\n"), 0o644); err != nil {
+			t.Fatalf("write nested seed: %v", err)
+		}
+		runGit(t, git, nestedRepo, "add", "NESTED.md")
+		runGit(t, git, nestedRepo, "commit", "-m", "nested seed")
+		runGit(t, git, sub, "-c", "protocol.file.allow=always", "submodule", "add", nestedRepo, "nested")
+		runGit(t, git, sub, "add", ".")
+		runGit(t, git, sub, "commit", "-m", "add nested submodule")
+	}
+	oldTip = gitOutput(t, git, sub, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(sub, "SECOND.md"), []byte("second\n"), 0o644); err != nil {
+		t.Fatalf("write sub second: %v", err)
+	}
+	runGit(t, git, sub, "add", "SECOND.md")
+	runGit(t, git, sub, "commit", "-m", "sub second")
+	newTip = gitOutput(t, git, sub, "rev-parse", "HEAD")
+	// Commit the submodule on main so session branches (created from
+	// origin/main) check it out, then publish it for worktrees to resolve.
+	runGit(t, git, repo, "-c", "protocol.file.allow=always", "submodule", "add", sub, "sm")
+	runGit(t, git, repo, "add", ".")
+	runGit(t, git, repo, "commit", "-m", "add submodule")
+	runGit(t, git, repo, "push", "origin", "main")
+	runGit(t, git, repo, "fetch", "origin")
+	return repo, oldTip, newTip
 }
 
 func setupOriginCloneOnBranch(t *testing.T, git, tmp, branch string) string {
