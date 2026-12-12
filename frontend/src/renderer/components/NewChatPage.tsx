@@ -116,7 +116,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		const { text, attachments } = readChatSessionDraft(draftScope).composer;
 		const nextScope = newChatDraftScope(nextHost);
 		const waiting = readChatSessionDraft(nextScope).composer.text;
-		if (text && waiting !== text) writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text);
+		if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
+			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+			return;
+		}
 		if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		void navigate({ to: "/new", search: { project: nextProject, host: nextHost }, replace: true });
 	};

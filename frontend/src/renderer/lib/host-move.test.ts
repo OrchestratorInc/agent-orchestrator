@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "./bridge";
-import { MoveError, moveSession } from "./host-move";
+import { cancelMove, MoveError, moveSession } from "./host-move";
 import { hostsWithRepo } from "./repo-hosts";
 import type { WorkspaceSummary } from "../types/workspace";
 
@@ -66,6 +66,24 @@ describe("moveSession", () => {
 		const { source, input } = hosts();
 		await moveSession(input);
 		expect(source.bodies["POST /api/v1/sessions/{sessionId}/transfer/commit"]).toMatchObject({ destination: { sessionId: "web-9", resumed: true } });
+	});
+
+	it("keeps the source running if the destination cannot verify its agent", async () => {
+		for (const unavailable of [async () => ({ data: { agents: [] } }), async () => { throw new TypeError("offline"); }]) {
+			const { input, source, target } = hosts();
+			const client = target.client as unknown as { POST: (path: string, options?: unknown) => Promise<unknown> };
+			const post = client.POST;
+			client.POST = (path, options) => path.endsWith("/readiness/ensure") ? unavailable() : post(path, options);
+			await expect(moveSession({ ...input, source: { ...input.source, agent: "claude-code" } })).rejects.toMatchObject({ step: "prepare" });
+			expect(source.calls).toEqual([]);
+		}
+	});
+
+	it("keeps the source stopped if the destination cannot rule out a receive", async () => {
+		const { input, source, target } = hosts();
+		(target.client as unknown as { POST: () => Promise<unknown> }).POST = async () => ({ error: { code: "TRANSFER_UNCONFIRMED" } });
+		expect(await cancelMove(input.source, "tr1", input.target)).toBe("pending");
+		expect(source.calls).toEqual([]);
 	});
 
 	it("checks the destination's agent before the source agent stops", async () => {
@@ -305,6 +323,11 @@ describe("moveSession", () => {
 		const result = await moveSession(delivered.input);
 		expect([result.sessionId, result.committed]).toEqual(["web-9", true]);
 		expect(delivered.source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/transfer/cancel");
+
+		const refused = hosts(undefined, () => ({ error: { code: "TRANSFER_REPO_MISMATCH", message: "Different repository" } }));
+		(refused.target.client as unknown as { PUT: () => Promise<unknown> }).PUT = async () => failedCopy;
+		await expect(moveSession(refused.input)).rejects.toMatchObject({ code: "TRANSFER_REPO_MISMATCH", resumedSource: true });
+		expect(refused.source.calls).toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
 
 		const uncertain = hosts(undefined, () => ({ error: { code: "TRANSFER_UNCONFIRMED", message: "try again" } }));
 		(uncertain.target.client as unknown as { PUT: () => Promise<unknown> }).PUT = async () => failedCopy;

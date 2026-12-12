@@ -7,6 +7,7 @@ import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
@@ -918,6 +919,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const resumeOnOpen = autoResume.mutateAsync;
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = autoResume.variables === sessionId && autoResume.isError;
+	const pendingResume = autoResumeFailed && apiErrorCode(autoResume.error) === "TRANSFER_PENDING";
+	const transferState = useTransferState(pendingResume ? session ?? undefined : undefined);
 	const remoteConnection = useRef({ key: "", base: remoteBase, at: 0 });
 	const refetchRemoteSession = remoteSessionQuery.refetch;
 	// Read only for a remote session. For a local one this is the local
@@ -3748,11 +3751,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
-			{/* An unfinished move is explained, with its actions, in the terminal strip. */}
+
 			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
-				apiErrorCode(autoResume.error) !== "TRANSFER_PENDING" ? (
+				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
+					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div

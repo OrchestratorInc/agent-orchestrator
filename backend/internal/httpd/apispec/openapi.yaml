@@ -21229,6 +21229,45 @@ paths:
         bytes
       tags:
       - sessions
+  /api/v1/sessions/transfer/{transferId}/cancel:
+    post:
+      operationId: cancelSessionReceive
+      parameters:
+      - description: Transfer identifier chosen by the client.
+        in: path
+        name: transferId
+        required: true
+        schema:
+          description: Transfer identifier chosen by the client.
+          type: string
+      responses:
+        "204":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: No Content
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Block a pending transfer on the destination before resuming its source
+      tags:
+      - sessions
   /api/v1/sessions/transfer/receive:
     post:
       operationId: receiveSessionTransfer

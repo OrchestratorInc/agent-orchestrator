@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import { askMove, clearMove, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
-import { cancelMove, commitMove, type MoveResult } from "../lib/host-move";
+import { cancelMove, commitMove, resumeSource, type MoveResult } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { projectsWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
@@ -133,13 +133,31 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 			refresh(picked.hostId);
 			open(picked, result.sessionId);
 		},
-		/** Drops an unconfirmed move so the session runs here again. */
-		keepHere: async (transferId: string | undefined) => {
-			const from = transferId ? connected(sourceLabel(), source) : undefined;
-			if (transferId && !from) return;
-			if (transferId && from) await cancelMove(from, transferId);
+		keepHere: async (transferId: string | undefined, picked = target()) => {
+			if (!transferId || !picked) {
+				showGlobalToast(t("moveSession.notResumed"), undefined, "error");
+				return;
+			}
+			const from = connected(sourceLabel(), source);
+			const to = from && connected(picked.label, () => destination(picked));
+			if (!from || !to) return;
+			const outcome = await cancelMove(from, transferId, to);
+			if (outcome === "pending") {
+				showGlobalToast(t("moveSession.unconfirmed", { host: picked.label }), undefined, "error");
+				return;
+			}
 			clearMove(key);
-			refresh(target()?.hostId ?? LOCAL_HOST);
+			refresh(picked.hostId);
+			if (outcome === "stopped") {
+				const retry = async () => {
+					if (!await resumeSource(from)) notify();
+					refresh(picked.hostId);
+				};
+				const notify = () => showGlobalToast(t("moveSession.notResumed"), undefined, {
+					tone: "error", action: { label: t("command.resumeAgent"), run: () => void retry() },
+				});
+				notify();
+			}
 		},
 		dismiss: () => clearMove(key),
 	};

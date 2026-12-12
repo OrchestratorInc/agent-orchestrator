@@ -87,3 +87,9 @@ func TestReceiveTransferReturnsAChatSessionToChat(t *testing.T) {
 		}
 	}
 }
+
+func (*receivingCommander) CancelReceive(context.Context, string) error { return nil }
+
+func (*receivingCommander) ConfirmClaudeResume(context.Context, domain.SessionRecord, string) bool {
+	return true
+}

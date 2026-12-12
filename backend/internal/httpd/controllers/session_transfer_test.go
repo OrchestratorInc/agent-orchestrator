@@ -149,3 +149,5 @@ func TestSessionsAPI_TransferNotImplementedWithoutSupport(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/transfer/prepare", `{"transferId":"tr12345678"}`)
 	assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
 }
+
+func (*fakeTransferSessionService) CancelReceive(context.Context, string) error { return nil }

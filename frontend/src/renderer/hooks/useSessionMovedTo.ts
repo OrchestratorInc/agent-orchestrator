@@ -15,7 +15,7 @@ const transferStateKey = (session: WorkspaceSession | undefined) =>
 	["session-moved-to", session?.hostId ?? LOCAL_HOST, session?.id, Boolean(session?.isTerminated)] as const;
 
 /** The session's finished or unfinished move, read only for sessions that are stopped. */
-function useTransferState(session: WorkspaceSession | undefined) {
+export function useTransferState(session: WorkspaceSession | undefined) {
 	return useQuery({
 		queryKey: transferStateKey(session),
 		enabled: Boolean(session?.id) && !session?.cloud,
@@ -24,9 +24,10 @@ function useTransferState(session: WorkspaceSession | undefined) {
 			const res = await clientForSessionHost(session?.hostId).GET("/api/v1/sessions/{sessionId}/transfer", {
 				params: { path: { sessionId: session?.id ?? "" } },
 			});
-			return res.data ?? null;
+			if (!res.data) throw apiErrorException(res.error, "Could not read the move status");
+			return res.data;
 		},
-	}).data;
+	});
 }
 
 /** This computer's machine ID, which is how a moved session records it. */
@@ -51,7 +52,7 @@ export function useSessionMovedTo(session: WorkspaceSession | undefined) {
 	const navigate = useNavigate();
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
-	const movedTo = useTransferState(session)?.movedTo;
+	const movedTo = useTransferState(session).data?.movedTo;
 	const machineId = useMachineId(Boolean(movedTo));
 	if (!movedTo) return undefined;
 	const here = movedTo.hostId === machineId;
@@ -68,7 +69,7 @@ export function useSessionMovedTo(session: WorkspaceSession | undefined) {
  */
 export function usePendingMove(session: WorkspaceSession | undefined) {
 	const queryClient = useQueryClient();
-	const pending = useTransferState(session)?.pending;
+	const pending = useTransferState(session).data?.pending;
 	// Only an unfinished move needs the other computers' projects.
 	const { targets } = useMoveTargets(pending ? session : undefined);
 	const machineId = useMachineId(Boolean(pending));
@@ -85,7 +86,8 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 		keepHere: async () => {
 			setKeeping(true);
 			try {
-				await move?.keepHere(pending.transferId);
+				if (target) await move?.keepHere(pending.transferId, target);
+				else await move?.keepHere(pending.transferId, { hostId: pending.hostId, label: pending.label, projectId: pending.projectId });
 			} finally {
 				setKeeping(false);
 				void queryClient.invalidateQueries({ queryKey: ["session-moved-to"] });
