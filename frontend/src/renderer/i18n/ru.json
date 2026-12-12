@@ -2361,7 +2361,7 @@
 	"projectClickNotice.previewBoard": "Доска",
 	"projectClickNotice.previewOrchestrator": "Оркестратор",
 	"settings.renderMath": "Отображать формулы",
-	"settings.renderMathHint": "Показывать $…$, $$…$$, \\(…\\) и \\[…\\] как формулы в чатах и предпросмотре Markdown. Цена, записанная со знаком $, может отобразиться как формула.",
+	"settings.renderMathHint": "Показывать $…$, $$…$$, \\(…\\) и \\[…\\] как формулы в чатах и предпросмотре Markdown. Знак $ в тексте оболочки, например $HOME/$USER, может отобразиться как формула.",
 	"settings.terminalCopyOnSelect": "Копировать при выделении",
 	"settings.terminalClicks": "Клики в терминале",
 	"settings.terminalClicks.app": "Отправлять в приложение",

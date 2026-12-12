@@ -2301,7 +2301,7 @@
 	"projectClickNotice.previewBoard": "Board",
 	"projectClickNotice.previewOrchestrator": "Orchestrator",
 	"settings.renderMath": "Mathematik darstellen",
-	"settings.renderMathHint": "$…$, $$…$$, \\(…\\) und \\[…\\] in Chats und Markdown-Vorschauen als Formeln anzeigen. Ein Preis mit $ kann als Formel erscheinen.",
+	"settings.renderMathHint": "$…$, $$…$$, \\(…\\) und \\[…\\] in Chats und Markdown-Vorschauen als Formeln anzeigen. Ein $ in Shell-Text wie $HOME/$USER kann als Formel erscheinen.",
 	"settings.terminalCopyOnSelect": "Bei Auswahl kopieren",
 	"settings.terminalClicks": "Terminal-Klicks",
 	"settings.terminalClicks.app": "An die App senden",

@@ -2354,7 +2354,7 @@
 	"projectClickNotice.previewBoard": "Quadro",
 	"projectClickNotice.previewOrchestrator": "Orchestrator",
 	"settings.renderMath": "Exibir fórmulas",
-	"settings.renderMathHint": "Mostra $…$, $$…$$, \\(…\\) e \\[…\\] como equações em chats e prévias de Markdown. Um preço escrito com $ pode aparecer como fórmula.",
+	"settings.renderMathHint": "Mostra $…$, $$…$$, \\(…\\) e \\[…\\] como equações em chats e prévias de Markdown. Um $ em texto de shell como $HOME/$USER pode aparecer como fórmula.",
 	"settings.terminalCopyOnSelect": "Copiar ao selecionar",
 	"settings.terminalClicks": "Cliques no terminal",
 	"settings.terminalClicks.app": "Enviar para o app",

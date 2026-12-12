@@ -2304,7 +2304,7 @@
 	"projectClickNotice.previewBoard": "Board",
 	"projectClickNotice.previewOrchestrator": "Orchestrator",
 	"settings.renderMath": "Render math",
-	"settings.renderMathHint": "Show $…$, $$…$$, \\(…\\) and \\[…\\] as equations in chats and Markdown previews. A price written with $ can show as math.",
+	"settings.renderMathHint": "Show $…$, $$…$$, \\(…\\) and \\[…\\] as equations in chats and Markdown previews. A $ in shell text such as $HOME/$USER can show as math.",
 	"settings.terminalCopyOnSelect": "Copy on select",
 	"settings.terminalClicks": "Terminal clicks",
 	"settings.terminalClicks.app": "Send to app",
