@@ -716,6 +716,14 @@ describe("AgentModelPicker", () => {
 		expect(names.filter((name) => name === "AGY")).toHaveLength(1);
 	});
 
+	it("does not offer Docker Agent on a terminal switch", async () => {
+		const user = userEvent.setup();
+		open(undefined, true);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		const rail = within(screen.getByRole("radiogroup", { name: "Agents" }));
+		expect(rail.queryByRole("radio", { name: /^Docker Agent/ })).not.toBeInTheDocument();
+	});
+
 	it("offers every agent the host has a Chat driver for, and checks each one's chat adapter", async () => {
 		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "grok", "agy", "hermes"] };
 		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "hermes", reason: "hermes-acp is not installed" }] }, error: undefined });
