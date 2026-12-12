@@ -22,7 +22,7 @@ describe("navigation surfaces", () => {
 
 	// Every stack shares one set of defaults, and with them one push.
 	it("pushes sub-pages with the shared stack options", () => {
-		expect(layout).toContain("<Stack screenOptions={stackScreenOptions(t)}>");
+		expect(layout).toContain("<Stack screenOptions={stackScreenOptions(t)} screenLayout={rootScreenLayout}>");
 	});
 
 	// The tab roots' titles and actions are the native bar's, each item named

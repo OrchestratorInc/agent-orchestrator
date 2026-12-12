@@ -42,6 +42,7 @@ vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
 vi.mock("./UpdateScreen", () => ({ UpdateScreen: () => null }));
 vi.mock("./UpdateRouteKeeper", () => ({ UpdateRouteKeeper: () => null }));
 vi.mock("./StoreUpdateManager", () => ({ StoreUpdateManager: () => null }));
+vi.mock("./LayoutMetricsProvider", () => ({ LayoutMetricsProvider: ({ children }: { children: unknown }) => children, duoScreenLayout: ({ children }: { children: unknown }) => ({ duo: children }) }));
 
 import RootLayout, { unstable_settings } from "../app/_layout";
 
@@ -117,6 +118,22 @@ describe("root stack", () => {
 			for (const [name, title] of [["sheets/agent", "Agent"], ["sheets/model", "Model"]]) {
 				expect(renderer.root.findByProps({ name }).props.options).toMatchObject({ presentation: "formSheet", title, headerShown: platform === "ios" });
 			}
+		} finally {
+			act(() => renderer.unmount());
+		}
+	});
+
+	// A page keeps clear of the iPhone Duo's vertical bar and crease once: a
+	// nested stack insets its own pages, and the board's tab bar stays at the edge.
+	it("insets each page once, leaving nested stacks to their own pages", async () => {
+		const renderer = await renderRoot("ios");
+		try {
+			const screenLayout = renderer.root.findByType("Stack" as never).props.screenLayout;
+			for (const name of ["(tabs)", "settings", "notifications", "prs"]) {
+				expect(renderer.root.findByProps({ name })).toBeDefined();
+				expect(screenLayout({ route: { name }, children: "page" })).toBe("page");
+			}
+			for (const name of pushedPages) expect(screenLayout({ route: { name }, children: "page" })).toEqual({ duo: "page" });
 		} finally {
 			act(() => renderer.unmount());
 		}

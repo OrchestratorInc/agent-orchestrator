@@ -59,6 +59,7 @@ import { useWorkspaceManifest } from "../../../lib/files/useWorkspace";
 import { SegmentedChoice, type SegmentedChoiceOption } from "../../../lib/files/SegmentedChoice";
 import { annotationContext, branchLabel, changesLabel, fileRead, imageComparable, inPick, selectionParams, type SelectionParams } from "../../../lib/files/selection";
 import { useBranchBackend, useChangeList, useRouteSelection } from "../../../lib/files/useChangeList";
+import { useContentWidth } from "../../../lib/LayoutMetricsProvider";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -109,7 +110,8 @@ function SessionFileContent() {
 	const hostMatches = hostRouteMatches(params.hostId, currentHostId);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { width, height } = useWindowDimensions();
+	const { height } = useWindowDimensions();
+	const width = useContentWidth();
 	// The list's own height, under the header and the notes above it.
 	const [bodyHeight, setBodyHeight] = useState(0);
 	const codeScale = useCodeScale();

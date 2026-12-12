@@ -6,7 +6,7 @@ import { getFocusedRouteNameFromRoute } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -36,6 +36,14 @@ import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
 import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 import { WindowOverlayHost } from "../lib/WindowOverlay";
+import { duoScreenLayout, LayoutMetricsProvider } from "../lib/LayoutMetricsProvider";
+
+// These hold stacks that inset their own pages; the board's tab bar stays at the window's edge.
+const NESTED_STACKS = new Set(["(tabs)", "settings", "notifications", "prs"]);
+
+function rootScreenLayout({ route, children }: { route: { name: string }; children: ReactElement }): ReactElement {
+	return NESTED_STACKS.has(route.name) ? children : duoScreenLayout({ children });
+}
 
 // Sheet routes, and how tall each is allowed to be.
 //
@@ -156,7 +164,9 @@ export default function RootLayout() {
 						{/* Orchestrator Cloud outside the machines' store: the store lists cloud rows beside each machine's. */}
 						<CloudProvider>
 						<AppProvider>
-							<Shell />
+							<LayoutMetricsProvider>
+								<Shell />
+							</LayoutMetricsProvider>
 						</AppProvider>
 						</CloudProvider>
 					</ThemeProvider>
@@ -214,7 +224,7 @@ function Shell() {
 			    the conversation and its header without a page of its own. */}
 			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
-			<Stack screenOptions={stackScreenOptions(t)}>
+			<Stack screenOptions={stackScreenOptions(t)} screenLayout={rootScreenLayout}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
 				    current one by title in the back button's long-press menu, and an
 				    untitled route shows up there as its file name. The board goes by

@@ -1,6 +1,7 @@
 import { Stack } from "expo-router";
 import { pillHeaderOptions, pillScreenLayout } from "../../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../../lib/stackScreenOptions";
+import { duoScreenLayout } from "../../lib/LayoutMetricsProvider";
 import { useTheme } from "../../lib/ThemeProvider";
 
 // A link straight to a Settings page opens it over the Settings list, so its
@@ -17,7 +18,7 @@ export default function SettingsLayout() {
 	const t = useTheme();
 
 	return (
-		<Stack screenOptions={{ ...stackScreenOptions(t), ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} screenLayout={pillScreenLayout}>
+		<Stack screenOptions={{ ...stackScreenOptions(t), ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} screenLayout={pillScreenLayout ?? duoScreenLayout}>
 			<Stack.Screen name="index" options={{ title: "Settings" }} />
 			<Stack.Screen name="theme" options={{ title: "Theme" }} />
 			{/* A machine's page renames itself to the machine once it loads. */}
