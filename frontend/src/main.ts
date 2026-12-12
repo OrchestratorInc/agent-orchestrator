@@ -1793,14 +1793,14 @@ async function createWindowInternal(): Promise<void> {
 		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("did-start-loading", () => {
-		terminalFocused = false;
-		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		trayLifecycle.clear();
 	});
 	// Main frame only: did-start-loading also fires when an artifact's iframe
 	// loads, which would disarm Escape while its viewer or preview is open.
 	shellWebContents.on("did-navigate", () => {
+		terminalFocused = false;
+		terminalFontSizeFocused = false;
 		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("render-process-gone", () => {
