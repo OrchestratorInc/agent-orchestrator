@@ -7,10 +7,18 @@ import (
 	"testing"
 )
 
-func TestIsManagedPathThroughWindowsJunction(t *testing.T) {
+func TestManagedNPMOwnershipThroughWindowsJunction(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "codex")
 	service := &Service{managedRoot: root}
+	record := managedRecord{Method: "npm", Package: "@openai/codex", CLI: "codex", Version: "0.174.0", Dir: "v1", BinRel: "codex.cmd"}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "managed.json"), mustJSON(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
 	suffix := filepath.Join("node_modules", "@openai", "codex", "node_modules",
 		"@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe")
 
@@ -40,8 +48,8 @@ func TestIsManagedPathThroughWindowsJunction(t *testing.T) {
 					t.Errorf("remove junction: %v", err)
 				}
 			})
-			if got := service.isManagedPath(filepath.Join(current, suffix)); got != tc.want {
-				t.Errorf("isManagedPath = %v, want %v", got, tc.want)
+			if got := service.methodOwnsBinary(t.Context(), plan, filepath.Join(current, suffix)); got != tc.want {
+				t.Errorf("methodOwnsBinary = %v, want %v", got, tc.want)
 			}
 		})
 	}
