@@ -46,6 +46,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 type DragOverTestEvent = {
 	active: {
@@ -1713,18 +1714,20 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "New project" })).toBeInTheDocument();
 	});
 
-	it("reveals board and kebab buttons on the project row by default (no orchestrator button)", async () => {
+	it("reveals graph and kebab buttons on the project row by default (no orchestrator button)", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const boardButton = screen.getByLabelText("Open Project One board");
-		expect(boardButton).toBeInTheDocument();
+		const graphButton = screen.getByLabelText("Open the Project One graph");
+		expect(graphButton).toBeInTheDocument();
 		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 
-		await user.click(boardButton);
+		await user.click(graphButton);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("exposes orchestrator reply state in local project row aria-label when project click opens orchestrator", () => {
@@ -1744,13 +1747,14 @@ describe("Sidebar", () => {
 		);
 	});
 
-	it("marks the inline board button aria-current when on the board and the project row when on the orchestrator", () => {
+	it("marks the inline graph button aria-current when on the graph and the project row when on the orchestrator", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", kind: "orchestrator", title: "Orchestrator" };
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = undefined;
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByText("Project One").closest("button")).not.toHaveAttribute("aria-current");
 
 		cleanup();
@@ -1759,7 +1763,8 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Open Project One board" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).not.toHaveAttribute("aria-current");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("reveals orchestrator and kebab buttons on the project row when openOrchestratorOnProjectClick is off", () => {
@@ -1778,7 +1783,7 @@ describe("Sidebar", () => {
 		expect(disclosure.tagName).toBe("BUTTON");
 		// The overlay folder button duplicates the project row's tab stop.
 		expect(disclosure).toHaveProperty("tabIndex", -1);
-		expect(screen.getByLabelText("Open Project One board")).toHaveProperty("tabIndex", 0);
+		expect(screen.getByLabelText("Open the Project One graph")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -2074,9 +2079,10 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: "shared-orc" },
 		});
 		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One board" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open the Project One graph" }));
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(spawnMock).not.toHaveBeenCalled();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("never offers a guest to start an orchestrator in a shared project", () => {
@@ -2209,7 +2215,7 @@ describe("Sidebar", () => {
 	it("keeps the owner's project actions on a project of their own", () => {
 		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
 		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
@@ -2234,6 +2240,25 @@ describe("Sidebar", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(screen.getByLabelText("Open fix login")).toBeInTheDocument();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("opens the board on the lanes or the Gantt from the buttons beside the graph glyph", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", title: "Orchestrator", kind: "orchestrator" };
+		// On the project's board, so the button for the view showing is the current page.
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = undefined;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One Gantt" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("gantt");
+		expect(screen.getByRole("button", { name: "Open the Project One Gantt" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).not.toHaveAttribute("aria-current");
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One lanes" }));
+		expect(useViewPreferencesStore.getState().boardView).toBe("lanes");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).toHaveAttribute("aria-current", "page");
 	});
 
 	it("collapses an expanded project when its board is already active", async () => {
@@ -3132,6 +3157,7 @@ describe("Sidebar", () => {
 			["Fork session", "F"],
 			["Move to cloud…", null],
 			["Copy session link", null],
+			["Copy session ID", "I"],
 			["Archive session", "A"],
 		]);
 		expect(label(renameItem)).toBe("Rename");
@@ -3282,10 +3308,11 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-actions");
+		expect(projectRow).toHaveClass("pr-sidebar-project-actions-four");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
-		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
+		// Lanes, graph, Gantt and the menu.
+		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(4);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
@@ -3318,13 +3345,14 @@ describe("Sidebar", () => {
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
 		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
 
-		const oneActionItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
-		const oneActionRow = within(oneActionItem).getByText("Shared Project").closest('button, [role="button"]');
-		expect(oneActionRow).toHaveClass("pr-sidebar-project-actions-single");
-		expect(oneActionRow).not.toHaveClass("pr-sidebar-project-actions");
-		const actionCluster = oneActionItem.querySelector("[data-project-actions]") as HTMLElement;
+		// A guest has no menu, but keeps the lanes, graph and Gantt buttons.
+		const viewsItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
+		const viewsRow = within(viewsItem).getByText("Shared Project").closest('button, [role="button"]');
+		expect(viewsRow).toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(viewsRow).not.toHaveClass("pr-sidebar-project-actions");
+		const actionCluster = viewsItem.querySelector("[data-project-actions]") as HTMLElement;
 		expect(actionCluster).not.toBeNull();
-		expect(within(actionCluster).getAllByRole("button")).toHaveLength(1);
+		expect(within(actionCluster).getAllByRole("button")).toHaveLength(3);
 	});
 
 	it("optically aligns the project folder and label with its action icons", () => {
@@ -5096,6 +5124,21 @@ describe("resolveNextNavigationAfterSessionKill", () => {
 		expect(route).toEqual({ target: "project" });
 	});
 
+	it("skips the sessions it started when they are archived with it, through archived ones too", () => {
+		const tree: WorkspaceSummary = {
+			...workspace,
+			sessions: [
+				{ ...session, id: "p", title: "Lead" },
+				{ ...session, id: "t", title: "Done", parentSessionId: "p", isTerminated: true },
+				{ ...session, id: "g", title: "Late", parentSessionId: "t" },
+				{ ...session, id: "c", title: "Child", parentSessionId: "p" },
+				{ ...session, id: "x", title: "Other" },
+			],
+		};
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions)).toEqual({ target: "session", sessionId: "g" });
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions, true)).toEqual({ target: "session", sessionId: "x" });
+	});
+
 	it("falls back to project board if workspace is undefined", () => {
 		const route = resolveNextNavigationAfterSessionKill(undefined, "s-1");
 		expect(route).toEqual({ target: "project" });
@@ -5791,4 +5834,63 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
+
+	it("lists a project's sessions as a tree, each under the session that started it, from the Projects header", async () => {
+		const user = userEvent.setup();
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-1", title: "parent task", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "child task", parentSessionId: "proj-1-1", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const rowNames = () => within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+
+		await user.click(screen.getByRole("button", { name: "View as tree" }));
+		expect(rowNames()).toEqual(["Open parent task", "Open child task"]);
+		const childRow = screen.getByRole("button", { name: "Open child task" }).closest("li")!;
+		expect(childRow.style.paddingInlineStart).toContain("12px");
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(true);
+
+		await user.click(screen.getByRole("button", { name: "View as list" }));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
+	});
+
+	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", async () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-old", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-05-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" },
+					{ ...session, id: "proj-1-lead", title: "archived lead", status: "terminated", isTerminated: true, parentSessionId: "proj-1-orch", createdAt: "2026-06-01T01:00:00Z", updatedAt: "2026-06-01T01:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "orchestrator task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-3", title: "older generation task", parentSessionId: "proj-1-old", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-4", title: "lead's task", parentSessionId: "proj-1-lead", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const list = screen.getByTestId("session-list-proj-1");
+		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		// No row for the live orchestrator: its sessions sit directly under the
+		// project. An archived orchestrator is a parent row like any archived session.
+		expect(rowNames).toEqual(["Open orchestrator task", "Open old orchestrator", "Open older generation task", "Open archived lead", "Open lead's task"]);
+		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")!.style.paddingInlineStart).toBe("");
+		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
+		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
+		// The archived parent is shown for its live child, with nothing to pin or archive.
+		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
+		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
+		// The daemon does not rename an orchestrator, so its archived row offers no rename.
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open old orchestrator" }));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+		act(() => useViewPreferencesStore.getState().setSessionTree(false));
+	});
 });
+

@@ -2948,3 +2948,61 @@ func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
 		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestSetSessionParentRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	parent, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []domain.SessionID{parent.ID, ""} {
+		var link *domain.SessionID
+		if want != "" {
+			link = &want
+		}
+		baseSeq, _ := s.LatestSeq(ctx)
+		if ok, err := s.SetSessionParent(ctx, child.ID, link, time.Now().UTC()); err != nil || !ok {
+			t.Fatalf("set parent %q: ok=%v err=%v", want, ok, err)
+		}
+		got, _, err := s.GetSession(ctx, child.ID)
+		if err != nil || got.ParentSessionID != want {
+			t.Fatalf("parent = %q, want %q (err %v)", got.ParentSessionID, want, err)
+		}
+		// Setting or clearing the link publishes a change, so open views redraw.
+		if events, err := s.EventsAfter(ctx, baseSeq, 100); err != nil || len(events) != 1 || string(events[0].Type) != "session_updated" {
+			t.Fatalf("parent %q: events = %+v err=%v, want one session_updated", want, events, err)
+		}
+	}
+	if ok, err := s.SetSessionParent(ctx, "ghost-1", nil, time.Now().UTC()); err != nil || ok {
+		t.Fatalf("unknown session: ok=%v err=%v", ok, err)
+	}
+}
+
+// The board's batch PR facts carry the size the SCM poller stored, so a view
+// can size a session's work without asking the provider or diffing a worktree.
+func TestListPRFactsCarriesThePolledPRSize(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/7", SessionID: r.ID, Number: 7, Additions: 120, Deletions: 30, UpdatedAt: time.Now().UTC().Truncate(time.Second)}
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facts[r.ID]; len(got) != 1 || got[0].Additions != 120 || got[0].Deletions != 30 {
+		t.Fatalf("PR facts = %+v, want the polled size +120 -30", got)
+	}
+}

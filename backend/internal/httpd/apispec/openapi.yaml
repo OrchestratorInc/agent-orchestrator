@@ -17598,6 +17598,57 @@ paths:
       summary: Read what one of the session's own terminal tabs shows
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/parent:
+    patch:
+      operationId: setSessionParent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSessionParentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set or clear the session that started a session
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/pin:
     delete:
       operationId: unpinSession
@@ -28016,6 +28067,11 @@ components:
       properties:
         callerSessionId:
           type: string
+        children:
+          enum:
+          - reparent
+          - archive
+          type: string
         deleteArtifacts:
           type: boolean
       type: object
@@ -31439,6 +31495,11 @@ components:
       properties:
         artifactsDeleted:
           type: boolean
+        childrenError:
+          description: Set when the session was archived but some of the live sessions
+            it started could not be archived or moved up as asked; those stay as they
+            were.
+          type: string
         cleanupPending:
           type: boolean
         freed:
@@ -34928,6 +34989,8 @@ components:
       type: object
     SessionPRFacts:
       properties:
+        additions:
+          type: integer
         ci:
           enum:
           - unknown
@@ -34935,6 +34998,8 @@ components:
           - passing
           - failing
           type: string
+        deletions:
+          type: integer
         mergeability:
           enum:
           - unknown
@@ -36000,6 +36065,13 @@ components:
       - sessionId
       - terminateOnPrMerge
       - session
+      type: object
+    SetSessionParentRequest:
+      properties:
+        parentSessionId:
+          type: string
+      required:
+      - parentSessionId
       type: object
     SetSessionPreviewRequest:
       properties:
