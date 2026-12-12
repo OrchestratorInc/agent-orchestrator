@@ -59,23 +59,39 @@ export function diffContentVersion(fileDiff: FileDiffMetadata): number {
 
 const hydratedCopies = new WeakMap<FileDiffMetadata, { files: FileDiffLoadedFiles; diff: FileDiffMetadata | null }>();
 
-// Pierre 1.4.1's virtualizer asserts the rendered diff is the same object it
-// measured. Two objects that share a cacheKey (a reparse, or a second hydration
-// of the same patch) fail that check and the row is replaced with the error.
-const diffsByCacheKey = new Map<string, FileDiffMetadata>();
+// Pierre treats diffs with the same cacheKey as the same diff, so a reparse or a
+// second hydration of one patch must get back the object a pane already shows,
+// and a changed patch that reuses the key must get a new one. Entries are weak:
+// a revision stays while any mounted pane still holds it and goes once none do.
+const diffsByCacheKey = new Map<string, WeakRef<FileDiffMetadata>>();
+const releasedDiffs = new FinalizationRegistry<string>((key) => {
+	if (diffsByCacheKey.get(key)?.deref() == null) diffsByCacheKey.delete(key);
+});
+
+function remember(fileDiff: FileDiffMetadata, key: string): FileDiffMetadata {
+	diffsByCacheKey.set(key, new WeakRef(fileDiff));
+	releasedDiffs.register(fileDiff, key);
+	return fileDiff;
+}
+
+/** Number of cached diffs, for tests. */
+export function cachedFileDiffCount(): number {
+	return diffsByCacheKey.size;
+}
 
 export function stableFileDiff(fileDiff: FileDiffMetadata): FileDiffMetadata {
 	const key = fileDiff.cacheKey;
 	if (key == null) return fileDiff;
-	const existing = diffsByCacheKey.get(key);
-	if (existing == null) {
-		diffsByCacheKey.set(key, fileDiff);
-		return fileDiff;
-	}
-	if (existing === fileDiff || (existing.isPartial === fileDiff.isPartial && patchIdentity(existing) === patchIdentity(fileDiff))) return existing;
-	fileDiff.cacheKey = `${key}\u0000${patchIdentity(fileDiff)}`;
-	diffsByCacheKey.set(fileDiff.cacheKey, fileDiff);
-	return fileDiff;
+	const existing = diffsByCacheKey.get(key)?.deref();
+	if (existing === fileDiff || (existing?.isPartial === fileDiff.isPartial && patchIdentity(existing) === patchIdentity(fileDiff))) return existing;
+	// The revision may already be shown under its versioned key, even after
+	// the object first stored under the plain key was released.
+	const versioned = `${key}\u0000${patchIdentity(fileDiff)}`;
+	const shown = diffsByCacheKey.get(versioned)?.deref();
+	if (shown?.isPartial === fileDiff.isPartial) return shown;
+	if (existing == null) return remember(fileDiff, key);
+	fileDiff.cacheKey = versioned;
+	return remember(fileDiff, versioned);
 }
 
 /**

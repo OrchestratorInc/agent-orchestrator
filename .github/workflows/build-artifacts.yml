@@ -10,6 +10,11 @@ name: Desktop build artifacts
 # artifact, and emits a digests.json artifact (a flat JSON object mapping
 # each artifact filename to its sha256 hex string) that the conductor reads
 # to verify hashes before signing. Creates no release, references no secrets.
+# Each desktop updater artifact also gets a packaging receipt (receipt-*
+# artifacts, merged into packaging-receipts) recording the version and
+# architecture read back out of the artifact itself; see
+# frontend/scripts/packaging-receipt.mjs. Receipts are required only for
+# release candidates (X.Y.Z-rc.N); other versions keep building without them.
 # macOS output is intentionally UNSIGNED: forge.config.ts only activates
 # osxSign/osxNotarize when the Apple env vars are present, and this workflow
 # never sets them (no macos-signing-setup). The conductor signs downstream.
@@ -37,7 +42,25 @@ env:
   VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}
 
 jobs:
+  # Release candidates must carry a packaging receipt for every updater
+  # artifact; for any other version a receipt failure never fails the run.
+  receipt-policy:
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.policy.outputs.required }}
+    steps:
+      - id: policy
+        shell: bash
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
+        run: |
+          version="${BUILD_VERSION%%+*}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then required=true; else required=false; fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "packaging receipts required: $required ($version)" >> "$GITHUB_STEP_SUMMARY"
+
   build:
+    needs: receipt-policy
     strategy:
       fail-fast: false
       matrix:
@@ -214,6 +237,73 @@ jobs:
           jq -n --arg f "$name" --arg h "$hash" \
             '{($f): $h}' > "dist-artifact/$PLATFORM.digest.json"
           echo "$PLATFORM: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
+      # The receipt tool comes from this workflow's own pinned commit, never from
+      # inputs.ref: a release candidate built from an older stable source ref
+      # predates the tool and must still get receipts.
+      # Every receipt-only step is strict for release candidates and can never
+      # fail the platform job (and with it the artifact upload) otherwise.
+      - name: Check out packaging receipt tool
+        continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: receipt-tools
+          sparse-checkout: frontend/scripts/packaging-receipt.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # Extract the exact file uploaded below and read its packaged version and
+      # executable architecture back out of it.
+      - name: Packaging receipt
+        id: receipt
+        continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          BUILD_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in
+            darwin-*) ext=zip ;;
+            win32-x64) ext=exe ;;
+            linux-x64) ext=AppImage ;;
+          esac
+          artifact="dist-artifact/agent-orchestrator-$PLATFORM.$ext"
+          work=receipt-extract
+          rm -rf "$work" && mkdir -p "$work" dist-receipt
+          case "$PLATFORM" in
+            darwin-*)
+              ditto -x -k "$artifact" "$work"
+              root="$work"
+              ;;
+            win32-x64)
+              # electron-builder's NSIS installer embeds the app as app-64.7z.
+              7z x -y "-o$work/installer" "$artifact" > /dev/null
+              inner="$(find "$work/installer" -name 'app-64.7z' | head -n1)"
+              if [ -z "$inner" ]; then echo "no app-64.7z inside the NSIS installer" >&2; exit 1; fi
+              7z x -y "-o$work/app" "$inner" > /dev/null
+              root="$work/app"
+              ;;
+            linux-x64)
+              chmod +x "$artifact"
+              (cd "$work" && "../$artifact" --appimage-extract > /dev/null)
+              root="$work/squashfs-root"
+              ;;
+          esac
+          node ../receipt-tools/frontend/scripts/packaging-receipt.mjs build \
+            --platform "$PLATFORM" --artifact "$artifact" --extracted "$root" \
+            --version "$BUILD_VERSION" --source-sha "$(git rev-parse HEAD)" \
+            --digest-fragment "dist-artifact/$PLATFORM.digest.json" \
+            --out "dist-receipt/receipt-$PLATFORM.json"
+          rm -rf "$work"
+      - name: Upload packaging receipt
+        if: steps.receipt.outcome == 'success'
+        continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-${{ matrix.platform }}
+          path: frontend/dist-receipt/receipt-${{ matrix.platform }}.json
+          retention-days: 1
+          if-no-files-found: error
       # The deb maker in forge.config.ts also runs on linux; capture its output
       # as a separate `linux-deb` artifact. It lives in its own dist-deb dir so
       # the `linux` artifact's agent-orchestrator-linux-x64.* glob below cannot
@@ -335,3 +425,33 @@ jobs:
           path: digests.json
           retention-days: 1
           if-no-files-found: error
+
+  # One artifact holding every packaging receipt. A release candidate needs all
+  # four; any other version uploads whatever receipts exist without failing.
+  receipts:
+    needs: [receipt-policy, build]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: receipt-*
+          path: receipts
+          merge-multiple: true
+      - name: Check receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for platform in darwin-arm64 darwin-x64 win32-x64 linux-x64; do
+            file="receipts/receipt-$platform.json"
+            if [ ! -f "$file" ]; then echo "::error::missing packaging receipt for $platform"; exit 1; fi
+            jq -e '.schema == "ao.desktop.packaging-receipt" and .schema_version == 1 and .stage == "build-output"' "$file" > /dev/null
+          done
+          { echo '### Packaging receipts'; echo '```json'; jq -s . receipts/receipt-*.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: packaging-receipts
+          path: receipts/receipt-*.json
+          retention-days: 1
+          if-no-files-found: ${{ needs.receipt-policy.outputs.required == 'true' && 'error' || 'warn' }}

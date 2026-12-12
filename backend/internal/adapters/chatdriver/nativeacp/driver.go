@@ -35,6 +35,20 @@ type runtimeEnvAugmenter interface {
 // launch. The returned environment is merged over the session environment.
 type Configure func(context.Context, acpdriver.LaunchConfig) (args []string, env map[string]string, err error)
 
+// RefuseDisabledTools wraps configure for a binding with no verified way to
+// turn off the provider's native tools. Text-only background calls, such as
+// task naming, set DisableTools and rely on the binding to honor it; this
+// refuses them before the provider starts, so the caller uses its fallback
+// instead of running a turn whose tools the permission policy may approve.
+func RefuseDisabledTools(label string, configure Configure) Configure {
+	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		if cfg.DisableTools {
+			return nil, nil, errors.Errorf("%w: %s cannot disable native tools", ports.ErrChatCapabilityUnavailable, label)
+		}
+		return configure(ctx, cfg)
+	}
+}
+
 // VersionProbe checks the resolved binary's version. If set, the probe runs
 // after binary resolution and before auth status; a returned error fails the
 // probe with ErrChatDriverIncompatible. The string argument is the resolved
@@ -94,6 +108,8 @@ type Config struct {
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+	FixedAgentMode               bool
+	EmptyTurnNotice              string
 
 	// BackgroundTasks and StopBackgroundTask: see acpdriver.Config.
 	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
@@ -231,6 +247,8 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ValidateTurnSettings:         cfg.ValidateTurnSettings,
 		EncodeProviderConversationID: cfg.EncodeProviderConversationID,
 		DecodeProviderConversationID: cfg.DecodeProviderConversationID,
+		FixedAgentMode:               cfg.FixedAgentMode,
+		EmptyTurnNotice:              cfg.EmptyTurnNotice,
 		QuickStop:                    cfg.QuickStop,
 		HideCommand:                  cfg.HideCommand,
 		CompactionMessage:            cfg.CompactionMessage,

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -258,4 +260,9 @@ func TestReviewMessageReturnsTaskPrompt(t *testing.T) {
 	if got != "next review" {
 		t.Fatalf("message = %q", got)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := withReviewerConfig([]string{"env", "KILO_CONFIG_CONTENT={", "kilocode"}, "", "")
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/kilocode")
 }

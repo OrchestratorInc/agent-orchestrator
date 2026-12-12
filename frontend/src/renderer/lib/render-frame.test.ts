@@ -244,7 +244,7 @@ describe("render-frame helpers", () => {
 // The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
 const bootstrapSource = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
-function bootPage(fragment = "") {
+function bootPage(fragment = "", globals: object = {}) {
 	const location = new URL(`https://reports.example/review.html?view=chart${fragment}`);
 	const frame = document.createElement("iframe");
 	document.body.append(frame);
@@ -274,6 +274,7 @@ function bootPage(fragment = "") {
 			constructor(callback: () => void) { onResize = callback; }
 			observe(element: Element) { observed.push(element); }
 		},
+		...globals,
 	};
 	const history = { state: { retained: true }, replaceState: vi.fn() };
 	runInNewContext(bootstrapSource, { window: view, document: page, location, history, URL, URLSearchParams });
@@ -645,6 +646,48 @@ describe("render page bootstrap", () => {
 		page.context({ parked: false });
 		audio.dispatchEvent(new Event("play"));
 		expect(pause).toHaveBeenCalledTimes(2);
+	});
+
+	it("pauses and holds media that never joins the document while the frame is parked", async () => {
+		// Stands in for `new Audio(src)`: play()/pause() fire their events on the element only.
+		class FakeMedia extends EventTarget {
+			paused = true;
+			play() {
+				this.paused = false;
+				this.dispatchEvent(new Event("play"));
+				return Promise.resolve();
+			}
+			pause() {
+				if (this.paused) return;
+				this.paused = true;
+				this.dispatchEvent(new Event("pause"));
+			}
+		}
+		const nativePlay = vi.spyOn(FakeMedia.prototype, "play");
+		const page = bootPage("", { HTMLMediaElement: FakeMedia });
+
+		const music = new FakeMedia();
+		await music.play();
+		expect(music.paused).toBe(false);
+
+		page.context({ parked: true });
+		expect(music.paused).toBe(true);
+
+		// A sound started while parked is held, not played.
+		const effect = new FakeMedia();
+		await expect(effect.play()).resolves.toBeUndefined();
+		expect(effect.paused).toBe(true);
+		expect(nativePlay).toHaveBeenCalledTimes(1);
+
+		// A watched element that restarts without play() (controls, autoplay) is paused again.
+		music.paused = false;
+		music.dispatchEvent(new Event("play"));
+		expect(music.paused).toBe(true);
+
+		page.context({ parked: false });
+		await effect.play();
+		expect(effect.paused).toBe(false);
+		expect(nativePlay).toHaveBeenCalledTimes(2);
 	});
 
 	it("keeps AudioContext suspended across a quick unpark-park race without touching page-suspended contexts", async () => {

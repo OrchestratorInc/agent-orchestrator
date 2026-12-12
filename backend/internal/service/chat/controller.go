@@ -245,17 +245,19 @@ type Controller struct {
 	backgroundCommandOrder []string
 	// backgroundRuns hands out run tokens: never reused, so a log read for an
 	// evicted entry can't land in a later entry for the same task ID.
-	backgroundRuns         uint64
-	store                  Store
-	continuationReader     SnapshotReader
-	activity               ActivityRecorder
-	log                    *slog.Logger
-	newID                  IDFactory
-	now                    Clock
-	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
-	recheckAccount         func(domain.SessionID, domain.AgentHarness)
-	prChanged              func(domain.SessionID)
-	prCreated              func(domain.SessionID, []string)
+	backgroundRuns     uint64
+	store              Store
+	continuationReader SnapshotReader
+	activity           ActivityRecorder
+	log                *slog.Logger
+	newID              IDFactory
+	now                Clock
+	onAccountChanged   func(domain.SessionID, string, domain.AgentHarness)
+	recheckAccount     func(domain.SessionID, domain.AgentHarness)
+	prChanged          func(domain.SessionID)
+	prCreated          func(domain.SessionID, []string)
+	// turnsDispatched is Options.TurnsDispatched; set after construction.
+	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
@@ -1744,15 +1746,18 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 func (c *Controller) Send(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.sendLocked(ctx, msg, true, nil, nil)
+	return c.sendLocked(ctx, msg, true, nil, nil, nil)
 }
 
+// followerClientIDs are the client message ids of the queued followers, which
+// the provider's acceptance reports along with msg's (see reportDispatched).
 func (c *Controller) sendLocked(
 	ctx context.Context,
 	msg ports.ChatUserMessage,
 	queueWhenBusy bool,
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
+	followerClientIDs []string,
 ) (domain.ConversationTurn, error) {
 	if msg.ClientPayloadHash == "" {
 		var err error
@@ -1880,7 +1885,7 @@ func (c *Controller) sendLocked(
 	if providerOverride != nil {
 		providerMessage = *providerOverride
 	}
-	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers)
+	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
 }
@@ -2022,7 +2027,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		Origin:          prompt.Origin,
 		AuthoredByUser:  prompt.AuthoredByUser,
 		ClientMessageID: key,
-	}, now, false, nil)
+	}, now, false, nil, nil)
 }
 
 // retryPromptContent reconstructs provider-neutral durable prompt blocks and
@@ -2181,6 +2186,9 @@ func (c *Controller) busy() bool {
 }
 
 // dispatch hands a recorded turn to the provider. Callers must hold sendMu.
+// clientIDs are the client message ids the turn carries, reported through
+// reportDispatched once the provider accepts it, even if a later store write
+// fails.
 func (c *Controller) dispatch(
 	ctx context.Context,
 	turnID string,
@@ -2188,6 +2196,7 @@ func (c *Controller) dispatch(
 	requestedAt time.Time,
 	claimed bool,
 	followers []string,
+	clientIDs []string,
 ) (domain.ConversationTurn, error) {
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
@@ -2273,6 +2282,7 @@ func (c *Controller) dispatch(
 
 	if !hasDeferredStart {
 		providerAccepted = true
+		c.reportDispatched(clientIDs...)
 		if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, followers, c.now()); err != nil {
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
@@ -2316,6 +2326,8 @@ func (c *Controller) dispatch(
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
+		// ACP reports no separate acceptance, so its pickup ends at this start.
+		c.reportDispatched(clientIDs...)
 	}
 	if len(followers) > 0 {
 		if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, followers, ref.ProviderTurnID, "", c.now()); err != nil {
@@ -2608,12 +2620,29 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	followers := queuedBatchIDs(batch[1:])
-	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers); err != nil {
+	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
 	}
 	return nil
+}
+
+// queuedClientIDs returns the client message ids of a claimed queued batch.
+func queuedClientIDs(batch []domain.QueuedTurn) []string {
+	ids := make([]string, 0, len(batch)+1)
+	for _, q := range batch {
+		ids = append(ids, q.ClientMessageID)
+	}
+	return ids
+}
+
+// reportDispatched tells Options.TurnsDispatched which client messages the
+// provider just accepted: a dispatched turn, a drained queue, or a steer.
+func (c *Controller) reportDispatched(clientMessageIDs ...string) {
+	if c.turnsDispatched != nil {
+		c.turnsDispatched(c.sessionID, clientMessageIDs)
+	}
 }
 
 // queuedSwitchInterrupted is why a message sent to another agent failed when the
