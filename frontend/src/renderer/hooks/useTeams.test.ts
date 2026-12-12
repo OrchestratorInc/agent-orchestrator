@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
-import { invalidateTeamsAndShares, retryCloudRead, teamsUnavailable } from "./useTeams";
+import { avatarInitials, invalidateTeamsAndShares, retryCloudRead, teamInitials, teamsUnavailable } from "./useTeams";
 
 describe("invalidateTeamsAndShares", () => {
 	it("also refreshes the projects shared with the person, so leaving a team drops them from the sidebar", async () => {
@@ -30,5 +30,20 @@ describe("retryCloudRead", () => {
 		expect(teamsUnavailable(new CloudCpError("The requested resource was not found.", { status: 404, code: "not_found" }))).toBe(false);
 		expect(teamsUnavailable(new CloudCpError("boom", { status: 500 }))).toBe(false);
 		expect(teamsUnavailable(new Error("other"))).toBe(false);
+	});
+});
+
+describe("tile initials", () => {
+	it("keeps whole characters from the first and last names or the first two team words", () => {
+		expect(avatarInitials("𠮷野 Lee Rivera", undefined)).toBe("𠮷R");
+		expect(avatarInitials("Ana Lee 𠮷野", undefined)).toBe("A𠮷");
+		expect(teamInitials("𠮷野 Design Team")).toBe("𠮷D");
+		expect(teamInitials("Team 𠮷野 Design")).toBe("T𠮷");
+	});
+
+	it("takes two whole characters from a single word or fallback email", () => {
+		expect(teamInitials("a𠮷Studio")).toBe("A𠮷");
+		expect(avatarInitials("𠮷野", undefined)).toBe("𠮷野");
+		expect(avatarInitials(" ", "a𠮷@example.test")).toBe("A𠮷");
 	});
 });
