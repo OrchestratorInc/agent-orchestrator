@@ -58,7 +58,7 @@ func TestMemcodeRegisteredProjectNativeTerminalImportAndRefresh(t *testing.T) {
 	if rec.Mode != domain.SessionModeTUI || rec.Metadata.AgentSessionID != "sess_01234567" || rec.Metadata.ImportSource.ConfigDir != canonical(project) || !rec.NeedsImportResume() {
 		t.Fatalf("native import record = %+v", rec)
 	}
-	writeFile(t, path, strings.Replace(memcodeImportFixture, "Hello", "Updated answer", 1))
+	writeFile(t, path, strings.Replace(memcodeImportFixture, "Hello", `    const value = 1;\n    return value;`, 1))
 	if rec.Metadata.ImportSource.Fingerprint == "" {
 		t.Fatal("import did not persist its selected snapshot")
 	}
@@ -74,7 +74,7 @@ func TestMemcodeRegisteredProjectNativeTerminalImportAndRefresh(t *testing.T) {
 	if err := svc.RefreshArchive(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	wantTexts(t, st.messages, "user: make a greeting", "assistant: Updated answer")
+	wantTexts(t, st.messages, "user: make a greeting", "assistant:     const value = 1;\n    return value;")
 }
 
 func TestMemcodeImportRejectsSameSizeSourceChangeAfterSelection(t *testing.T) {

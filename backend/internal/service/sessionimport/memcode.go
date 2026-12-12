@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -148,7 +147,7 @@ func readMemcodeTranscript(ctx context.Context, root string, paths ...string) (t
 			}
 			continue
 		}
-		text := strings.TrimSpace(visibleText(message.Content))
+		text := trimMessage(visibleText(message.Content))
 		if text == "" {
 			continue
 		}
