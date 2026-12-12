@@ -234,6 +234,36 @@ func launchGet(t *testing.T, url, token string) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
+func TestChangingConnectorScopeRestrictsExistingSessions(t *testing.T) {
+	svc, _ := newProxiedService(t)
+	ctx := t.Context()
+	in := Input{Name: "docs", Transport: TransportStdio, Command: "docs", ExcludedProjectIDs: []string{"website"}}
+	if _, err := svc.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	servers := func(project string) int {
+		return len(svc.ForSession(ctx, SessionInput{SessionID: "test-" + project, ProjectID: project}))
+	}
+	if servers("website") != 0 || servers("future") != 1 {
+		t.Fatal("exclusions should apply to existing and future projects")
+	}
+	session := svc.ForSession(ctx, SessionInput{SessionID: "live", ProjectID: "api"})[0]
+	in.ExcludedProjectIDs = nil
+	in.ProjectIDs = []string{"website", "docs"}
+	if _, err := svc.Update(ctx, "docs", in); err != nil {
+		t.Fatal(err)
+	}
+	if servers("website") != 1 || servers("docs") != 1 || servers("future") != 0 {
+		t.Fatal("only selected projects should get the connector")
+	}
+	for _, project := range []string{"api", AnyProject} {
+		svc.SetSessionLookup(func(context.Context, string) (string, bool) { return project, true })
+		if status, _ := launchGet(t, session.URL, session.Headers["Authorization"]); status != http.StatusForbidden {
+			t.Fatalf("removed project with lookup %q got %d", project, status)
+		}
+	}
+}
+
 func TestOnlyTheSessionGetsTheCommandAndValuesOfACommandConnector(t *testing.T) {
 	svc, daemon := newProxiedService(t)
 	ctx := context.Background()
@@ -325,6 +355,14 @@ func TestACallIsCountedForASessionTheDaemonHasNotSeenStart(t *testing.T) {
 	used, err := svc.SessionConnectors(ctx, "ao-9")
 	if err != nil || len(used) != 1 || used[0].Key != "open" || used[0].Calls != 1 || used[0].LastTool != "echo" {
 		t.Fatalf("after a call = %+v, %v", used, err)
+	}
+	if _, err := svc.Update(ctx, "open", Input{Name: "open", Transport: TransportHTTP, URL: fake.URL + "/mcp", ExcludedProjectIDs: []string{"private"}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSessionLookup(func(context.Context, string) (string, bool) { return AnyProject, true })
+	_, body = proxyPost(t, daemon.URL+proxyPrefix+"ao-9/connectors/open", "Bearer "+token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if !strings.Contains(body, "has no connector named open") {
+		t.Fatalf("unknown project after a call = %s", body)
 	}
 }
 

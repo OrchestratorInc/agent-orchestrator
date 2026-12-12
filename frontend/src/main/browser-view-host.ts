@@ -352,9 +352,8 @@ export function createBrowserViewHost(
   // non-localhost tabs via CDP Page.setWebLifecycleState to reclaim CPU/RAM).
   // Agent commands, browser operations, the mobile stream, network capture,
   // DevTools and audible tabs keep pages unthrottled and active.
-  const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
-    const throttle =
-      !session.visible &&
+  const syncTabThrottling = (session: BrowserSessionEntry): void => {
+    const idle =
       !session.live &&
       !session.devtools &&
       isBrowserIdle(session) &&
@@ -363,12 +362,15 @@ export function createBrowserViewHost(
       const contents = entry.view.webContents;
       if (!contents?.setBackgroundThrottling) continue;
       try {
-        const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
+        // Background tabs can yield timers while the panel is open. Only
+        // freeze pages when the entire panel is hidden.
+        const offscreen = !session.visible || entry.tabId !== session.activeTabId;
+        const allowed = idle && offscreen && contents.isCurrentlyAudible?.() !== true;
         if ((entry.backgroundThrottled ?? false) !== allowed) {
           contents.setBackgroundThrottling(allowed);
           entry.backgroundThrottled = allowed;
         }
-        if (allowed) {
+        if (allowed && !session.visible) {
           if (!entry.lifecycleFrozen && !entry.freezeTimer) {
             entry.freezeTimer = setTimeout(() => {
               entry.freezeTimer = undefined;
@@ -383,6 +385,9 @@ export function createBrowserViewHost(
         // The page is being torn down; its throttling no longer matters.
       }
     }
+  };
+  const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
+    syncTabThrottling(session);
     // The panel was shown or hidden, or the phone started or stopped
     // watching: the agent tab in front streams only while someone can see it.
     // This runs after the loop above, so a viewer is unthrottled and unfrozen
@@ -1822,6 +1827,7 @@ export function createBrowserViewHost(
     if (priming && priming !== next && priming !== previous)
       applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
+    if (session.visible && previous !== next) syncTabThrottling(session);
     if (previous && previous !== next) {
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
@@ -1910,11 +1916,14 @@ export function createBrowserViewHost(
     // active tab. Remove it before activating the surviving opener.
     if (closedContents) session.tabs.delete(tabId);
     if (nextTabId) activateTab(session, nextTabId, false);
+    const wasCapturing = tab.networkCapture?.active;
     disposeNetworkCapture(tab, "tab-closed");
     if (session.networkTabId === tabId) session.networkTabId = undefined;
     if (wasLastTab)
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
+    // The replacement was selected while capture still exempted every tab.
+    if (wasCapturing) syncTabThrottling(session);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
     if (closedContents) {
       options.mainWindow.contentView.removeChildView?.(tab.view);

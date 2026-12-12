@@ -1035,11 +1035,13 @@ describe("SessionInspector PR section", () => {
     );
   };
   // The PR's own tab, where its conversation lives.
-  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}) => {
+  // gets answers a test's own reads ahead of the defaults, from the first
+  // render on: the pane reads its PR's files as soon as it shows the PR.
+  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}, gets?: (path: string) => unknown) => {
     const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+    getMock.mockImplementation(async (path: string) => gets?.(path) ?? (path === "/api/v1/sessions/{sessionId}/pr"
       ? { data: { prs: [summary], linkedPrs: [] } }
-      : respond(path));
+      : respond(path)));
     return renderWithQuery(
       <PRTabPane session={session([pr(summary.number, summary.state, { url: summary.url })])} url={summary.url} {...props} />,
       undefined,
@@ -1155,24 +1157,43 @@ describe("SessionInspector PR section", () => {
   });
 
   // The right sidebar has no Files panel by default, so the PR carries its own
-  // changed files, as a provider's Files tab does.
-  it("offers the PR's changed files as a tab, read only once it is opened", async () => {
-    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }));
+  // changed files, as a provider's Files tab does. They are read while the PR
+  // is on screen, straight from the PR: never the worktree's manifest or branch
+  // list, which the PR doesn't need and which would only hold the tab up.
+  it("offers the PR's changed files as a tab, read before it is opened", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3, headSha: "sha-7" }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+      ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: "sha-7", baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined }
+      : undefined);
+    const reads = (wanted: string) => getMock.mock.calls.filter(([path]) => path === wanted);
     const pane = within(await screen.findByTestId("pr-tab-pane"));
-    const manifestReads = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest").length;
     const files = pane.getByRole("tab", { name: /^Files/ });
     expect(files).toHaveTextContent("3");
     expect(pane.getByTestId("pr-tab-side")).toBeInTheDocument();
-    const before = manifestReads();
+    await waitFor(() => expect(reads("/api/v1/sessions/{sessionId}/workspace/history").map(([, options]) => (options as { params: { query?: unknown } }).params.query))
+      .toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
+    const manifestReads = reads("/api/v1/sessions/{sessionId}/workspace/manifest").length;
 
     await userEvent.click(files);
 
     expect(files).toHaveAttribute("aria-selected", "true");
     // The files take the whole width.
     expect(pane.queryByTestId("pr-tab-side")).not.toBeInTheDocument();
-    await waitFor(() => expect(manifestReads()).toBeGreaterThan(before));
-    // This daemon's manifest reads only the worktree, which would show the
-    // session's own changes under the PR's name: the tab says so instead.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(reads("/api/v1/sessions/{sessionId}/workspace/manifest")).toHaveLength(manifestReads);
+    expect(reads("/api/v1/sessions/{sessionId}/workspace/branches")).toHaveLength(0);
+    expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
+  });
+
+  // An older daemon ignores the PR and reads the worktree's history, which
+  // would show the session's own changes under the PR's name.
+  it("says so when the daemon can't read the PR's files", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+      ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false }, error: undefined }
+      : undefined);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+
+    await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
+
     expect(await pane.findByText("This pull request's files can't be read here.")).toBeInTheDocument();
   });
 
@@ -1181,13 +1202,8 @@ describe("SessionInspector PR section", () => {
   // unpushed commits, so the tab stays on the PR's own range.
   it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
     let current = prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "sha-7" });
-    const { queryClient } = servePRTab(current);
-    const respond = getMock.getMockImplementation()!;
-    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+    const { queryClient } = servePRTab(current, {}, (path) => {
       if (path === "/api/v1/sessions/{sessionId}/pr") return { data: { prs: [current], linkedPrs: [] } };
-      if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
-        return { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined };
-      }
       if (path === "/api/v1/sessions/{sessionId}/workspace/branches") {
         return { data: { sessionId: "sess-1", supported: true, truncated: false, branches: [
           { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
@@ -1197,7 +1213,7 @@ describe("SessionInspector PR section", () => {
       if (path === "/api/v1/sessions/{sessionId}/workspace/history") {
         return { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: current.headSha, baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined };
       }
-      return respond(path, ...rest);
+      return undefined;
     });
     const historyQueries = () => getMock.mock.calls
       .filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/history")
@@ -1207,14 +1223,14 @@ describe("SessionInspector PR section", () => {
     await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
 
     await waitFor(() => expect(historyQueries()).toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
-    await waitFor(() => expect(getMock.mock.calls.some(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/branches")).toBe(true));
     // Give a move to the local branch the chance to happen; it must not.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
     expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
 
     // A push to the PR moves its head: its history is read again, still as the PR.
-    // The first read succeeded, so nothing retries it: the second read is the head's.
+    // The first read succeeded, so nothing retries it, and the open tab shares
+    // the prefetch's read: the second read is the head's.
     const prReads = () => historyQueries().filter((query) => (query as { prNumber?: number } | undefined)?.prNumber === 7).length;
     expect(prReads()).toBe(1);
     current = { ...current, headSha: "sha-7-pushed" };

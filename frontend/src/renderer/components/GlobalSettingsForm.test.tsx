@@ -746,6 +746,36 @@ describe("GlobalSettingsForm", () => {
 		expect(await screen.findByText(/Nightly updates daily and may be unstable or cause data loss/i)).toBeInTheDocument();
 	});
 
+	it("offers the Release Candidate channel only in Developer Mode", async () => {
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		expect(await screen.findByRole("menuitem", { name: "Nightly (Pre-release)" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Release Candidate (Pre-release)" })).toBeNull();
+	});
+
+	it("switches to the Release Candidate channel in Developer Mode and checks it", async () => {
+		useUiStore.setState({ developerMode: true });
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release Candidate (Pre-release)" }));
+		await waitFor(() =>
+			expect(setUpdate).toHaveBeenCalledWith(expect.objectContaining({ channel: "rc", nightlyAck: false, feature: null })),
+		);
+		await waitFor(() =>
+			expect(updCheck).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ channel: "rc" }) })),
+		);
+		expect(await screen.findByText(/Release candidates are the next Stable/i)).toBeInTheDocument();
+	});
+
+	it("shows a saved Release Candidate channel as Stable once Developer Mode is off", async () => {
+		getUpdate.mockResolvedValue({ enabled: false, channel: "rc", nightlyAck: false, feature: null, macDifferentialUpdates: true });
+		renderForm();
+		await waitFor(() => expect(getUpdate).toHaveBeenCalled());
+		expect(await screen.findByText(/Stable is released and tested/i, {}, { timeout: 5000 })).toBeInTheDocument();
+		expect(screen.queryByText(/Release candidates are the next Stable/i)).toBeNull();
+		expect(screen.getByLabelText("Updates channel")).toHaveTextContent("Stable");
+	});
+
 	it("checks the newly selected channel and explains how to switch after an update", async () => {
 		let emit: (s: { state: string; version?: string; requestId?: string }) => void = () => undefined;
 		updOnStatus.mockImplementation((cb: (s: unknown) => void) => {

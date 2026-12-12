@@ -4896,10 +4896,15 @@ export function ApprovalCard({
 	// render identical buttons, so a kind offered more than once keeps the
 	// provider's own wording.
 	const repeatedKinds = repeatedDecisionKinds(decisions);
+	// A plan exit (ACP switch_mode carrying the plan) is not a command: its options are
+	// the agent's own ("No, keep planning"), so they keep the agent's wording.
+	const plan = approvalPlanText(activity);
 	const decisionLabel = (decision: DecisionOption) =>
-		repeatedKinds.has(approvalDecisionKind(decision) ?? "") && decision.label.trim()
+		(plan !== undefined || repeatedKinds.has(approvalDecisionKind(decision) ?? "")) && decision.label.trim()
 			? decision.label
 			: approvalDecisionLabel(decision, subjectKind);
+	const subject = detail?.rawCommand ?? command;
+	const question = detail?.reason ?? (plan !== undefined ? command : approvalPrompt(subjectKind));
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -4908,6 +4913,100 @@ export function ApprovalCard({
 		const card = cardRef.current;
 		if (card && (document.activeElement === document.body || !document.activeElement)) card.focus();
 	}, [busy, embedded, requestId, resolved]);
+
+	const actions = (
+		<>
+			{denyDecision ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					shape="pill"
+					disabled={busy}
+					onClick={() => onDecide?.(requestId, denyDecision.id)}
+				>
+					{decisionLabel(denyDecision)}
+					{denyDecision === rejectOnceDecision ? (
+						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
+							Esc
+						</kbd>
+					) : null}
+				</Button>
+			) : null}
+
+			{allowOnceDecision ? (
+				<div className="flex">
+					{/* Each half rounds its own outer end, so its raised bevel follows the shape it is
+					    drawn in. Two square halves clipped to a pill showed their bevels as a square
+					    behind it. */}
+					<Button
+						type="button"
+						variant="accent"
+						size="sm"
+						className={alternateAllowDecisions.length > 0 ? "rounded-s-full rounded-e-none" : "rounded-full"}
+						disabled={busy}
+						onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
+					>
+						{decisionLabel(allowOnceDecision)}
+						<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
+							<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
+						</kbd>
+					</Button>
+					{alternateAllowDecisions.length > 0 ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									type="button"
+									variant="accent"
+									size="icon-sm"
+									aria-label="More approval options"
+									className="button-split-menu rounded-s-none rounded-e-full"
+									disabled={busy}
+								>
+									<ChevronDown aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="end"
+								side="bottom"
+								className="min-w-52"
+								data-approval-menu=""
+								onEscapeKeyDown={(event) => event.stopPropagation()}
+							>
+								{alternateAllowDecisions.map((decision) => (
+									<DropdownMenuItem
+										key={decision.id}
+										disabled={busy}
+										onSelect={() => onDecide?.(activity.requestId ?? "", decision.id)}
+									>
+										{decisionLabel(decision)}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : null}
+				</div>
+			) : null}
+			{otherDecisions.map((decision) => (
+				<Button
+					key={decision.id}
+					type="button"
+					variant="secondary"
+					size="sm"
+					shape="pill"
+					disabled={busy}
+					onClick={() => onDecide?.(requestId, decision.id)}
+				>
+					{decisionLabel(decision)}
+				</Button>
+			))}
+			{decisions.length === 0 ? (
+				<p className="text-xs text-warning">
+					The agent offered no decisions Orchestrator can present. Open diagnostics.
+				</p>
+			) : null}
+		</>
+	);
 
 	if (resolved) {
 		return <ResolvedApprovalRow activity={activity} command={command} />;
@@ -4919,10 +5018,11 @@ export function ApprovalCard({
 			role="group"
 			tabIndex={-1}
 			aria-label={`Approval request ${requestId}`.trim()}
-			className={cn(
-				"cursor-chat-activity-panel",
-				embedded ? "px-1 py-0.5" : "rounded-lg border border-border px-3 py-2.5",
-			)}
+			className={
+				embedded
+					? "flex flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+			}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
@@ -4940,109 +5040,70 @@ export function ApprovalCard({
 				}
 			}}
 		>
-			<div className="flex flex-col">
-				<p className="whitespace-pre-wrap text-sm leading-[1.4] text-foreground">
-					{detail?.reason ?? approvalPrompt(subjectKind)}
-				</p>
-
-				<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
-					<ChatBoxHeader label="Command" copyText={detail?.rawCommand ?? command} copyLabel="Copy command" />
-					<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-						{detail?.rawCommand ?? command}
-					</pre>
-				</div>
-
-				<div className="mt-2 flex flex-wrap justify-end gap-1.5">
-					{denyDecision ? (
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							shape="pill"
-							disabled={busy}
-							onClick={() => onDecide?.(requestId, denyDecision.id)}
-						>
-							{decisionLabel(denyDecision)}
-							{denyDecision === rejectOnceDecision ? (
-								<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
-									Esc
-								</kbd>
-							) : null}
-						</Button>
-					) : null}
-
-					{allowOnceDecision ? (
-						<div className="flex overflow-hidden rounded-full">
-							<Button
-								type="button"
-								variant="accent"
-								size="sm"
-								className="rounded-none"
-								disabled={busy}
-								onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
-							>
-								{decisionLabel(allowOnceDecision)}
-								<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
-									<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
-								</kbd>
-							</Button>
-							{alternateAllowDecisions.length > 0 ? (
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
-										<Button
-											type="button"
-											variant="accent"
-											size="icon-sm"
-											aria-label="More approval options"
-											className="rounded-none border-l border-l-logo-accent-foreground/20"
-											disabled={busy}
-										>
-											<ChevronDown aria-hidden="true" className="size-icon-sm" />
-										</Button>
-									</DropdownMenuTrigger>
-									<DropdownMenuContent
-										align="end"
-										side="bottom"
-										className="min-w-52"
-										data-approval-menu=""
-										onEscapeKeyDown={(event) => event.stopPropagation()}
-									>
-										{alternateAllowDecisions.map((decision) => (
-											<DropdownMenuItem
-												key={decision.id}
-												disabled={busy}
-												onSelect={() => onDecide?.(activity.requestId ?? "", decision.id)}
-											>
-												{decisionLabel(decision)}
-											</DropdownMenuItem>
-										))}
-									</DropdownMenuContent>
-								</DropdownMenu>
-							) : null}
+			{embedded ? (
+				<>
+					{/* Laid out like the composer it stands in for: what is asked about sits where
+					    a draft sits, and the question and its answers sit in the toolbar row. */}
+					<div className="relative" data-approval-subject="">
+						<div className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+							{plan !== undefined ? (
+								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+							) : (
+								<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
+									{subject}
+								</pre>
+							)}
 						</div>
-					) : null}
-					{otherDecisions.map((decision) => (
-						<Button
-							key={decision.id}
-							type="button"
-							variant="secondary"
-							size="sm"
-							shape="pill"
-							disabled={busy}
-							onClick={() => onDecide?.(requestId, decision.id)}
-						>
-							{decisionLabel(decision)}
-						</Button>
-					))}
-					{decisions.length === 0 ? (
-						<p className="text-xs text-warning">
-							The agent offered no decisions Orchestrator can present. Open diagnostics.
-						</p>
-					) : null}
+						<CopyButton
+							compact
+							size="icon-xs"
+							text={plan ?? subject}
+							label={plan !== undefined ? "Copy plan" : "Copy command"}
+							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
+						/>
+					</div>
+					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
+						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+						<ChatMarkdown text={question} inertImages linkPreviews={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
+						{actions}
+					</div>
+				</>
+			) : (
+				<div className="flex flex-col">
+					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+					<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+
+					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
+						{plan !== undefined ? (
+							<>
+								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
+								<div className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+								</div>
+							</>
+						) : (
+							<>
+								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
+								<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
+									{subject}
+								</pre>
+							</>
+						)}
+					</div>
+
+					<div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
 				</div>
-			</div>
+			)}
 		</div>
 	);
+}
+
+/** The plan an agent asks to leave plan mode with: ACP switch_mode, the plan in its input. */
+function approvalPlanText(activity: ConversationActivity): string | undefined {
+	if (activity.detail?.toolKind !== "switch_mode") return undefined;
+	const input = activity.detail?.input;
+	const plan = input && typeof input === "object" ? (input as { plan?: unknown }).plan : undefined;
+	return typeof plan === "string" && plan.trim() ? plan : undefined;
 }
 
 function approvalSubjectKind(activity: ConversationActivity): ActivityKind | undefined {
