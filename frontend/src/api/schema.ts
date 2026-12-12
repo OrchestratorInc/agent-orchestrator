@@ -6905,6 +6905,24 @@ export interface paths {
         patch: operations["updateChatHibernation"];
         trace?: never;
     };
+    "/api/v1/settings/claude-in-chrome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Claude in Chrome: the choice, what it gives a chat, Claude's sign-in, restart progress and project overrides */
+        get: operations["getClaudeInChrome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose Claude in Chrome for Claude Code: follow Claude's setting, on, or off */
+        patch: operations["updateClaudeInChrome"];
+        trace?: never;
+    };
     "/api/v1/settings/commit-attribution": {
         parameters: {
             query?: never;
@@ -9479,6 +9497,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            /** @description All projects except these get the connector, including future projects. */
+            excludedProjectIds?: string[];
             /** @description Request headers of the server URL. An empty value keeps the stored one. */
             headers?: {
                 [key: string]: string;
@@ -9489,8 +9509,10 @@ export interface components {
             name?: string;
             /** @description Catalog entry this connector came from. */
             presetId?: string;
-            /** @description Project that gets the connector. Omit for all projects. */
+            /** @description Single project that gets the connector. */
             projectId?: null | string;
+            /** @description Only these projects get the connector. */
+            projectIds?: string[];
             /**
              * @description http for a server URL, stdio for a local command.
              * @enum {string}
@@ -9511,6 +9533,8 @@ export interface components {
             enabled: boolean;
             /** @description Names of the stored environment values. */
             envKeys: string[];
+            /** @description All projects except these get the connector, including future projects. */
+            excludedProjectIds?: string[];
             /** @description Names of the stored headers. */
             headerKeys: string[];
             id: string;
@@ -9518,8 +9542,10 @@ export interface components {
             key: string;
             name: string;
             presetId?: string;
-            /** @description Absent when the connector is for all projects. */
+            /** @description Single project that gets the connector. */
             projectId?: null | string;
+            /** @description Only these projects get the connector. */
+            projectIds?: string[];
             /** @description Whether a sign-in token is stored. */
             signedIn: boolean;
             /** @enum {string} */
@@ -9581,6 +9607,37 @@ export interface components {
             extensionPath: string;
             extensionVersion?: string;
             hostPath: string;
+        };
+        ControllersClaudeInChromeOverrideDTO: {
+            name: string;
+            on: boolean;
+            projectId: string;
+        };
+        ControllersClaudeInChromeProgressDTO: {
+            /** @description Open Claude Code chats as of the last check. */
+            open: number;
+            /** @description Chats restarted since the choice last changed. */
+            restarted: number;
+            /** @description Chats still to restart in the background, such as one in the middle of a reply. */
+            restarting: number;
+        };
+        ControllersClaudeInChromeStatusResponse: {
+            /** @description Whether Claude's own setting (its Enabled by default, or CLAUDE_CODE_ENABLE_CFC in the daemon's environment) turns Claude in Chrome on. */
+            claudeSetting: boolean;
+            /** @description Whether a Claude Code chat in a project that sets nothing gets Claude in Chrome under the current choice. */
+            enabled: boolean;
+            /**
+             * @description The app's choice: follow Claude's own setting, or turn it on or off for every Claude Code launch.
+             * @enum {string}
+             */
+            mode: "follow" | "on" | "off";
+            overrides: components["schemas"]["ControllersClaudeInChromeOverrideDTO"][];
+            progress: components["schemas"]["ControllersClaudeInChromeProgressDTO"];
+            /**
+             * @description How Claude Code is signed in. Claude in Chrome needs a Claude plan (claude).
+             * @enum {string}
+             */
+            signIn: "claude" | "api_key" | "cloud_provider" | "none" | "unknown";
         };
         ControllersConversationTurnArtifactResponse: {
             path: string;
@@ -10013,6 +10070,10 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersUpdateClaudeInChromeRequest: {
+            /** @enum {string} */
+            mode: "follow" | "on" | "off";
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -11576,6 +11637,8 @@ export interface components {
             orchestratorRulesFile?: string;
             postCreate?: string[];
             preRemove?: string[];
+            reviewerRules?: string;
+            reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
             symlinks?: string[];
@@ -12864,6 +12927,11 @@ export interface components {
             canvas: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
+            /**
+             * @description Claude in Chrome for every Claude Code launch (Settings, Agents, Claude Code): follow uses Claude's own setting; on and off override it. Open Claude chats restart in the background to apply a change.
+             * @enum {string}
+             */
+            claudeInChrome: "follow" | "on" | "off";
             client: string;
             cloudControlPlaneUrl: string;
             cloudEnabled: boolean;
@@ -16297,6 +16365,8 @@ export interface operations {
             query?: {
                 /** @description Read identity and limits again even when the last reading is fresh. */
                 refresh?: boolean;
+                /** @description Return cached readings and refresh stale accounts in the background. For polling displays. */
+                cached?: boolean;
             };
             header?: never;
             path?: never;
@@ -40378,6 +40448,95 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateChatHibernationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getClaudeInChrome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersClaudeInChromeStatusResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateClaudeInChrome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateClaudeInChromeRequest"];
             };
         };
         responses: {

@@ -2,7 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
@@ -1083,13 +1083,24 @@ export function isChangedWorkspaceFile(file: WorkspaceFileSummary): boolean {
 	return file.status !== "unmodified";
 }
 
-// Keep the lightweight summary query warm while the inspector is open. The
-// Files view then mounts against current cache data instead of flashing a
-// misleading zero while its first request starts. The same moment also
-// preloads the default review's diffs, because that view is unmounted until
-// the Files tab is selected.
+const REVIEW_PREFETCH_QUIET_MS = 350;
+const REVIEW_CLEANUP_INTERVAL_MS = 2_000;
+
+function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: string, target: ReviewTarget, hostId?: string) {
+	const owner = hostId ? [hostId, sessionId] : [sessionId];
+	for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
+		const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
+		queryClient.removeQueries({
+			queryKey,
+			fetchStatus: "idle",
+			predicate: (query) => query.queryKey.length === queryKey.length + fields && query.state.isInvalidated && query.getObserversCount() === 0,
+		});
+	}
+}
+
 export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
 	const queryClient = useQueryClient();
+	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId ?? "", "Unable to load workspace files", hostId),
 		enabled: Boolean(sessionId),
@@ -1100,15 +1111,34 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 	});
 	useEffect(() => {
 		if (!sessionId) return;
-		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		const unsubscribe = subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		return () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			unsubscribe();
+		};
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
 		if (!sessionId || query.data === undefined) return;
-		// A picked branch or set of changes is not what the default would warm.
-		if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[sessionUiKey(sessionId, hostId)]?.filesSelection)) return;
-		const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
-		if (!data) return;
-		void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		const key = sessionUiKey(sessionId, hostId);
+		const currentWorkspace = () => {
+			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
+			return queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
+		};
+		const warm = () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
+			if (data) void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		};
+		if (!prefetchedReviews.get(queryClient)?.has(key) || query.data === 0) return warm();
+		cleanupTimer.current ??= setTimeout(() => {
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
+			if (data?.sections) removeInvalidatedReviewQueries(queryClient, sessionId, defaultWorkspaceReviewTarget(data), hostId);
+		}, REVIEW_CLEANUP_INTERVAL_MS);
+		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
+		return () => clearTimeout(timer);
 	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
 	return sessionId ? query.data : undefined;
 }
@@ -1118,7 +1148,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const lastPrefetchedReview = new Map<string, string>();
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -1139,7 +1169,10 @@ export function defaultWorkspaceReviewTarget(data: WorkspaceFilesResponse): Revi
 export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClient, sessionId: string, data: WorkspaceFilesResponse, hostId?: string) {
 	// The Files tab count can be seeded from a files array alone. Prefetch only
 	// runs against a full workspace response.
-	if (!data.sections) return;
+	if (!data.sections) {
+		prefetchedReviews.get(queryClient)?.delete(sessionUiKey(sessionId, hostId));
+		return;
+	}
 	await prefetchReviewTargetDiffs(queryClient, { sessionId, hostId, target: defaultWorkspaceReviewTarget(data), cacheKey: sessionUiKey(sessionId, hostId) });
 }
 
@@ -1158,21 +1191,33 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	target: ReviewTarget;
 }) {
 	const files = (target.files ?? []).slice(0, WORKSPACE_REVIEW_PAGE_SIZE).filter((file) => !isDeferredReviewFile(file));
-	if (files.length === 0) return;
 	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${ignoreWhitespace}:${files.map((file) => file.path).join("\n")}`;
+
+	let reviews = prefetchedReviews.get(queryClient);
+	if (!reviews) {
+		reviews = new Map();
+		prefetchedReviews.set(queryClient, reviews);
+	}
+	if (files.length === 0 && !reviews.has(cacheKey)) return;
+	const previous = reviews.get(cacheKey);
+	let request = previous?.token === token ? previous : { token };
+	reviews.set(cacheKey, request);
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
 		const { parsePatchFiles } = await import("@pierre/diffs");
+		if (reviews.get(cacheKey) !== request) return;
 		const batches: WorkspaceFileSummary[][] = [];
 		for (let index = 0; index < files.length; index += WORKSPACE_REVIEW_BATCH_SIZE) batches.push(files.slice(index, index + WORKSPACE_REVIEW_BATCH_SIZE));
 		// An existing entry can be invalidated by a file edit without its summary
 		// version changing. Skip only if every batch is still present and fresh.
-		if (lastPrefetchedReview.get(cacheKey) === token && batches.every((batch) => {
+		if (files.length && previous === request && batches.every((batch) => {
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		lastPrefetchedReview.set(cacheKey, token);
+		request = { token };
+		reviews.set(cacheKey, request);
+		removeInvalidatedReviewQueries(queryClient, sessionId, target, hostId);
 		// A speculative read takes one connection at a time. The renderer has
 		// few to the daemon (its event streams hold most), and the view the user
 		// opens next must not queue behind a guess.
@@ -1195,6 +1240,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				staleTime: Infinity,
 				gcTime: 30 * 60 * 1000,
 			}));
+			if (reviews.get(cacheKey) !== request) return;
 		}
 
 		const filesByPath = new Map(files.map((file) => [file.path, file]));
@@ -1219,6 +1265,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 		// joins it instead of sending the same pair again. A failed read leaves
 		// no data, and the pane reads that file itself when it mounts.
 		for (const { file, identity } of endOfFile) {
+			if (reviews.get(cacheKey) !== request) return;
 			await queryClient.prefetchQuery({
 				queryKey: filesReviewEndOfFileQueryKey(sessionId, target.scope, target.selectionKey, file.path, file.fileFingerprint ?? "", identity, hostId),
 				queryFn: async ({ signal }) => {
@@ -1239,7 +1286,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			});
 		}
 	} catch {
-		if (lastPrefetchedReview.get(cacheKey) === token) lastPrefetchedReview.delete(cacheKey);
+		if (reviews.get(cacheKey) === request) reviews.delete(cacheKey);
 	}
 }
 

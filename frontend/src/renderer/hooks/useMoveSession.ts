@@ -11,28 +11,18 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { projectsWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
-import { useConnectedHosts } from "./useHostConnection";
 import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 type Project = components["schemas"]["Project"];
 
-/**
- * The other computers' projects for the repository of a session or project; a
- * computer can hold it more than once. orchestrator: that project runs one.
- * Disabled, it reads only what is already cached, so a closed menu neither
- * fetches nor subscribes. settled: every list has answered.
- */
-export function useMoveTargets(session: { hostId?: string; workspaceId: string } | undefined, enabled = true) {
+export function useMoveTargets(session: { hostId?: string; workspaceId: string } | undefined, { cachedOnly = false } = {}) {
 	const { t } = useTranslation();
-	const on = enabled && Boolean(session);
-	const localQuery = useWorkspaceQuery({ enabled: on, subscribed: on, includeCloud: false });
-	const remoteQuery = useRemoteWorkspaces({ enabled: on, subscribed: on });
-	const connected = useConnectedHosts();
+	const options = { enabled: Boolean(session) && !cachedOnly, subscribed: Boolean(session) };
+	const localQuery = useWorkspaceQuery({ ...options, includeCloud: false });
+	const remoteQuery = useRemoteWorkspaces(options);
 	const local = localQuery.data ?? [];
-	const remote = remoteQuery.data ?? [];
-	const answered = new Set([...remoteQuery.loadedProjectHostIds, ...remoteQuery.failedHostIds]);
-	const settled = (localQuery.data !== undefined || localQuery.isError) && connected.every((hostId) => answered.has(hostId));
-	if (!session) return { targets: [], settled };
+	const remote = (remoteQuery.data ?? []).filter((workspace) => workspace.hostId && !remoteQuery.failedHostIds.includes(workspace.hostId));
+	if (!session) return { targets: [] };
 	const sourceHost = session.hostId ?? LOCAL_HOST;
 	const workspaces = sourceHost === LOCAL_HOST ? local : remote.filter((workspace) => workspace.hostId === sourceHost);
 	const repoKey = workspaces.find((workspace) => workspace.id === session.workspaceId)?.repoKey;
@@ -46,7 +36,7 @@ export function useMoveTargets(session: { hostId?: string; workspaceId: string }
 			label: project.hostId === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(project.hostId) ?? project.hostId,
 			orchestrator: runsOrchestrator(project.hostId, project.projectId),
 		}));
-	return { targets, settled };
+	return { targets };
 }
 
 /** Starts, finishes and settles a session's move: the menu, the banner and the unfinished-move strip share it. */
