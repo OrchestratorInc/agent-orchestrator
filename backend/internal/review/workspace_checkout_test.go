@@ -1,0 +1,402 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	codexreview "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type workspaceProbeRuntime struct {
+	fakeRuntime
+	probe  string
+	output string
+}
+
+func (r *workspaceProbeRuntime) Create(ctx context.Context, c ports.RuntimeConfig) (ports.RuntimeHandle, error) {
+	if i := slices.Index(c.Argv, "--"); len(c.Argv) > 2 && c.Argv[1] == "agent-process" && i >= 0 {
+		c.Argv = c.Argv[i+1:]
+	}
+	if len(c.Argv) == 0 || !strings.EqualFold(strings.TrimSuffix(filepath.Base(c.Argv[0]), ".exe"), "codex") {
+		return ports.RuntimeHandle{}, fmt.Errorf("unexpected command")
+	}
+	cmd := exec.CommandContext(ctx, r.probe, "-test.run=^TestWorkspaceReviewerProbeChild$")
+	cmd.Dir = c.WorkspacePath
+	out, err := cmd.CombinedOutput()
+	r.output = string(out)
+	if err != nil {
+		return ports.RuntimeHandle{}, err
+	}
+	return r.fakeRuntime.Create(ctx, c)
+}
+
+type fixtureReviewProject struct {
+	project domain.ProjectRecord
+	repos   []domain.WorkspaceRepoRecord
+	trees   []domain.SessionWorktreeRecord
+}
+
+func (f *fixtureReviewProject) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
+	return f.project, true, nil
+}
+func (f *fixtureReviewProject) ListWorkspaceRepos(context.Context, string) ([]domain.WorkspaceRepoRecord, error) {
+	return f.repos, nil
+}
+func (f *fixtureReviewProject) ListSessionWorktrees(context.Context, domain.SessionID) ([]domain.SessionWorktreeRecord, error) {
+	return f.trees, nil
+}
+
+func TestWorkspaceReviewerCheckout(t *testing.T) {
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		o, e := c.CombinedOutput()
+		if e != nil {
+			t.Fatalf("git %v: %v %s", args, e, o)
+		}
+		return strings.TrimSpace(string(o))
+	}
+	for _, repo := range []struct{ name, branch string }{{"", "main"}, {"api", "dev"}, {"cli", "main"}} {
+		dir := filepath.Join(root, repo.name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		git(dir, "init", "-q", "-b", repo.branch)
+		if repo.name == "api" {
+			if err := os.WriteFile(filepath.Join(dir, "child-only-test.sh"), []byte("echo API_CHILD_OK\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			git(dir, "add", "child-only-test.sh")
+		}
+		git(dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture-"+repo.name)
+		if repo.name != "" {
+			git(dir, "remote", "add", "origin", "https://github.com/fixture/"+repo.name+".git")
+		}
+	}
+	sha := git(filepath.Join(root, "api"), "rev-parse", "HEAD")
+	t.Setenv("AO_FIXTURE_HEAD", sha)
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	probe := filepath.Join(t.TempDir(), name)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probe, payload, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(probe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AO_9092_PROBE", "1")
+	rt := &workspaceProbeRuntime{probe: probe}
+	l := newTestLauncher(t, codexreview.New(), rt)
+	catalog := &fixtureReviewProject{project: domain.ProjectRecord{ID: "mer", Kind: domain.ProjectKindWorkspace, RepoOriginURL: "https://github.com/fixture/root"}}
+	git(root, "remote", "add", "origin", catalog.project.RepoOriginURL)
+	worker := liveWorker()
+	worker.Metadata.WorkspacePath = root
+	worker.ReviewerHarness = domain.ReviewerCodex
+	catalog.trees = append(catalog.trees, domain.SessionWorktreeRecord{SessionID: worker.ID, RepoName: domain.RootWorkspaceRepoName, WorktreePath: root})
+	for _, name := range []string{"api", "cli"} {
+		catalog.repos = append(catalog.repos, domain.WorkspaceRepoRecord{Name: name, RelativePath: name, RepoOriginURL: "git@github.com:fixture/" + name + ".git"})
+		catalog.trees = append(catalog.trees, domain.SessionWorktreeRecord{SessionID: worker.ID, RepoName: name, WorktreePath: filepath.Join(root, name)})
+	}
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
+	launcher.onSpawn = func(spec LaunchSpec) {
+		spec.InterfaceMode = domain.ReviewerInterfaceTUI
+		if _, err := l.Spawn(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, nil, catalog, launcher)
+	ids := 0
+	e.newID = func() string { ids++; return fmt.Sprintf("fixture-%d", ids) }
+	for i, name := range []string{"api", "cli", "root"} {
+		dir := root
+		if name != "root" {
+			dir = filepath.Join(root, name)
+		}
+		head := git(dir, "rev-parse", "HEAD")
+		t.Setenv("AO_FIXTURE_HEAD", head)
+		pr := domain.PullRequest{URL: "https://github.com/fixture/" + name + "/pull/1", Provider: "github", Host: "github.com", Repo: "fixture/" + name, Number: 1, HeadSHA: head}
+		e.prs = fakePRs{prs: []domain.PullRequest{pr}}
+		_, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: domain.ReviewerCodex, PRURL: pr.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(name, strings.ReplaceAll(rt.output, root, "<root>"))
+		if launcher.spawnCount != i+1 || launcher.notified || rt.createCfg.WorkspacePath != dir || !strings.Contains(rt.output, "head_status=0") || strings.Contains(rt.output, "API_CHILD_OK") != (name == "api") {
+			t.Fatalf("incorrect reviewer process for %s", name)
+		}
+		for j := range store.runs {
+			store.runs[j].Status = domain.ReviewRunCompleted
+			store.runs[j].Verdict = domain.VerdictApproved
+		}
+	}
+	pr := domain.PullRequest{URL: "https://github.com/fixture/api/pull/2", Provider: "github", Host: "github.com", Repo: "fixture/api", Number: 2, HeadSHA: sha}
+	api := filepath.Join(root, "api")
+	remote := t.TempDir()
+	git(remote, "clone", "--no-local", "--quiet", api, "advanced")
+	advanced := filepath.Join(remote, "advanced")
+	git(advanced, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "head-advanced")
+	newHead := git(advanced, "rev-parse", "HEAD")
+	for _, tc := range []string{"missing owner", "ambiguous owner", "missing worktree", "wrong origin", "different host", "advanced head", "invalid head"} {
+		t.Run(tc, func(t *testing.T) {
+			fixture := *catalog
+			fixture.repos = slices.Clone(catalog.repos)
+			fixture.trees = slices.Clone(catalog.trees)
+			target := pr
+			switch tc {
+			case "missing owner":
+				target.Repo = ""
+			case "advanced head":
+				target.HeadSHA = newHead
+			case "invalid head":
+				target.HeadSHA = "HEAD"
+			case "different host":
+				target.Host = "gitlab.com"
+			case "ambiguous owner":
+				fixture.repos = append(fixture.repos, fixture.repos[0])
+			case "missing worktree":
+				fixture.trees = slices.Delete(fixture.trees, 1, 2)
+			case "wrong origin":
+				git(filepath.Join(root, "api"), "remote", "set-url", "origin", "https://github.com/fixture/cli")
+				defer git(filepath.Join(root, "api"), "remote", "set-url", "origin", "https://github.com/fixture/api")
+			}
+			guard := &fakeLauncher{alive: true}
+			st := &fakeStore{}
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{target}}, &fixture, guard)
+			if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: target.URL}); err == nil || guard.spawned || guard.notified || len(st.runs) > 0 || st.review != nil || st.upsertCalls != 0 {
+				t.Fatalf("unsafe routing: err=%v", err)
+			}
+		})
+	}
+	second := pr
+	second.URL = "https://github.com/fixture/cli/pull/3"
+	second.Repo = "fixture/cli"
+	second.Number = 3
+	second.HeadSHA = git(filepath.Join(root, "cli"), "rev-parse", "HEAD")
+	inputs := []domain.PullRequest{pr, second}
+	e.projects = catalog
+	if _, _, err := e.workspaceBatch(t.Context(), worker, inputs, Plan(inputs, nil), false); err == nil {
+		t.Fatal("accepted mixed-repository batch")
+	}
+	selected, dir, err := e.workspaceBatch(t.Context(), worker, inputs, Plan(inputs, nil), true)
+	if err != nil || len(selected) != 1 || selected[0].PRURL != pr.URL || dir != filepath.Join(root, "api") {
+		t.Fatalf("auto batch: %v %s %v", selected, dir, err)
+	}
+	t.Run("auto does not validate unrelated checkout", func(t *testing.T) {
+		original := catalog.trees
+		t.Cleanup(func() { catalog.trees = original })
+		catalog.trees = slices.Clone(original[:2])
+		due := Plan(inputs, nil)
+		filtered, checkout, err := e.workspaceBatch(t.Context(), worker, inputs, due, true)
+		if err != nil || len(filtered) != 1 || filtered[0].PRURL != pr.URL || checkout != api {
+			t.Fatalf("unrelated missing checkout blocked selected batch: %v %q %v", filtered, checkout, err)
+		}
+		if _, _, err := e.workspaceBatch(t.Context(), worker, inputs, due[1:], true); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("selected missing checkout accepted: %v", err)
+		}
+	})
+
+	t.Run("legacy root without a session worktree row", func(t *testing.T) {
+		project := catalog.project
+		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}
+		for _, canonicalOnly := range []bool{false, true} {
+			if canonicalOnly {
+				project.Config.CanonicalRepoURL = project.RepoOriginURL
+				project.RepoOriginURL = ""
+			}
+			got, err := reviewCheckout(t.Context(), project, worker, catalog.repos, catalog.trees[1:], rootPR, rootPR.HeadSHA)
+			if err != nil || got != root {
+				t.Fatalf("canonicalOnly=%t: checkout=%q err=%v", canonicalOnly, got, err)
+			}
+		}
+		if _, err := reviewCheckout(t.Context(), project, worker, catalog.repos, nil, rootPR, "HEAD"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("legacy root accepted unpinned head: %v", err)
+		}
+	})
+	t.Run("root reached through a Linux symlink", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("Linux symlink coverage")
+		}
+		alias := filepath.Join(t.TempDir(), "workspace")
+		if err := os.Symlink(root, alias); err != nil {
+			t.Fatal(err)
+		}
+		linkedWorker := worker
+		linkedWorker.Metadata.WorkspacePath = alias
+		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root"}
+		if got, err := reviewCheckout(t.Context(), catalog.project, linkedWorker, catalog.repos, nil, rootPR, git(root, "rev-parse", "HEAD")); err != nil || got != alias {
+			t.Fatalf("verified root alias: checkout=%q err=%v", got, err)
+		}
+	})
+	t.Run("untracked due pull request", func(t *testing.T) {
+		due := Plan(inputs, nil)
+		for _, prs := range [][]domain.PullRequest{nil, inputs[:1]} {
+			for _, auto := range []bool{false, true} {
+				_, _, err := e.workspaceBatch(t.Context(), worker, prs, due, auto)
+				if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "not tracked in this workspace") {
+					t.Fatalf("auto=%t prs=%d: error=%v", auto, len(prs), err)
+				}
+			}
+		}
+	})
+	t.Run("busy automatic sweep defers without replacing workspace reviewer", func(t *testing.T) {
+		harness := domain.ReviewerCodex
+		row := domain.Review{ID: "busy-workspace-review", SessionID: worker.ID, Harness: harness, ReviewerHandleID: "busy-pane"}
+		st := &fakeStore{review: &row, runs: []domain.ReviewRun{
+			{ID: "running", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: pr.URL, TargetSHA: pr.HeadSHA, Status: domain.ReviewRunRunning},
+		}}
+		launcher := &fakeLauncher{alive: true}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, launcher)
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+		if err != nil || result.Created || launcher.spawned || launcher.notified || len(st.runs) != 1 || st.runs[0].Status != domain.ReviewRunRunning {
+			t.Fatalf("busy auto sweep modified active work: result=%+v err=%v", result, err)
+		}
+	})
+	t.Run("restore requires historical checkout provenance", func(t *testing.T) {
+		for _, prs := range []bool{false, true} {
+			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, &fakeLauncher{})
+			if !prs {
+				eng.prs = nil
+			}
+			if path, err := eng.restoreWorkspaceReviewer(t.Context(), worker, domain.Review{}, nil); path != "" || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("restore lacks provenance: checkout=%q err=%v", path, err)
+			}
+		}
+	})
+
+	t.Run("origin identity is case-insensitive only for GitHub", func(t *testing.T) {
+		git(api, "remote", "set-url", "origin", "https://github.com/FIXTURE/API.git")
+		t.Cleanup(func() { git(api, "remote", "set-url", "origin", "https://github.com/fixture/api.git") })
+		if got, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, catalog.trees, pr, pr.HeadSHA); err != nil || got != api {
+			t.Fatalf("equivalent GitHub origin failed: %q %v", got, err)
+		}
+		git(api, "remote", "set-url", "origin", "https://gitlab.com/FIXTURE/api.git")
+		repos := slices.Clone(catalog.repos)
+		repos[0].RepoOriginURL = "https://gitlab.com/fixture/api.git"
+		target := pr
+		target.Provider, target.Host = "gitlab", "gitlab.com"
+		if _, err := reviewCheckout(t.Context(), catalog.project, worker, repos, catalog.trees, target, target.HeadSHA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("different GitLab namespace accepted: %v", err)
+		}
+	})
+
+	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceTUI, domain.ReviewerInterfaceChat} {
+		t.Run("restore "+string(mode), func(t *testing.T) {
+			harness := domain.ReviewerCodex
+			row := domain.Review{ID: "retained", SessionID: worker.ID, Harness: harness, InterfaceMode: mode, ReviewerLaunchID: "previous-launch"}
+			st := &fakeStore{review: &row, recoverableReviews: []domain.Review{row}, runs: []domain.ReviewRun{
+				{ID: "old-api", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: pr.URL, TargetSHA: sha, LaunchID: row.ReviewerLaunchID, CreatedAt: time.Unix(1, 0), Status: domain.ReviewRunCompleted},
+				{ID: "new-cli", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: second.URL, TargetSHA: second.HeadSHA, LaunchID: "unrelated", CreatedAt: time.Unix(2, 0), Status: domain.ReviewRunFailed},
+			}}
+			restorer := &fakeLauncher{handle: "restored", interfaceMode: mode}
+			engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, restorer)
+			// The chat startup recovery path may run before the PR tracker is
+			// available; terminal restore must also work after a PR is untracked.
+			if mode == domain.ReviewerInterfaceChat {
+				engine.prs = nil
+			} else {
+				engine.prs = fakePRs{prs: []domain.PullRequest{second}}
+			}
+			var err error
+			if mode == domain.ReviewerInterfaceChat {
+				err = engine.RecoverChatReviewers(t.Context())
+			} else {
+				_, err = engine.RestoreReviewer(t.Context(), worker.ID)
+			}
+			if err != nil || !restorer.restored || restorer.gotSpec.WorkspacePath != api {
+				t.Fatalf("restore used wrong checkout: restored=%t cwd=%q err=%v", restorer.restored, restorer.gotSpec.WorkspacePath, err)
+			}
+			restorer.restored = false
+			// No run carries the generation just created by the restore.
+			// Different prior checkout owners must not be guessed.
+			if _, err := engine.RestoreReviewer(t.Context(), worker.ID); !errors.Is(err, ErrInvalid) || restorer.restored {
+				t.Fatalf("ambiguous second restore launched: restored=%t err=%v", restorer.restored, err)
+			}
+			st.runs = st.runs[:1]
+			if _, err := engine.RestoreReviewer(t.Context(), worker.ID); err != nil || !restorer.restored || restorer.gotSpec.WorkspacePath != api {
+				t.Fatalf("unambiguous second restore failed: restored=%t cwd=%q err=%v", restorer.restored, restorer.gotSpec.WorkspacePath, err)
+			}
+		})
+	}
+	t.Run("replacement write failure restores prior terminal launch", func(t *testing.T) {
+		harness := domain.ReviewerCodex
+		old := domain.Review{
+			ID: "retained-workspace-review", SessionID: worker.ID, ProjectID: worker.ProjectID,
+			Harness: harness, InterfaceMode: domain.ReviewerInterfaceTUI,
+			ReviewerHandleID: "prior-pane", ReviewerLaunchID: "prior-launch", AgentSessionID: "prior-native",
+			ReviewerActivityState: domain.ActivityExited,
+		}
+		writeErr := errors.New("final workspace replacement write failed")
+		st := &fakeStore{review: &old, upsertErr: writeErr, upsertErrCall: 3}
+		launcher := &fakeLauncher{handle: "replacement-pane", alive: true}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{pr}}, catalog, launcher)
+		if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: pr.URL}); !errors.Is(err, writeErr) {
+			t.Fatalf("Trigger error = %v, want final persistence failure", err)
+		}
+		if !launcher.spawned || launcher.gotSpec.WorkspacePath != api || launcher.destroyCalls != 1 || launcher.destroyedHandle != "replacement-pane" {
+			t.Fatalf("only the failed checkout replacement should be destroyed: spawned=%t cwd=%q destroys=%d destroyed=%q", launcher.spawned, launcher.gotSpec.WorkspacePath, launcher.destroyCalls, launcher.destroyedHandle)
+		}
+		if got := st.review; got == nil || got.ReviewerHandleID != old.ReviewerHandleID || got.ReviewerLaunchID != old.ReviewerLaunchID || got.AgentSessionID != old.AgentSessionID || got.ReviewerActivityState != old.ReviewerActivityState {
+			t.Fatalf("stored reviewer = %+v, want prior pane, launch, native session and activity restored", got)
+		}
+		if len(st.runs) != 1 || st.runs[0].Status != domain.ReviewRunFailed {
+			t.Fatalf("runs = %+v, want only the replacement attempt failed", st.runs)
+		}
+	})
+	// Single-repository projects use the worker's checkout even with legacy PR metadata.
+	catalog.project.Kind = domain.ProjectKindSingleRepo
+	normal := &fakeLauncher{handle: "review-mer-1"}
+	e = newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), catalog, normal)
+	if _, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{}); err != nil || normal.gotSpec.WorkspacePath != root {
+		t.Fatalf("single repo: %v %s", err, normal.gotSpec.WorkspacePath)
+	}
+}
+
+func TestWorkspaceReviewerProbeChild(t *testing.T) {
+	if os.Getenv("AO_9092_PROBE") != "1" {
+		return
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("cwd=" + cwd)
+	cmd := exec.Command("git", "cat-file", "-e", os.Getenv("AO_FIXTURE_HEAD")+"^{commit}")
+	if err := cmd.Run(); err != nil {
+		var e *exec.ExitError
+		if errors.As(err, &e) {
+			fmt.Printf("head_status=%d\n", e.ExitCode())
+		} else {
+			t.Fatal(err)
+		}
+	} else {
+		fmt.Println("head_status=0")
+	}
+	if _, err := os.ReadFile("child-only-test.sh"); err == nil {
+		fmt.Println("API_CHILD_OK")
+		fmt.Println("marker_status=0")
+	} else {
+		fmt.Println("marker_status=2")
+	}
+}

@@ -4813,7 +4813,14 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
+		// Claiming the queued turn marks it running before SendTurn is called.
+		// Wait for the provider binding before checking what was actually sent.
+		for _, turn := range s.Turns {
+			if turn.ID == queued.ID {
+				return turn.State == domain.TurnStateRunning && turn.ProviderTurnID != ""
+			}
+		}
+		return false
 	})
 	states := turnStateByText(t, snapshot)
 	if states["first"] != domain.TurnStateCompleted {
