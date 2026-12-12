@@ -213,6 +213,13 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 		}
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		// While an input method composes, its keys are its own: Escape cancels the
+		// candidate and Enter confirms it. Leave them to it, and keep them from
+		// the panes above, which would close the reply and drop the draft.
+		if (event.nativeEvent.isComposing || event.keyCode === 229) {
+			event.stopPropagation();
+			return;
+		}
 		const mod = event.metaKey || event.ctrlKey;
 		if (mod && event.key === "Enter") {
 			event.preventDefault();
