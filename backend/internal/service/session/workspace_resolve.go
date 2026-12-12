@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -50,7 +51,7 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	if trimmed == "" {
 		return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "path is required", nil)
 	}
-	target := expandHomePath(trimmed)
+	target := trimSlashBeforeDrive(runtime.GOOS, expandHomePath(trimmed))
 	if !filepath.IsAbs(target) {
 		// A rooted path that is not absolute here (a Unix path on a Windows
 		// daemon, a Windows drive or UNC path on a Unix one, or a drive-relative
