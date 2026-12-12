@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -136,7 +137,7 @@ func (s *Service) workspaceSourcePaths(ctx context.Context, id domain.SessionID,
 			return
 		}
 		path := joinWorkspaceRelative(source.prefix, rel)
-		if keep != nil && !keep(path) {
+		if !utf8.ValidString(path) || (keep != nil && !keep(path)) {
 			return
 		}
 		if _, ok := seen[path]; ok {

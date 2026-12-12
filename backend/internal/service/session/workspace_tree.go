@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -363,7 +364,7 @@ func scratchWorkspaceTreeChildren(root, dir string) ([]WorkspaceTreeEntry, bool,
 	truncated := false
 	for _, entry := range dirEntries {
 		name := entry.Name()
-		if name == ".git" {
+		if name == ".git" || !utf8.ValidString(name) {
 			continue
 		}
 		if len(entries) >= maxWorkspaceFiles {
