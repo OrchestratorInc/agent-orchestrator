@@ -1,8 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride } from "./ChatTimelineItems";
+import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -74,6 +76,8 @@ export function ElicitationDock({
 }
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+	const bubbles = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"
@@ -90,6 +94,42 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
+
+	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
+	// answer as the user's, as if both had been said in the conversation.
+	if (bubbles) {
+		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
+			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
+			: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
+		return (
+			<section aria-label="Agent question history" className={cn("flex min-w-0 flex-col gap-2.5", face !== undefined && "ml-7")}>
+				{asked.map((question, index) => {
+					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
+					return (
+						<Fragment key={question.key}>
+							<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
+								<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
+								{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
+								{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+							</div>
+							{answers.length > 0 ? (
+								<div className="flex justify-end" data-history-answer="">
+									<div className={cn(humanBubbleClass(), "break-words")}>
+										{answers.map(([name, property]) => (
+											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
+										))}
+									</div>
+								</div>
+							) : index === asked.length - 1 ? (
+								// Not the user's words, so not their bubble.
+								<p className="text-xs text-muted-foreground">{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome}</p>
+							) : null}
+						</Fragment>
+					);
+				})}
+			</section>
+		);
+	}
 
 	return (
 		<section aria-label="Agent question history" className="min-w-0 space-y-3 rounded-lg border border-border bg-surface/45 p-3 text-xs leading-relaxed">
@@ -127,10 +167,7 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 	content?: Record<string, unknown>;
 	labelled?: boolean;
 }) {
-	const answers = properties.filter(([name]) => {
-		const value = content?.[name];
-		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
-	});
+	const answers = givenAnswers(properties, content);
 	if (answers.length === 0) {
 		return <p className="text-muted-foreground">{content ? "No answer provided" : "Answer unavailable"}</p>;
 	}
@@ -153,6 +190,14 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 			))}
 		</dl>
 	);
+}
+
+/** The fields the user gave an answer for. */
+function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
+	return properties.filter(([name]) => {
+		const value = content?.[name];
+		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
+	});
 }
 
 function answerText(property: Record<string, unknown>, value: unknown): string {

@@ -56,6 +56,7 @@ vi.mock("../chat/SessionChatSurface", async () => {
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
 	PageTopbar: ({ lead, actions }: { lead: React.ReactNode; actions: React.ReactNode }) => <header>{lead}{actions}</header>,
+	PageTopbarTrailingAction: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
@@ -76,6 +77,7 @@ vi.mock("../SessionInspector", () => ({
 }));
 vi.mock("../SessionQuickDetails", () => ({
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX: 940,
+	QUICK_DETAILS_INSET_PX: 10,
 	QUICK_DETAILS_RESERVE_PX: 316,
 	SessionQuickDetailsFloatingPanel: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="overview">{children}</div> : null),
 	SessionQuickDetailsPanel: (props: { onOpenInspectorView: (view: string) => void }) => {
@@ -397,7 +399,7 @@ describe("BotChatView", () => {
 			expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({
 				heading: expect.objectContaining({ label: "Release bot" }),
 				orchestrator: true,
-				sessionCount: 2,
+				botSessions: [expect.objectContaining({ id: "w1" }), expect.objectContaining({ id: "w2" })],
 				subagentsAvailable: false,
 			}));
 			await userEvent.click(within(screen.getByTestId("overview")).getByRole("button", { name: "open Browser" }));

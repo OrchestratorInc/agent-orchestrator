@@ -44,6 +44,7 @@ import {
 	Ban,
 	Brain,
 	ChevronDown,
+	Check,
 	ChevronRight,
 	CircleAlert,
 	CircleCheck,
@@ -151,7 +152,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, OriginPreviewMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -162,8 +163,10 @@ import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
+import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
@@ -681,6 +684,18 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	);
 }
 
+/** Where a bot's chat went back to the project's orchestrator (Orchestrator V2 turned off): the bot's chat stays above it as it was. */
+export function OrchestratorV1Marker() {
+	const { t } = useTranslation();
+	return (
+		<div role="separator" aria-label={t("projectBots.switchMarker.back")} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+			<span aria-hidden="true" className="min-w-0 truncate">{t("projectBots.switchMarker.back")}</span>
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+		</div>
+	);
+}
+
 /** Switch lines that opened in this window, so a remount (a windowed chat scrolling) does not open one again. */
 const openedSwitchLines = new Set<string>();
 
@@ -718,7 +733,6 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
 				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
-				<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
 				{bot ? (
 					<div
 						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
@@ -726,10 +740,12 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 					>
 						<div className="min-w-0 overflow-hidden">
 							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap pl-1", reveal === "open" ? "truncate" : "w-max")}>· {bot.name}</span>
+							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{t("projectBots.switchMarker.named", { name: bot.name })}</span>
 						</div>
 					</div>
-				) : null}
+				) : (
+					<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
+				)}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 		</div>
@@ -1450,11 +1466,48 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/**
+ * The commands the turn ran, in order, for a bubbles chat: a command the reply
+ * names shows whether it passed when the agent ran that same command.
+ */
+export const TurnCommandRuns = createContext<readonly { command: string; failed: boolean }[]>([]);
+
+/**
+ * A line of code the reply gives, as a card of its own in a bubbles chat. A command
+ * carries the terminal mark and how its last run in this turn ended; any other
+ * line, such as a file path, is plain.
+ */
+function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?: boolean }) {
+	const { t } = useTranslation();
+	const runs = useContext(TurnCommandRuns);
+	// The agent often runs it from another folder, as `cd app && npm run build`.
+	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
+	return (
+		<div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
+			<code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre font-mono text-xs text-foreground" title={command}>{command}</code>
+			{run ? (
+				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
+					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
+					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
+				</span>
+			) : null}
+		</div>
+	);
+}
+
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
 /** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
 export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+
+/**
+ * Set on the orchestrator's own chat of a project that has been a bot: how the
+ * bot's stretch of that chat is drawn (its face, and bubbles or the full chat).
+ */
+export const BotEraLook = createContext<{ face: ReactNode; bubbles: boolean } | undefined>(undefined);
 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);
@@ -1655,6 +1708,30 @@ export function HumanMessage({
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
+	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
+	const bubbleChat = useContext(BubbleReplies);
+	const messageActions = (
+		<>
+			<MessageTimestamp createdAt={message.createdAt} />
+			{onEdit && onEditStart && message.turnId ? (
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-sm"
+					onClick={onEditStart}
+					aria-label="Edit user message"
+				>
+					<Pencil aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+			<CopyButton
+				text={visibleMessageText}
+				label="Copy user message"
+				compact
+			/>
+		</>
+	);
+	const besideBubble = bubbleChat && showBubble && !aside && !message.fromAside;
 	// The editor's Cancel and Send take that same line, so starting an edit moves nothing.
 	const editActionRowClass = "mt-1 flex h-7 items-center gap-1";
 	return (
@@ -1742,6 +1819,12 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
+						<div className={besideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						{besideBubble ? (
+							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
+								{messageActions}
+							</div>
+						) : null}
 						<div
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
@@ -1759,31 +1842,18 @@ export function HumanMessage({
 								) : null}
 							</CollapsibleHumanBody>
 						</div>
+						</div>
 					) : null}
 				</>
 			)}
-			{editing ? null : (
+			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
-						<MessageTimestamp createdAt={message.createdAt} />
-						{onEdit && onEditStart && message.turnId ? (
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								onClick={onEditStart}
-								aria-label="Edit user message"
-							>
-								<Pencil aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						) : null}
-						<CopyButton
-							text={visibleMessageText}
-							label="Copy user message"
-							compact
-						/>
-					</div>
+					{besideBubble ? null : (
+						<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+							{messageActions}
+						</div>
+					)}
 					{branchPoint && onActivateBranch ? (
 						<ConversationBranchNavigator
 							point={branchPoint}
@@ -1984,11 +2054,21 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const leadReply = useContext(BubbleLeadReply);
 	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
+	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
+	// Always the same tree, so a reply that splits while it streams keeps the bubbles it already drew.
+	// The artifacts the reply links to, shown as cards under its bubbles.
+	const [artifactLinks, setArtifactLinks] = useState<readonly string[]>([]);
+	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
+	const bubbleParts = useMemo(() => {
+		if (!bubble) return undefined;
+		return replyBubbleParts(visibleText);
+	}, [bubble, visibleText]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
 	// when the turn settles, so nothing moves.
-	const copyReady = showCopy && !message.streaming && !live;
+	// In a bubbles chat every reply is a message of its own, so each one copies, not only the turn's last.
+	const copyReady = (showCopy || bubble) && !message.streaming && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
@@ -2013,21 +2093,49 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
-			<div
-				data-chat-message-body=""
-				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
-			>
+			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
+			{bubbleParts ? (
+				// A long reply reads as several small bubbles, and a table as a box of its own.
+				// One body still holds them all, so find and comments read it as one message.
+				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-2.5">
+					{bubbleParts.map((part, index) => {
+						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
+						const cards = lines.length > 0 ? lines : undefined;
+						return (
+						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
+						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
+						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
+							{cards ? (
+								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
+								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
+									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
+								</div>
+							) : (
+							<div
+								data-bubble-part={part.kind}
+								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+							>
+								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
+							</div>
+							)}
+							{copyReady ? (
+								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									<div className="size-7 shrink-0">
+										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
+									</div>
+									<MessageTimestamp createdAt={message.createdAt} />
+								</div>
+							) : null}
+						</div>
+					);})}
+					<ReplyArtifactCards hrefs={artifactLinks} />
+				</div>
+			) : (
+			<div data-chat-message-body="">
 				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
 			</div>
-			{bubble && copyReady ? (
-				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
-				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-					<div className="size-7 shrink-0">
-						<CopyButton text={message.text} label="Copy message as markdown" compact />
-					</div>
-					<MessageTimestamp createdAt={message.createdAt} />
-				</div>
-			) : null}
+			)}
+			</ArtifactLinkReport.Provider>
 			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
@@ -2212,6 +2320,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const reducedMotion = useReducedMotion();
 	const labelId = useId();
 	const markOverride = useContext(LiveWorkingMarkOverride);
+	const bubbles = useContext(BubbleReplies);
 	const hideStartup = useContext(HideLiveStartup);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
@@ -2258,6 +2367,20 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
+	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
+	// nothing else. A failed start and a provider retry keep the row that explains them.
+	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
+		const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
+		return (
+			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
+				<BotWorkingBubble
+					face={markOverride}
+					label={said}
+					phrase={said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task)}
+				/>
+			</div>
+		);
+	}
 	const row = (
 		<>
 			<span aria-hidden="true" className={markOverride && !failed ? "flex shrink-0 items-center" : STEP_MARK_SLOT_CLASS}>
@@ -5413,10 +5536,31 @@ export function TurnChangedFiles({
 	 */
 	items?: ConversationItem[];
 }) {
+	const { t } = useTranslation();
+	const bubbleReplies = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
 	const [expanded, setExpanded] = useState(false);
 	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	if (diff.files.length === 0) return null;
+	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
+	if (bubbleReplies) {
+		return (
+			<button
+				type="button"
+				onClick={onReview}
+				disabled={!onReview}
+				// Under the bubbles, past the face's column.
+				className={cn("flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover", face !== undefined && "ml-7")}
+				data-turn-changes=""
+			>
+				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
+				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
+				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
+			</button>
+		);
+	}
 
 	const previewLimit = 4;
 	const hidden = Math.max(0, diff.files.length - previewLimit);

@@ -37,6 +37,15 @@ type SettingsService interface {
 // disagree with the others.
 type SettingsController struct {
 	Svc SettingsService
+	// Orchestrators marks each orchestrator's conversation when Orchestrator
+	// V2 is turned off; nil leaves the conversations unmarked.
+	Orchestrators OrchestratorModeMarker
+}
+
+// OrchestratorModeMarker marks, in each project's orchestrator conversation,
+// where it went back from Orchestrator V2 to V1.
+type OrchestratorModeMarker interface {
+	MarkOrchestratorsV1(ctx context.Context)
 }
 
 // Register mounts the settings routes.
@@ -205,7 +214,7 @@ type OrchestratorModeSettings interface {
 }
 
 // setOrchestratorMode switches which interface the app shows. Nothing in the
-// daemon reads it.
+// daemon reads it; going back to V1 marks the orchestrators' conversations.
 func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.Request) {
 	svc, ok := c.Svc.(OrchestratorModeSettings)
 	if c.Svc == nil || !ok {
@@ -229,6 +238,10 @@ func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
+		// The mode is saved; the markers are written even if the client has gone.
+		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }

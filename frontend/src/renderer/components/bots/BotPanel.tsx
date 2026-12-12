@@ -174,7 +174,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 	const ops = useBotOps();
 	const sessions = ops.sessions;
 	return (
-		<div className={cn("flex flex-col gap-6 p-4", className)}>
+		<div className={cn("flex flex-col gap-6 p-4 pb-6", className)}>
 			<div className="flex flex-col items-center gap-1 text-center">
 				<BotLookPopover
 					name={bot.name}

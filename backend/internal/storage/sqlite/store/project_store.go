@@ -675,6 +675,16 @@ func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config doma
 // MarkProjectOrchestratorV2 sets only the orchestrator identity's V2Marked
 // flag, against the config stored at the time of the write.
 func (s *Store) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	return s.setProjectOrchestratorV2Marked(ctx, id, true)
+}
+
+// UnmarkProjectOrchestratorV2 clears only the orchestrator identity's V2Marked flag,
+// against the config stored at the time of the write.
+func (s *Store) UnmarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	return s.setProjectOrchestratorV2Marked(ctx, id, false)
+}
+
+func (s *Store) setProjectOrchestratorV2Marked(ctx context.Context, id string, marked bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -694,7 +704,7 @@ func (s *Store) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool,
 		if config.Identity != nil {
 			identity = *config.Identity
 		}
-		identity.V2Marked = true
+		identity.V2Marked = marked
 		config.Identity = &identity
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {

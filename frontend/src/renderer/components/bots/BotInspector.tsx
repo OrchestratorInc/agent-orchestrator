@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { sessionBrowserUnavailable } from "../../lib/artifact-preview";
@@ -13,6 +14,7 @@ import type { ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionInspector } from "../SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
+	QUICK_DETAILS_INSET_PX,
 	QUICK_DETAILS_RESERVE_PX,
 	SessionQuickDetailsFloatingPanel,
 	SessionQuickDetailsPanel,
@@ -21,6 +23,8 @@ import {
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
 import { type BotView, useBotOps } from "./bot-ops";
+
+const NO_SESSIONS: WorkspaceSession[] = [];
 
 /**
  * A bot's page with the modular sidebar on (Developer mode) gets a session
@@ -50,7 +54,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const quickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
-	const sessionCount = useBotOps().sessions.data?.length;
+	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
+	const navigate = useNavigate();
+	const openSession = useCallback((sessionId: string) => void navigate({ to: "/sessions/$sessionId", params: { sessionId } }), [navigate]);
 
 	// The page opens and closes the rail; the store hears it, so the inspector agrees.
 	useLayoutEffect(() => {
@@ -133,6 +139,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				onDismiss={closeQuickDetails}
 				reserveSpace={canDock}
 				sessionKey={uiKey}
+				// Under the top bar, whose band the rail shares, as on a session's page.
+				maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
+				topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 			>
 				<SessionQuickDetailsPanel
 					heading={identity}
@@ -142,7 +151,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					onOpenInspectorView={openView}
 					orchestrator
 					session={home}
-					sessionCount={sessionCount}
+					botSessions={botSessions}
+					onOpenSession={openSession}
 					subagentsAvailable={subagentsAvailable}
 				/>
 			</SessionQuickDetailsFloatingPanel>

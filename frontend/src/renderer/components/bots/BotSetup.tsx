@@ -1,6 +1,7 @@
 import { Check, ExternalLink, FolderOpen, GitFork, TriangleAlert } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
@@ -18,7 +19,9 @@ import {
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { LAST_CLONE_DESTINATION_KEY, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
+import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -523,6 +526,7 @@ export function BotSetup({ bot, record, onRecord }: {
 	};
 	const pickedBlocked = picked.some((path) => blocked[path]);
 	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
+	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
 	let footerStart: ReactNode;
@@ -550,7 +554,7 @@ export function BotSetup({ bot, record, onRecord }: {
 					<FolderOpen aria-hidden="true" />
 					{t("bots.repos.openFolder")}
 				</Button>
-				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openClone()}>
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => cloning.start()}>
 					<GitFork aria-hidden="true" />
 					{t("bots.repos.clone")}
 				</Button>
@@ -572,7 +576,9 @@ export function BotSetup({ bot, record, onRecord }: {
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 			{/* In a bubbles chat the question sits under the bubbles, past the face beside them. */}
 			<div className={bubble ? "pl-7" : "contents"}>
-			{step === "repos" && toSetUp ? (
+			{cloning.flow ? (
+				<div className="flex flex-col gap-3.5">{cloning.body}</div>
+			) : step === "repos" && toSetUp ? (
 				<BotRepoSetupQueue
 					items={toSetUp}
 					look={bot.color}
@@ -600,7 +606,218 @@ export function BotSetup({ bot, record, onRecord }: {
 				/>
 			) : null}
 			</div>
+			{cloning.status}
 			{adding.elements}
 		</div>
 	);
+}
+
+type CloneFlow =
+	| { stage: "link"; url: string; error?: string }
+	| { stage: "folder"; url: string; name: string; error?: string }
+	| { stage: "cloning"; url: string; name: string; progress: CloneProgress | null };
+
+function lastCloneParent(): { parent: string; remembered: boolean } {
+	try {
+		const parent = window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
+		if (parent) return { parent, remembered: true };
+	} catch {
+		// Storage can be blocked; the default folder still works.
+	}
+	return { parent: "~/ao/projects", remembered: false };
+}
+
+function isAbort(error: unknown) {
+	return error instanceof DOMException && error.name === "AbortError";
+}
+
+/** The clone's first question: the repo's link, typed into the card. */
+function CloneLinkCard({ initial, error, onBack, onContinue }: {
+	initial: string;
+	error?: string;
+	onBack: () => void;
+	onContinue: (url: string) => void;
+}) {
+	const { t } = useTranslation();
+	const [draft, setDraft] = useState(initial);
+	const question = t("bots.setup.clone.askLink");
+	const url = draft.trim();
+	return (
+		<div role="group" aria-label={question} className={cn(CARD_CLASS, "pt-3")} data-setup-question="">
+			<p className="px-3 pt-0.5 pb-0.5 text-sm font-medium text-foreground">{question}</p>
+			<p className="px-3 pb-2 text-xs text-muted-foreground">{t("createProject.cloneCredentialsHint")}</p>
+			<div className="px-2.5 py-1">
+				<Input
+					aria-label={question}
+					autoFocus
+					value={draft}
+					maxLength={4096}
+					placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
+					onChange={(event) => setDraft(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Enter" && url) {
+							event.preventDefault();
+							onContinue(url);
+						}
+						if (event.key === "Escape") {
+							event.preventDefault();
+							onBack();
+						}
+					}}
+					className="h-8"
+				/>
+			</div>
+			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
+			<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
+				<span className="flex-1" />
+				<Button variant="quiet" size="sm" className="text-muted-foreground" onClick={onBack}>
+					{t("bots.setup.clone.back")}
+				</Button>
+				<Button variant="primary" size="sm" disabled={!url} onClick={() => onContinue(url)}>
+					{t("bots.setup.continue")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** The link once given: the question and its answer on one line, with Change until the clone starts. */
+function CloneLinkRecord({ url, color, onChange }: { url: string; color: string; onChange?: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<div className={cn(CARD_CLASS, "pt-2.5")} data-setup-record="clone">
+			<p className="px-3 pt-0.5 pb-1.5 text-sm text-muted-foreground">{t("bots.setup.clone.askLink")}</p>
+			<div className="flex min-h-10 min-w-0 items-center gap-3 px-2.5 py-1 text-sm text-foreground">
+				<LetterBadge color={color} picked><Check className="size-icon-xs" /></LetterBadge>
+				<span className="min-w-0 flex-1 truncate">{url}</span>
+				{onChange ? (
+					<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={onChange}>
+						{t("bots.setup.change")}
+					</Button>
+				) : null}
+			</div>
+		</div>
+	);
+}
+
+/**
+ * Clone a repo asked in the chat, in place of the clone dialog, as two small
+ * question cards: the repo's link, then where to clone it. Each answer folds
+ * into a one-line record with Change and the next question opens under it.
+ * The clone then runs as the bot's bubble, naming the step it is on. Once
+ * cloned, the repo is added (picked) and the repos question comes back.
+ */
+function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string) => void }) {
+	const { t } = useTranslation();
+	const bubble = useContext(BubbleReplies);
+	const clone = usePreparedClone();
+	const [flow, setFlow] = useState<CloneFlow>();
+	// The destination check before the clone, so Cancel and leaving the page stop it too and no clone starts after them.
+	const checking = useRef<AbortController | null>(null);
+	useEffect(() => () => checking.current?.abort(), []);
+
+	const start = () => setFlow({ stage: "link", url: "" });
+
+	const takeLink = (url: string) => {
+		const name = repositoryNameFromGitUrl(url);
+		setFlow(name ? { stage: "folder", url, name } : { stage: "link", url, error: t("createProject.cloneInvalidUrl") });
+	};
+
+	const cloneInto = async (url: string, name: string, parent: string) => {
+		setFlow({ stage: "cloning", url, name, progress: null });
+		try {
+			const controller = new AbortController();
+			checking.current = controller;
+			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+			if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+			if (check.exists) {
+				if (check.canUseExisting) {
+					onCloned(check.path);
+					setFlow(undefined);
+				} else {
+					setFlow({ stage: "folder", url, name, error: t("createProject.cloneDestinationConflict", { path: check.path }) });
+				}
+				return;
+			}
+			const prepared = await clone.prepare(url, parent, (progress) =>
+				setFlow((current) => (current?.stage === "cloning" ? { ...current, progress } : current)),
+			);
+			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
+			await clone.cleanup();
+			try {
+				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, parent);
+			} catch {
+				// Only the next default folder is lost.
+			}
+			onCloned(prepared.path);
+			setFlow(undefined);
+		} catch (err) {
+			// A cancelled clone goes back to the folder question; a failed one to the link, with why.
+			setFlow(isAbort(err) ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
+		}
+	};
+
+	let body: ReactNode = null;
+	let status: ReactNode = null;
+	if (flow?.stage === "link") {
+		// Keyed by the error so a failed clone opens the card again with its link.
+		body = <CloneLinkCard key={flow.error ?? ""} initial={flow.url} error={flow.error} onBack={() => setFlow(undefined)} onContinue={takeLink} />;
+	} else if (flow?.stage === "folder") {
+		const { url, name } = flow;
+		const { parent, remembered } = lastCloneParent();
+		const choices: Choice[] = [
+			{
+				id: "last",
+				label: parent,
+				hint: t("bots.setup.clone.folderHint", { path: joinCloneDestination(parent, name) }),
+				badge: remembered ? t("bots.setup.lastUsed") : undefined,
+				onChoose: () => void cloneInto(url, name, parent),
+			},
+			{
+				id: "other",
+				label: t("bots.setup.clone.otherFolder"),
+				onChoose: () => {
+					void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+						if (chosen) void cloneInto(url, name, chosen);
+					});
+				},
+			},
+		];
+		body = (
+			<>
+				<CloneLinkRecord url={url} color={bot.color} onChange={() => setFlow({ stage: "link", url })} />
+				<QuestionCard question={t("bots.setup.clone.folderQuestion")} color={bot.color} choices={choices} busy={false} error={flow.error} />
+			</>
+		);
+	} else if (flow) {
+		const phase = flow.progress?.phase;
+		// What is happening, in a few words: no percent and no timer.
+		const label = phase ? t(clonePhaseKeys[phase]) : t("bots.setup.clone.cloning", { name: flow.name });
+		const cancel = (
+			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { checking.current?.abort(); clone.cancel(); }}>
+				{t("bots.setup.clone.cancel")}
+			</Button>
+		);
+		body = <CloneLinkRecord url={flow.url} color={bot.color} />;
+		status = (
+			<div className="flex min-w-0 flex-col gap-1.5" data-setup-cloning="">
+			{/* Beside Cancel the bubble has no row of its own to take its share of, so it is as wide as its words. */}
+			<div className="flex min-w-0 items-center gap-2 [&_.chat-bubble]:max-w-none">
+				{bubble ? (
+					<BotWorkingBubble face={<BotMascot color={bot.color} size="sm" />} label={label} />
+				) : (
+					<p className="flex min-w-0 items-center gap-2.5 text-sm" role="status">
+						<BotMascot color={bot.color} size="sm" />
+						<span className="chat-working-shimmer min-w-0 truncate">{label}</span>
+					</p>
+				)}
+				{cancel}
+			</div>
+			{/* The clone belongs to this page and ends with it, so say so before someone opens another. */}
+			<p className="text-xs text-muted-foreground">{t("bots.setup.clone.staysHere")}</p>
+			</div>
+		);
+	}
+
+	return { flow, start, body, status };
 }

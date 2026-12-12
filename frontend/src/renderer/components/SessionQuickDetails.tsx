@@ -5,6 +5,8 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	ChevronDown,
+	ChevronRight,
 	CircleCheck,
 	CircleX,
 	FileDiff,
@@ -55,6 +57,7 @@ import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
+import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
@@ -86,6 +89,9 @@ const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string 
 	closed: { icon: GitPullRequestClosed, className: "text-error" },
 };
 
+/** How many of a bot's sessions its card lists before Show more. */
+const BOT_SESSION_LIMIT = 5;
+
 export type SessionQuickDetailsProps = {
 	session: WorkspaceSession;
 	hostId?: string;
@@ -98,8 +104,13 @@ export type SessionQuickDetailsProps = {
 	onRequestArchive?: () => void;
 	/** Heads the card in place of the project's name and its "..." menu: a bot's face and name on its page. */
 	heading?: { icon: ReactNode; label: string };
-	/** The sessions a bot started, on its page: a row that opens Summary, which lists them. */
-	sessionCount?: number;
+	/**
+	 * The sessions a bot started, on its page, newest first. They are listed under a
+	 * Sessions row that opens Summary, which lists them all; the card then has no View all.
+	 */
+	botSessions?: WorkspaceSession[];
+	/** Opens one of the bot's sessions from its row. */
+	onOpenSession?: (sessionId: string) => void;
 };
 
 /**
@@ -191,7 +202,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	onOpenInspectorView,
 	onRequestArchive,
 	heading,
-	sessionCount,
+	botSessions,
+	onOpenSession,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
@@ -200,6 +212,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	// Capped like the board's cards; each list expands in place.
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
+	const [sessionsExpanded, setSessionsExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
@@ -496,16 +509,44 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			) : null}
 
 			{/* Quick Inspector links */}
-			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
-				{sessionCount !== undefined && sessionCount > 0 ? (
-					<QuickRow
-						count={sessionCount}
-						icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
-						label={t("bots.sessions.title")}
-						onClick={() => jumpTo("summary")}
-						testId="quick-details-link-sessions"
-					/>
+				{botSessions?.length ? (
+					<>
+						<QuickRow
+							arrow
+							icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("bots.sessions.title")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-sessions"
+						/>
+						{(sessionsExpanded ? botSessions : botSessions.slice(0, BOT_SESSION_LIMIT)).map((botSession) => (
+							<QuickRow
+								icon={botSession.provider
+									? <AgentAvatar className="size-icon-sm shrink-0" decorative provider={botSession.provider} />
+									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
+								key={botSession.id}
+								label={botSession.title || botSession.id}
+								onClick={() => onOpenSession?.(botSession.id)}
+								testId="quick-details-bot-session"
+							/>
+						))}
+						{botSessions.length > BOT_SESSION_LIMIT ? (
+							// A row like the sessions above it: the chevron sits in their icon column.
+							<button
+								aria-expanded={sessionsExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-session-overflow-toggle"
+								onClick={() => setSessionsExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
+								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</button>
+						) : null}
+						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
+					</>
 				) : null}
 				{showReviews ? (
 					<QuickRow
@@ -518,18 +559,20 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				{subagentsAvailable ? (
 					<QuickRow
 						icon={<SubagentIcon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+						arrow={botSessions !== undefined}
 						label={t("inspector.subagents")}
 						onClick={() => jumpTo("subagents")}
 						testId="quick-details-link-subagents"
 					/>
 				) : null}
-				<QuickRow
+				{/* A bot's card opens Summary from its Sessions row. */}
+				{botSessions ? null : <QuickRow
 					icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 					label={t("quickDetails.viewAll")}
 					muted
 					onClick={() => jumpTo("summary")}
 					testId="quick-details-link-summary"
-				/>
+				/>}
 			</div>
 		</div>
 	);
@@ -885,6 +928,8 @@ type QuickRowProps = {
 	metaClassName?: string;
 	badge?: boolean;
 	muted?: boolean;
+	/** A chevron at the row's end: the row opens a tab of the panel. */
+	arrow?: boolean;
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 	/** Rows of a right-click menu on the row; none, no menu. */
@@ -900,6 +945,7 @@ function QuickRow({
 	metaClassName,
 	badge,
 	muted = false,
+	arrow = false,
 	onClick,
 	testId,
 	title,
@@ -955,6 +1001,7 @@ function QuickRow({
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
+				{arrow ? <ChevronRight aria-hidden="true" className="size-icon-sm text-passive group-hover:text-muted-foreground" /> : null}
 			</span>}
 		</button>
 	);
