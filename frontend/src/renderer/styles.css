@@ -8642,8 +8642,9 @@ html[data-new-desktop-ui][data-ao-platform="darwin"] [data-slot="sidebar-contain
 /* Dropdown triggers (selects, option menus, any button that opens a menu) are
  * flat: no bevel and a very slight edge. The face paints under the border, so
  * the edge is a bare 2% tint of the text colour, not a mix with the face.
- * Hover and press still deepen the face. */
-html[data-new-desktop-ui] .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
+ * Hover and press still deepen the face. A split button's menu half
+ * (`.button-split-menu`) is part of its raised button, so it keeps the bevel. */
+html[data-new-desktop-ui] .button-raised:not(.button-split-menu):is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
 	border-color: color-mix(in oklch, var(--color-text-primary) 2%, transparent);
 	background-image: none;
 	box-shadow: none;
@@ -10034,6 +10035,7 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
+[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,

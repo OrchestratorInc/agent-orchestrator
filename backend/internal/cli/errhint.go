@@ -34,11 +34,20 @@ func hintFor(err error) string {
 	return hint
 }
 
+type errorHinter interface {
+	error
+	errorHint() string
+}
+
+// findHint returns the first non-empty hint in err's chain, and whether the
+// error carrying it came from the daemon. A link with an empty hint is skipped.
 func findHint(err error) (hint string, fromDaemon bool) {
-	for ; err != nil; err = errors.Unwrap(err) {
-		if h, ok := err.(interface{ errorHint() string }); ok && h.errorHint() != "" {
-			return h.errorHint(), errors.As(err, new(apiResponseError))
+	var h errorHinter
+	for err != nil && errors.As(err, &h) {
+		if hint := h.errorHint(); hint != "" {
+			return hint, errors.As(h, new(apiResponseError))
 		}
+		err = errors.Unwrap(h)
 	}
 	return "", false
 }
