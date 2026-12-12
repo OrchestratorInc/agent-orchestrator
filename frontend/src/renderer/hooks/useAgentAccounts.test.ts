@@ -73,11 +73,28 @@ describe("agentAccountLabel", () => {
 		expect(agentAccountLabel({ ...device, orgName: undefined }, [device, { ...acme, orgName: undefined }], t)).toBe("a@example.com · Claude Code CLI login");
 	});
 
-	it("adds nothing when only one of two same-email accounts knows its organization", () => {
+	it("keeps the CLI's tag, not its organization, beside a same-email account whose organization is unknown", () => {
 		const cli = { ...device, orgId: "de6f970e-1", orgName: "a@example.com's Organization" };
 		const signedOut = { id: "acct-s", provider: "claude" as const, device: false, email: "a@example.com", signedIn: false };
-		expect(agentAccountLabel(cli, [cli, signedOut], t)).toBe("a@example.com");
+		expect(agentAccountLabel(cli, [cli, signedOut], t)).toBe("a@example.com · Claude Code CLI login");
 		expect(agentAccountLabel(signedOut, [cli, signedOut], t)).toBe("a@example.com");
+	});
+
+	it("tells a CLI login with no organization from a signed-out saved account of its email", () => {
+		// Signed out, so the daemon does not link the two, and both rows are listed.
+		const saved = { id: "acct-0", provider: "claude" as const, device: false, email: "b@example.com", orgId: "0a1b2c3d-1111-4111-8111-111111111111", orgName: "Acme", signedIn: false };
+		const cli = { id: "device-claude", provider: "claude" as const, device: true, email: "b@example.com", signedIn: false };
+		const rows = oneRowPerLogin([saved, cli]);
+		expect(rows.map((row) => agentAccountLabel(row, rows, t))).toEqual(["b@example.com · Acme", "b@example.com · Claude Code CLI login"]);
+	});
+
+	it("tells the CLI login from the other organization's account of its email", () => {
+		// The daemon links the CLI login to the first same-email account (Acme), so it lists beside Gamma.
+		const acmeAccount = { id: "acct-0", provider: "claude" as const, device: false, email: "a@example.com", orgId: "0a1b2c3d-1111-4111-8111-111111111111", orgName: "Acme", signedIn: true };
+		const gamma = { id: "acct-1", provider: "claude" as const, device: false, email: "A@Example.com", orgName: "Gamma", signedIn: true };
+		const cli = { id: "device-claude", provider: "claude" as const, device: true, email: "A@Example.com", signedIn: true, sameLoginAs: "acct-0" };
+		const rows = oneRowPerLogin([acmeAccount, gamma, cli], "device-claude");
+		expect(rows.map((row) => agentAccountLabel(row, rows, t))).toEqual(["A@Example.com · Gamma", "A@Example.com · Claude Code CLI login"]);
 	});
 
 	it("adds the organization ID when names cannot tell organizations apart", () => {
