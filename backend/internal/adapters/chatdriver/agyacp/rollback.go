@@ -621,30 +621,46 @@ func turnStep(steps []trajectoryStep, sent []string, maybeMissing []bool) (int, 
 	if len(sent) == 0 {
 		return 0, false
 	}
+	// Texts are normalized once, not on every alignment tried.
+	held := make([]string, len(inputs))
+	for i, step := range inputs {
+		held[i] = normalizeText(steps[step].text())
+	}
+	wants := make([]string, len(sent))
+	// Each message that must be there takes exactly one step, so fewer steps
+	// than those messages can never line up.
+	mandatory := 0
+	for i, text := range sent {
+		wants[i] = normalizeText(text)
+		if i >= len(maybeMissing) || !maybeMissing[i] {
+			mandatory++
+		}
+	}
 	found, fits := 0, 0
-	for held := 0; held <= len(sent) && held <= len(inputs); held++ {
-		if !linesUp(steps, inputs[len(inputs)-held:], sent, maybeMissing) {
+	for count := mandatory; count <= len(sent) && count <= len(inputs); count++ {
+		if !linesUp(held[len(held)-count:], wants, maybeMissing) {
 			continue
 		}
 		fits++
 		found = len(steps)
-		if held > 0 {
-			found = inputs[len(inputs)-held]
+		if count > 0 {
+			found = inputs[len(inputs)-count]
 		}
 	}
 	return found, fits == 1
 }
 
-// linesUp reports whether the sent messages, leaving out only ones that may be
-// missing, are exactly the user-input steps at tail, in order.
-func linesUp(steps []trajectoryStep, tail []int, sent []string, maybeMissing []bool) bool {
-	// reached[j]: the messages so far can account for the first j tail steps.
+// linesUp reports whether the sent messages, normalized as wants, leaving out
+// only ones that may be missing, are exactly the normalized user inputs tail,
+// in order.
+func linesUp(tail, wants []string, maybeMissing []bool) bool {
+	// reached[j]: the messages so far can account for the first j tail inputs.
 	reached := make([]bool, len(tail)+1)
+	next := make([]bool, len(tail)+1)
 	reached[0] = true
-	for i, text := range sent {
-		want := normalizeText(text)
+	for i, want := range wants {
 		optional := i < len(maybeMissing) && maybeMissing[i]
-		next := make([]bool, len(tail)+1)
+		clear(next)
 		for j, ok := range reached {
 			if !ok {
 				continue
@@ -652,11 +668,11 @@ func linesUp(steps []trajectoryStep, tail []int, sent []string, maybeMissing []b
 			if optional {
 				next[j] = true
 			}
-			if j < len(tail) && (want == "" || strings.Contains(normalizeText(steps[tail[j]].text()), want)) {
+			if j < len(tail) && (want == "" || strings.Contains(tail[j], want)) {
 				next[j+1] = true
 			}
 		}
-		reached = next
+		reached, next = next, reached
 	}
 	return reached[len(tail)]
 }

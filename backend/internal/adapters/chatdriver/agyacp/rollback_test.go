@@ -829,3 +829,24 @@ func TestRecoveryRevertThatChangesNothingKeepsPromptsBlocked(t *testing.T) {
 	}
 	requireRecordedReleases(t, req)
 }
+
+// A rollback to the start of a long conversation lines up every prompt once,
+// not once per count of prompts agy might hold.
+func TestTurnStepOverALongHistory(t *testing.T) {
+	const prompts = 2000
+	var steps []trajectoryStep
+	sent := make([]string, prompts)
+	maybe := make([]bool, prompts)
+	for i := range prompts {
+		sent[i] = fmt.Sprintf("prompt %d", i)
+		steps = append(steps, userStep(sent[i]), agentStep())
+	}
+	if got, ok := turnStep(steps, sent, nil); !ok || got != 0 {
+		t.Fatalf("turnStep = %d, %v; want the first step", got, ok)
+	}
+	// The last prompt failed and agy never recorded it.
+	maybe[prompts-1] = true
+	if got, ok := turnStep(steps[:len(steps)-2], sent, maybe); !ok || got != 0 {
+		t.Fatalf("turnStep without the failed prompt = %d, %v; want the first step", got, ok)
+	}
+}
