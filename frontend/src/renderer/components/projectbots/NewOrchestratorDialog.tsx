@@ -158,7 +158,7 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 			onSubmit={() => void submit()}
 			onClose={onClose}
 			footer={placement === "cloud" ? (
-				<p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-new-orchestrator-placement="cloud">
+				<p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground" data-new-orchestrator-placement="cloud">
 					<CloudMark />
 					{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
 				</p>

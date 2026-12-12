@@ -24,6 +24,7 @@ import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubReposi
 import { cn } from "../../lib/utils";
 import { useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -179,16 +180,16 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="not-granted">
 				<p className="px-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.notGrantedTitle", { repository: step.fullName })}</p>
 				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.notGrantedHint", { folder: folderLabel(step.path), repository: step.fullName })}</p>
-				<div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+				<div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2">
+					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.pickOther")}</Button>
+					<span className="flex-1" />
+					{/* What a copy is shows on hover; the review card it opens is where the copy is decided. */}
+					<Button size="sm" variant="secondary" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
 					<Button size="sm" variant="primary" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccess")}
 					</Button>
-					<Button size="sm" variant="secondary" onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
-					<span className="flex-1" />
-					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.pickOther")}</Button>
 				</div>
-				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })}</p>
 			</div>
 		);
 	} else if (step?.kind === "review") {
@@ -196,9 +197,13 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
 		element = (
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">
-				<p className="px-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.reviewTitle", { folder: folderLabel(step.path) })}</p>
+				<div className="flex items-center gap-2 px-1">
+					<p className="min-w-0 flex-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.reviewTitle", { folder: folderLabel(step.path) })}</p>
+					{/* A fact, not a field: the copy is always private. */}
+					<Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">{t("bots.repoSetup.private")}</Badge>
+				</div>
 				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.reviewHint")}</p>
-				<div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 px-1">
+				<div className="grid grid-cols-2 items-end gap-2 px-1">
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.owner")}
 						<Select value={step.owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2}>
@@ -212,13 +217,12 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						{t("bots.repoSetup.name")}
 						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} />
 					</label>
-					<span className="pb-2 text-xs text-muted-foreground">{t("bots.repoSetup.private")}</span>
 				</div>
 				<ul className="flex flex-col gap-1 px-1 text-xs text-muted-foreground">
 					<li>{step.info.committed ? committedUploadHint(t, step.info.committed) : t("projectBots.cloudRepos.uploadsFiles")}</li>
 					{step.info.leftOut?.length ? <li>{leftOutNotice(t, step.info.leftOut)}</li> : null}
 				</ul>
-				<div className="flex items-center gap-1.5 px-1 pt-1">
+				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
 					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.back")}</Button>
 					<span className="flex-1" />
 					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
