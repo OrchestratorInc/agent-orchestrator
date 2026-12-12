@@ -338,15 +338,20 @@ describe("send keys", () => {
 		fireEvent.paste(field, { clipboardData: textClipboard(log) });
 		expect(await screen.findByRole("button", { name: "Remove [12:01] build started ok 2.txt" })).toBeInTheDocument();
 	});
-	it("names a long paste with no words in it pasted-text.txt, and caps a long first line", async () => {
+	it("names a blank long paste pasted-text.txt and caps long first lines without splitting emoji", async () => {
 		const stage = vi.fn()
 			.mockResolvedValueOnce([".ao/attachments/attachment-a.txt"])
-			.mockResolvedValueOnce([".ao/attachments/attachment-b.txt"]);
+			.mockResolvedValueOnce([".ao/attachments/attachment-b.txt"])
+			.mockResolvedValueOnce([".ao/attachments/attachment-c.txt"]);
 		const { field } = renderComposer({ draftSessionId: "composer-paste-names", onStageAttachments: stage });
 		fireEvent.paste(field, { clipboardData: textClipboard(" \n".repeat(3000)) });
 		expect(await screen.findByRole("button", { name: "Remove pasted-text.txt" })).toBeInTheDocument();
-		fireEvent.paste(field, { clipboardData: textClipboard("x".repeat(5000)) });
-		expect(await screen.findByRole("button", { name: `Remove ${"x".repeat(60)}.txt` })).toBeInTheDocument();
+		const fits = `${"x".repeat(58)}🚀`;
+		fireEvent.paste(field, { clipboardData: textClipboard(fits + "x".repeat(5000)) });
+		expect(await screen.findByRole("button", { name: `Remove ${fits}.txt` })).toBeInTheDocument();
+		const crosses = "x".repeat(59);
+		fireEvent.paste(field, { clipboardData: textClipboard(`${crosses}🚀\n${"x".repeat(5000)}`) });
+		expect(await screen.findByRole("button", { name: `Remove ${crosses}.txt` })).toBeInTheDocument();
 	});
 	it("holds a send made while a long paste stages, and puts the text in the box when that paste fails", async () => {
 		let fail: (error: Error) => void = () => undefined;
