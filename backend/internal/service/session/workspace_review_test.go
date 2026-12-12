@@ -337,6 +337,27 @@ func TestSearchWorkspaceFilesReturnsPaginatedPathMatches(t *testing.T) {
 	}
 }
 
+func TestSearchWorkspaceFilesIgnoresLeadingDotSlash(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "src/app.ts", "a\n")
+	svc := workspaceReviewService(t, repo)
+
+	for _, query := range []string{"./src/app.ts", `.\app.ts`} {
+		got, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", query, "", 10)
+		if err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
+		if len(got.Results) != 1 || got.Results[0].Path != "src/app.ts" {
+			t.Fatalf("%q results = %#v", query, got.Results)
+		}
+	}
+	_, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", " ./ ", "", 10)
+	var apiError *apierr.Error
+	if !errors.As(err, &apiError) || apiError.Code != "WORKSPACE_SEARCH_QUERY_REQUIRED" {
+		t.Fatalf("error = %#v, want WORKSPACE_SEARCH_QUERY_REQUIRED", err)
+	}
+}
+
 func workspaceChildRepo(t *testing.T, root, name, content string) string {
 	t.Helper()
 	dir := filepath.Join(root, name)
