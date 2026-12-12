@@ -9217,6 +9217,19 @@ html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemch
 	color: currentColor;
 }
 
+/* Menu icon tones: the top level of the / and @ menus and the sidebar + menu
+ * color each row's glyph with one account hue (components/ui/icon-tone.ts).
+ * Its lightness follows the menu's own surface (--popover, which a translucent
+ * menu points at its float fill), so the glyph holds 4.5:1 in every theme, and
+ * steps further on the highlighted row, whose fill moves the surface. */
+.icon-tone svg {
+	color: oklch(from var(--popover) clamp(0, calc(l + var(--icon-tone-offset)), 1) var(--agent-tone-chroma) var(--icon-tone-hue)) !important;
+}
+
+:is([role="option"][aria-selected="true"], [role="menuitem"]:is([data-highlighted], :focus)) .icon-tone {
+	--icon-tone-offset: var(--icon-tone-offset-highlight);
+}
+
 /* Action menus are words only: a row's leading icon is dropped, so labels
  * start on one edge and the letter keys carry the scanning. A submenu's
  * chevron (pushed right with ml-auto) stays, and so does an app's logo

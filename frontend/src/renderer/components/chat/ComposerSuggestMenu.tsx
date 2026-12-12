@@ -20,13 +20,15 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Box, Chat, ChevronLeft, ChevronRight, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
+import type { AccountColor } from "../../lib/account-identity";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { artifactFileIcon } from "../artifact-file-icon";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
+import { ICON_TONE_CLASS } from "../ui/icon-tone";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
-import { ComposerFeatureIcon } from "./composerFeatures";
+import { ComposerFeatureIcon, type ComposerFeatureId } from "./composerFeatures";
 import { useTranslation } from "react-i18next";
 import type { Suggestion, SuggestionIcon, TriggerKind } from "./composerSuggest";
 
@@ -37,6 +39,51 @@ import type { Suggestion, SuggestionIcon, TriggerKind } from "./composerSuggest"
 const GRID_24_STROKE = 1.9;
 
 const ICON = "size-icon-sm shrink-0";
+
+const FEATURE_TONE: Record<ComposerFeatureId, AccountColor> = {
+	canvas: "pink",
+	browser: "teal",
+	computerUse: "red",
+	review: "green",
+	artifact: "orange",
+	automation: "amber",
+	newSession: "blue",
+};
+
+/**
+ * A top-level row's color. Every row on a menu's top level gets one, so the
+ * level scans by color as well as name; rows inside a level (skills, plugin
+ * folders, files, sessions) stay muted, since they are all the same kind. One
+ * thing keeps one color across both menus: sessions are blue, pull requests
+ * and review green, artifacts orange.
+ */
+function iconTone(icon: SuggestionIcon | undefined): AccountColor | undefined {
+	switch (icon?.kind) {
+		case "feature":
+			return FEATURE_TONE[icon.id];
+		case "compact":
+			return "teal";
+		case "group":
+			switch (icon.group) {
+				case "skills":
+					return "violet";
+				case "people":
+					return "pink";
+				case "files":
+					return "amber";
+				case "sessions":
+					return "blue";
+				case "pullRequests":
+					return "green";
+				case "artifacts":
+					return "orange";
+				default:
+					return undefined;
+			}
+		default:
+			return undefined;
+	}
+}
 
 export function ComposerSuggestMenu({
 	id,
@@ -125,6 +172,7 @@ export function ComposerSuggestMenu({
 function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggestion; kind: TriggerKind; active: boolean; onPick: (value: string) => void }) {
 	const { t } = useTranslation();
 	const opens = Boolean(item.opens) && !item.back;
+	const tone = iconTone(item.icon);
 	return (
 		<Pressable
 			tabIndex={-1}
@@ -141,9 +189,10 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 				active ? "bg-interactive-active" : "bg-transparent hover:bg-interactive-hover",
 			)}
 		>
-			{/* Every glyph sits in the same muted color, so no row's icon reads
-			    louder than another's; file types and agent logos keep their own. */}
-			<span aria-hidden="true" className="flex shrink-0 items-center text-muted-foreground">
+			{/* A top-level row's glyph takes its own color, the same across the
+			    level; rows inside a level stay muted. File types and agent logos
+			    keep their own colors. */}
+			<span aria-hidden="true" className={cn("flex shrink-0 items-center text-muted-foreground", tone && ICON_TONE_CLASS[tone])}>
 				{rowIcon(item, kind)}
 			</span>
 			{/* Name first, then its description or folder on the same line, so a

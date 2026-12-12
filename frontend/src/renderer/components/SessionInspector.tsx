@@ -134,6 +134,7 @@ import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/sh
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
+import type { AccountColor } from "../lib/account-identity";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -142,6 +143,7 @@ import { agentLabel } from "../lib/agent-options";
 import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { ICON_TONE_CLASS } from "./ui/icon-tone";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -203,6 +205,32 @@ const VIEW_DEFS: {
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 	{ id: "pullRequests", labelKey: "pullRequests.title", icon: <GitPullRequest /> },
 ];
+
+/**
+ * Each panel's glyph color in the + menu: its rows are all different panels,
+ * so each takes a color, the same one the composer's `/` and `@` menus give
+ * that thing (Browser teal, Files amber, reviews and pull requests green,
+ * Artifacts orange, Canvas pink, chats blue). The tab strip stays muted.
+ */
+const PANEL_TONE: Record<InspectorPanel, AccountColor> = {
+	summary: "violet",
+	browser: "teal",
+	files: "amber",
+	reviews: "green",
+	pullRequests: "green",
+	pr: "green",
+	device: "teal",
+	computerUse: "red",
+	artifacts: "orange",
+	canvas: "pink",
+	sideChat: "blue",
+	subagents: "violet",
+	task: "amber",
+};
+
+function panelToneClass(id: InspectorView): string | undefined {
+	return id in PANEL_TONE ? ICON_TONE_CLASS[PANEL_TONE[id as InspectorPanel]] : undefined;
+}
 
 /** A panel's icon and the key of its name, for a tab that shows it outside the sidebar. */
 export function inspectorPanelDef(id: string): { icon: ReactNode; labelKey: (typeof VIEW_DEFS)[number]["labelKey"] } | undefined {
@@ -912,7 +940,7 @@ export const SessionInspector = memo(function SessionInspector({
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
 								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
-									<span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm">{item.icon}</span>
+									<span className={cn("inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm", panelToneClass(item.id))}>{item.icon}</span>
 									<span className="truncate">{item.label}</span>
 									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
 									{item.shortcut || item.count ? (
