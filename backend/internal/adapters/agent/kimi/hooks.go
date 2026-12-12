@@ -576,7 +576,23 @@ func kimiConfigCanSeed(existing []byte) bool {
 	if text == "" {
 		return true
 	}
-	return strings.TrimSpace(removeKimiManagedHooks(text)) == ""
+	remaining := strings.TrimSpace(removeKimiManagedHooks(text))
+	if remaining == "" {
+		return true
+	}
+	// AO seeds this provider-only file for chats before the first terminal
+	// session. The user's own config still replaces it so terminal setup can
+	// seed default_model and model aliases.
+	var config map[string]any
+	if err := toml.Unmarshal([]byte(remaining), &config); err != nil {
+		return false
+	}
+	for key := range config {
+		if key != "providers" {
+			return false
+		}
+	}
+	return true
 }
 
 func removeKimiManagedHooks(existing string) string {
