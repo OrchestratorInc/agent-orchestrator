@@ -4,7 +4,7 @@
  * item (`- `, `* `, `+ `, `1. `, `1) `, optionally with a `[ ] ` task box).
  */
 
-const LIST_ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
+const LIST_ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\](?:[ \t]+|$))?/;
 
 type ListItem = {
 	indent: string;
