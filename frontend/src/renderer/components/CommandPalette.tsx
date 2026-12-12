@@ -447,8 +447,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// off while another view (session actions, a file picker) owns the input.
 	// Recents before a query, matches after: opening the palette to get back to
 	// a recent session should not require remembering a word from it.
-	const sessionSearchEnabled = isOpen
-		&& view.mode === "root"
+	const rootOpen = isOpen && view.mode === "root";
+	const sessionSearchEnabled = rootOpen
 		&& (normalizedSessionQuery.length === 0
 			|| normalizedSessionQuery.length >= PALETTE_SESSION_SEARCH_MIN_CHARS);
 	const sessionSearchQuery = usePaletteSessionSearch(normalizedSessionQuery, LOCAL_HOST, sessionSearchEnabled);
@@ -1418,10 +1418,12 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						: "";
 	const typedQuery = query.trim();
 	const fileSearchActive = view.mode === "file-search";
+	const sessionTextSearchActive = rootOpen && typedQuery.length >= PALETTE_SESSION_SEARCH_MIN_CHARS;
 	const searchCatchingUp = typedQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS
 		&& normalizedFileQuery !== typedQuery
 		&& (view.mode === "root" || view.mode === "file-search");
 	const searching = searchCatchingUp
+		|| (sessionTextSearchActive && (!sessionSearchSettled || sessionSearchPending))
 		|| (fileSearchEnabled && fileSearchQuery.isFetching)
 		|| (contentSearchEnabled && contentSearchQuery.isFetching)
 		|| (chatSearchEnabled && chatSearchQuery.isFetching);

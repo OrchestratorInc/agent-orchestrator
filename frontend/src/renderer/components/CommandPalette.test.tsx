@@ -1891,8 +1891,10 @@ describe("CommandPalette session-text search", () => {
 		vi.useFakeTimers();
 		try {
 			fireEvent.change(input, { target: { value: "flaky" } });
-			await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 			expect(searchedFor("flaky")).toBe(false);
+			expect(screen.getByText("Searching…")).toBeInTheDocument();
 			await act(async () => { await vi.advanceTimersByTimeAsync(60); });
 			expect(searchedFor("flaky")).toBe(true);
 		} finally {
@@ -2104,11 +2106,12 @@ describe("CommandPalette session-text search", () => {
 
 	// The recent sessions once sat under Past sessions while a typed search
 	// loaded, as if they were its matches.
-	it("does not show recents as matches while a typed search loads", async () => {
+	it("shows neither recents nor an empty state until a typed search finishes", async () => {
+		let finishSearch: (response: ReturnType<typeof searchResponse>) => void;
 		getMock.mockImplementation((path: string, init?: { params?: { query?: { q?: string } } }) => {
 			if (String(path).includes("/search/index-status")) return Promise.resolve({ data: { coverage: { state: "ready" } } });
 			if (String(path).includes("/search/sessions")) {
-				if (init?.params?.query?.q) return new Promise(() => {});
+				if (init?.params?.query?.q) return new Promise((resolve) => { finishSearch = resolve; });
 				return Promise.resolve({
 					data: {
 						query: "",
@@ -2127,9 +2130,23 @@ describe("CommandPalette session-text search", () => {
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		expect(await screen.findByText("fix flake", {}, { timeout: 2_000 })).toBeInTheDocument();
 
-		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "zebra" } });
-		expect(await screen.findByText("Searching past sessions…", {}, { timeout: 2_000 })).toBeInTheDocument();
+		vi.useFakeTimers();
+		try {
+			fireEvent.change(screen.getByPlaceholderText(/search sessions/i), { target: { value: "zebra" } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(screen.getByText("Searching past sessions…")).toBeInTheDocument();
 		expect(screen.queryByText("fix flake")).not.toBeInTheDocument();
+		expect(screen.getByText("Searching…")).toBeInTheDocument();
+		expect(screen.queryByText("No results.")).not.toBeInTheDocument();
+
+		await act(async () => { finishSearch(searchResponse([])); });
+		expect(await screen.findByText("No results.")).toBeInTheDocument();
+		expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Searching past sessions…")).not.toBeInTheDocument();
 	});
 
 	it("explains an incomplete index instead of implying nothing exists", async () => {
