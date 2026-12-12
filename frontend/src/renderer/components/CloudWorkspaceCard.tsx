@@ -175,17 +175,12 @@ export function CloudWorkspaceCard({
 	const nameInvalid = nameTrimmed === "" || [...nameTrimmed].length > 120;
 	const repositoryMembers = members.filter((member) => member.kind === "repository");
 	const folderMembers = members.filter((member) => member.kind === "folder");
-	// An installation covers one GitHub account, and every repository of a
-	// workspace comes through the same installation: the account of the
-	// repositories already chosen, else the one picked for new repositories.
-	const repositoryOwners = [...new Set(repositoryMembers.map((member) => repositoryOwner(member.fullName).toLowerCase()))];
 	const installationAccounts = github.activeInstallations.map((installation) => installation.accountLogin);
 	const owner = repositoryMembers[0]
 		? repositoryOwner(repositoryMembers[0].fullName)
 		: chosenOwner || (installationAccounts.length === 1 ? installationAccounts[0] : undefined);
 	const showOwnerPicker = folderMembers.some((member) => !member.created) && repositoryMembers.length === 0 && (installationAccounts.length > 1 || ownerRequired);
 	const ownerMissing = showOwnerPicker && !owner;
-	const mixedOwners = repositoryOwners.length > 1;
 	const urls = members.map((member) => workspaceMemberUrl(member, owner));
 	const problem = workspaceRepositoriesProblem(urls);
 	const problemMessage = problem?.kind === "limit"
@@ -197,7 +192,7 @@ export function CloudWorkspaceCard({
 	const memberRoleBlocks = org?.role !== undefined && !canManageBilling(org) && members.length > 1;
 	const atLimit = members.length >= MAX_WORKSPACE_REPOSITORIES;
 	// A folder still being picked or checked would be left out of a workspace created now.
-	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || mixedOwners || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
+	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
 
 	// Every change applies to the list as it is when it lands: a folder's
 	// checks can end after other members joined, left, or were renamed.
@@ -439,11 +434,6 @@ export function CloudWorkspaceCard({
 					{badName ? (
 						<p className={onboardingFieldErrorClass} role="alert">
 							{t("cloudWorkspace.invalidRepositoryName", { defaultValue: "{{name}} is not a valid repository name: use letters, digits, \".\", \"-\" and \"_\", up to 100 characters.", name: badName.name || folderLabel(badName.path) })}
-						</p>
-					) : null}
-					{mixedOwners ? (
-						<p className={onboardingFieldErrorClass} role="alert">
-							{t("cloudWorkspace.mixedOwners", { defaultValue: "A workspace's repositories must all belong to one GitHub account, connected through the same installation. These belong to {{owners}}.", owners: repositoryOwners.join(", ") })}
 						</p>
 					) : null}
 					{memberRoleBlocks ? (

@@ -6469,7 +6469,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}} est déjà dans cet espace de travail.",
 	"cloudWorkspace.problemLimit": "Un espace de travail peut contenir au plus {{count}} dépôts et dossiers.",
 	"cloudWorkspace.invalidRepositoryName": "{{name}} n'est pas un nom de dépôt valide : utilisez des lettres, des chiffres, « . », « - » et « _ », jusqu'à 100 caractères.",
-	"cloudWorkspace.mixedOwners": "Les dépôts d'un espace de travail doivent tous appartenir à un seul compte GitHub, connecté par la même installation. Ceux-ci appartiennent à {{owners}}.",
 	"cloudWorkspace.adminRequired": "Seuls les propriétaires et administrateurs de l'organisation peuvent créer un espace de travail avec plus d'un dépôt. Demandez-le à l'un d'eux ou gardez un seul dépôt.",
 	"cloudWorkspace.forbidden": "{{message}} Un espace de travail avec plus d'un dépôt nécessite un propriétaire ou un administrateur de l'organisation.",
 	"cloudWorkspace.owner": "Créer les nouveaux dépôts dans",

@@ -445,15 +445,14 @@ describe("CloudWorkspaceCard", () => {
 		expect(mocks.pushFolderToRepository).not.toHaveBeenCalled();
 	});
 
-	it("flags repositories from different accounts and folders that clash", async () => {
+	it("accepts repositories from different accounts and flags folders that clash", async () => {
 		const user = userEvent.setup();
 		renderCard();
 		await user.type(screen.getByLabelText("Workspace name"), "Mixed");
 		await addRepository(user, "acme/api");
 		await addRepository(user, "other/lib");
 
-		expect(await screen.findByText(/must all belong to one GitHub account/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
 
 		await user.click(screen.getByRole("button", { name: "Remove other/lib" }));
 		mocks.chooseDirectory.mockResolvedValue("/Users/me/api");

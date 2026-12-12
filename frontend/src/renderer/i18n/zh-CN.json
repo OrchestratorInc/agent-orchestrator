@@ -6259,7 +6259,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}} 已在此工作区中。",
 	"cloudWorkspace.problemLimit": "一个工作区最多可包含 {{count}} 个仓库和文件夹。",
 	"cloudWorkspace.invalidRepositoryName": "{{name}} 不是有效的仓库名称：请使用字母、数字、“.”、“-”和“_”，最多 100 个字符。",
-	"cloudWorkspace.mixedOwners": "工作区的所有仓库必须属于同一个 GitHub 账户，并通过同一个安装连接。这些仓库属于 {{owners}}。",
 	"cloudWorkspace.adminRequired": "只有组织所有者和管理员可以创建包含多个仓库的工作区。请让其中一位创建，或只保留一个仓库。",
 	"cloudWorkspace.forbidden": "{{message}} 包含多个仓库的工作区需要组织所有者或管理员。",
 	"cloudWorkspace.owner": "在此创建新仓库",

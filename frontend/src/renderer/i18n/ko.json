@@ -6277,7 +6277,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}}은(는) 이미 이 워크스페이스에 있습니다.",
 	"cloudWorkspace.problemLimit": "워크스페이스에는 저장소와 폴더를 최대 {{count}}개까지 넣을 수 있습니다.",
 	"cloudWorkspace.invalidRepositoryName": "{{name}}은(는) 올바른 저장소 이름이 아닙니다. 문자, 숫자, \".\", \"-\", \"_\"를 100자 이내로 사용하세요.",
-	"cloudWorkspace.mixedOwners": "워크스페이스의 저장소는 모두 같은 설치로 연결된 하나의 GitHub 계정에 속해야 합니다. 이 저장소들은 {{owners}}에 속합니다.",
 	"cloudWorkspace.adminRequired": "저장소가 두 개 이상인 워크스페이스는 조직 소유자와 관리자만 만들 수 있습니다. 그중 한 명에게 요청하거나 저장소를 하나만 두세요.",
 	"cloudWorkspace.forbidden": "{{message}} 저장소가 두 개 이상인 워크스페이스에는 조직 소유자 또는 관리자가 필요합니다.",
 	"cloudWorkspace.owner": "새 저장소를 만들 위치",
