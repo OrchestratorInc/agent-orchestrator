@@ -396,18 +396,68 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
-	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+	it("opens a top-level file link or inline path with a line suffix in Files", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
+			"See [README.md:5](README.md:5) and `main.go:42:3`.",
 			vi.fn(),
+			["README.md", "main.go"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "README.md:5" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open main.go in Files" }));
+
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "README.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
+	});
+
+	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler("See [index.html:5](index.html:5).", onLinkOpen, ["index.html"], onFileOpen);
+
+		await userEvent.click(screen.getByRole("link", { name: "index.html:5" }));
+
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("index.html", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+	});
+
+	it("routes HTML links by their file location while preserving the preview query", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"[preview](docs/index.html?server=http://localhost:3000) and [source](docs/index.html?time=12:30#L5)",
+			onLinkOpen,
+			["docs/index.html"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "preview" }));
+		await userEvent.click(screen.getByRole("link", { name: "source" }));
+
+		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html?server=http://localhost:3000");
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html", 5);
+	});
+
+	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {

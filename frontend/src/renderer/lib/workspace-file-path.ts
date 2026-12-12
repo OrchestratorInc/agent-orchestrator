@@ -13,13 +13,24 @@ export function decodePath(path: string): string {
 	}
 }
 
+export function isBareFileLineReference(reference: string): boolean {
+	const name = /^([^/\\:]+):\d+(?::\d+)?$/.exec(reference)?.[1];
+	if (!name) return false;
+	const extension = /.\.([A-Za-z\d][A-Za-z\d_+-]*)$/.exec(name)?.[1];
+	if (!extension) return false;
+	// A bare hostname and port have the same shape. Require a familiar file
+	// extension for hostname-shaped names. A ./ prefix disambiguates other files.
+	return FILE_EXTENSIONS.has(extension.toLowerCase()) || !/^[\p{L}\d][\p{L}\d.-]*$/u.test(name);
+}
+
 function hasNonFileScheme(reference: string): boolean {
 	const trimmed = reference.trim();
 	return (
 		trimmed.startsWith("//") ||
 		(/^[A-Za-z][A-Za-z\d+.-]*:/.test(trimmed) &&
 			!/^file:\/\//i.test(trimmed) &&
-			!/^\/?[A-Za-z]:[\\/]/.test(trimmed))
+			!/^\/?[A-Za-z]:[\\/]/.test(trimmed) &&
+			!isBareFileLineReference(trimmed))
 	);
 }
 
@@ -41,10 +52,11 @@ export function normalizeWorkspaceFileReference(reference: string): string {
 	return normalizeWorkspacePath(path);
 }
 
-/** Extract the first line from common editor/file-link location suffixes. */
-export function workspaceFileReferenceLine(reference: string): number | undefined {
+/** Extract a line from a raw editor reference or from an href's path and fragment. */
+export function workspaceFileReferenceLine(reference: string, fragment?: string): number | undefined {
 	const decoded = decodePath(reference.trim());
-	const match = decoded.match(/#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i)
+	const hash = fragment === undefined ? decoded.slice(decoded.lastIndexOf("#")) : decodePath(fragment);
+	const match = hash.match(/^#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i)
 		?? decoded.match(/:(\d+)(?::\d+)?$/);
 	if (!match) return undefined;
 	const line = Number(match[1]);
@@ -147,15 +159,18 @@ export function createWorkspaceFileLookup(paths: readonly string[]): (reference:
 
 /** A link-shaped local path can still target a new file absent from a stale catalog. */
 export function explicitWorkspaceFilePath(reference: string): string | undefined {
-	if (!reference.trim() || reference.trim().startsWith("#") || hasNonFileScheme(reference)) return undefined;
-	const normalized = normalizeWorkspaceFileReference(reference);
+	const trimmed = reference.trim();
+	if (!trimmed || trimmed.startsWith("#") || hasNonFileScheme(trimmed)) return undefined;
+	const normalized = normalizeWorkspaceFileReference(trimmed);
 	if (!normalized) return undefined;
 	if (
+		trimmed.startsWith("./") ||
 		/^\//.test(normalized) ||
 		/^\.\.\//.test(normalized) ||
 		/^~\//.test(normalized) ||
 		/^[A-Za-z]:\//.test(normalized) ||
-		normalized.includes("/")
+		normalized.includes("/") ||
+		isBareFileLineReference(trimmed)
 	) {
 		return normalized;
 	}
