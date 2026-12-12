@@ -2205,9 +2205,10 @@ export const ChatComposer = memo(function ChatComposer({
 		// Do not eagerly accept a skill whose full name is also the start of another
 		// skill. The user must still be able to type `/review-pr` when `/review`
 		// exists; Enter remains available to accept the shorter exact match.
+		const rawQuery = trigger.query.toLowerCase();
 		const hasLongerPrefix = slashCommands.some((skill) => {
 			const name = skillSearchKey(skill.name);
-			return name.length > query.length && name.startsWith(query);
+			return name !== query && (name.startsWith(query) || skill.name.toLowerCase().startsWith(rawQuery));
 		});
 		if (!hasLongerPrefix) pick(exact.name);
 	}, [dismissedKey, isComposing, offersModelCommand, pick, slashCommands, trigger]);

@@ -2625,20 +2625,21 @@ describe("slash commands", () => {
 		expect(screen.queryByRole("listbox")).toBeNull();
 	});
 
-	it("keeps an exact skill editable when it prefixes another skill", async () => {
+	it.each([
+		["review", "review-pr", "-pr"],
+		["cafe", "cafe\u0301", "\u0301"],
+		["café", "cafe\u0301-pr", "-pr"],
+	])("keeps /%s editable when it prefixes /%s", async (short, longer, suffix) => {
 		const { field } = renderComposer({
-			skills: [
-				{ name: "review", displayName: "review", source: "user" },
-				{ name: "review-pr", displayName: "review-pr", source: "user" },
-			],
+			skills: [short, longer].map((name) => ({ name, displayName: name, source: "user" })),
 		});
-		await typeInComposer(field, "/review");
+		await typeInComposer(field, `/${short}`);
 
 		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
 		expect(screen.getByRole("listbox")).toBeInTheDocument();
-		await typeInComposer(field, "-pr");
+		await typeInComposer(field, suffix);
 		await waitFor(() => {
-			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review-pr");
+			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent(`/${longer}`);
 		});
 	});
 
