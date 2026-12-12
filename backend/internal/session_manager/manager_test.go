@@ -11958,7 +11958,7 @@ func TestReconcile_LivePassUsesConfiguredConcurrency(t *testing.T) {
 		ReconcileWorkers: 2,
 	})
 	done := make(chan error, 1)
-	go func() { done <- m.Reconcile(context.Background()) }()
+	go func() { done <- m.Reconcile(t.Context()) }()
 
 	seen := map[domain.SessionID]bool{}
 	for len(seen) < 2 {
@@ -12006,7 +12006,7 @@ func TestReconcileStartupSafetyDefersRuntimeReconciliation(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatalf("ReconcileStartupSafety: %v", err)
 	}
 	select {
@@ -12282,7 +12282,7 @@ func TestReconcile_AdoptAcrossDaemonRestart(t *testing.T) {
 		Metadata: domain.SessionMetadata{Branch: "ao/mer-4/root", WorkspacePath: "/ws/mer-4"},
 	}
 
-	if err := m.Reconcile(ctx); err != nil {
+	if err := m.Reconcile(t.Context()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
 

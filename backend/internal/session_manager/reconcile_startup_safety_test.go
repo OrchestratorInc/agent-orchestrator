@@ -40,7 +40,7 @@ func TestStartupSafetyDoesNotAbortOnInterruptedProvisionStateWrite(t *testing.T)
 		attempts: map[domain.SessionID]int{},
 	}
 	m.store = store
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatalf("non-safety provision-state write blocked daemon startup: %v", err)
 	}
 	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-4"} {
@@ -96,7 +96,7 @@ func TestBackgroundProvisionRetryDoesNotTouchReusedSessionID(t *testing.T) {
 		failIDs: map[domain.SessionID]bool{"mer-1": true}, attempts: map[domain.SessionID]int{},
 	}
 	m.store = store
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	// SQLite can reuse MAX(num)+1 after a row is deleted. This is a new task,
@@ -149,7 +149,7 @@ func TestBackgroundPreparationCleanupHoldsProjectWorkspaceGate(t *testing.T) {
 		CreatedAt: time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC),
 		Metadata:  domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1"},
 	}
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	backgroundDone := make(chan error, 1)
@@ -191,7 +191,7 @@ func TestBackgroundPreparationCleanupDoesNotTouchReusedSessionID(t *testing.T) {
 		IsTaskPreparation: true, CreatedAt: created,
 		Metadata: domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/old"},
 	}
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	st.sessions["mer-1"] = domain.SessionRecord{
@@ -227,7 +227,7 @@ func (s *blockingProjectLookupStore) GetProject(ctx context.Context, id string) 
 
 func TestBackgroundReconcileDoesNotFenceNewUnfinishedTasks(t *testing.T) {
 	m, st, _, _ := newManager()
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ids := []domain.SessionID{"mer-1", "mer-2"}
@@ -274,7 +274,7 @@ func TestBackgroundHealthCheckPreservesPostStartupSeed(t *testing.T) {
 	before := m.clock().Add(-time.Hour)
 	interrupted := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, CreatedAt: before}
 	st.sessions[interrupted.ID] = interrupted
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	// A synchronous spawn has committed its row and is about to bind its

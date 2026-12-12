@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.uber.org/goleak"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
@@ -16,5 +18,5 @@ func TestMain(m *testing.M) {
 	if dir, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
 		_ = os.Setenv("TMPDIR", dir)
 	}
-	os.Exit(m.Run())
+	goleak.VerifyTestMain(m)
 }
