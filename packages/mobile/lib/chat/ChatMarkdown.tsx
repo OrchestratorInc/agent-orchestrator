@@ -119,6 +119,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
+	const renderFence = (block: CodeFence, index: number) => {
+		const code = <CodeBlock key={index} {...block} streaming={streaming} nestedScroll={nestedScroll} onAddSelection={continuousSelection ? selectCode : undefined} />;
+		const content = diagrams && (!continuousSelection || !streaming) && isMermaidFence(block.language)
+			? <DiagramFence key={index} code={block.text} streaming={streaming} codeBlock={code} /> : code;
+		const marker = block.listMarker;
+		if (!marker) return content;
+		return <View key={index} style={[styles.listRow, marker.depth > 0 && { paddingLeft: marker.depth * LIST_INDENT }]}>
+			<ListMarker {...marker} styles={styles} />
+			<View style={styles.listBody}>{content}</View>
+		</View>;
+	};
 	if (continuousSelection) {
 		// Native selection cannot cross sibling views. Keep each run of response text
 		// in one text surface, broken only where a block needs a surface of its own:
@@ -129,10 +140,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		return <View style={styles.root}>
 			{splitRuns(blocks, imagesInPlace).map((run, index) => {
 				if (Array.isArray(run)) return <SelectableResponseText key={index} blocks={run} source={selectionSource} onSelect={onAddSelection} />;
-				if (run.kind === "code") {
-					const codeBlock = <CodeBlock key={index} {...run} streaming={streaming} nestedScroll={nestedScroll} onAddSelection={selectCode} />;
-					return diagrams && !streaming && isMermaidFence(run.language) ? <DiagramFence key={index} code={run.text} codeBlock={codeBlock} /> : codeBlock;
-				}
+				if (run.kind === "code") return renderFence(run, index);
 				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} source={selectionSource} onSelect={onAddSelection} /></View>;
 				if (run.kind === "rule") return <View key={index} style={styles.rule} />;
 				if (run.kind === "image") return <MarkdownImage key={index} alt={run.alt} url={run.url} selectionColor={selectionColor} resolve={resolveImage} />;
@@ -159,8 +167,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		}
 		flushProse();
 		const index = content.length;
-		if (block.kind === "code" && diagrams && isMermaidFence(block.language)) content.push(<DiagramFence key={index} code={block.text} streaming={streaming} codeBlock={<CodeBlock {...block} streaming={streaming} nestedScroll={nestedScroll} />} />);
-		else if (block.kind === "code") content.push(<CodeBlock key={index} {...block} streaming={streaming} nestedScroll={nestedScroll} />);
+		if (block.kind === "code") content.push(renderFence(block, index));
 		else if (block.kind === "image") content.push(<MarkdownImage key={index} alt={block.alt} url={block.url} selectionColor={selectionColor} resolve={resolveImage} />);
 		else if (block.kind === "table") content.push(<MarkdownTable key={index} headers={block.headers} align={block.align} rows={block.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />);
 		else if (block.kind === "rule") content.push(<View key={index} style={styles.rule} />);

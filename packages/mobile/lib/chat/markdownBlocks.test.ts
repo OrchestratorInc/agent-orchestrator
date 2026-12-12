@@ -120,6 +120,21 @@ describe("parseBlocks quotes", () => {
 });
 
 describe("parseBlocks fences", () => {
+	it("keeps image syntax literal in a fence opened on a bullet and releases the next paragraph", () => {
+		expect(parseBlocks("- ```md\n  ![plot](https://example.org/a.png)\n  ```\n\nThe chart is ready.")).toEqual([
+			{ kind: "code", language: "md", text: "![plot](https://example.org/a.png)", listMarker: { depth: 0 } },
+			{ kind: "paragraph", text: "The chart is ready." },
+		]);
+	});
+
+	it("dedents from the numbered item's content column and counts the next step", () => {
+		expect(parseBlocks("10. ~~~~js\n    if (ok) {\n      run();\n    }\n    ~~~\n    ~~~~\n1. Finish\n\nDone.")).toEqual([
+			{ kind: "code", language: "js", text: "if (ok) {\n  run();\n}\n~~~", listMarker: { depth: 0, number: 10 } },
+			{ kind: "list", ordered: true, items: [{ text: "Finish", depth: 0, number: 11 }] },
+			{ kind: "paragraph", text: "Done." },
+		]);
+	});
+
 	it("reads tilde fences and keeps only the info string's language", () => {
 		expect(parseBlocks("~~~py title=\"a.py\"\nprint('```')\n~~~")).toEqual([{ kind: "code", language: "py", text: "print('```')" }]);
 	});
@@ -166,6 +181,12 @@ describe("parseBlocks fence guard", () => {
 });
 
 describe("repairStreamingInline", () => {
+	it("leaves an open list fence alone and resumes inline formatting after it closes", () => {
+		const code = "- ```md\n  **literal";
+		expect(repairStreamingInline(code)).toBe(code);
+		expect(repairStreamingInline(code + "\n  ```\nNow **bold")).toBe(code + "\n  ```\nNow **bold**");
+	});
+
 	it("closes an unfinished span in the reply's last paragraph", () => {
 		expect(repairStreamingInline("Some **bold")).toBe("Some **bold**");
 		expect(repairStreamingInline("run `npm")).toBe("run `npm`");
