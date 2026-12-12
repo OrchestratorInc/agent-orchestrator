@@ -37,7 +37,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function normalizeHistoryTitle(value: unknown): string {
 	if (typeof value !== "string") return "";
-	return value.trim().slice(0, HISTORY_MAX_TITLE_LENGTH).replace(/\p{Surrogate}/gu, "");
+	return value.trimStart().slice(0, HISTORY_MAX_TITLE_LENGTH).replace(/\p{Surrogate}/gu, "").trim();
 }
 
 function normalizeEntry(value: unknown): BrowserHistoryEntry | null {
