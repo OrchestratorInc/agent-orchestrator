@@ -930,6 +930,10 @@ function prReviewCommand(
 	};
 }
 
+function paletteSearchText(text: string): string {
+	return text.toLowerCase().normalize("NFC");
+}
+
 function isSubsequence(query: string, haystack: string): boolean {
 	let i = 0;
 	for (let j = 0; j < haystack.length && i < query.length; j++) {
@@ -948,7 +952,7 @@ function contentMatchScore(q: string, item: CommandItem): number {
 	const words = q.split(/\s+/).filter((word) => word.length > 1);
 	const snippet = item.snippet;
 	if (!snippet || words.length === 0) return 200;
-	const marked = snippet.highlights.map(({ start, end }) => snippet.text.slice(start, end).toLowerCase());
+	const marked = snippet.highlights.map(({ start, end }) => paletteSearchText(snippet.text.slice(start, end)));
 	const covered = words.filter((word) => marked.some((span) => span.includes(word) || word.startsWith(span))).length;
 	return 200 + Math.round((60 * covered) / words.length);
 }
@@ -997,11 +1001,10 @@ export function matchScore(query: string, item: CommandItem): number {
 }
 
 function commandMatchScore(query: string, item: CommandItem): number {
-	const q = query.trim().toLowerCase();
+	const q = paletteSearchText(query.trim());
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
-	const title = item.title.toLowerCase();
-	const extras = [item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
+	const title = paletteSearchText(item.title);
 
 	if (item.group === "files") {
 		const titleIdx = title.indexOf(q);
@@ -1014,7 +1017,8 @@ function commandMatchScore(query: string, item: CommandItem): number {
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
 	if (wordAt > 0) return 900 - wordAt;
-	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
+	if (item.keywords?.some((keyword) => paletteSearchText(keyword) === q)) return 650;
+	const extras = paletteSearchText([item.subtitle ?? "", ...(item.keywords ?? [])].join(" "));
 	const extraWords = wordsOf(extras);
 	if (extraWords.includes(q)) return 600;
 	if (wordStartIndex(extras, q) >= 0) return 500;
@@ -1175,15 +1179,32 @@ export function bestMatch(items: readonly CommandItem[], query: string): Command
 	return best;
 }
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /**
  * The spans of a row title the query matched, for drawing them brighter: the
  * typed text where it appears whole, else each typed word, else the letters a
  * loose match picked in order.
  */
 export function titleHighlights(query: string, title: string): { start: number; end: number }[] {
-	const q = query.trim().toLowerCase();
+	const q = paletteSearchText(query.trim());
 	if (!q) return [];
-	const lower = title.toLowerCase();
+	const spans = normalizedTitleSpans(q, paletteSearchText(title));
+	if (!spans.length || /^[\x00-\x7f]*$/.test(title)) return mergeSpans(spans);
+
+	const starts: number[] = [];
+	const ends: number[] = [];
+	for (const { segment, index } of titleGraphemes.segment(title)) {
+		const length = paletteSearchText(segment).length;
+		for (let i = 0; i < length; i++) {
+			starts.push(index);
+			ends.push(index + segment.length);
+		}
+	}
+	return mergeSpans(spans.map(({ start, end }) => ({ start: starts[start], end: ends[end - 1] })));
+}
+
+function normalizedTitleSpans(q: string, lower: string): { start: number; end: number }[] {
 	const whole = lower.indexOf(q);
 	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
 	const spans: { start: number; end: number }[] = [];
@@ -1191,16 +1212,16 @@ export function titleHighlights(query: string, title: string): { start: number; 
 		const at = lower.indexOf(word);
 		if (at >= 0) spans.push({ start: at, end: at + word.length });
 	}
-	if (spans.length > 0) return mergeSpans(spans);
+	if (spans.length > 0) return spans;
 	let at = 0;
 	for (const char of q) {
 		if (char === " ") continue;
 		const found = lower.indexOf(char, at);
 		if (found < 0) return [];
-		spans.push({ start: found, end: found + 1 });
-		at = found + 1;
+		at = found + char.length;
+		spans.push({ start: found, end: at });
 	}
-	return mergeSpans(spans);
+	return spans;
 }
 
 function mergeSpans(spans: { start: number; end: number }[]): { start: number; end: number }[] {

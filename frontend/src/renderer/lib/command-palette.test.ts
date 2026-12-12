@@ -717,6 +717,18 @@ function isAttentionInZone(item: CommandItem): boolean {
 }
 
 describe("filterCommands / matchScore", () => {
+	it("ranks canonically equivalent project and session names as exact matches", () => {
+		const items: CommandItem[] = [
+			{ id: "prefix", group: "projects", title: "Agência Sul" },
+			{ id: "project", group: "projects", title: "Age\u0302ncia" },
+			{ id: "session", group: "sessions", title: "Agência" },
+		];
+		for (const query of ["AGÊNCIA", "AGE\u0302NCIA"]) {
+			expect(filterCommands(items, query).map((item) => item.id)).toEqual(["project", "session", "prefix"]);
+			expect(matchScore(query, items[1])).toBe(matchScore(query, items[2]));
+		}
+	});
+
 	it("ranks a title prefix above a keyword-only hit", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		const results = filterCommands(items, "app");
@@ -941,6 +953,14 @@ describe("search groups", () => {
 });
 
 describe("titleHighlights", () => {
+	it("maps whole, word and loose matches back to the original title", () => {
+		const title = "Age\u0302ncia Sul";
+		expect(titleHighlights("agência", title)).toEqual([{ start: 0, end: 8 }]);
+		expect(titleHighlights("sul agência", title)).toEqual([{ start: 0, end: 8 }, { start: 9, end: 12 }]);
+		expect(titleHighlights("ês", title)).toEqual([{ start: 2, end: 4 }, { start: 9, end: 10 }]);
+		expect(titleHighlights("Age\u0302ncia", "Agência")).toEqual([{ start: 0, end: 7 }]);
+	});
+
 	it("marks the typed text, then each word, then loose letters", () => {
 		expect(titleHighlights("side", "Toggle sidebar")).toEqual([{ start: 7, end: 11 }]);
 		expect(titleHighlights("toggle bar", "Toggle sidebar")).toEqual([{ start: 0, end: 6 }, { start: 11, end: 14 }]);
