@@ -596,6 +596,9 @@ describe("background turns in the orchestrator chat", () => {
 		await userEvent.click(within(rows[0]!).getAllByRole("button")[0]!);
 		expect(within(rows[0]!).getByText("Menus render above the browser.")).toBeInTheDocument();
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
+		// The line's header carries the date, so worker update rows under it show only the time.
+		const update = within(rows[0]!).getByTestId("worker-update");
+		expect(within(update).getByText(/\d{2}:\d{2}/).textContent).toMatch(/^\d{2}:\d{2}$/);
 	});
 
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {

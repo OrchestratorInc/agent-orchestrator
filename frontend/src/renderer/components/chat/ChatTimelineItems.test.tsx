@@ -8,6 +8,7 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
+	formatMessageTimestamp,
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
@@ -745,7 +746,22 @@ describe("AssistantMessage streaming", () => {
 		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent .+ 12:00$/)).toBeInTheDocument();
+	});
+
+	it("formats message times with the date on any day but today", () => {
+		const now = new Date(2026, 11, 2, 15, 0);
+		const at = (year: number, month: number, day: number) => formatMessageTimestamp(new Date(year, month, day, 9, 30).toISOString(), now);
+
+		expect(at(2026, 11, 2)).toBe("09:30");
+		const thisYear = at(2026, 10, 28);
+		expect(thisYear).toMatch(/\b28\b.* 09:30$/);
+		expect(thisYear).not.toContain("2026");
+		// Year-first locales (ja, zh) put the year before the day, so check the parts separately.
+		const priorYear = at(2025, 10, 28);
+		expect(priorYear).toMatch(/\b28\b/);
+		expect(priorYear).toContain("2025");
+		expect(priorYear).toMatch(/09:30$/);
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
