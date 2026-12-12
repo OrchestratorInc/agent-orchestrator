@@ -45,6 +45,22 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
         run: go test -tags e2e -v ./internal/cli/...
 
+      # Git and Go can spell the same temporary directory differently on these
+      # hosts. Exercise the contributor revision as well as the CLI merge check.
+      - name: Check out worktree test revision
+        if: runner.os != 'Linux' && github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Test bot worktree registration on the native filesystem
+        if: runner.os != 'Linux'
+        run: >-
+          go test -count=1 -v
+          -run '^Test(RegisteredWorktrees.*|WorkerGetsABranchPerRepoInsideItsSessionFolder|DestroyBotRemovesEverySessionAndUnregistersWorktrees|ReconcileDropsStaleCopiesAndEnsureReportsNewOnes|DestroyKeepsAFolderHoldingTheAgentsOwnWork|DestroyRemovesStagedAttachments)$'
+          ./internal/adapters/workspace/botrepos/
+
   # Secondary hardening tier: prove that a freshly installed binary works on a
   # clean machine with no Go toolchain and no developer state. The Dockerfile
   # installs `ao` on PATH in a slim image and runs test/cli/install-check.sh.
