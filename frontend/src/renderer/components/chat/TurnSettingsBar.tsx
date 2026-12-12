@@ -265,7 +265,7 @@ export function TurnSettingsBar({
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
 		if (harness === "agy" && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
-			if (settings.approvalMode !== "auto" && settings.approvalMode !== "bypass-permissions") onChange?.({ ...settings, approvalMode: "auto" });
+			if (settings.approvalMode !== "auto" && settings.approvalMode !== "bypass-permissions") pickApprovalMode("auto");
 			return;
 		}
 		if (!onChangeConfigOption) return;

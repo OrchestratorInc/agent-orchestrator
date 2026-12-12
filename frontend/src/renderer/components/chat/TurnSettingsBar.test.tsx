@@ -2234,7 +2234,7 @@ describe("agy acp approval under AO's auto tiers", () => {
 		expect(picker).toHaveTextContent("Accept edits");
 		await user.click(picker);
 		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" });
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
 		expect(onChangeConfigOption).not.toHaveBeenCalled();
 		await user.click(picker);
 		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
