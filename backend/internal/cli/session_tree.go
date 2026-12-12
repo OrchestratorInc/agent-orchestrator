@@ -94,7 +94,7 @@ type sessionSetParentRequest struct {
 }
 
 func newSessionSetParentCommand(ctx *commandContext) *cobra.Command {
-	var clear, jsonOut bool
+	var clearLink, jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "set-parent <id> [<parent-id>]",
 		Short: "Record which session started a session",
@@ -103,9 +103,9 @@ recorded it. The parent must exist and must not be <id> or a session <id>
 started. --clear removes the link.`,
 		Args: func(_ *cobra.Command, args []string) error {
 			switch {
-			case clear && len(args) != 1:
+			case clearLink && len(args) != 1:
 				return usageError{errors.New("set-parent --clear takes one session id")}
-			case !clear && len(args) != 2:
+			case !clearLink && len(args) != 2:
 				return usageError{errors.New("set-parent takes a session id and its parent's id, or --clear")}
 			}
 			return nil
@@ -116,7 +116,7 @@ started. --clear removes the link.`,
 				return err
 			}
 			parent := ""
-			if !clear {
+			if !clearLink {
 				if parent, err = normalizeSessionID(args[1]); err != nil {
 					return err
 				}
@@ -137,7 +137,7 @@ started. --clear removes the link.`,
 		},
 	}
 	f := cmd.Flags()
-	f.BoolVar(&clear, "clear", false, "Remove the session's parent")
+	f.BoolVar(&clearLink, "clear", false, "Remove the session's parent")
 	f.BoolVar(&jsonOut, "json", false, "Output as JSON")
 	return cmd
 }
