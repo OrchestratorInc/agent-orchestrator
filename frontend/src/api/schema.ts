@@ -6820,6 +6820,41 @@ export interface paths {
         patch: operations["updateComputerUse"];
         trace?: never;
     };
+    "/api/v1/settings/gateway": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the Anthropic-compatible gateway configuration per scope */
+        get: operations["getGatewayConfig"];
+        /** Write the Anthropic-compatible gateway entry for one scope */
+        put: operations["updateGatewayConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/gateway/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a gateway base URL and token without saving them */
+        post: operations["probeGateway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/harness-defaults/{agent}": {
         parameters: {
             query?: never;
@@ -9468,6 +9503,21 @@ export interface components {
             /** @description Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };
+        ControllersGatewayConfigResponse: {
+            app: components["schemas"]["GatewayScopeValue"];
+            effective: components["schemas"]["GatewayEffective"];
+            project?: components["schemas"]["GatewayScopeValue"];
+        };
+        ControllersGatewayProbeRequest: {
+            baseUrl: string;
+            token: string;
+        };
+        ControllersGatewayProbeResponse: {
+            detail?: string;
+            models?: components["schemas"]["GatewayModel"][];
+            /** @enum {string} */
+            state: "valid" | "invalid" | "unknown";
+        };
         ControllersInterruptConversationRequest: {
             turnId?: string;
         };
@@ -9881,6 +9931,14 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersUpdateGatewayConfigRequest: {
+            baseUrl?: null | string;
+            model?: null | string;
+            projectId?: string;
+            /** @enum {string} */
+            scope: "app" | "project";
+            token?: null | string;
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -10618,6 +10676,20 @@ export interface components {
         FinishConversationMCPSignInRequest: {
             callbackUrl: string;
             server: string;
+        };
+        GatewayEffective: {
+            baseUrl?: string;
+            model?: string;
+            source?: string;
+        };
+        GatewayModel: {
+            displayName?: string;
+            id: string;
+        };
+        GatewayScopeValue: {
+            baseUrl?: string;
+            model?: string;
+            tokenSet: boolean;
         };
         GetPRStackResponse: {
             parent?: components["schemas"]["PRStackParentResponse"];
@@ -39917,6 +39989,149 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getGatewayConfig: {
+        parameters: {
+            query?: {
+                /** @description Project id; when omitted, only the app scope is reported. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersGatewayConfigResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateGatewayConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateGatewayConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersGatewayConfigResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    probeGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersGatewayProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersGatewayProbeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

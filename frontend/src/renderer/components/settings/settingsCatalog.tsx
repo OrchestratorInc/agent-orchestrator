@@ -1,6 +1,6 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Network, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -15,6 +15,7 @@ import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
+import { GatewayProvidersSection } from "./GatewayProvidersSection";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
@@ -143,6 +144,12 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		// (one from before them has no preferences).
 		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "gateway",
+		icon: Network,
+		label: (t) => t("settings.gateway.title"),
+		render: (_t, titleHidden) => <GatewayProvidersSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "apiKeys",

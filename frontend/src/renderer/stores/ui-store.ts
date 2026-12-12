@@ -50,6 +50,8 @@ export function useBotChatStyle(botId: string): BotChatStyle {
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
+	| "agents"
+	| "gateway"
 	| "connectors"
 	| "teams"
 	| "notifications"

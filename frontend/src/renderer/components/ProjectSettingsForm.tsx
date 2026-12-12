@@ -23,6 +23,7 @@ import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { buildIntake } from "./IntakeFields";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
+import { GatewayProvidersSection } from "./settings/GatewayProvidersSection";
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
@@ -36,7 +37,7 @@ const DEFAULT_BRANCH_AUTO = "auto";
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
 /** "sandbox" exists only for Cloud projects. */
-export type ProjectSettingsSection = "general" | "agents" | "sandbox";
+export type ProjectSettingsSection = "general" | "agents" | "sandbox" | "gateway";
 export type ProjectSettingsSaveState = {
 	phase: "idle" | "pending" | "saving" | "saved" | "failed";
 	dirty?: boolean;
@@ -303,6 +304,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
+		gatewayExtra={<GatewayProvidersSection projectId={projectId} />}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />;
 }
 
