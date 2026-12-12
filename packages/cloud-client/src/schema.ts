@@ -38,6 +38,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's personal skill library: the skills their Cloud sessions get, whether the library is on, how many skills a session receives whole, and the storage used against the caller's limit. Each skill is the caller's own, in every organization. A session gets its creator's skills; a child session an orchestrator started gets the orchestrator session's creator's. */
+        get: operations["listPersonalSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skills/{folder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Adds or replaces one personal skill: its folder as a gzipped tar of regular files with SKILL.md (frontmatter name and description) at its root, no links, no .git, and paths inside the folder. X-AO-Skill-SHA256 is the skill's content hash (each file's path, contents and owner execute bit, as the public skillbridge package computes it); a body whose hash differs is refused and not kept. Uploading a skill whose hash is unchanged changes nothing. source says where the skill comes from: laptop for a skill the desktop app syncs from the user's skill folders, cloud for one added in Cloud. A laptop upload never replaces a skill added in Cloud (skill_source_conflict). */
+        put: operations["putPersonalSkill"];
+        post?: never;
+        /** @description Removes one personal skill. With source, only a skill from that source is removed: the desktop app's sync passes laptop, so a skill added in Cloud under the same folder stays (skill_source_conflict). Sessions drop the skill when their agent next starts. */
+        delete: operations["deletePersonalSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns the caller's personal skills in Cloud sessions on or off and sets how many of their most used skills a session receives whole; the rest are placeholders the agent fetches when it needs one. Sessions follow at their agent's next start. Turning skills off keeps the stored skills; delete them one by one to remove them. */
+        put: operations["putPersonalSkillSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the caller's personal skills seen outside Cloud, such as by the desktop app, to their counts. Uses decide which skills a session receives whole. Folders that are not in the library are ignored. */
+        post: operations["recordPersonalSkillUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -2339,6 +2411,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills). Answered by the session's worker. */
+        get: operations["listChatSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel": {
         parameters: {
             query?: never;
@@ -3481,6 +3573,75 @@ export interface paths {
          *     updatedAt. Requires `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The personal skills of the worker's own session's creator (for a
+         *     child session, the orchestrator session's creator), with which to
+         *     install whole (preload) and which as placeholders. Anyone who may
+         *     write in the session uses them. Empty when the creator has none or
+         *     has them turned off; the worker then removes any it installed.
+         *     Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkills"];
+        /** @description Saves a skill the agent made in the session (`ao skills save`) to its
+         *     creator's library as added in Cloud, under the folder its SKILL.md
+         *     lives in. The body and errors are those of putPersonalSkill. Requires
+         *     `worker:connect`.
+         *      */
+        put: operations["putWorkerSkill"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-bundles/{hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One of the session's skills as its gzipped tar, by content hash, for
+         *     a skill installed whole or fetched on demand. A hash that is not one
+         *     of the session creator's skills is 404. The body never changes for a
+         *     hash, so a worker may cache it. Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkillBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the session creator's skills seen in the session, such as
+         *     a fetch on demand or a skill the user named, to their counts. Requires
+         *     `worker:connect`.
+         *      */
+        post: operations["recordWorkerSkillUsage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4795,6 +4956,76 @@ export interface components {
             updatedAt: string | null;
             /** @description The caller's sessions, across all organizations, created longer ago than the requested period whose content has not been deleted yet: the sessions the period makes due for deletion. A dry run deletes nothing. */
             sessionsToDelete: number;
+        };
+        /**
+         * @description Where a personal skill comes from: laptop, synced by the desktop app from the user's skill folders; cloud, added in Cloud or saved from a session. A skill added in Cloud wins over a laptop one of the same folder.
+         * @enum {string}
+         */
+        PersonalSkillSource: "laptop" | "cloud";
+        PersonalSkill: {
+            /** @description The skill's folder name, which agents install it under. */
+            folder: string;
+            /** @description The name in its SKILL.md frontmatter. */
+            name: string;
+            description: string;
+            source: components["schemas"]["PersonalSkillSource"];
+            /** @description The skill's content hash. */
+            hash: string;
+            /**
+             * Format: int64
+             * @description Unpacked size.
+             */
+            bytes: number;
+            files: number;
+            /** Format: int64 */
+            uses: number;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        PersonalSkillLibrary: {
+            /** @description Whether the caller's Cloud sessions get these skills. */
+            enabled: boolean;
+            /** @description How many skills, most used and then most recently used first, a session receives whole; the rest are placeholders. */
+            preloadCount: number;
+            /**
+             * Format: int64
+             * @description Stored size of the caller's skills, packed.
+             */
+            usedBytes: number;
+            /**
+             * Format: int64
+             * @description The most the caller's skills may take, packed.
+             */
+            limitBytes: number;
+            skills: components["schemas"]["PersonalSkill"][];
+        };
+        PutPersonalSkillSettingsInput: {
+            enabled?: boolean;
+            preloadCount?: number;
+        };
+        PersonalSkillUsageInput: {
+            uses: {
+                folder: string;
+                harness?: string;
+                count: number;
+                /** Format: date-time */
+                lastUsedAt: string;
+            }[];
+        };
+        WorkerSkill: {
+            folder: string;
+            name: string;
+            description: string;
+            hash: string;
+            /** Format: int64 */
+            bytes: number;
+            /** @description Install the skill whole. Otherwise install a placeholder with its name and description that tells the agent how to fetch it. */
+            preload: boolean;
+        };
+        WorkerSkillIndex: {
+            skills: components["schemas"]["WorkerSkill"][];
         };
         CloudHarnessVersions: {
             /** @description The caller administers the organization, so may change the versions. */
@@ -6596,6 +6827,18 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+        };
+        ChatSkill: {
+            name: string;
+            displayName: string;
+            description?: string;
+            /** @description Short provider-authored placeholder for the command's arguments. */
+            inputHint?: string;
+            /** @description Where the entry comes from. agent: the running agent listed it. repo: the repository's skill. ao: a skill AO installs. user: the session owner's personal skill. */
+            source?: string;
+        };
+        ChatSkillsResponse: {
+            skills: components["schemas"]["ChatSkill"][];
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
@@ -9529,6 +9772,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The skill's folder name, one path segment. */
+        SkillFolder: string;
         /** @description The compute connection's ID. */
         ComputeConnectionId: string;
         /** @description The link's public ID, the slug of an ArtifactShare. */
@@ -9662,6 +9907,221 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPersonalSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's skill library. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkill: {
+        parameters: {
+            query: {
+                source: components["schemas"]["PersonalSkillSource"];
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. A laptop upload names a skill that was added in Cloud, which wins over it. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_too_large: the skill is over its own limit. skill_library_full: storing it would take the caller's skills over their limit (details.limitBytes, details.usedBytes). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description invalid_skill: the body is not one skill folder as described (details.reason). checksum_mismatch: its content hash is not X-AO-Skill-SHA256. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePersonalSkill: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["PersonalSkillSource"];
+            };
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill is removed, or there was none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. The skill comes from the other source. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkillSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPersonalSkillSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's skill library after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description invalid_request. preloadCount is out of range. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordPersonalSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description unauthorized. The caller is not signed in. */
             401: {
@@ -14290,6 +14750,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listChatSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills and commands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSkillsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     cancelTurn: {
         parameters: {
             query?: never;
@@ -16314,6 +16798,113 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkerArtifactRegistrationResult"];
                 };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerSkillIndex"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putWorkerSkill: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            413: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerSkillBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    recordWorkerSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];

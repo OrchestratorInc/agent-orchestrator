@@ -25,6 +25,8 @@ type Skill struct {
 	Description string `json:"description"`
 	// Path is the skill's own folder: an index holds no copies.
 	Path string `json:"path"`
+	// Folder is the name the skill is listed under, which a link may give it.
+	Folder string `json:"folder,omitempty"`
 }
 
 // Catalog is one listing of a session's skills: the names it already has and
@@ -71,6 +73,21 @@ func (c *Catalog) Missing() ([]Skill, error) {
 		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real})
 	}
 	return skills, nil
+}
+
+// List returns the loadable skills in roots, the first of each name or folder.
+func List(ctx context.Context, roots []string) []Skill {
+	found, _ := listSkills(ctx, roots)
+	taken := nameSet{}
+	var skills []Skill
+	for _, candidate := range found {
+		if candidate.err != nil || taken.has(candidate) {
+			continue
+		}
+		taken.add(candidate)
+		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real, Folder: candidate.folder})
+	}
+	return skills
 }
 
 // IndexDocument is the file an agent reads to find a session's skills.

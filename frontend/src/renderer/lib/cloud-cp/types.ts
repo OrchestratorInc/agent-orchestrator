@@ -2211,6 +2211,37 @@ export interface CloudCpSteerTurnRequest {
 	mentions?: CloudCpMentionToken[];
 }
 
+export interface CloudCpChatSkill {
+	name: string;
+	displayName: string;
+	description?: string;
+	inputHint?: string;
+	/** agent, repo, ao or user. */
+	source?: string;
+}
+
+export interface CloudCpChatSkillsResponse {
+	skills: CloudCpChatSkill[];
+}
+
+export interface CloudCpPersonalSkill {
+	folder: string;
+	name: string;
+	description: string;
+	source: "laptop" | "cloud";
+	hash: string;
+	bytes: number;
+	files: number;
+}
+
+export interface CloudCpPersonalSkillLibrary {
+	enabled: boolean;
+	preloadCount: number;
+	usedBytes: number;
+	limitBytes: number;
+	skills: CloudCpPersonalSkill[];
+}
+
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
 	model?: string;

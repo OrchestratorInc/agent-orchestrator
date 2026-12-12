@@ -26,6 +26,7 @@ tags:
   - name: Workspace
   - name: Artifacts
   - name: Providers
+  - name: Skills
   - name: Worker Lifecycle
   - name: Worker Execution
   - name: Worker Orchestration
@@ -124,6 +125,203 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skills:
+    get:
+      operationId: listPersonalSkills
+      tags: [Skills]
+      description: >-
+        The caller's personal skill library: the skills their Cloud sessions
+        get, whether the library is on, how many skills a session receives
+        whole, and the storage used against the caller's limit. Each skill
+        is the caller's own, in every organization. A session gets its
+        creator's skills; a child session an orchestrator started gets the
+        orchestrator session's creator's.
+      responses:
+        "200":
+          description: The caller's skill library.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkillLibrary"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skills/{folder}:
+    parameters:
+      - $ref: "#/components/parameters/SkillFolder"
+    put:
+      operationId: putPersonalSkill
+      tags: [Skills]
+      description: >-
+        Adds or replaces one personal skill: its folder as a gzipped tar of
+        regular files with SKILL.md (frontmatter name and description) at its
+        root, no links, no .git, and paths inside the folder.
+        X-AO-Skill-SHA256 is the skill's content hash (each file's path,
+        contents and owner execute bit, as the public skillbridge package
+        computes it); a body whose hash differs is refused and not kept.
+        Uploading a skill whose hash is unchanged changes nothing. source says
+        where the skill comes from: laptop for a skill the desktop app syncs
+        from the user's skill folders, cloud for one added in Cloud. A laptop
+        upload never replaces a skill added in Cloud (skill_source_conflict).
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/PersonalSkillSource"
+        - name: X-AO-Skill-SHA256
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The skill as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkill"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            skill_source_conflict. A laptop upload names a skill that was
+            added in Cloud, which wins over it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: >-
+            skill_too_large: the skill is over its own limit.
+            skill_library_full: storing it would take the caller's skills
+            over their limit (details.limitBytes, details.usedBytes).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: >-
+            invalid_skill: the body is not one skill folder as described
+            (details.reason). checksum_mismatch: its content hash is not
+            X-AO-Skill-SHA256.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deletePersonalSkill
+      tags: [Skills]
+      description: >-
+        Removes one personal skill. With source, only a skill from that
+        source is removed: the desktop app's sync passes laptop, so a skill
+        added in Cloud under the same folder stays (skill_source_conflict).
+        Sessions drop the skill when their agent next starts.
+      parameters:
+        - name: source
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/PersonalSkillSource"
+      responses:
+        "204":
+          description: The skill is removed, or there was none.
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: skill_source_conflict. The skill comes from the other source.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skill-settings:
+    put:
+      operationId: putPersonalSkillSettings
+      tags: [Skills]
+      description: >-
+        Turns the caller's personal skills in Cloud sessions on or off and
+        sets how many of their most used skills a session receives whole; the
+        rest are placeholders the agent fetches when it needs one. Sessions
+        follow at their agent's next start. Turning skills off keeps the
+        stored skills; delete them one by one to remove them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutPersonalSkillSettingsInput"
+      responses:
+        "200":
+          description: The caller's skill library after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkillLibrary"
+        "400":
+          description: invalid_request. preloadCount is out of range.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skill-usage:
+    post:
+      operationId: recordPersonalSkillUsage
+      tags: [Skills]
+      description: >-
+        Adds uses of the caller's personal skills seen outside Cloud, such as
+        by the desktop app, to their counts. Uses decide which skills a
+        session receives whole. Folders that are not in the library are
+        ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSkillUsageInput"
+      responses:
+        "204":
+          description: The uses are counted.
         "401":
           description: unauthorized. The caller is not signed in.
           content:
@@ -4892,6 +5090,28 @@ paths:
                 $ref: "#/components/schemas/ChatModelsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listChatSkills
+      tags: [Sessions]
+      description: >-
+        The skills and commands this session's agent can run as `/name`, for
+        the composer's `/` menu: what the running agent lists, less the
+        built-ins AO's own controls own, then the sandbox's skills it does not
+        list (the repository's, AO's bundled ones, and the session owner's
+        personal skills). Answered by the session's worker.
+      responses:
+        "200":
+          description: The session's skills and commands.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSkillsResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6944,6 +7164,138 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skills:
+    get:
+      operationId: getWorkerSkills
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        The personal skills of the worker's own session's creator (for a
+        child session, the orchestrator session's creator), with which to
+        install whole (preload) and which as placeholders. Anyone who may
+        write in the session uses them. Empty when the creator has none or
+        has them turned off; the worker then removes any it installed.
+        Requires `worker:connect`.
+      responses:
+        "200":
+          description: The session's skills.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerSkillIndex"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putWorkerSkill
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Saves a skill the agent made in the session (`ao skills save`) to its
+        creator's library as added in Cloud, under the folder its SKILL.md
+        lives in. The body and errors are those of putPersonalSkill. Requires
+        `worker:connect`.
+      parameters:
+        - name: folder
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+        - name: X-AO-Skill-SHA256
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The skill as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkill"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "413":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skill-bundles/{hash}:
+    get:
+      operationId: getWorkerSkillBundle
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        One of the session's skills as its gzipped tar, by content hash, for
+        a skill installed whole or fetched on demand. A hash that is not one
+        of the session creator's skills is 404. The body never changes for a
+        hash, so a worker may cache it. Requires `worker:connect`.
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The skill bundle.
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skill-usage:
+    post:
+      operationId: recordWorkerSkillUsage
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Adds uses of the session creator's skills seen in the session, such as
+        a fetch on demand or a skill the user named, to their counts. Requires
+        `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSkillUsageInput"
+      responses:
+        "204":
+          description: The uses are counted.
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/children:
     get:
       operationId: listWorkerChildren
@@ -8274,6 +8626,14 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    SkillFolder:
+      name: folder
+      in: path
+      required: true
+      description: The skill's folder name, one path segment.
+      schema:
+        type: string
+        maxLength: 128
     ComputeConnectionId:
       name: connectionId
       in: path
@@ -9750,6 +10110,140 @@ components:
             than the requested period whose content has not been deleted yet:
             the sessions the period makes due for deletion. A dry run deletes
             nothing.
+    PersonalSkillSource:
+      type: string
+      enum: [laptop, cloud]
+      description: >-
+        Where a personal skill comes from: laptop, synced by the desktop app
+        from the user's skill folders; cloud, added in Cloud or saved from a
+        session. A skill added in Cloud wins over a laptop one of the same
+        folder.
+    PersonalSkill:
+      type: object
+      additionalProperties: false
+      required: [folder, name, description, source, hash, bytes, files, uses, lastUsedAt, updatedAt]
+      properties:
+        folder:
+          type: string
+          description: The skill's folder name, which agents install it under.
+        name:
+          type: string
+          description: The name in its SKILL.md frontmatter.
+        description:
+          type: string
+        source:
+          $ref: "#/components/schemas/PersonalSkillSource"
+        hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The skill's content hash.
+        bytes:
+          type: integer
+          format: int64
+          description: Unpacked size.
+        files:
+          type: integer
+        uses:
+          type: integer
+          format: int64
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PersonalSkillLibrary:
+      type: object
+      additionalProperties: false
+      required: [enabled, preloadCount, usedBytes, limitBytes, skills]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the caller's Cloud sessions get these skills.
+        preloadCount:
+          type: integer
+          description: >-
+            How many skills, most used and then most recently used first, a
+            session receives whole; the rest are placeholders.
+        usedBytes:
+          type: integer
+          format: int64
+          description: Stored size of the caller's skills, packed.
+        limitBytes:
+          type: integer
+          format: int64
+          description: The most the caller's skills may take, packed.
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonalSkill"
+    PutPersonalSkillSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        preloadCount:
+          type: integer
+          minimum: 0
+          maximum: 100
+    PersonalSkillUsageInput:
+      type: object
+      additionalProperties: false
+      required: [uses]
+      properties:
+        uses:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [folder, count, lastUsedAt]
+            properties:
+              folder:
+                type: string
+                maxLength: 128
+              harness:
+                type: string
+                maxLength: 64
+              count:
+                type: integer
+                minimum: 1
+                maximum: 10000
+              lastUsedAt:
+                type: string
+                format: date-time
+    WorkerSkill:
+      type: object
+      additionalProperties: false
+      required: [folder, name, description, hash, bytes, preload]
+      properties:
+        folder:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        bytes:
+          type: integer
+          format: int64
+        preload:
+          type: boolean
+          description: >-
+            Install the skill whole. Otherwise install a placeholder with its
+            name and description that tells the agent how to fetch it.
+    WorkerSkillIndex:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkerSkill"
     CloudHarnessVersions:
       type: object
       additionalProperties: false
@@ -13719,6 +14213,35 @@ components:
             session keeps its own selection. The account's provider did not
             list it, so it is not kept as the account's.
           type: boolean
+    ChatSkill:
+      type: object
+      additionalProperties: false
+      required: [name, displayName]
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+        description:
+          type: string
+        inputHint:
+          description: Short provider-authored placeholder for the command's arguments.
+          type: string
+        source:
+          description: >-
+            Where the entry comes from. agent: the running agent listed it.
+            repo: the repository's skill. ao: a skill AO installs. user: the
+            session owner's personal skill.
+          type: string
+    ChatSkillsResponse:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatSkill"
     ChatModelsResponse:
       type: object
       additionalProperties: false

@@ -21446,6 +21446,77 @@ paths:
       summary: Turn sharing the user's skills with every agent on or off
       tags:
       - settings
+  /api/v1/settings/skill-sharing/skills:
+    get:
+      operationId: listSharedSkills
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedSkillsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the user's skills that sharing gives sessions, packed as AO Cloud
+        stores them, or none while sharing is off
+      tags:
+      - settings
+  /api/v1/settings/skill-sharing/skills/{folder}/bundle:
+    get:
+      operationId: getSharedSkillBundle
+      parameters:
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack one of the user's shared skills as a gzipped tar for AO Cloud
+      tags:
+      - settings
   /api/v1/settings/version-refresh:
     patch:
       operationId: updateVersionRefresh
@@ -36150,6 +36221,42 @@ components:
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
+      type: object
+    SharedSkillResponse:
+      properties:
+        description:
+          type: string
+        files:
+          type: integer
+        folder:
+          type: string
+        hash:
+          description: SHA-256 over the skill's files, as AO Cloud stores it.
+          type: string
+        name:
+          type: string
+        packedBytes:
+          format: int64
+          type: integer
+      required:
+      - folder
+      - name
+      - description
+      - hash
+      - packedBytes
+      - files
+      type: object
+    SharedSkillsResponse:
+      properties:
+        enabled:
+          type: boolean
+        skills:
+          items:
+            $ref: '#/components/schemas/SharedSkillResponse'
+          type: array
+      required:
+      - enabled
+      - skills
       type: object
     ShellTerminalEnvelope:
       properties:

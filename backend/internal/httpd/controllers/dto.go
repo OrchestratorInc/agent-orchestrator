@@ -5080,6 +5080,27 @@ type UpdateBotsExperienceRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
+// SharedSkillFolderParam names one of the user's shared skills.
+type SharedSkillFolderParam struct {
+	Folder string `path:"folder" description:"The skill's folder name."`
+}
+
+// SharedSkillResponse is one of the user's skills that sharing gives sessions.
+type SharedSkillResponse struct {
+	Folder      string `json:"folder"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Hash        string `json:"hash" description:"SHA-256 over the skill's files, as AO Cloud stores it."`
+	PackedBytes int64  `json:"packedBytes"`
+	Files       int    `json:"files"`
+}
+
+// SharedSkillsResponse lists the user's skills that sharing gives sessions.
+type SharedSkillsResponse struct {
+	Enabled bool                  `json:"enabled"`
+	Skills  []SharedSkillResponse `json:"skills"`
+}
+
 // UpdateSkillSharingRequest switches skill sharing.
 type UpdateSkillSharingRequest struct {
 	Enabled *bool `json:"enabled"`

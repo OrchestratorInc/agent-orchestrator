@@ -36,6 +36,9 @@ import type { CloudCpCreditLedger,
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
+	CloudCpChatSkillsResponse,
+	CloudCpPersonalSkill,
+	CloudCpPersonalSkillLibrary,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
 	CloudCpComputeConnection,
@@ -675,6 +678,13 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
+	/** The `/` menu's skills and commands, answered by the session's worker. */
+	listChatSkills(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatSkillsResponse>;
+	listPersonalSkills(options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
+	/** Stores a packed skill (gzipped tar) as one synced from this computer. */
+	putPersonalSkill(folder: string, bundle: Blob, sha256: string, options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkill>;
+	deletePersonalSkill(folder: string, options?: CloudCpRequestOptions): Promise<void>;
+	putPersonalSkillSettings(body: { enabled?: boolean; preloadCount?: number }, options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
 	/** One review conversation's events (a review whose run has interfaceMode chat). */
@@ -950,6 +960,8 @@ interface SendOptions {
 	idempotencyKey?: string;
 	accept?: string;
 	headers?: Record<string, string>;
+	/** A non-JSON body, sent as is with the Content-Type in headers. */
+	rawBody?: Blob;
 	/** Non-2xx statuses returned to the caller instead of thrown (e.g. 304). */
 	passStatuses?: readonly number[];
 	/**
@@ -1102,7 +1114,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		const response = await doFetch(buildUrl(baseUrl, path, init.query), {
 			method,
 			headers,
-			body: init.body === undefined ? undefined : JSON.stringify(init.body),
+			body: init.rawBody ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
 			signal: init.signal,
 		});
 		if (!response.ok && init.passStatuses?.includes(response.status) !== true) {
@@ -1615,6 +1627,19 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		listChatModels: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
+		listChatSkills: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-skills`, { signal: o?.signal }),
+		listPersonalSkills: (o) => requestJson("GET", "/me/skills", { signal: o?.signal }),
+		putPersonalSkill: (folder, bundle, sha256, o) =>
+			requestJson("PUT", `/me/skills/${seg(folder)}`, {
+				query: { source: "laptop" },
+				rawBody: bundle,
+				headers: { "Content-Type": "application/gzip", "X-AO-Skill-SHA256": sha256 },
+				signal: o?.signal,
+			}),
+		deletePersonalSkill: (folder, o) =>
+			requestVoid("DELETE", `/me/skills/${seg(folder)}`, { query: { source: "laptop" }, signal: o?.signal }),
+		putPersonalSkillSettings: (body, o) => requestJson("PUT", "/me/skill-settings", { body, signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
 		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>
