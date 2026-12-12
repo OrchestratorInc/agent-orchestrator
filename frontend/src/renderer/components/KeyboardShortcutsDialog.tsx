@@ -217,13 +217,16 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 			title={t("shortcut.dialogTitle")}
 			description={t("shortcut.dialogDescription")}
 			contentProps={{
+				onEscapeKeyDown: (event) => {
+					if (event.isComposing) event.preventDefault();
+				},
 				onCloseAutoFocus: (event) => {
 					if (!customizingRef.current) { restoreFocusOnClose(event); return; }
 					customizingRef.current = false;
 					event.preventDefault();
 					// The settings page has replaced the prior surface by the time
 					// the dialog finishes closing; focus its command search.
-					requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-section="keyboard-shortcuts"] input[type="search"]')?.focus());
+					requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-section="keyboard-shortcuts"] input[role="searchbox"]')?.focus());
 				},
 			}}
 			commandProps={{ shouldFilter: false, loop: true, label: t("shortcut.dialogTitle") }}
