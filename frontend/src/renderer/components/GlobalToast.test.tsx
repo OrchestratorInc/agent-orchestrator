@@ -33,14 +33,14 @@ describe("GlobalToast", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("shows compact centered success feedback with a green check for the existing duration", () => {
+	it("shows compact centered success feedback with a success check for the existing duration", () => {
 		vi.useFakeTimers();
 		useUiStore.getState().showGlobalToast("Copied to clipboard", undefined, { tone: "success", placement: "bottom-center" });
 		render(<GlobalToast />);
 		const toast = screen.getByRole("status");
 		expect(toast.parentElement).toHaveClass("left-1/2", "-translate-x-1/2", "bottom-3", "w-max");
 		expect(toast).toHaveClass("gap-2", "py-2");
-		expect(toast.querySelector("svg")).toHaveClass("icon-check", "text-green-500");
+		expect(toast.querySelector("svg")).toHaveClass("icon-check", "text-success");
 		act(() => vi.advanceTimersByTime(3_499));
 		expect(screen.getByText("Copied to clipboard")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(1));

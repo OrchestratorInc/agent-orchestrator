@@ -233,8 +233,11 @@ export function AntigravityIcon(props: SVGProps<SVGSVGElement>) {
 export function FinderIcon(props: SVGProps<SVGSVGElement>) {
 	return (
 		<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" {...props}>
+			{/* oxlint-disable-next-line shadcn/no-raw-colors -- Finder's own brand colours */}
 			<rect x="2" y="2" width="20" height="20" rx="3" fill="#58B9F5" />
+			{/* oxlint-disable-next-line shadcn/no-raw-colors -- Finder's own brand colours */}
 			<path d="M13 2h6a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3h-6v-9h-3l3-11Z" fill="#DDEFFD" />
+			{/* oxlint-disable-next-line shadcn/no-raw-colors -- Finder's own brand colours */}
 			<path d="M7 7v3m10-3v3M6 15c3 3 9 3 12 0" stroke="#183D64" strokeWidth="1.5" strokeLinecap="round" />
 		</svg>
 	);

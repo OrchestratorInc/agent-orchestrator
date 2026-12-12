@@ -115,7 +115,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			onFocus={() => setPaused(true)}
 			onBlur={() => setPaused(false)}
 		>
-			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-green-500" />}
+			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-success" />}
 			<div className="min-w-0 flex-1">
 				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
 				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}

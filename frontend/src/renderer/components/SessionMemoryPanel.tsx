@@ -595,7 +595,7 @@ export function SessionMemoryPanel({
  * needs less space above. */
 function GroupRow({ label }: { label: string }) {
 	return (
-		<tr className="memory-group">
+		<tr>
 			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted [tr:first-child>&]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
 		</tr>
 	);
@@ -699,7 +699,7 @@ function SessionRow({
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("group/row memory-row", canExpand && "hover:bg-interactive-hover")}
+				className={cn("group/row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
 				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
@@ -931,7 +931,7 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("memory-row", canExpand && "hover:bg-interactive-hover")}
+				className={cn(canExpand && "hover:bg-interactive-hover")}
 				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}
