@@ -1,4 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -196,6 +197,7 @@ import {
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
 import { bundledTmuxBinaryPath, stableBundledTmuxBinaryPath } from "./shared/bundled-tmux";
 import {
+	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
 	getCloudSession,
@@ -208,8 +210,11 @@ import {
 	isSavedSignInHidden,
 	readAuthStore,
 	recheckSavedSignIn,
+	setCloudSignInStateListener,
 } from "./main/cloud-auth";
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
+import { ensureLinuxUrlHandler, nodeLinuxUrlHandlerDeps, runningAppImagePath } from "./main/linux-url-handler";
+import type { CloudSignInLinkResult } from "./shared/cloud-sign-in";
 import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
 import {
 	classifySessionDeepLink,
@@ -228,7 +233,8 @@ import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
-import { daemonSentryDsn } from "./shared/sentry-config";
+import { daemonSentryDsn, isPublishedSentryBuild } from "./shared/sentry-config";
+import { claimWebDownload, webDownloadBuild, type WebDownloadMatch } from "./shared/web-download-match";
 import { attachMachineIdHash, boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
 import { detectCiEnvironment, detectInstallSource } from "./shared/install-environment";
 import { readMachineIdHash } from "./main/machine-id";
@@ -260,7 +266,6 @@ import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
-import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
@@ -309,7 +314,7 @@ import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/
 import { createLifecycleLog, linuxProcessContext, markRunStarted, observeUnhandledRejections, type LifecycleRecord } from "./main/lifecycle-log";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
-import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
+import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunLaunchSync, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
 import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/external-open";
 import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, PRIVACY_GUIDE_HEIGHT, PrivacyGuide, type PrivacyGuideApp, type PrivacyPane } from "./main/privacy-guide";
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
@@ -327,8 +332,10 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
-import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
-import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
+import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
+import { startLentLinks } from "./main/lent-links";
+import { startLiveCopy } from "./main/browser-live-copy";
+import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
@@ -557,6 +564,8 @@ const browserCleanupPromises = new Set<Promise<void>>();
 let browserQuitCleanupPromise: Promise<void> | null = null;
 let browserCleanupComplete = false;
 let browserQuitRequested = false;
+let browserLiveCopy: ReturnType<typeof startLiveCopy> | null = null;
+let lentBrowserHostIds: string[] = [];
 let preserveAgentsOnQuit = false;
 let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
@@ -877,6 +886,19 @@ if (!app.requestSingleInstanceLock()) {
 	registerCloudProtocol();
 	registerSessionProtocol();
 	installLifecycleLog();
+	registerLinuxUrlHandler();
+}
+
+// Repairs the Linux link handler on every start (linux-url-handler.ts).
+function registerLinuxUrlHandler(): void {
+	if (process.platform !== "linux" || !app.isPackaged) return;
+	void nodeLinuxUrlHandlerDeps()
+		.then(ensureLinuxUrlHandler)
+		.then((result) => {
+			lifecycleLog("linux_url_handler", { status: result.status, reason: result.reason ?? null });
+			if (result.status === "failed") console.warn("AO: could not make Orchestrator the handler for its links:", result.reason);
+		})
+		.catch((error) => console.warn("AO: could not register the Linux link handler", error));
 }
 
 // Persistent record of main-process and daemon lifecycle (start, exit codes,
@@ -1320,6 +1342,13 @@ async function createWindowInternal(): Promise<void> {
 			path.join(app.getPath("userData"), "Partitions", browserProfilePartition(profileId).replace(/^persist:/, ""), "Cookies"),
 		log: (message) => console.info(message),
 	});
+	if (browserLiveCopy) browserLiveCopy.stop();
+	else app.on("session-created", () => void browserLiveCopy?.setHosts(lentBrowserHostIds));
+	browserLiveCopy = startLiveCopy({
+		profileIds: () => browserProfileStore.profiles.map((profile) => profile.id),
+		session: (partition) => session.fromPartition(partition),
+	});
+	void browserLiveCopy.setHosts(lentBrowserHostIds);
 	const browserHistoryStore = new BrowserHistoryStore({ stateDir: browserProfileStateDir() });
 	const profileImporter = new BrowserProfileImportService({
 		stateDir: browserProfileStateDir(),
@@ -4328,6 +4357,20 @@ ipcMain.handle("telemetry:claimFirstOpen", async () => {
 	const lifetimeSessions = await daemonLifetimeSessions();
 	return claimFirstOpen(desktopDataDir, { daysSinceInstall, lifetimeSessions: lifetimeSessions ?? undefined });
 });
+// Once, right after ao.app.first_opened: asks orchestrator.inc whether this
+// network just downloaded this build from the website (shared/web-download-match.ts).
+// Published release builds with usage analytics on only; the claim marker makes
+// it once per install, since the renderer asks only after a "claimed".
+let webDownloadClaimed = false;
+ipcMain.handle("telemetry:claimWebDownload", async (event): Promise<WebDownloadMatch | null> => {
+	if (trustedShellWebContents.get(event.sender.id) !== event.sender) return null;
+	if (webDownloadClaimed) return null;
+	webDownloadClaimed = true;
+	if (!exitFeedbackAnalyticsOn() || !isPublishedSentryBuild(app.getVersion(), !app.isPackaged)) return null;
+	const build = webDownloadBuild(process.platform, process.arch);
+	if (!build) return null;
+	return claimWebDownload((url, init) => net.fetch(url, init), build);
+});
 ipcMain.handle("telemetry:getPolicy", () => telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView());
 ipcMain.handle("telemetry:setEventsEnabled", (_event, input: { eventsEnabled?: unknown; expectedGeneration?: unknown }) => {
 	if (!telemetryPolicyController || typeof input?.eventsEnabled !== "boolean" || typeof input.expectedGeneration !== "string") throw new Error("invalid telemetry policy request");
@@ -4385,6 +4428,9 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
+const remotesLocalIdentity = createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
+	? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
+	: null);
 const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
@@ -4400,14 +4446,78 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
 		}, { hostTokens: true, signal });
 	},
-	localIdentity: createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
-		? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
-		: null),
+	localIdentity: remotesLocalIdentity,
+	onLendChange: () => void refreshLentLinks(),
 	localDaemonBase: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
+	lendState: (hostId) => lendStates.get(hostId),
 });
-// The daemon's copy of the "Run computer use on" credential follows the saved
-// host, including changes made while the daemon was down.
-onDaemonReady = () => void remotesIpc.syncComputerUseTarget();
+const notifyLendChanged = () => getShellWebContents()?.send("remotes:lendChanged");
+const lendStates = new Map<string, "connected" | "unreachable">();
+let lentLinks: ReturnType<typeof startLentLinks> | undefined;
+let lendHosts: RemoteEntry[] = [];
+let lentRefreshGeneration = 0;
+let lendIdentity = { hostId: "", name: "" };
+const lentComputerUse = async (route: "tools" | "call", hostId: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) {
+		throw new AoError("COMPUTER_USE_UNAVAILABLE", "Orchestrator is not running on this Mac.");
+	}
+	const base = `http://127.0.0.1:${daemonStatus.port}/api/v1/computer-use/lent`;
+	const response = route === "tools"
+		? await fetch(`${base}/tools`, { redirect: "error", signal })
+		: await fetch(`${base}/call?hostId=${encodeURIComponent(hostId)}`, {
+			method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+		});
+	const payload = await response.json().catch(() => ({})) as { code?: string; message?: string; tools?: unknown };
+	if (!response.ok) {
+		throw new AoError(payload.code || "COMPUTER_USE_FAILED", payload.message || `Computer use failed (${response.status}).`);
+	}
+	return route === "tools" ? payload.tools : payload;
+};
+const refreshLentLinks = async (): Promise<void> => {
+	const generation = ++lentRefreshGeneration;
+	const hosts = await remotesIpc.lendHosts();
+	if (generation !== lentRefreshGeneration) return;
+	lendHosts = hosts;
+	notifyLendChanged();
+	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
+	void browserLiveCopy?.setHosts(lentBrowserHostIds);
+	if (lentLinks) {
+		lentLinks.update();
+		return;
+	}
+	const hostId = await remotesLocalIdentity().catch(() => null);
+	const name = await computerName();
+	if (!hostId || generation !== lentRefreshGeneration || lentLinks) return;
+	lendIdentity = { hostId, name };
+	lentLinks = startLentLinks({
+		hosts: () => lendHosts,
+		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),
+		identity: () => lendIdentity,
+		execute: async (sessionId, action, args, signal) => {
+			await browserLiveCopy?.ready();
+			if (!browserViewHost) {
+				throw new AoError("BROWSER_TARGET_UNAVAILABLE", "Browser target owner is unavailable");
+			}
+			return browserViewHost.execute(sessionId, action, args, signal);
+		},
+		computerUse: lentComputerUse,
+		moved: (movedHostId, to) => void remotesIpc.lendMoved(movedHostId, to).catch((error: unknown) => {
+			console.warn("[lend] could not save the move", error);
+		}),
+		state: (stateHostId, state) => {
+			lendStates.set(stateHostId, state);
+			notifyLendChanged();
+		},
+		revoked: (revokedHostId) => void remotesIpc.lendRevoked(revokedHostId).catch((error: unknown) => {
+			console.warn("[lend] could not save the delivered turn-off", error);
+		}),
+		turnedOn: (turnedOnHostId) => remotesIpc.lendTurnedOn(turnedOnHostId),
+	});
+};
+onDaemonReady = () => {
+	void refreshLentLinks();
+	void remotesIpc.syncComputerUseTarget();
+};
 if (daemonStatus.state === "ready") onDaemonReady();
 
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
@@ -4684,6 +4794,20 @@ ipcMain.handle("appState:setMigration", async (_event, migration: MigrationState
 	if (!runFile) return;
 	await updateMigration({ stateDir: path.dirname(runFile), migration, now: () => new Date() });
 });
+// Read at module load, before this launch writes the marker or starts the
+// daemon (which creates ao.db). Preload asks for it synchronously so a first
+// run's first frame is the onboarding, not the startup screen.
+let firstRunLaunch = (() => {
+	const runFile = runFilePath();
+	try {
+		return runFile ? readFirstRunLaunchSync(path.dirname(runFile), desktopDataDir) : false;
+	} catch {
+		return false;
+	}
+})();
+ipcMain.on("appState:firstRunLaunch", (event) => {
+	event.returnValue = firstRunLaunch;
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -4696,6 +4820,7 @@ ipcMain.handle("appState:claimFirstRunExperimentExposure", async (): Promise<boo
 	return runFile ? claimFirstRunExperimentExposure(path.dirname(runFile)) : false;
 });
 ipcMain.handle("appState:markFirstRunProjectPromptSeen", async () => {
+	firstRunLaunch = false;
 	const runFile = runFilePath();
 	if (!runFile) return;
 	await markFirstRunProjectPromptSeen(path.dirname(runFile));
@@ -5067,7 +5192,10 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
-		// The computer-use target's credential belongs to the account's hosts too.
+	}
+	if (!account || account.user.id !== notifiedCloudUserId) {
+		// Lent links use the account's saved hosts too.
+		void refreshLentLinks();
 		void remotesIpc.reconcileComputerUseTarget();
 	}
 	notifiedCloudUserId = account?.user.id;
@@ -5098,6 +5226,35 @@ installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, async () => {
 // plane running AO_CLOUD_LOCAL_AUTH. Gated to unpackaged/dev builds + loopback
 // CP inside the handlers; a no-op surface for production/WorkOS users.
 installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
+
+setCloudSignInStateListener((state) => {
+	const contents = getShellWebContents();
+	if (contents && !contents.isDestroyed()) contents.send("cloud:signInState", state);
+});
+
+ipcMain.handle("cloud:completeSignInLink", async (_event, text: unknown): Promise<CloudSignInLinkResult> => {
+	const { result, signedIn } = await completeCloudSignInFromPaste(text, cloudDataDir());
+	if (signedIn) notifyRenderersOfCloudSession(signedIn.account, signedIn.signIn);
+	return result;
+});
+
+// While the paste prompt is open it shows a browser hand-off's failure itself, instead of a second dialog.
+let signInLinkPrompt: { contents: Electron.WebContents; clear: () => void } | null = null;
+ipcMain.on("cloud:signInLinkPromptOpen", (event, open: unknown) => {
+	if (signInLinkPrompt && !signInLinkPrompt.contents.isDestroyed()) signInLinkPrompt.contents.off("did-finish-load", signInLinkPrompt.clear);
+	signInLinkPrompt = null;
+	if (open !== true) return;
+	const contents = event.sender;
+	const clear = () => {
+		if (signInLinkPrompt?.contents === contents) signInLinkPrompt = null;
+	};
+	// A reloaded page has no prompt open.
+	contents.once("did-finish-load", clear);
+	signInLinkPrompt = { contents, clear };
+});
+function signInLinkPromptShowing(): boolean {
+	return signInLinkPrompt !== null && !signInLinkPrompt.contents.isDestroyed();
+}
 
 // Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
 // CP calls go through main so the WorkOS bearer token never reaches a renderer.
@@ -5301,7 +5458,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		notifyRenderersOfCloudSession(result.account, result.signIn);
 	} catch (error) {
 		console.error("WorkOS callback failed:", error);
-		await showCloudSignInFailure(error);
+		if (!signInLinkPromptShowing()) await showCloudSignInFailure(error);
 	}
 }
 
@@ -5393,7 +5550,9 @@ function resolveBundlePath(): string {
 	if (process.platform === "darwin") {
 		return path.resolve(process.execPath, "..", "..", "..");
 	}
-	return process.execPath;
+	// An AppImage's executable sits in a mount that changes every launch; the .AppImage file is stable.
+	const appImage = process.platform === "linux" ? runningAppImagePath(process.env, process.execPath) : null;
+	return appImage ?? process.execPath;
 }
 
 // `ao start` opens the app with `--installed-via=<value>` so the app can record

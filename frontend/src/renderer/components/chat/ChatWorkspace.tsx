@@ -232,6 +232,7 @@ import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
+import { ComposerChipSourcesContext, type ComposerChipSources } from "./ComposerChip";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
 import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
@@ -507,6 +508,7 @@ export interface ChatWorkspaceProps {
 	assetSessionId?: string;
 	/** Selected remote host, even while its connection has no proxy origin. */
 	remoteHostId?: string;
+	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */
 	headerActions?: ReactNode;
 	/** Agent-session actions on the primary chat tab (interface switch, handoff). */
@@ -971,6 +973,7 @@ function ChatWorkspaceContent({
 	assetBaseUrl,
 	assetSessionId,
 	remoteHostId,
+	sessionLinkSourceKind,
 	headerActions,
 	sessionTabAction,
 	tabStripAction,
@@ -2537,6 +2540,12 @@ function ChatWorkspaceContent({
 		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
 		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
 	);
+	// What the chips in the composer and in sent messages show on hover.
+	const chipSessionSourceKind = sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined);
+	const chipSources = useMemo<ComposerChipSources>(
+		() => ({ skills: skills ?? NO_SKILLS, sessionHostId: activeRemoteHostId, sessionSourceKind: chipSessionSourceKind, openSession: onSessionLinkOpen, markdownFileSource }),
+		[skills, activeRemoteHostId, chipSessionSourceKind, onSessionLinkOpen, markdownFileSource],
+	);
 
 	const controllerInput: ControllerNoticeInput = {
 		controller: snapshot.controller,
@@ -2719,6 +2728,7 @@ function ChatWorkspaceContent({
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
 					>
+						<ComposerChipSourcesContext.Provider value={chipSources}>
 						<ChatLinkProvider
 							sessionId={snapshot.sessionId}
 							onLinkOpen={onLinkOpen}
@@ -2729,7 +2739,7 @@ function ChatWorkspaceContent({
 							remoteHost={Boolean(activeRemoteHostId)}
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
-							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
+							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
 							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
 						>
@@ -3043,6 +3053,7 @@ function ChatWorkspaceContent({
 								{draftNotice}
 							</div>
 						</div>
+						</ComposerChipSourcesContext.Provider>
 					</div>
 				</HoldWhileHidden>
 				</div>

@@ -4461,14 +4461,13 @@ func (r *conversationPageRows[T]) at(index int, before, visibleAfter int64) (*T,
 		if err != nil {
 			return nil, err
 		}
-		// A byte-bounded fetch can be shorter than the row limit without reaching EOF.
-		r.done = len(chunk) == 0
-		for _, row := range chunk {
-			if r.sequence(row) <= visibleAfter {
-				r.done = true
-				break
-			}
-			r.rows = append(r.rows, row)
+		// SQL excludes rows at or below the floor. A short chunk alone does
+		// not mean EOF: the byte budget can cut it before the row limit.
+		r.done = len(chunk) == 0 || r.sequence(chunk[len(chunk)-1]) == visibleAfter+1
+		if len(r.rows) == 0 {
+			r.rows = chunk
+		} else {
+			r.rows = append(r.rows, chunk...)
 		}
 	}
 	if index < len(r.rows) {
@@ -4569,7 +4568,8 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationMessage) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationMessage, error) {
 				rows, err := s.qr.SelectConversationMessagesPage(ctx, gen.SelectConversationMessagesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
+					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfterSequence,
+					PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
 					return nil, errors.Errorf("select message page: %w", err)
@@ -4582,7 +4582,8 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationActivity) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationActivity, error) {
 				rows, err := s.qr.SelectConversationActivitiesPage(ctx, gen.SelectConversationActivitiesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
+					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfterSequence,
+					PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
 					return nil, errors.Errorf("select activity page: %w", err)
@@ -4788,15 +4789,6 @@ func (s *Store) loadConversationSnapshotRange(
 	if err != nil {
 		return ConversationSnapshot{}, errors.Errorf("select turn page: %w", err)
 	}
-	retriedSources, err := s.conversationRetriedSources(ctx, conversationID)
-	if err != nil {
-		return ConversationSnapshot{}, err
-	}
-	promptOrigins, err := s.conversationPromptOrigins(ctx, conversationID)
-	if err != nil {
-		return ConversationSnapshot{}, err
-	}
-
 	// Only the batches this page's messages belong to, not the whole history.
 	batchedDeliveries := s.conversationBatchedDeliveriesInRange(ctx, conversationID, max(oldest, floor+1), beforeSequence)
 
@@ -4813,13 +4805,13 @@ func (s *Store) loadConversationSnapshotRange(
 		BatchedDeliveries:                batchedDeliveries,
 	}
 	for _, row := range turnRows {
-		if !conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) {
+		if !conversationTurnVisibleAfterSequence(row.ConversationTurn, conv, visibleAfterSequence) {
 			continue
 		}
-		turn := turnToDomain(row)
-		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = promptOrigins[turn.ID][domain.MessageOriginHuman]
-		turn.HasEventPrompt = promptOrigins[turn.ID][domain.MessageOriginAutomation]
+		turn := turnToDomain(row.ConversationTurn)
+		turn.HasRetryAttempt = row.HasRetryAttempt
+		turn.HasHumanPrompt = row.HasHumanPrompt
+		turn.HasEventPrompt = row.HasEventPrompt
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}

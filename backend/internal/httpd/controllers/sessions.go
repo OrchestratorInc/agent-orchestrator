@@ -238,6 +238,15 @@ type SessionsController struct {
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
 	HostID    string
+	// LatestMessages fills each listed chat session's latestMessage; nil
+	// leaves chats with only what their metadata holds.
+	LatestMessages SessionLatestMessageReader
+}
+
+// SessionLatestMessageReader reads chat sessions' newest transcript text in
+// one batch, keyed by session.
+type SessionLatestMessageReader interface {
+	SessionLatestMessages(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
 }
 
 // Register mounts the session routes on the supplied router.
@@ -353,7 +362,7 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
-		Sessions:   sessionViews(r, c.HostID, page.Sessions),
+		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -633,7 +642,8 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
+	views := c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
 func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
@@ -3501,11 +3511,77 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
+		LatestMessage: metadataLatestMessage(s.Metadata),
 		LastEventAt:   s.LastEventAt(),
 		PRs:           sessionPRFacts(s.PRs),
 		ArtifactFiles: sessionArtifactFiles(r, s),
 	}
 	return view
+}
+
+// withLatestMessages replaces each chat session's latestMessage with its
+// transcript's newest text. Best-effort: a failed read keeps what the session's
+// own metadata gave, since the line is a glance and not worth failing a list.
+func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	if c.LatestMessages == nil || len(views) == 0 {
+		return views
+	}
+	ids := make([]domain.SessionID, 0, len(views))
+	for _, v := range views {
+		if v.Mode == domain.SessionModeChat {
+			ids = append(ids, v.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return views
+	}
+	texts, err := c.LatestMessages.SessionLatestMessages(r.Context(), ids)
+	if err != nil {
+		return views
+	}
+	for i := range views {
+		if views[i].Mode != domain.SessionModeChat {
+			continue
+		}
+		if text, ok := texts[views[i].ID]; ok {
+			if line := latestMessageLine(text); line != "" {
+				views[i].LatestMessage = line
+			}
+		}
+	}
+	return views
+}
+
+// metadataLatestMessage is a terminal session's newest turn text as its agent's
+// hooks reported it: the reply, or the prompt before one arrives.
+func metadataLatestMessage(md domain.SessionMetadata) string {
+	if line := latestMessageLine(md.LatestAssistantUpdate); line != "" {
+		return line
+	}
+	return latestMessageLine(md.LatestUserPrompt)
+}
+
+// latestMessageMaxRunes bounds the sidebar's one line; the row truncates further.
+const latestMessageMaxRunes = 160
+
+// latestMessageLine reduces transcript text to its first readable line, with
+// markdown's leading markers and inline emphasis removed, so a row can show it
+// as plain text.
+func latestMessageLine(text string) string {
+	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") {
+			continue
+		}
+		line = strings.TrimLeft(line, "#>*-+ \t")
+		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			continue
+		}
+		return domain.CapSingleLine(line, latestMessageMaxRunes-1)
+	}
+	return ""
 }
 
 func sessionViews(r *http.Request, hostID string, sessions []domain.Session) []SessionView {

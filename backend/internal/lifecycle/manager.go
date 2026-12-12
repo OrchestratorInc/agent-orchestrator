@@ -284,6 +284,8 @@ type Manager struct {
 	react     reactionState
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
+	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
+	fb feedbackTelemetry
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight

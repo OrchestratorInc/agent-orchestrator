@@ -167,7 +167,7 @@ import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerD
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
@@ -299,6 +299,8 @@ export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?:
 export type ChatComposerHandle = {
 	focus(): void;
 	isEmpty(): boolean;
+	/** Files still being read or prepared, which land in the draft once done. */
+	hasPendingAttachments?(): boolean;
 	/** Replaces the draft with text, saved like typed input, and focuses the editor. */
 	setDraft(text: string): void;
 	/**
@@ -2004,6 +2006,33 @@ export const ChatComposer = memo(function ChatComposer({
 		textRef.current = text;
 		if (handoff.send && !kept && !own.delivery) setHeldSubmit({ text, steer: false, own: true });
 	}, [draftScope, draftSessionId, handoffSessionId, setHeldSubmit]);
+	// A follow-up left after this composer mounted (its session opened before the create
+	// answered) joins the draft below what is typed, without taking focus or the tab.
+	useEffect(() => {
+		const sessionId = draftSessionId ?? handoffSessionId;
+		if (!sessionId || !draftScope) return;
+		return watchComposerHandoff(sessionId, () => {
+			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return;
+			const handoff = takeComposerHandoff(sessionId);
+			if (!handoff) return;
+			// A recalled message is only shown: the follow-up joins the draft held aside, which Down brings back.
+			const browse = historyBrowse.current;
+			if (browse) {
+				const saved = browse.draft.replace(/\s+$/, "");
+				const draft = saved ? `${saved}\n\n${handoff.text}` : handoff.text;
+				historyBrowse.current = { ...browse, draft };
+				persistComposerText(draft);
+				return;
+			}
+			const current = textRef.current.replace(/\s+$/, "");
+			const next = current ? `${current}\n\n${handoff.text}` : handoff.text;
+			textRef.current = next;
+			editor.current?.setText(next, "end");
+			hasTextRef.current = next.trim().length > 0;
+			setHasText(hasTextRef.current);
+			persistComposerText(next);
+		});
+	}, [draftScope, draftSessionId, handoffSessionId, persistComposerText]);
 	// Quoted text from outside the chat (a PR comment's "Add to chat") joins the
 	// draft below what is already typed, ready for the person's own words.
 	useEffect(() => {
@@ -2095,6 +2124,7 @@ export const ChatComposer = memo(function ChatComposer({
 		() => ({
 			focus: focusEditor,
 			isEmpty: () => !hasDraft,
+			hasPendingAttachments: () => fileAttachments.preparing || fileAttachments.hasPendingReads(),
 			setDraft: (text: string) => {
 				editor.current?.setText(text);
 				const snapshot = editor.current?.getSnapshot();
@@ -2114,7 +2144,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return { text, send: held?.text === text };
 			},
 		}),
-		[draftScope, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
+		[draftScope, fileAttachments.hasPendingReads, fileAttachments.preparing, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
 	);
 
 	const mentionFromAddMenu = useRef(false);

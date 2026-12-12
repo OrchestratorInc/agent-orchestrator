@@ -2,6 +2,10 @@
 
 Manage projects: register repos, inspect, configure per-project settings, and remove.
 
+To set Orchestrator up or add the user's first project, read [setup.md](setup.md)
+first. To bring in a repository's Conductor settings, read
+[conductor.md](conductor.md) first.
+
 ## Syntax
 
 ```

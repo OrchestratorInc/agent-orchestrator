@@ -253,6 +253,7 @@ type Payload struct {
 	ApprovalID string    `json:"approvalId,omitempty"`
 	HostID     string    `json:"hostId,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
+	botOnly    bool
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
@@ -292,6 +293,14 @@ func (d *Dispatcher) SessionStopped(rec domain.SessionRecord) {
 func (d *Dispatcher) SessionDied(rec domain.SessionRecord) {
 	p := agentPayload(rec, typeAgentFailed, displayName(rec)+" stopped unexpectedly", time.Now())
 	p.Body = "The agent stopped unexpectedly: its process ended without anyone stopping it."
+	d.queue(p)
+}
+
+// QuestionRepeated queues a question the person already has a notification
+// for, for the bot that owns the session only. It never blocks.
+func (d *Dispatcher) QuestionRepeated(rec domain.NotificationRecord) {
+	p := payloadFor(rec)
+	p.botOnly = true
 	d.queue(p)
 }
 
@@ -344,7 +353,7 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	d.mu.Unlock()
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
-	} else if set {
+	} else if set && !p.botOnly {
 		go d.deliver(ctx, gen, d.client, cfg, p, nil)
 	}
 	if p.SessionID == "" || owners == nil {

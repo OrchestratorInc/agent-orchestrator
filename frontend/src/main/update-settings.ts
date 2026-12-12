@@ -9,7 +9,8 @@ export type UpdateInstallResult = void | {
 	releaseNotes?: string;
 };
 
-export type UpdateChannel = "latest" | "nightly";
+/** "rc" (Release Candidate) is only ever persisted while Developer Mode is on. */
+export type UpdateChannel = "latest" | "nightly" | "rc";
 
 /** A pinned PR feature build. `channel` stays as the home channel; this is a separate overlay. */
 export interface FeaturePin {
@@ -18,12 +19,14 @@ export interface FeaturePin {
 
 export interface UpdateSettings {
 	enabled: boolean;
-	/** Home channel: stable or nightly. Never set this to a feature/pr value. */
+	/** Home channel: stable, nightly or release candidate. Never set this to a feature/pr value. */
 	channel: UpdateChannel;
 	nightlyAck: boolean;
 	/** When set, the updater tracks the pr<N> prerelease channel instead of `channel`. Null = not pinned. */
 	feature: FeaturePin | null;
-	/** Internal fail-closed mirror of Developer Mode for macOS Nightly updates. */
+	/** While on RC: the channel to return to once the running RC ships as Stable. */
+	rcReturnChannel?: "latest" | "nightly";
+	/** Internal fail-closed mirror of Developer Mode (macOS Nightly differential updates and the RC channel). */
 	macDifferentialUpdates?: boolean;
 }
 
@@ -113,13 +116,21 @@ function coerceFeature(raw: unknown): FeaturePin | null {
 
 function coerce(raw: unknown): UpdateSettings {
 	const o = (raw ?? {}) as Record<string, unknown>;
+	const developerMode = o.macDifferentialUpdates === true && (o.feature === null || coerceFeature(o.feature) !== null);
+	const channel: UpdateChannel = o.channel === "nightly" ? "nightly"
+		// The RC channel exists only behind Developer Mode; without its mirror it reads as Stable.
+		: o.channel === "rc" && developerMode ? "rc"
+		: "latest";
 	return {
 		enabled: o.enabled === true,
-		channel: o.channel === "nightly" ? "nightly" : "latest",
+		channel,
 		nightlyAck: o.nightlyAck === true,
 		// Legacy files with no `feature` key default to null (migration-safe).
 		feature: coerceFeature(o.feature),
-		macDifferentialUpdates: o.macDifferentialUpdates === true && (o.feature === null || coerceFeature(o.feature) !== null),
+		macDifferentialUpdates: developerMode,
+		...(channel === "rc" && (o.rcReturnChannel === "latest" || o.rcReturnChannel === "nightly")
+			? { rcReturnChannel: o.rcReturnChannel }
+			: {}),
 	};
 }
 

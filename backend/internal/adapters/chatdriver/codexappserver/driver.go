@@ -614,7 +614,7 @@ func codexThreadMissing(err error) bool {
 
 // aoToolTimeoutSec is past the daemon's two-minute computer-use call budget,
 // so the daemon's own answer reaches the agent first.
-const aoToolTimeoutSec = 150
+const aoToolTimeoutSec = 210
 
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
@@ -642,6 +642,9 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 		if server.Name == "ao" {
 			entry["default_tools_approval_mode"] = "approve"
 			entry["tool_timeout_sec"] = aoToolTimeoutSec
+			if server.Type != "http" && server.Env["AO_SESSION_ID"] != "" {
+				entry["env_vars"] = []string{"AO_BROWSER_CAPABILITY", "AO_AGENT_BROWSER_URL"}
+			}
 		}
 		if server.Type == "http" {
 			entry["url"] = server.URL

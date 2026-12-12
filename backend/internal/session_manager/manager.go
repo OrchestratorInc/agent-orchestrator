@@ -649,6 +649,9 @@ type Manager struct {
 	// canvas reports the design canvas setting; nil is off.
 	canvasMu sync.Mutex
 	canvas   func(context.Context) bool
+	// claudeInChrome applies the app's Claude in Chrome choice; see
+	// claude_in_chrome.go.
+	claudeInChrome claudeInChromeState
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool
@@ -7723,7 +7726,7 @@ const browserPrecedencePrompt = "Use `ao browser` whenever you need a browser he
 func (m *Manager) aoSkillPointer(chat bool) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
-	const ownBrowser = "Unless the user explicitly names one, do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a browser MCP instead: those are separate browsers and cannot see or control it. "
+	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. Unless the user explicitly names one, do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
 	if m.agentBrowserURL != "" {
@@ -7736,7 +7739,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	// Always on: it counters third-party skills that are always on too.
 	browserSection += " " + browserPrecedencePrompt
 	pointer := "## Using the ao CLI\n\n" +
-		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read `" + dir + "/SKILL.md` and only the relevant guide. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
+		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
 		browserSection
 	// Device tools are described only while devices are on (the desktop's
 	// Developer mode) and the user turned device support on: describing tools
@@ -8592,6 +8595,11 @@ func (m *Manager) augmentAgentRuntimeEnv(agent ports.Agent, env map[string]strin
 		AugmentRuntimeEnv(map[string]string, string)
 	}); ok {
 		augmenter.AugmentRuntimeEnv(env, m.dataDir)
+	}
+	if applier, ok := agent.(interface {
+		ApplyClaudeInChrome(map[string]string, domain.ClaudeInChromeMode)
+	}); ok {
+		applier.ApplyClaudeInChrome(env, m.claudeInChromeMode(m.versionContext()))
 	}
 	// Every agent, not only Cursor: CLIs that follow the terminal theme (Claude
 	// Code's "auto", Codex) otherwise fall back to dark when their OSC 11 probe
