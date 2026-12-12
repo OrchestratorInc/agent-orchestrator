@@ -111,25 +111,13 @@ describe("CloudPlanUsage", () => {
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
 	});
 
-	it("warns in amber near the weekly limit, offers a filled Upgrade, and stays dismissed until the reset", async () => {
+	it("shows no banner near the weekly limit: the near-limit nudge above the page says it", () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) });
-		const user = userEvent.setup();
-		const view = renderUsage();
-		const banner = screen.getByRole("status");
-		expect(banner).toHaveTextContent(/^You've used 84% of this week's hours\. (At this pace you'll hit the limit around|Resets) /);
-		expect(within(banner).getByRole("button", { name: "Upgrade" }).className).toContain("bg-caution");
-		// One Upgrade at a time: the header's is hidden while the banner shows.
+		renderUsage();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByText(/of this week's hours/)).not.toBeInTheDocument();
+		// The header's Upgrade stays.
 		expect(screen.getAllByRole("button", { name: "Upgrade" })).toHaveLength(1);
-		await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Upgrade" }).className).not.toContain("bg-caution");
-		view.unmount();
-		renderUsage();
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// A new week brings it back.
-		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60, weeklyResetsAt: "2099-01-12T21:57:00Z" }) });
-		renderUsage();
-		expect(screen.getByRole("status")).toBeInTheDocument();
 	});
 
 	it("says sessions are paused at the weekly limit, offers a reset to admins, and greys the slots", async () => {

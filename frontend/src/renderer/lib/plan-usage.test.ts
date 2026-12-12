@@ -9,7 +9,6 @@ import {
 	meterTone,
 	planPill,
 	planUsageBanner,
-	projectedWeeklyLimitAt,
 } from "./plan-usage";
 
 const limits = {
@@ -49,10 +48,12 @@ describe("planUsageBanner", () => {
 		expect(planUsageBanner(summary({ usage: full }))).toEqual({ kind: "weeklyReached" });
 		expect(planUsageBanner(summary({ usage: { ...full, weeklyUsedMinutes: 143 * 60 } }))).toEqual({ kind: "windowReached" });
 		expect(planUsageBanner(summary({ usage: { ...full, weeklyUsedMinutes: 143 * 60, windowUsedMinutes: 45 * 60 } })))
-			.toEqual({ kind: "weeklyHigh", percent: 84 });
-		expect(planUsageBanner(summary({ usage: { ...full, weeklyUsedMinutes: 100 * 60, windowUsedMinutes: 45 * 60 } })))
 			.toEqual({ kind: "slotsFull", slots: 50 });
-		expect(planUsageBanner(summary({ usage: usage({ windowUsedMinutes: 45 * 60 }) }))).toEqual({ kind: "windowHigh", percent: 90 });
+	});
+
+	it("has no banner for nearing a limit: the near-limit nudge above the page says it", () => {
+		expect(planUsageBanner(summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) }))).toBeNull();
+		expect(planUsageBanner(summary({ usage: usage({ windowUsedMinutes: 45 * 60 }) }))).toBeNull();
 	});
 
 	it("counts running slots against the running limit", () => {
@@ -62,8 +63,7 @@ describe("planUsageBanner", () => {
 
 	it("keys an amber banner to the reset it lasts until, and never a red one", () => {
 		const current = usage();
-		expect(bannerDismissKey("org-1", { kind: "weeklyHigh", percent: 84 }, current)).toBe("org-1:weeklyHigh:2026-12-08T16:27:00Z");
-		expect(bannerDismissKey("org-1", { kind: "windowHigh", percent: 90 }, current)).toBe("org-1:windowHigh:2026-12-04T12:00:00Z");
+		expect(bannerDismissKey("org-1", { kind: "slotsFull", slots: 50 }, current)).toBe("org-1:slotsFull:2026-12-08T16:27:00Z");
 		expect(bannerDismissKey("org-1", { kind: "weeklyReached" }, current)).toBeNull();
 		expect(bannerDismissKey("org-1", { kind: "payment" }, current)).toBeNull();
 	});
@@ -75,30 +75,6 @@ describe("meterTone", () => {
 		expect(meterTone(80, 100)).toBe("warn");
 		expect(meterTone(100, 100)).toBe("full");
 		expect(meterTone(5, 0)).toBe("normal");
-	});
-});
-
-describe("projectedWeeklyLimitAt", () => {
-	const days = (yesterday: number, today: number) => [
-		{ date: "2026-12-02", sessionHours: 30 },
-		{ date: "2026-12-03", sessionHours: yesterday },
-		{ date: "2026-12-04", sessionHours: today },
-	];
-
-	it("projects the last day's pace to when the week's hours run out", () => {
-		// Noon local: 36 hours since yesterday's midnight, 36 session hours in them,
-		// so one session hour an hour, and 27 hours are left.
-		const now = new Date(2026, 11, 4, 12, 0);
-		const at = projectedWeeklyLimitAt(usage({ weeklyUsedMinutes: 143 * 60, weeklyResetsAt: "2027-01-01T00:00:00Z" }), days(24, 12), now);
-		expect(at?.getTime()).toBe(now.getTime() + 27 * 3_600_000);
-	});
-
-	it("has nothing to say when the week resets first, or nothing ran lately", () => {
-		const now = new Date(2026, 11, 4, 12, 0);
-		const soon = new Date(now.getTime() + 3_600_000).toISOString();
-		expect(projectedWeeklyLimitAt(usage({ weeklyUsedMinutes: 143 * 60, weeklyResetsAt: soon }), days(24, 12), now)).toBeNull();
-		expect(projectedWeeklyLimitAt(usage({ weeklyUsedMinutes: 143 * 60 }), days(0, 0), now)).toBeNull();
-		expect(projectedWeeklyLimitAt(usage({ weeklyUsedMinutes: 170 * 60 }), days(24, 12), now)).toBeNull();
 	});
 });
 
