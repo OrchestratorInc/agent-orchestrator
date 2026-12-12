@@ -1383,9 +1383,11 @@ func validLaunchID(value string) string {
 	return value
 }
 
-// openHandsContextHookOutput is OpenHands' hook result shape: it reads
-// additionalContext from the top level and ignores hookSpecificOutput.
-type openHandsContextHookOutput struct {
+// topLevelContextHookOutput is the hook result shape for harnesses that read
+// additionalContext from the top level and ignore hookSpecificOutput: OpenHands
+// (which also ignores SessionStart hook output entirely) and Autohand, whose
+// HookResponse is a flat JSON.parse of stdout.
+type topLevelContextHookOutput struct {
 	AdditionalContext string `json:"additionalContext"`
 }
 
@@ -1402,7 +1404,7 @@ func shouldEmitSessionStartContext(agent, event string) bool {
 		return false
 	}
 	switch agent {
-	case "agy", "devin", "open-interpreter":
+	case "agy", "devin", "open-interpreter", string(domain.HarnessAutohand):
 		return true
 	default:
 		return false
@@ -1425,8 +1427,8 @@ func (c *commandContext) emitSessionStartContext(agent, event, sessionID string)
 		return
 	}
 	var out any
-	if agent == string(domain.HarnessOpenHands) {
-		out = openHandsContextHookOutput{AdditionalContext: prompt}
+	if agent == string(domain.HarnessOpenHands) || agent == string(domain.HarnessAutohand) {
+		out = topLevelContextHookOutput{AdditionalContext: prompt}
 	} else {
 		var start sessionStartHookOutput
 		start.HookSpecificOutput.HookEventName = "SessionStart"
