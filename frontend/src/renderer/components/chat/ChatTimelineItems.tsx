@@ -567,7 +567,7 @@ function TwoRowTimelineMarker({
  * height, slot and type, so the handoff between the two moves nothing.
  */
 export function CompactionMarker({ activity }: { activity: ConversationActivity }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const running = activity.status === "running";
 	const failed = activity.status === "failed" || activity.status === "cancelled";
 	const label = running
@@ -579,7 +579,7 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 		? undefined
 		: failed
 			? activity.detail?.error || (activity.status === "cancelled" ? t("chat.compaction.stopped") : undefined)
-			: compactionFigures(activity, t);
+			: compactionFigures(activity, t, i18n.language);
 	return (
 		<div
 			data-chat-activity-id={activity.id}
@@ -600,12 +600,12 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 }
 
 /** "−41.2k · 12% full": what a compaction freed and how full the context is now, as far as known. */
-function compactionFigures(activity: ConversationActivity, t: TFunction): string | undefined {
+function compactionFigures(activity: ConversationActivity, t: TFunction, locale: string): string | undefined {
 	const reclaimed = activity.detail?.tokensReclaimed;
 	const after = activity.detail?.tokensAfter;
 	const contextWindow = activity.detail?.contextWindow;
 	const parts = [
-		reclaimed ? `−${formatTokens(reclaimed)}` : undefined,
+		reclaimed ? `−${formatTokens(reclaimed, locale)}` : undefined,
 		after && contextWindow ? t("chat.compaction.full", { percent: Math.round((after / contextWindow) * 100) }) : undefined,
 	].filter(Boolean);
 	return parts.length > 0 ? parts.join(" · ") : undefined;
@@ -1225,9 +1225,14 @@ export function TurnActions({
 	);
 }
 
-function formatTokens(tokens: number): string {
+function formatTokens(tokens: number, locale: string): string {
 	if (tokens < 1000) return `${tokens}`;
-	return `${(tokens / 1000).toFixed(1)}k`;
+	const thousands = (tokens / 1000).toLocaleString(locale, {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+		useGrouping: false,
+	});
+	return `${thousands}k`;
 }
 
 /**
