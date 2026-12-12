@@ -28817,6 +28817,11 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        agent:
+          description: 'The coding agent whose account made the requests, which the
+            usage is counted under: a review''s reviewer, or the agent before a switch,
+            can differ from harness. Defaults to harness.'
+          type: string
         cacheCreationInputTokens:
           format: int64
           minimum: 0
@@ -28826,6 +28831,7 @@ components:
           minimum: 0
           type: integer
         harness:
+          description: The session's coding agent now.
           type: string
         hour:
           format: date-time

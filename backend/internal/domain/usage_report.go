@@ -13,10 +13,15 @@ type UsageReportEvent struct {
 	CacheWriteTokens   *int64
 	CacheWrite1hTokens *int64
 	Costs              UsageEventCosts
-	Harness            AgentHarness
-	SessionID          SessionID
-	ProjectID          ProjectID
-	SessionTitle       string
+	// Harness is the coding agent that made the requests.
+	Harness AgentHarness
+	// SessionHarness is the session's own coding agent, when it can differ
+	// from Harness: a Cloud review's reviewer, or an agent switch, spends
+	// tokens in a session under another agent. Empty means Harness.
+	SessionHarness AgentHarness
+	SessionID      SessionID
+	ProjectID      ProjectID
+	SessionTitle   string
 	// Requests is how many model responses the event adds up, for an event
 	// that sums several (an hour of Cloud usage); 0 means one.
 	Requests int64
@@ -72,10 +77,14 @@ type UsageReportSession struct {
 // the control plane counts it: InputTokens is uncached input, so it, the
 // cache counts and OutputTokens do not overlap.
 type CloudUsageHour struct {
-	Hour                     time.Time
-	SessionID                SessionID
-	SessionTitle             string
+	Hour         time.Time
+	SessionID    SessionID
+	SessionTitle string
+	// Harness is the session's coding agent now; Agent is the one whose
+	// account made the requests (a review's reviewer, the agent before a
+	// switch). Either may be empty.
 	Harness                  AgentHarness
+	Agent                    AgentHarness
 	ProjectID                ProjectID
 	Upstream                 string
 	Model                    string

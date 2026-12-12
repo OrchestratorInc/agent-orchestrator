@@ -2543,7 +2543,8 @@ type UsageCloudHour struct {
 	Hour                     time.Time `json:"hour" required:"true"`
 	SessionID                string    `json:"sessionId" required:"true"`
 	SessionTitle             string    `json:"sessionTitle,omitempty"`
-	Harness                  string    `json:"harness,omitempty"`
+	Harness                  string    `json:"harness,omitempty" description:"The session's coding agent now."`
+	Agent                    string    `json:"agent,omitempty" description:"The coding agent whose account made the requests, which the usage is counted under: a review's reviewer, or the agent before a switch, can differ from harness. Defaults to harness."`
 	ProjectID                string    `json:"projectId,omitempty"`
 	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
 	Model                    string    `json:"model" required:"true"`
