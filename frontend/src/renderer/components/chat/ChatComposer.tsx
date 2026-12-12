@@ -375,6 +375,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onUpdateAttachmentLeases,
 	cloudAttachments,
 	nativeImages,
+	legacyFrozenCodexInlinePolicy,
 	onSteer,
 	showSteerButton,
 	onInterrupt,
@@ -543,6 +544,9 @@ export const ChatComposer = memo(function ChatComposer({
 	cloudAttachments?: { maxBytes: number };
 	/** Send the same staged bytes as native ACP image blocks when negotiated. */
 	nativeImages?: boolean;
+	/** Codex app-server inlines data URLs and supports a narrower MIME set. */
+	/** Only for replaying a queued edit frozen by an earlier desktop build. */
+	legacyFrozenCodexInlinePolicy?: boolean;
 	/**
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
@@ -2396,6 +2400,9 @@ export const ChatComposer = memo(function ChatComposer({
 			? undefined
 			: durableDelivery;
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
+		const useCodexInlinePolicy = recoveringDelivery
+			? Boolean(recoveringDelivery.limitCodexNativeImages)
+			: Boolean(legacyFrozenCodexInlinePolicy);
 		// What the chips name now, every chip in order (so a refusal can put each
 		// back as it was); a retry keeps the mentions it was first sent with.
 		const draftMentions = editor.current?.getSnapshot().mentionChips ?? [];
@@ -2548,12 +2555,18 @@ export const ChatComposer = memo(function ChatComposer({
 			settledAttachments.find((staged) => staged.id === attachment.id) ?? {
 				...attachment, stagedPath: attachment.path,
 			});
+		// Keep a previously attempted delivery byte-for-byte for its idempotency
+		// key. For new requests the daemon applies the active provider's policy.
+		const codexInlineLimit = 4 * 1024 * 1024;
+		const nativeImageLimit = useCodexInlinePolicy ? codexInlineLimit : MAX_NATIVE_IMAGE_BYTES;
+		const nativeImageBudget = useCodexInlinePolicy ? codexInlineLimit : MAX_NATIVE_IMAGES_BYTES;
 		const nativeImageAttachments = (deliveryAttachments ?? settledAttachments).filter((attachment) => {
 			// Retained image sizes are server-owned and unknown here. Keep new images
 			// as workspace files so an edit cannot exceed the native 25 MiB budget.
 			if (!sendNativeImages || retainedNativeImageCount > 0 || !isSupportedImageAttachment(attachment.mimeType) ||
-				attachment.bytes > MAX_NATIVE_IMAGE_BYTES ||
-				nativeImageBytes + attachment.bytes > MAX_NATIVE_IMAGES_BYTES) return false;
+				(useCodexInlinePolicy && attachment.mimeType.toLowerCase().trim() === "image/bmp") ||
+				attachment.bytes > nativeImageLimit ||
+				nativeImageBytes + attachment.bytes > nativeImageBudget) return false;
 			nativeImageBytes += attachment.bytes;
 			return true;
 		});
@@ -2572,7 +2585,7 @@ export const ChatComposer = memo(function ChatComposer({
 					const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
 					const previewSessionId = assetSessionId ?? attachmentScope.sessionId;
 					if (assetOrigin === undefined) throw new Error("Remote host disconnected");
-					if (!previewSessionId) throw new Error("Missing staged attachment");
+					if (!previewSessionId) throw new AoError("ATTACHMENT_PREVIEW_SESSION_MISSING", "Missing staged attachment");
 					const response = await fetch(attachmentURL(assetOrigin, previewSessionId, attachment.stagedPath));
 					if (!response.ok) throw new Error("Could not read staged attachment");
 					const blob = await response.blob();
@@ -2691,6 +2704,7 @@ export const ChatComposer = memo(function ChatComposer({
 			kind: recoveringDelivery?.kind ?? (shouldSteer ? "steer" : "send"),
 			optimistic: !shouldSteer,
 			nativeImages: sendNativeImages,
+			limitCodexNativeImages: useCodexInlinePolicy || undefined,
 			composerText: currentText,
 			attachments: settledAttachments.flatMap((attachment) =>
 				attachment.stagedPath

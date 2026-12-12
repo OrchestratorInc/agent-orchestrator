@@ -1687,12 +1687,13 @@ function ChatWorkspaceContent({
 						"CHAT_TURN_NOT_QUEUED",
 						"CHAT_QUEUED_EDIT_CONFLICT",
 						"CHAT_QUEUED_CONTENT_INVALID",
+						"CHAT_NATIVE_IMAGE_UNSUPPORTED",
 						"CHAT_QUEUED_TEXT_REQUIRED",
 						"CHAT_QUEUED_EDIT_REFUSED",
 					].includes(apiErrorCode(error) ?? "")) {
 						updateQueueDraft({
 							...prepared.draft.queuedEdit,
-							clientMessageId: undefined, saving: undefined, nativeImages: undefined,
+							clientMessageId: undefined, saving: undefined, nativeImages: undefined, limitCodexNativeImages: undefined,
 						}, prepared.draft.queuedEdit.revision);
 					}
 					throw error;
@@ -3014,6 +3015,7 @@ function ChatWorkspaceContent({
 										onHeldAttachmentsChange={onHeldAttachmentsChange}
 										attachmentsRefusal={attachmentsRefusal}
 										nativeImages={queueEdit?.clientMessageId ? queueEdit.nativeImages ?? nativeImages : nativeImages}
+										legacyFrozenCodexInlinePolicy={queueEdit?.clientMessageId ? queueEdit.limitCodexNativeImages : undefined}
 										autoFocus={!reviewerActive}
 										autoFocusKey={draftScope.sessionId}
 										// Steering is only meaningful into a turn that is running. A queued turn

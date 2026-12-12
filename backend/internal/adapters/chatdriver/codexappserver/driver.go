@@ -180,6 +180,11 @@ func capabilities() ports.ChatCapabilities {
 		// interrupt-and-resend, which throws the turn's context and in-flight work
 		// away.
 		ports.ChatCapabilitySteer: true,
+		// Native image prompts use the generated UserInputTypeImage URL shape for
+		// both turn/start and turn/steer. Scripted tests cover the wire shape;
+		// Signed-in turn/start image delivery passed on Windows with Codex CLI 0.166.0.
+		// TestLiveTurnCarriesNativeImages is the opt-in check for that path.
+		ports.ChatCapabilityImages: true,
 	}
 }
 
@@ -411,6 +416,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	if err != nil {
 		return nil, err
 	}
+	conv.stagedImages = canonicalStagedImageLookup(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	if reconnected {
 		// A fresh-start request colliding with a surviving host is a durable-state
 		// mismatch, not permission to destroy a provider that may still be working.
@@ -511,6 +517,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err != nil {
 		return nil, err
 	}
+	conv.stagedImages = canonicalStagedImageLookup(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	if reconnected {
 		// The host preserved the already-initialized app-server connection and its
 		// loaded thread. Host replay bridges output and unresolved server requests
@@ -1002,6 +1009,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if err != nil {
 		return nil, err
 	}
+	conv.stagedImages = canonicalStagedImageLookup(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	if reconnected {
 		_ = conv.Close()
 		return nil, errors.New("side provider host already owns a conversation")

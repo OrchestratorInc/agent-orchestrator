@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import type { ChatWorkspaceProps } from "./ChatWorkspace";
 import type { ConnectorRestart } from "./ConnectorProposalDock";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
 
@@ -113,7 +114,7 @@ const sideMocks = vi.hoisted(() => ({
 	connectorsMenu: undefined as ReactNode,
 	workspaceSend: undefined as
 		| undefined
-		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
+		| ((...args: Parameters<NonNullable<ChatWorkspaceProps["onSend"]>>) => Promise<unknown>),
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
 const stageAttachmentsMock = vi.hoisted(() => vi.fn());
@@ -496,6 +497,27 @@ describe("SessionChatSurface Ultracode", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(false);
+	});
+});
+
+describe("SessionChatSurface send attachment routing", () => {
+	it.each([
+		{ source: "claude-code", target: "codex" },
+		{ source: "codex", target: "claude-code" },
+	] as const)("forwards native candidates with a pending $source to $target switch", async ({ source, target }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: source, capabilities: ["images"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const attachments = [{ mimeType: "image/bmp", data: "Qk0=" }];
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: target });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("inspect this", attachments, "pending-image");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			attachments,
+			providerSwitch: expect.objectContaining({ targetHarness: target }),
+		}));
 	});
 });
 

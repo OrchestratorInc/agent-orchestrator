@@ -1732,6 +1732,13 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 	return c.conv.Capabilities()
 }
 
+func (c *Controller) validateNativeImages(ctx context.Context, msg ports.ChatUserMessage) error {
+	if validator, ok := c.conv.(ports.ChatNativeImageValidator); ok {
+		return validator.ValidateNativeImages(ctx, msg)
+	}
+	return nil
+}
+
 // Send records a message and dispatches it, or queues it if the agent is busy.
 //
 // The durable record is written first: if the provider call then fails, the user
@@ -1838,6 +1845,30 @@ func (c *Controller) sendLocked(
 	}
 	if waitsForSwitch {
 		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
+	}
+
+	if err := c.validateNativeImages(ctx, msg); err != nil {
+		// Match the existing store fallback for legacy rows without an intake
+		// hash, and keep a matching, already accepted send a duplicate even if
+		// its staged file was since removed.
+		if record.ClientMessageID != "" {
+			previous, found, lookupErr := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, record.ClientMessageID)
+			if lookupErr != nil {
+				return domain.ConversationTurn{}, lookupErr
+			}
+			if found {
+				if previous.ClientPayloadHash != "" {
+					if previous.ClientPayloadHash != record.ClientPayloadHash {
+						return domain.ConversationTurn{}, domain.ErrClientMessageConflict
+					}
+				} else if previous.Text != record.Text || previous.Origin != record.Origin ||
+					previous.DeliveryContentJSON != record.DeliveryContentJSON {
+					return domain.ConversationTurn{}, domain.ErrClientMessageConflict
+				}
+				return domain.ConversationTurn{}, nil
+			}
+		}
+		return domain.ConversationTurn{}, err
 	}
 
 	var created bool
@@ -1980,6 +2011,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	}
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
+	}
+	if err := c.validateNativeImages(ctx, ports.ChatUserMessage{Text: prompt.Text, Content: content}); err != nil {
+		return domain.ConversationTurn{}, err
 	}
 
 	now := c.now()
