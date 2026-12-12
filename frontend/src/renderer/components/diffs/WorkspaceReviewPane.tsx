@@ -39,7 +39,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
@@ -58,7 +58,7 @@ const FILE_HEADER_HEIGHT_PX = 36;
 const ANNOTATION_REVISION_SPAN = 65_536;
 // How long a picked comment waits for its diff.
 const PENDING_THREAD_TIMEOUT_MS = 15_000;
-const REVIEW_CODE_VIEW_LAYOUT = { gap: 4, paddingBottom: 8, paddingTop: 0 };
+const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 8, paddingTop: 0 };
 const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
 const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
@@ -883,8 +883,8 @@ export function WorkspaceReviewPane({
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
-					<div className="bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
-						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40">
+					<div className="mt-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
@@ -992,7 +992,7 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain"
+						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1 pt-1"
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}
@@ -1019,7 +1019,7 @@ export function WorkspaceReviewPane({
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;
@@ -1081,7 +1081,7 @@ export function WorkspaceReviewPane({
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
 										<PopoverAnchor asChild>
-											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
+											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
 												<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground transition-transform duration-normal group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
 												<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 												<div className="flex min-w-0 shrink items-baseline gap-3">
@@ -1094,19 +1094,21 @@ export function WorkspaceReviewPane({
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
 														<span className="max-w-full shrink-0 truncate text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
 													</Pressable>
-													<span className="flex shrink-0 items-baseline gap-2.5 text-xs tabular-nums">
-														<span className={cn("font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-														<span className={cn("flex items-baseline gap-1.5", !prView && "@max-[25rem]/review:hidden")}>
-															<span className="text-success">+{file.additions}</span>
-															<span className="text-error">−{file.deletions}</span>
-														</span>
-													</span>
 												</div>
+												{/* Status, added and removed each keep one column down the list,
+												    so the figures of every file line up under each other. */}
+												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+													<span className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden")}>
+														<span className="w-11 text-right text-success">+{file.additions}</span>
+														<span className="w-9 text-right text-error">−{file.deletions}</span>
+													</span>
+												</span>
 												{/* Same 4px gap as the inspector tab buttons. In a narrow pane the
 												    secondary actions fold into one ⋮ menu (like the browser's
 												    controls) and the extra lead-in goes, so the file name keeps its
 												    room; the row's own gap still separates it from the stats. */}
-												<div className="ml-auto flex shrink-0 items-center gap-1 pl-2 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
+												<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
 													<div className="flex items-center gap-1">
               {!prView && onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
 														{!prView && onOpenFile && !target.source && file.editable && file.fileFingerprint ? (

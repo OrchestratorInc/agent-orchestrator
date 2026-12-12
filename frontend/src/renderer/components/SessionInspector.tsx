@@ -810,8 +810,10 @@ export const SessionInspector = memo(function SessionInspector({
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
-			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			<div className="session-inspector__trailing flex shrink-0 items-center">
+			{/* The row is the Files header: SessionFileExplorer lays its whole header out in it. */}
+			<div className="files-panel__topbar-host min-w-0 flex-1" data-files-toolbar-row="" ref={setFilesTopbarHost} />
+			{/* No trailing reserve: that keeps the top bar clear of its floating controls, and this second row sits under them. */}
+			<div className="session-inspector__trailing flex shrink-0 items-center pr-0!">
 				<div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} />
 			</div>
 		</>

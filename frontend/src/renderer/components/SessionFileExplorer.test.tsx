@@ -322,6 +322,46 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
+	it("lays the whole header out in the inspector's toolbar row, with the filter behind a search button", async () => {
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		const actionsHost = document.createElement("div");
+		document.body.append(rowHost, actionsHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<FilesActionsHostContext.Provider value={actionsHost}>
+					<SessionFileExplorer onToggleMaximized={vi.fn()} sessionId="sess-explorer-row" />
+				</FilesActionsHostContext.Provider>
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		// One row: the Changes / Files switch first, the layout toggle after it, no header of its own.
+		const changes = screen.getByRole("tab", { name: "Changes" });
+		const layout = screen.getByRole("button", { name: "Split diff view" });
+		expect(rowHost).toContainElement(changes);
+		expect(rowHost).toContainElement(layout);
+		expect(changes.closest("header")).toBeNull();
+		expect(changes.compareDocumentPosition(layout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(actionsHost).toContainElement(screen.getByRole("button", { name: "Maximize" }));
+
+		// The filter opens from its button, and closes again once it is cleared.
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Filter files" }));
+		const filter = screen.getByRole("textbox", { name: "Filter files" });
+		expect(rowHost).toContainElement(filter);
+		expect(filter).toHaveFocus();
+		await userEvent.type(filter, "src");
+		await userEvent.tab();
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("src");
+		await userEvent.click(screen.getByRole("textbox", { name: "Filter files" }));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Filter files" })).toBeInTheDocument();
+		rowHost.remove();
+		actionsHost.remove();
+	});
+
 	it("defaults to the continuous changes review and can switch to the full file tree", async () => {
 		const sessionId = "sess-explorer-2";
 		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
