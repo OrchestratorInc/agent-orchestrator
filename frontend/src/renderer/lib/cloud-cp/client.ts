@@ -23,6 +23,7 @@ import type { CloudCpCreditLedger,
 	CloudCpOffering,
 	CloudCpAgentProvider,
 	CloudCpAddAgentAccountRequest,
+	CloudCpUpdateAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
 	CloudCpAgentAccountTokenUsageResponse,
@@ -873,7 +874,8 @@ export interface CloudCpClient {
 	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
+	/** Sends color only when given: a control plane from before account colors refuses it. 409 AGENT_ACCOUNT_COLOR_TAKEN: another account of the agent uses it. */
+	updateAgentAccount(accountId: string, change: CloudCpUpdateAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** 409 AGENT_ACCOUNT_IN_USE: a live session runs on it. */
 	removeAgentAccount(accountId: string, options?: CloudCpRequestOptions): Promise<void>;
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -1815,8 +1817,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		listAgentAccountLimits: (query, o) =>
 			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
-		renameAgentAccount: (accountId, name, o) =>
-			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
+		updateAgentAccount: (accountId, change, o) =>
+			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),
 		removeAgentAccount: (accountId, o) => requestVoid("DELETE", `/me/agent-accounts/${seg(accountId)}`, { signal: o?.signal }),
 		makeAgentAccountDefault: (accountId, o) =>
 			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),

@@ -157,6 +157,7 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
+        /** @description Renames the account and, when color is given, sets its color ("" clears it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same agent already uses the color. */
         patch: operations["renameAgentAccount"];
         trace?: never;
     };
@@ -9157,6 +9158,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
@@ -9224,7 +9226,13 @@ export interface components {
         };
         RenameAgentAccountInput: {
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
         };
+        /**
+         * @description The account's color, unique among the agent's accounts; empty when it has none. A control plane that predates account colors omits it.
+         * @enum {string}
+         */
+        CloudAgentAccountColor: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
         SessionAgentAccount: {
             agent: components["schemas"]["CloudAgentHarness"];
             /**
