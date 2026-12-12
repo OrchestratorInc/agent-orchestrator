@@ -5263,7 +5263,7 @@ type SideDraftRequest struct {
 // ComposerDraftRequest reports whether a chat composer holds unsent text, so PR
 // feedback waits to go with the user's message. Repeat it while the text stays.
 type ComposerDraftRequest struct {
-	HasDraft bool `json:"hasDraft"`
+	HasDraft *bool `json:"hasDraft" nullable:"false"`
 }
 
 // SideDraftResponse returns a launch-scoped side draft.

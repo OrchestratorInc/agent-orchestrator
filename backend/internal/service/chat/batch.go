@@ -157,7 +157,7 @@ func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, 
 		}
 	}
 	joined := strings.Join(texts, "\n\n---\n\n")
-	if len(texts) < 2 || len(joined) <= attachmentstore.AgentTextLimit || c.workspaceDir == "" || c.dataDir == "" {
+	if len(texts) == 0 || len(joined) <= attachmentstore.AgentTextLimit || c.workspaceDir == "" || c.dataDir == "" {
 		return items
 	}
 	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts)
