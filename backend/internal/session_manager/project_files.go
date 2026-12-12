@@ -10,17 +10,24 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// WriteProjectFiles rewrites REPOS.md in every live session folder checked out
+// WriteProjectFiles rewrites orchestrator.yaml, restarts V2 orchestrators whose
+// prompt is now stale, and rewrites REPOS.md in every live session folder checked out
 // from a project's owned root, so running agents see repo changes without a
-// restart. The owned root ignores the file, so no checkout turns dirty. A
-// session made before the project moved onto its owned root is checked out
-// from the old root, which may track a REPOS.md of its own, so it is skipped.
+// restart.
+// The owned root ignores the file, so no checkout turns dirty. A session made
+// before the project moved onto its owned root is checked out from the old
+// root, which may track a REPOS.md of its own, so it is skipped.
 func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	m.writeObjectiveFile(project)
+	if identity, err := m.orchestratorIdentity(ctx, project); err != nil {
+		m.logger.Warn("render orchestrator.yaml", "projectID", project.ID, "error", err)
+	} else {
+		m.writeIdentityFile(project.ID, identity)
+	}
+	m.refreshOrchestratorPromptsInBackground(projectID)
 	if !project.RootManaged {
 		return nil
 	}
@@ -194,35 +201,6 @@ func (m *Manager) repairOwnedRoot(ctx context.Context, project domain.ProjectRec
 		return nil
 	}
 	return m.ownedRoots.RepairOwnedRoot(ctx, domain.ProjectID(project.ID))
-}
-
-// writeObjectiveFile writes the project's OBJECTIVE.md under the data dir, or
-// removes it when the objective is cleared. It returns the path while there is
-// an objective, else "".
-func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
-	if m.dataDir == "" || project.ID == "" {
-		return ""
-	}
-	path := domain.ProjectObjectivePath(m.dataDir, domain.ProjectID(project.ID))
-	objective := ""
-	if project.Config.Identity != nil {
-		objective = strings.TrimSpace(project.Config.Identity.Objective)
-	}
-	if objective == "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.logger.Warn("remove OBJECTIVE.md", "projectID", project.ID, "error", err)
-		}
-		return ""
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		m.logger.Warn("write OBJECTIVE.md", "projectID", project.ID, "error", err)
-		return ""
-	}
-	if err := os.WriteFile(path, []byte(objective+"\n"), 0o600); err != nil {
-		m.logger.Warn("write OBJECTIVE.md", "projectID", project.ID, "error", err)
-		return ""
-	}
-	return path
 }
 
 // SupportsChat reports whether an agent has a Chat driver at all, whether or
