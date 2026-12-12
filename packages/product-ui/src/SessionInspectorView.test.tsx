@@ -125,6 +125,18 @@ describe("SessionInspectorShellView", () => {
     expect(body).not.toHaveClass("overflow-y-auto");
     expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
   });
+  it("renders the all pull requests view under its own tab", () => {
+    const withPullRequests = [...tabs, { id: "pullRequests" as const, icon: <svg />, label: "Pull requests" }];
+    render(<SessionInspectorShellView
+      activeView="pullRequests" ariaLabel="Session inspector" browserPoppedOut={false}
+      pullRequestsView={<div data-testid="pull-requests-slot" />}
+      tabs={withPullRequests} onViewChange={vi.fn()}
+    />);
+    const body = screen.getByTestId("pull-requests-slot").parentElement;
+    expect(body).toHaveClass("p-0", "overflow-hidden");
+    expect(body).toHaveAttribute("data-telemetry-surface", "inspector_pull_requests");
+    expect(screen.getByRole("tab", { name: "Pull requests" })).toHaveAttribute("aria-selected", "true");
+  });
   it("preserves the tab semantics, responsive labels, badge, and host slots", () => {
     const onViewChange = vi.fn();
     const { rerender } = render(

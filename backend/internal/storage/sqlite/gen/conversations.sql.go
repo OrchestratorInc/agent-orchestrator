@@ -2897,7 +2897,8 @@ SELECT conversation_activities.id, conversation_activities.sequence,
 FROM conversation_activities
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
 WHERE conversation_activities.conversation_id = ?2
-  AND conversation_activities.sequence < ?3
+  AND conversation_activities.sequence > ?3
+  AND conversation_activities.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
   -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
   AND (conversation_activities.turn_id IS NULL OR conversation_activities.kind = 'ao_action' OR conversation_activities.turn_id NOT IN (
@@ -2909,7 +2910,7 @@ WHERE conversation_activities.conversation_id = ?2
         )
   ))
 ORDER BY conversation_activities.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -2925,6 +2926,7 @@ ORDER BY budget.sequence DESC
 type SelectConversationActivitiesPageParams struct {
 	PageBytes      int64
 	ConversationID string
+	AfterSequence  int64
 	BeforeSequence int64
 	PageLimit      int64
 }
@@ -2935,6 +2937,7 @@ func (q *Queries) SelectConversationActivitiesPage(ctx context.Context, arg Sele
 	rows, err := q.db.QueryContext(ctx, selectConversationActivitiesPage,
 		arg.PageBytes,
 		arg.ConversationID,
+		arg.AfterSequence,
 		arg.BeforeSequence,
 		arg.PageLimit,
 	)
@@ -3894,7 +3897,8 @@ SELECT conversation_messages.id, conversation_messages.sequence,
 FROM conversation_messages
 JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
 WHERE conversation_messages.conversation_id = ?2
-  AND conversation_messages.sequence < ?3
+  AND conversation_messages.sequence > ?3
+  AND conversation_messages.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
   AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
       SELECT discarded.id FROM conversation_turns AS discarded
@@ -3906,7 +3910,7 @@ WHERE conversation_messages.conversation_id = ?2
         )
   ))
 ORDER BY conversation_messages.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -3922,6 +3926,7 @@ ORDER BY budget.sequence DESC
 type SelectConversationMessagesPageParams struct {
 	PageBytes      int64
 	ConversationID string
+	AfterSequence  int64
 	BeforeSequence int64
 	PageLimit      int64
 }
@@ -3932,6 +3937,7 @@ func (q *Queries) SelectConversationMessagesPage(ctx context.Context, arg Select
 	rows, err := q.db.QueryContext(ctx, selectConversationMessagesPage,
 		arg.PageBytes,
 		arg.ConversationID,
+		arg.AfterSequence,
 		arg.BeforeSequence,
 		arg.PageLimit,
 	)
@@ -4583,7 +4589,25 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json,
+       EXISTS (
+           SELECT 1 FROM conversation_turns AS retry
+           WHERE retry.conversation_id = conversation_turns.conversation_id
+             AND retry.retry_of_turn_id = conversation_turns.id
+       ) AS has_retry_attempt,
+       EXISTS (
+           SELECT 1 FROM conversation_messages AS human
+           WHERE human.turn_id = conversation_turns.id
+             AND human.conversation_id = conversation_turns.conversation_id
+             AND human.role = 'user' AND human.origin = 'human'
+       ) AS has_human_prompt,
+       EXISTS (
+           SELECT 1 FROM conversation_messages AS event
+           WHERE event.turn_id = conversation_turns.id
+             AND event.conversation_id = conversation_turns.conversation_id
+             AND event.role = 'user' AND event.origin = 'automation'
+       ) AS has_event_prompt
+FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.promoted_to_turn_id IS NULL
@@ -4623,48 +4647,60 @@ type SelectConversationTurnsPageParams struct {
 	BeforeSequence int64
 }
 
+type SelectConversationTurnsPageRow struct {
+	ConversationTurn ConversationTurn
+	HasRetryAttempt  bool
+	HasHumanPrompt   bool
+	HasEventPrompt   bool
+}
+
 // Turns represented by one bounded timeline page. Active turns are included
 // even before their first item arrives, so the live-turn controls never vanish.
-func (q *Queries) SelectConversationTurnsPage(ctx context.Context, arg SelectConversationTurnsPageParams) ([]ConversationTurn, error) {
+// Resolve these facts only for returned turns, but across the whole
+// conversation: the prompt can be off-page and the retry on another branch.
+func (q *Queries) SelectConversationTurnsPage(ctx context.Context, arg SelectConversationTurnsPageParams) ([]SelectConversationTurnsPageRow, error) {
 	rows, err := q.db.QueryContext(ctx, selectConversationTurnsPage, arg.ConversationID, arg.OldestSequence, arg.BeforeSequence)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ConversationTurn{}
+	items := []SelectConversationTurnsPageRow{}
 	for rows.Next() {
-		var i ConversationTurn
+		var i SelectConversationTurnsPageRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ConversationID,
-			&i.HandledBySessionID,
-			&i.ProviderTurnID,
-			&i.ControllerGeneration,
-			&i.State,
-			&i.ErrorMessage,
-			&i.RequestedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.DiffJson,
-			&i.RolledBackAt,
-			&i.PlanJson,
-			&i.BranchID,
-			&i.PromotionStartedAt,
-			&i.PromotedToTurnID,
-			&i.RetryOfTurnID,
-			&i.HandledByReviewID,
-			&i.UsageLimitResetsAt,
-			&i.UsageLimitAutoResume,
-			&i.UsageLimitResumeError,
-			&i.BatchedInput,
-			&i.ProviderInputText,
-			&i.FailureCode,
-			&i.BatchDeliveryKind,
-			&i.BatchDeliverySteerID,
-			&i.ArtifactsJson,
-			&i.ReleasedAfterSequence,
-			&i.ReleasedRank,
-			&i.ProviderSwitchJson,
+			&i.ConversationTurn.ID,
+			&i.ConversationTurn.ConversationID,
+			&i.ConversationTurn.HandledBySessionID,
+			&i.ConversationTurn.ProviderTurnID,
+			&i.ConversationTurn.ControllerGeneration,
+			&i.ConversationTurn.State,
+			&i.ConversationTurn.ErrorMessage,
+			&i.ConversationTurn.RequestedAt,
+			&i.ConversationTurn.StartedAt,
+			&i.ConversationTurn.CompletedAt,
+			&i.ConversationTurn.DiffJson,
+			&i.ConversationTurn.RolledBackAt,
+			&i.ConversationTurn.PlanJson,
+			&i.ConversationTurn.BranchID,
+			&i.ConversationTurn.PromotionStartedAt,
+			&i.ConversationTurn.PromotedToTurnID,
+			&i.ConversationTurn.RetryOfTurnID,
+			&i.ConversationTurn.HandledByReviewID,
+			&i.ConversationTurn.UsageLimitResetsAt,
+			&i.ConversationTurn.UsageLimitAutoResume,
+			&i.ConversationTurn.UsageLimitResumeError,
+			&i.ConversationTurn.BatchedInput,
+			&i.ConversationTurn.ProviderInputText,
+			&i.ConversationTurn.FailureCode,
+			&i.ConversationTurn.BatchDeliveryKind,
+			&i.ConversationTurn.BatchDeliverySteerID,
+			&i.ConversationTurn.ArtifactsJson,
+			&i.ConversationTurn.ReleasedAfterSequence,
+			&i.ConversationTurn.ReleasedRank,
+			&i.ConversationTurn.ProviderSwitchJson,
+			&i.HasRetryAttempt,
+			&i.HasHumanPrompt,
+			&i.HasEventPrompt,
 		); err != nil {
 			return nil, err
 		}

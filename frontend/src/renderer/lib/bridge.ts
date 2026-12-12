@@ -114,7 +114,6 @@ export const aoBridge: AoBridge =
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -280,6 +279,7 @@ export const aoBridge: AoBridge =
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -472,6 +472,7 @@ export const aoBridge: AoBridge =
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -542,7 +543,8 @@ export const aoBridge: AoBridge =
 			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
-			setComputerUseTarget: async () => { throw new Error("remote hosts need the desktop app"); },
+			setLend: async () => { throw new Error("remote hosts need the desktop app"); },
+			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
@@ -566,6 +568,9 @@ export const aoBridge: AoBridge =
 				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,

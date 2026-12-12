@@ -347,12 +347,12 @@ describe("initTelemetry recovery", () => {
 describe("PostHog identity and opt-out", () => {
 	const bootstrap = { appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test", installId: "ins_test", disabledEvents: [], eventsEnabled: true, consentGeneration: "g" };
 
-	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible") {
+	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible", claimWebDownload: () => Promise<unknown> = async () => null) {
 		mockPosthog();
 		const capture = vi.fn(async () => true);
 		vi.doMock("./bridge", () => ({
 			aoBridge: {
-				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), claimFirstOpen, capture },
+				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), getAnalyticsOptOut: vi.fn(async () => false), claimFirstOpen, claimWebDownload, capture },
 				updateSettings: { get: vi.fn(async () => ({})) },
 			},
 		}));
@@ -402,6 +402,40 @@ describe("PostHog identity and opt-out", () => {
 		await later.initTelemetry();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(claim).not.toHaveBeenCalled();
+	});
+
+	it("asks once for a website download match after the first open, and sends the website id on a hit", async () => {
+		localStorage.clear();
+		const match = { websiteDistinctId: "019a0b1c-2d3e-7f40-8a5b-6c7d8e9f0a1b", minutesSinceDownload: 4 };
+		const claimWebDownload = vi.fn(async () => match);
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0, lifetimeSessions: 0 }), async () => "claimed", claimWebDownload);
+		const { initTelemetry } = await import("./telemetry");
+		await initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(claimWebDownload).toHaveBeenCalledTimes(1);
+		const sent = posthogStub.capture.mock.calls.filter(([name]) => name === "ao.app.web_download_matched");
+		expect(sent).toHaveLength(1);
+		expect(sent[0][1]).toEqual(expect.objectContaining({
+			website_distinct_id: match.websiteDistinctId,
+			minutes_since_download: 4,
+			match_method: "network_build_6h",
+		}));
+	});
+
+	it("never asks for a website download match without a first open, or when the event is on the kill switch", async () => {
+		localStorage.clear();
+		const claimWebDownload = vi.fn(async () => ({ websiteDistinctId: "visitor", minutesSinceDownload: 1 }));
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0 }), async () => "ineligible", claimWebDownload);
+		const first = await import("./telemetry");
+		await first.initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		vi.resetModules();
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0, lifetimeSessions: 0, disabledEvents: ["ao.app.web_download_matched"] }), async () => "claimed", claimWebDownload);
+		const second = await import("./telemetry");
+		await second.initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(claimWebDownload).not.toHaveBeenCalled();
+		expect(posthogStub.capture.mock.calls.some(([name]) => name === "ao.app.web_download_matched")).toBe(false);
 	});
 
 	it("refreshes lifetime_sessions after the desktop creates a session", async () => {

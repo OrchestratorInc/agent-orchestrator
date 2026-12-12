@@ -206,7 +206,8 @@ func TestPutRestoresPagesWhenTheManifestWriteFails(t *testing.T) {
 
 func TestPutRejectsAutoPlacementPastTheBoardEdge(t *testing.T) {
 	store := NewStore(t.TempDir())
-	edge := FrameInput{ID: "edge", Title: ptr("Edge"), X: ptr(MaxCoordinate), Y: ptr(0), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>e</p>")}
+	// In the board's far corner every clear spot is past its edge.
+	edge := FrameInput{ID: "edge", Title: ptr("Edge"), X: ptr(MaxCoordinate), Y: ptr(MaxCoordinate), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>e</p>")}
 	if _, _, err := store.Put(session, []FrameInput{edge}); err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +217,50 @@ func TestPutRejectsAutoPlacementPastTheBoardEdge(t *testing.T) {
 	// An explicit place on the board still works.
 	if _, _, err := store.Put(session, []FrameInput{{Title: ptr("Next"), X: ptr(0), Y: ptr(400), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>n</p>")}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPutPlaceIfNewPlacesOnlyTheFramesItCreates(t *testing.T) {
+	store := NewStore(t.TempDir())
+	at := func(doc Doc, id string) [2]int {
+		for _, f := range doc.Frames {
+			if f.ID == id {
+				return [2]int{f.X, f.Y}
+			}
+		}
+		t.Fatalf("no frame %q in %+v", id, doc.Frames)
+		return [2]int{}
+	}
+	placed := func(title string) FrameInput {
+		f := newFrame(title, 720, 520, "<p>"+title+"</p>")
+		f.X, f.Y, f.PlaceIfNew = ptr(9000), ptr(9000), true
+		return f
+	}
+	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 720, 520, "<p>a</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := store.Put(session, []FrameInput{placed("B")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := at(doc, "b"); got != [2]int{800, 0} {
+		t.Fatalf("new frame at %v, want the canvas's place (800,0)", got)
+	}
+	// A frame made earlier in the call is moved by a later entry, and a frame
+	// that already exists is moved as asked.
+	doc, _, err = store.Put(session, []FrameInput{
+		placed("C"),
+		{ID: "c", Y: ptr(3000), PlaceIfNew: true},
+		{ID: "a", X: ptr(-2000), PlaceIfNew: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := at(doc, "c"); got != [2]int{0, 3000} {
+		t.Fatalf("frame made and moved in one call at %v, want (0,3000)", got)
+	}
+	if got := at(doc, "a"); got != [2]int{-2000, 0} {
+		t.Fatalf("existing frame at %v, want it moved to (-2000,0)", got)
 	}
 }
 
@@ -439,5 +484,75 @@ func TestPutRefusesAChangeMadeFromAStaleRevision(t *testing.T) {
 	}
 	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>agent edited</p>"), BaseRevision: ptr(2)}}); err != nil {
 		t.Fatalf("current write: %v", err)
+	}
+}
+
+// placeAll places frames of the given sizes one after another, as a run of
+// canvas_put_frames calls without coordinates would.
+func placeAll(sizes [][2]int) [][2]int {
+	var frames []Frame
+	got := [][2]int{}
+	for _, s := range sizes {
+		x, y := nextPlace(frames, s[0], s[1], nil, nil)
+		frames = append(frames, Frame{X: x, Y: y, Width: s[0], Height: s[1]})
+		got = append(got, [2]int{x, y})
+	}
+	return got
+}
+
+func repeatSize(n, w, h int) [][2]int {
+	sizes := make([][2]int, n)
+	for i := range sizes {
+		sizes[i] = [2]int{w, h}
+	}
+	return sizes
+}
+
+// The renderer's nextCanvasFramePlace tests expect the same places.
+func TestNextPlaceGrowsABalancedGrid(t *testing.T) {
+	got := placeAll(repeatSize(9, 720, 520))
+	want := [][2]int{{0, 0}, {800, 0}, {0, 600}, {800, 600}, {1600, 0}, {1600, 600}, {0, 1200}, {800, 1200}, {1600, 1200}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("places = %v, want %v", got, want)
+	}
+}
+
+func TestNextPlaceFillsARowOfPhonesBeforeWrapping(t *testing.T) {
+	got := placeAll(repeatSize(7, 390, 844))
+	want := [][2]int{{0, 0}, {470, 0}, {940, 0}, {1410, 0}, {1880, 0}, {2350, 0}, {0, 924}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("places = %v, want %v", got, want)
+	}
+}
+
+func TestNextPlaceFillsAHoleBeforeGrowingTheBoard(t *testing.T) {
+	frames := []Frame{
+		{X: 0, Y: 0, Width: 720, Height: 520},
+		{X: 1600, Y: 0, Width: 720, Height: 520},
+		{X: 0, Y: 600, Width: 2320, Height: 520},
+	}
+	if x, y := nextPlace(frames, 720, 520, nil, nil); x != 800 || y != 0 {
+		t.Fatalf("place = %d,%d, want 800,0", x, y)
+	}
+}
+
+// A frame given only y is placed along that line, clear of the frames on it.
+func TestNextPlaceKeepsAGivenCoordinate(t *testing.T) {
+	frames := []Frame{{X: 0, Y: 0, Width: 1200, Height: 100}}
+	y := 0
+	if x, gotY := nextPlace(frames, 1200, 100, nil, &y); x != 1280 || gotY != 0 {
+		t.Fatalf("place = %d,%d, want 1280,0", x, gotY)
+	}
+	x := 0
+	if gotX, y := nextPlace(frames, 1200, 100, &x, nil); gotX != 0 || y != 180 {
+		t.Fatalf("place = %d,%d, want 0,180", gotX, y)
+	}
+}
+
+// A spot past the board's edge is not chosen while a clear one is on it.
+func TestNextPlaceSkipsSpotsPastTheEdge(t *testing.T) {
+	frames := []Frame{{X: 0, Y: MaxCoordinate, Width: 1200, Height: 100}}
+	if x, y := nextPlace(frames, 1200, 100, nil, nil); x != 1280 || y != MaxCoordinate {
+		t.Fatalf("place = %d,%d, want 1280,%d", x, y, MaxCoordinate)
 	}
 }

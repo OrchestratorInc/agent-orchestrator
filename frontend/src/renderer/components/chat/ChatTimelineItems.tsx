@@ -2994,13 +2994,15 @@ function cachedRead(read: (activity: ConversationActivity) => FileRead | undefin
  * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl -ba`,
  * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
  * second command or a cut output keeps the command card: its output is not the file.
+ * A page's head-and-tail cut (outputBytes) reads the file from content when the row has it.
  */
 const commandFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
 	// Only an exit the harness reported as clean: one that reports none may have
 	// failed, and its error message must not read as the file.
-	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.terminalInput) return undefined;
+	const output = detail.outputBytes === undefined ? detail.output : toolContentText(detail.content);
 	const command = ranCommand(detail);
 	if (!command) return undefined;
 	if (/[|;&<>$`\n]/.test(command)) return undefined;
@@ -3032,7 +3034,7 @@ const commandFileRead = cachedRead((activity) => {
 		const end = range[2] === undefined ? start : Number(range[2]);
 		expected = end >= start ? end - start + 1 : 1;
 	} else return undefined;
-	let lines = readFileLines(detail.output, { numbered, start });
+	let lines = readFileLines(output, { numbered, start });
 	if (!lines) return undefined;
 	// Numbered output is the file only when every row carries the next number. `nl -ba`
 	// restarts at a `\:\:` section delimiter (and drops that line), so a gap or a restart
@@ -3041,7 +3043,7 @@ const commandFileRead = cachedRead((activity) => {
 	// A harness trims the blank lines an output starts and ends with, so a range that
 	// came back short may have lost its first lines, and counting from its start would
 	// number every line after them wrong. Without all its lines, it shows unnumbered.
-	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
+	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(output);
 	if (!lines) return undefined;
 	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
 });
@@ -3050,8 +3052,8 @@ const commandFileRead = cachedRead((activity) => {
 const toolFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
-	// A cut output (a remote page's head and tail, or more than Orchestrator stores) is not the whole file.
-	if (detail.outputTruncated || detail.outputBytes !== undefined) return undefined;
+	// More than Orchestrator stores is not the whole file; a page's head-and-tail cut reads content below.
+	if (detail.outputTruncated) return undefined;
 	const claudeRead = detail.providerToolName === "Read";
 	// Another ACP agent names no tool; its read says so by kind.
 	const agentRead = !detail.providerToolName && detail.toolKind === "read";
@@ -3067,7 +3069,7 @@ const toolFileRead = cachedRead((activity) => {
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
-	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
+	let raw = typeof detail.output === "string" && detail.output && detail.outputBytes === undefined ? detail.output : normalizeToolCode(toolContentText(detail.content));
 	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
 	// they are not the file. A reminder on a numbered line is the file's own text and stays.
 	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");
@@ -4051,9 +4053,10 @@ function ToolContent({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
-	// plainly and not offered for copying, as JsonPayload does.
-	const capped = text ? undefined : truncationNote(value);
-	const json = text || capped ? undefined : formatJson(value);
+	// plainly, with only the fields it kept shown and offered for copying, as
+	// JsonPayload does.
+	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
+	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
@@ -4061,15 +4064,18 @@ function ToolContent({ value }: { value: unknown }) {
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 					: <ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
-				copyText={capped ? undefined : text || json}
+				copyText={body}
 				copyLabel="Copy output"
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p className={cn("px-3 pt-1 text-xs leading-relaxed text-muted-foreground", body === undefined ? "pb-3" : "pb-1")}>
+					{note}
+				</p>
+			) : null}
+			{body === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-64 overflow-auto whitespace-pre px-3 pt-1 pb-3">
 					<code className={cn("block whitespace-pre font-mono text-xs leading-normal", text ? "text-muted-foreground" : "text-foreground")}>
-						{text || json}
+						{body}
 					</code>
 				</pre>
 			)}
@@ -4152,22 +4158,32 @@ function toolContentText(value: unknown): string {
  * A payload the daemon could not store arrives as a stand-in object rather than as
  * the real thing, and printing that stand-in as if it were the tool's answer would
  * be a small lie with a confusing shape. It is recognized and said plainly instead.
+ * An object past the cap may keep its short fields: those are shown, under a
+ * note that its long text was left out.
  */
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
-	const capped = truncationNote(value);
-	const text = useMemo(() => (capped ? "" : formatJson(value)), [capped, value]);
+	const { note, kept } = useMemo(() => payloadCap(value), [value]);
+	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
 		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
-				copyText={capped ? undefined : text}
+				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p
+					className={cn(
+						"px-3 pt-1 text-xs leading-relaxed text-muted-foreground",
+						kept === undefined ? "pb-3" : "pb-1",
+					)}
+				>
+					{note}
+				</p>
+			) : null}
+			{kept === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-56 overflow-auto px-3 pt-1 pb-3">
 					<code className="font-mono text-xs leading-normal text-foreground">
 						<HighlightedCode code={text} language="json" />
@@ -4178,13 +4194,22 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	);
 }
 
-/** The daemon's stand-in for a payload past its cap, or nothing. */
-function truncationNote(value: unknown): string | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const record = value as { truncated?: unknown; bytes?: unknown; note?: unknown };
-	if (record.truncated !== true) return undefined;
+const PAYLOAD_CAP_KEYS = new Set(["truncated", "bytes", "note"]);
+
+/**
+ * What to show of a payload: the payload, the daemon's stand-in for one past its
+ * cap as a note, or the short fields an over-cap object kept with a note.
+ */
+function payloadCap(value: unknown): { note?: string; kept?: unknown } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return { kept: value };
+	const record = value as Record<string, unknown>;
+	if (record.truncated !== true) return { kept: value };
 	const bytes = typeof record.bytes === "number" ? ` (${formatBytes(record.bytes)})` : "";
-	return `This payload${bytes} was larger than Orchestrator stores, so it was not kept.`;
+	const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !PAYLOAD_CAP_KEYS.has(key)));
+	if (Object.keys(rest).length === 0) {
+		return { note: `This payload${bytes} was larger than Orchestrator stores, so it was not kept.` };
+	}
+	return { note: `This payload${bytes} was larger than Orchestrator stores, so its long text was left out.`, kept: rest };
 }
 
 function formatBytes(bytes: number): string {
@@ -4871,10 +4896,15 @@ export function ApprovalCard({
 	// render identical buttons, so a kind offered more than once keeps the
 	// provider's own wording.
 	const repeatedKinds = repeatedDecisionKinds(decisions);
+	// A plan exit (ACP switch_mode carrying the plan) is not a command: its options are
+	// the agent's own ("No, keep planning"), so they keep the agent's wording.
+	const plan = approvalPlanText(activity);
 	const decisionLabel = (decision: DecisionOption) =>
-		repeatedKinds.has(approvalDecisionKind(decision) ?? "") && decision.label.trim()
+		(plan !== undefined || repeatedKinds.has(approvalDecisionKind(decision) ?? "")) && decision.label.trim()
 			? decision.label
 			: approvalDecisionLabel(decision, subjectKind);
+	const subject = detail?.rawCommand ?? command;
+	const question = detail?.reason ?? (plan !== undefined ? command : approvalPrompt(subjectKind));
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -4883,6 +4913,100 @@ export function ApprovalCard({
 		const card = cardRef.current;
 		if (card && (document.activeElement === document.body || !document.activeElement)) card.focus();
 	}, [busy, embedded, requestId, resolved]);
+
+	const actions = (
+		<>
+			{denyDecision ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					shape="pill"
+					disabled={busy}
+					onClick={() => onDecide?.(requestId, denyDecision.id)}
+				>
+					{decisionLabel(denyDecision)}
+					{denyDecision === rejectOnceDecision ? (
+						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
+							Esc
+						</kbd>
+					) : null}
+				</Button>
+			) : null}
+
+			{allowOnceDecision ? (
+				<div className="flex">
+					{/* Each half rounds its own outer end, so its raised bevel follows the shape it is
+					    drawn in. Two square halves clipped to a pill showed their bevels as a square
+					    behind it. */}
+					<Button
+						type="button"
+						variant="accent"
+						size="sm"
+						className={alternateAllowDecisions.length > 0 ? "rounded-s-full rounded-e-none" : "rounded-full"}
+						disabled={busy}
+						onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
+					>
+						{decisionLabel(allowOnceDecision)}
+						<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
+							<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
+						</kbd>
+					</Button>
+					{alternateAllowDecisions.length > 0 ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									type="button"
+									variant="accent"
+									size="icon-sm"
+									aria-label="More approval options"
+									className="button-split-menu rounded-s-none rounded-e-full"
+									disabled={busy}
+								>
+									<ChevronDown aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="end"
+								side="bottom"
+								className="min-w-52"
+								data-approval-menu=""
+								onEscapeKeyDown={(event) => event.stopPropagation()}
+							>
+								{alternateAllowDecisions.map((decision) => (
+									<DropdownMenuItem
+										key={decision.id}
+										disabled={busy}
+										onSelect={() => onDecide?.(activity.requestId ?? "", decision.id)}
+									>
+										{decisionLabel(decision)}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : null}
+				</div>
+			) : null}
+			{otherDecisions.map((decision) => (
+				<Button
+					key={decision.id}
+					type="button"
+					variant="secondary"
+					size="sm"
+					shape="pill"
+					disabled={busy}
+					onClick={() => onDecide?.(requestId, decision.id)}
+				>
+					{decisionLabel(decision)}
+				</Button>
+			))}
+			{decisions.length === 0 ? (
+				<p className="text-xs text-warning">
+					The agent offered no decisions Orchestrator can present. Open diagnostics.
+				</p>
+			) : null}
+		</>
+	);
 
 	if (resolved) {
 		return <ResolvedApprovalRow activity={activity} command={command} />;
@@ -4894,10 +5018,11 @@ export function ApprovalCard({
 			role="group"
 			tabIndex={-1}
 			aria-label={`Approval request ${requestId}`.trim()}
-			className={cn(
-				"cursor-chat-activity-panel",
-				embedded ? "px-1 py-0.5" : "rounded-lg border border-border px-3 py-2.5",
-			)}
+			className={
+				embedded
+					? "flex flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+			}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
@@ -4915,109 +5040,70 @@ export function ApprovalCard({
 				}
 			}}
 		>
-			<div className="flex flex-col">
-				<p className="whitespace-pre-wrap text-sm leading-[1.4] text-foreground">
-					{detail?.reason ?? approvalPrompt(subjectKind)}
-				</p>
-
-				<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
-					<ChatBoxHeader label="Command" copyText={detail?.rawCommand ?? command} copyLabel="Copy command" />
-					<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-						{detail?.rawCommand ?? command}
-					</pre>
-				</div>
-
-				<div className="mt-2 flex flex-wrap justify-end gap-1.5">
-					{denyDecision ? (
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							shape="pill"
-							disabled={busy}
-							onClick={() => onDecide?.(requestId, denyDecision.id)}
-						>
-							{decisionLabel(denyDecision)}
-							{denyDecision === rejectOnceDecision ? (
-								<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
-									Esc
-								</kbd>
-							) : null}
-						</Button>
-					) : null}
-
-					{allowOnceDecision ? (
-						<div className="flex overflow-hidden rounded-full">
-							<Button
-								type="button"
-								variant="accent"
-								size="sm"
-								className="rounded-none"
-								disabled={busy}
-								onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
-							>
-								{decisionLabel(allowOnceDecision)}
-								<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
-									<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
-								</kbd>
-							</Button>
-							{alternateAllowDecisions.length > 0 ? (
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
-										<Button
-											type="button"
-											variant="accent"
-											size="icon-sm"
-											aria-label="More approval options"
-											className="rounded-none border-l border-l-logo-accent-foreground/20"
-											disabled={busy}
-										>
-											<ChevronDown aria-hidden="true" className="size-icon-sm" />
-										</Button>
-									</DropdownMenuTrigger>
-									<DropdownMenuContent
-										align="end"
-										side="bottom"
-										className="min-w-52"
-										data-approval-menu=""
-										onEscapeKeyDown={(event) => event.stopPropagation()}
-									>
-										{alternateAllowDecisions.map((decision) => (
-											<DropdownMenuItem
-												key={decision.id}
-												disabled={busy}
-												onSelect={() => onDecide?.(activity.requestId ?? "", decision.id)}
-											>
-												{decisionLabel(decision)}
-											</DropdownMenuItem>
-										))}
-									</DropdownMenuContent>
-								</DropdownMenu>
-							) : null}
+			{embedded ? (
+				<>
+					{/* Laid out like the composer it stands in for: what is asked about sits where
+					    a draft sits, and the question and its answers sit in the toolbar row. */}
+					<div className="relative" data-approval-subject="">
+						<div className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+							{plan !== undefined ? (
+								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+							) : (
+								<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
+									{subject}
+								</pre>
+							)}
 						</div>
-					) : null}
-					{otherDecisions.map((decision) => (
-						<Button
-							key={decision.id}
-							type="button"
-							variant="secondary"
-							size="sm"
-							shape="pill"
-							disabled={busy}
-							onClick={() => onDecide?.(requestId, decision.id)}
-						>
-							{decisionLabel(decision)}
-						</Button>
-					))}
-					{decisions.length === 0 ? (
-						<p className="text-xs text-warning">
-							The agent offered no decisions Orchestrator can present. Open diagnostics.
-						</p>
-					) : null}
+						<CopyButton
+							compact
+							size="icon-xs"
+							text={plan ?? subject}
+							label={plan !== undefined ? "Copy plan" : "Copy command"}
+							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
+						/>
+					</div>
+					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
+						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+						<ChatMarkdown text={question} inertImages linkPreviews={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
+						{actions}
+					</div>
+				</>
+			) : (
+				<div className="flex flex-col">
+					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+					<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+
+					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
+						{plan !== undefined ? (
+							<>
+								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
+								<div className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+								</div>
+							</>
+						) : (
+							<>
+								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
+								<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
+									{subject}
+								</pre>
+							</>
+						)}
+					</div>
+
+					<div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
 				</div>
-			</div>
+			)}
 		</div>
 	);
+}
+
+/** The plan an agent asks to leave plan mode with: ACP switch_mode, the plan in its input. */
+function approvalPlanText(activity: ConversationActivity): string | undefined {
+	if (activity.detail?.toolKind !== "switch_mode") return undefined;
+	const input = activity.detail?.input;
+	const plan = input && typeof input === "object" ? (input as { plan?: unknown }).plan : undefined;
+	return typeof plan === "string" && plan.trim() ? plan : undefined;
 }
 
 function approvalSubjectKind(activity: ConversationActivity): ActivityKind | undefined {

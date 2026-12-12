@@ -94,6 +94,7 @@ type Store interface {
 	UpsertProject(ctx context.Context, row domain.ProjectRecord) error
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
+	FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error)
 	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
 	// PRDetailsUpdatedAt returns the provider updatedAt the PR's stored
 	// details were read at; ok is false when they are due a read.
@@ -196,6 +197,9 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// Telemetry receives aggregated poll and provider request durations and
+	// rate-limit cooldowns. Nil reports nothing.
+	Telemetry ports.EventSink
 }
 
 // BranchStateReconciler reads every live session's branch facts from git.
@@ -310,6 +314,10 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
+	// telemetry receives the aggregated poll stats and rate-limit events (see
+	// telemetry.go). Nil reports nothing.
+	telemetry ports.EventSink
+	stats     scmStats
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -327,6 +335,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		Cache:                    newCache(cfg.CacheMax),
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
+		telemetry:                cfg.Telemetry,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -660,7 +669,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, activeRefs)
-		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, err)
+		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, batchFetchError(err, batch))
 		if err != nil {
 			if cooldown, rl := rateLimitCooldown(now, err); rl {
 				for _, ref := range activeRefs {
@@ -698,6 +707,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 			}
 			obs := batch[i]
 			obs.ObservedAt = now
+			obs.Trigger = ports.SCMTriggerSessionRefresh
 			if !obs.PR.Merged && !obs.PR.Closed {
 				o.enrichFailureLogs(ctx, &obs, subj.known)
 			}
@@ -971,6 +981,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	defer func() {
 		completedAt := time.Now()
 		duration := completedAt.Sub(pollStarted)
+		o.recordPoll(pollStarted, completedAt)
 		attrs := []any{
 			"stage", "poll",
 			"started_at", pollStarted.UTC(),
@@ -1030,18 +1041,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	}
 	forced := o.takeForcedReviews()
 	selection := o.selectRefreshCandidates(ctx, subjects, repoGuards, listedPRs, forced, markRepoRefreshFailed, now)
-	// Item 2 — terminal-state reconciliation for GitHub: tracked open PRs
-	// not in the current state=open listing may have transitioned to
-	// merged/closed. Run a reconciliation pass that issues a full detail
-	// fetch per reconciled PR so terminal transitions are not permanently
-	// missed. The pass runs only when the repo-list guard is not a 304,
-	// and only for GitHub (asymmetry — see reconcileTerminalGitHubPRs).
-	// Reconciled observations are routed through the normal persistence path.
-	reconciledObs := o.reconcileTerminalGitHubPRs(ctx, subjects, repoGuards, listedPRs, &selection, now, markRepoRefreshFailed)
 	observations := map[string]ports.SCMObservation{}
-	for key, obs := range reconciledObs {
-		observations[key] = obs
-	}
 	prRefreshOK := map[string]bool{}
 	for key := range selection.candidateKeys {
 		prRefreshOK[key] = false
@@ -1080,7 +1080,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, err)
+		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, batchFetchError(err, batch))
 		if err != nil {
 			// If the failure is a rate-limit error, apply a per-provider
 			// cooldown so subsequent polls back off instead of hammering
@@ -1157,6 +1157,10 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 
 	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
+		obs.Trigger = ports.SCMTriggerTick
+		if forcedFor(forced, subj.known) {
+			obs.Trigger = ports.SCMTriggerForcedReview
+		}
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
 			reviewFetched:               reviewMode != ports.ReviewWritePreserve,
@@ -1642,6 +1646,7 @@ func trackedPRsForSession(sess domain.SessionRecord, prs []domain.PullRequest) [
 func (o *Observer) logProviderRequest(stage, repository string, startedAt time.Time, err error) {
 	completedAt := time.Now()
 	duration := completedAt.Sub(startedAt)
+	o.recordProviderRequest(stage, duration, err != nil && !errors.Is(err, context.Canceled))
 	attrs := []any{
 		"stage", stage,
 		"repository", repository,
@@ -1753,8 +1758,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 		// Incremental discovery: request only MRs updated since the last
 		// successful cursor minus an overlap window. Zero cursor (first poll)
 		// requests a full listing. GitHub has no such filter, so its provider
-		// stops paging at the cursor instead; terminal reconciliation below
-		// fetches tracked PRs the incremental listing leaves out.
+		// stops paging at the cursor instead.
 		repoKey := prKey(repo, 0)
 		cursor := o.Cache.LastSyncCursor[repoKey]
 		updatedAfter := time.Time{}
@@ -1869,6 +1873,21 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				Repo:         repoFullName(repo),
 				ProviderID:   pr.ProviderID,
 				UpdatedAt:    now,
+			}
+			// The open baseline below would overwrite a stored PR's final state.
+			if pr.Merged || pr.Closed {
+				row, stored, err := o.store.FindPR(ctx, known)
+				if err != nil {
+					o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
+					if markRepoFailed != nil {
+						markRepoFailed(repo)
+					}
+				}
+				// Reopened and merged since the last poll: track it again, as a reopen would.
+				reopened := row.Closed && pr.Merged && row.SessionID == sr.session.ID
+				if err != nil || (stored && !reopened) {
+					continue
+				}
 			}
 			// Persist the discovered PR as an open baseline row immediately, before
 			// the refresh/lifecycle pass runs. A session can own several PRs, and a
@@ -2062,7 +2081,9 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 				candidate = true
 			}
 		}
-		if s.known.HeadSHA != "" {
+		terminal := s.known.Merged || s.known.Closed
+		// Candidates need the guard too: a stale ETag would refetch them next poll.
+		if s.known.HeadSHA != "" && !terminal {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()
@@ -2090,7 +2111,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 				selection.commitETags[key] = pendingCacheString{key: commitKey, value: res.ETag}
 			}
 		}
-		if !candidate {
+		if !candidate && !terminal {
 			// Force an unconditional fetch once the snapshot is older than
 			// DefaultPRMaxAge. Trade-off: GitHub does not bill 304 responses, so
 			// this forgoes the conditional-request savings the ETag path bought.
@@ -2099,24 +2120,12 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// A GitHub PR missing from a listing that ran this poll is left to
-			// the terminal-reconciliation pass — do not promote it here or
-			// reconciliation will skip it (it checks candidateKeys to avoid
-			// double-fetching). Every other PR gets the backstop, including
-			// one whose repo listing was skipped on a 304: nothing that only
-			// changes a PR's commit statuses or review threads moves either
-			// guard, so without this read such a PR would never refresh.
-			// A queued PR always gets it: its place moves as other entries
-			// land or leave, which changes neither the PR listing nor its head
-			// checks. A merged or closed PR (still a subject while its
-			// session waits to terminate on merge) has nothing left to move.
-			terminal := s.known.Merged || s.known.Closed
-			queued := s.known.MergeQueue != nil && !terminal
-			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
-				last := o.Cache.LastPRFetchAt[key]
-				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
-					candidate = true
-				}
+			// Nothing that only changes a PR's commit statuses, review threads or
+			// merge queue place moves either guard, so without this read such a
+			// PR would never refresh.
+			last := o.Cache.LastPRFetchAt[key]
+			if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
+				candidate = true
 			}
 		}
 		if candidate {
@@ -2126,180 +2135,6 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 	}
 	return selection
-}
-
-// leftToTerminalReconciliation reports whether the terminal-reconciliation
-// pass reads s this poll: a GitHub PR whose repository listing ran (its guard
-// was not a 304) and did not include it. GitHub lists every open PR, so such a
-// PR may have merged or closed. GitLab lists state=all, so its terminal MRs
-// never leave the listing and are never reconciled.
-func leftToTerminalReconciliation(s *subject, guards map[string]repoGuardState, listedPRs map[string]bool) bool {
-	if listedPRs == nil || s.repo.Provider != "github" {
-		return false
-	}
-	g := guards[prKey(s.repo, 0)]
-	if g.err != nil || g.result.NotModified {
-		return false
-	}
-	// listedPRs carries the subject key for identity-matched listings and the
-	// name key otherwise; check both so a rename cannot double-fetch.
-	return !listedPRs[keyForTrackedPR(s.known, s.repo)] && !listedPRs[prKey(s.repo, s.known.Number)]
-}
-
-// reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation
-// pass for tracked open GitHub PRs that are not in the current state=open
-// listing. Such PRs may have transitioned to merged/closed, which GitHub's
-// state=open listing permanently drops before their terminal state can be
-// observed by the normal refresh path. The pass issues a full detail fetch per
-// reconciled PR and routes the result through the normal observation/persistence
-// machinery.
-//
-// The pass runs on every poll where the GitHub repo-list guard is NOT a 304
-// (i.e. the listing changed). An incremental listing also omits open PRs not
-// updated since the cursor, so a "still open" result is the common case and
-// counts as a completed refresh like any other unchanged observation. Pinning
-// the repo ETag and cursor on it would make every later guard report a change
-// and reconcile the same idle PRs again on every poll.
-//
-// The pass is unbounded — no per-poll cap on reconciliation fetches. The worst
-// case (one PR updated, 49 others reconciled) is bounded by the tracked-open-
-// PR count, which is small in AO's use case (sessions track the PRs they
-// spawned).
-//
-// ASYMMETRY — this pass is GitHub-only by deliberate design:
-//   - GitHub uses state=open on ListPRsByRepo and RepoPRListGuard, so terminal
-//     PRs disappear from the listing before their detail can be refreshed.
-//     The reviewer asked for tracked-PR terminal reconciliation on GitHub
-//     (review Item 2), which state=open requires.
-//   - GitLab uses state=all on ListPRsByRepo (approved from the first review,
-//     unchanged), so merged/closed MRs remain in the listing and are observed
-//     by the normal refresh path. No reconciliation pass is needed for GitLab.
-//
-// The two providers match what the reviewer requested for each; they are not
-// aligned to a single listing strategy.
-func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs map[string]bool, selection *refreshSelection, now time.Time, markRepoFailed func(ports.SCMRepo)) map[string]ports.SCMObservation {
-	out := map[string]ports.SCMObservation{}
-	if listedPRs == nil {
-		// First poll (no cursor): listedPRs is nil, meaning the full listing
-		// was fetched. Tracked open PRs not in the listing already had their
-		// chance to be discovered; no reconciliation needed.
-		return out
-	}
-	// Collect refs to reconcile, deduped by repo so we only reconcile per-repo
-	// when the repo-list guard was not a 304.
-	type pendingReconcile struct {
-		ref ports.SCMPRRef
-		s   *subject
-	}
-	var refs []pendingReconcile
-	for _, s := range subjects {
-		if !s.hasPR || s.known.Number <= 0 {
-			continue
-		}
-		// Only tracked open PRs (non-terminal state in durable storage) are
-		// candidates — terminal PRs are not re-fetched since lifecycle already
-		// saw the transition.
-		if s.known.Merged || s.known.Closed {
-			continue
-		}
-		if !leftToTerminalReconciliation(s, guards, listedPRs) {
-			continue
-		}
-		key := keyForTrackedPR(s.known, s.repo)
-		// Skip refs already selected as refresh candidates by the normal
-		// path (e.g. commit-check ETag changed) — they will be fetched
-		// anyway and we must not double-count.
-		if selection.candidateKeys[key] {
-			continue
-		}
-		refs = append(refs, pendingReconcile{
-			ref: o.trackedPRRef(ctx, s),
-			s:   s,
-		})
-	}
-	if len(refs) == 0 {
-		return out
-	}
-	// Unbounded: issue detail fetches for every reconciled PR. The worst case
-	// is bounded by the tracked-open-PR count, which is small in AO's use case.
-	for _, chunk := range chunks(refs, BatchSize) {
-		if err := ctx.Err(); err != nil {
-			return out
-		}
-		// Skip cooled-down providers so a rate-limited GitHub does not
-		// suppress reconciliation of other providers (defensive — only
-		// GitHub PRs are reconciled here, but the guard keeps the invariant).
-		// activePending stays aligned with the refs sent to the provider, so
-		// batch[i] is attributed to activePending[i]'s subject positionally.
-		activePending := make([]pendingReconcile, 0, len(chunk))
-		for _, r := range chunk {
-			if o.inRateLimitCooldown(now, r.ref.Repo.Provider) {
-				markRepoFailed(r.ref.Repo)
-				continue
-			}
-			activePending = append(activePending, r)
-		}
-		if len(activePending) == 0 {
-			continue
-		}
-		active := make([]ports.SCMPRRef, len(activePending))
-		for i, r := range activePending {
-			active[i] = r.ref
-		}
-		started := time.Now()
-		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, err)
-		if err != nil {
-			if cooldown, ok := rateLimitCooldown(now, err); ok {
-				for _, ref := range active {
-					o.setRateLimitCooldown(now, ref.Repo.Provider, cooldown)
-				}
-				o.logger.Warn("scm observer: reconciliation rate-limited; entering cooldown", "cooldown", cooldown, "err", err)
-			} else {
-				o.logger.Error("scm observer: reconciliation detail fetch failed", "err", err)
-			}
-			for _, ref := range active {
-				markRepoFailed(ref.Repo)
-			}
-			continue
-		}
-		for i, r := range activePending {
-			// A missing or Fetched=false result (transient failure carried as
-			// per-observation Error metadata) must not persist and must mark
-			// the repo refresh-incomplete so the ETag/cursor do not advance
-			// without an observation.
-			if i >= len(batch) || !batch[i].Fetched {
-				if i < len(batch) && batch[i].Error != nil {
-					fetchErr := batch[i].Error
-					providerKey := firstNonEmpty(batch[i].Provider, r.ref.Repo.Provider)
-					if errors.Is(fetchErr, ports.ErrSCMNotFound) {
-						// Permanent miss, re-observed every tick — Debug, not
-						// Warn, so a broken tracked PR does not flood the log.
-						o.logger.Debug("scm observer: reconciled PR not found at provider; marking refresh-incomplete", "provider", providerKey, "pr", r.ref.URL, "err", fetchErr)
-					} else if cooldown, ok := rateLimitCooldown(now, fetchErr); ok {
-						o.setRateLimitCooldown(now, providerKey, cooldown)
-						o.logger.Warn("scm observer: reconciliation rate-limited (per-observation); entering cooldown", "provider", providerKey, "cooldown", cooldown, "err", fetchErr)
-					} else {
-						o.logger.Warn("scm observer: reconciliation fetch failed (per-observation); marking refresh-incomplete", "provider", providerKey, "err", fetchErr)
-					}
-				}
-				markRepoFailed(r.ref.Repo)
-				continue
-			}
-			obs := batch[i]
-			obs.ObservedAt = now
-			key := keyForTrackedPR(r.s.known, r.s.repo)
-			out[key] = obs
-			// Register the reconciled PR in selection.subjectsByPR and
-			// candidateKeys so the persistence loop processes it. Marking
-			// candidateKeys also ensures prRefreshOK is initialized for this
-			// key so the commit-ETag cache does not advance unless the
-			// persistence succeeds.
-			selection.subjectsByPR[key] = r.s
-			selection.candidateKeys[key] = true
-		}
-	}
-	return out
 }
 
 func missingLocalState(pr domain.PullRequest) bool {
@@ -2800,22 +2635,6 @@ func mergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, re
 	return out
 }
 
-func chunks[T any](in []T, n int) [][]T {
-	if n <= 0 || len(in) == 0 {
-		return nil
-	}
-	out := make([][]T, 0, (len(in)+n-1)/n)
-	for len(in) > 0 {
-		end := n
-		if len(in) < end {
-			end = len(in)
-		}
-		out = append(out, in[:end])
-		in = in[end:]
-	}
-	return out
-}
-
 func metadataSemanticHash(obs ports.SCMObservation) string {
 	return stableHash(map[string]any{"provider": obs.Provider, "host": obs.Host, "repo": obs.Repo, "pr": obs.PR, "mergeability": obs.Mergeability})
 }
@@ -3118,8 +2937,12 @@ func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d tim
 		o.rateLimitUntil = map[string]time.Time{}
 	}
 	until := now.Add(d)
-	if existing, ok := o.rateLimitUntil[providerKey]; ok && existing.After(until) {
+	existing, ok := o.rateLimitUntil[providerKey]
+	if ok && existing.After(until) {
 		return
 	}
 	o.rateLimitUntil[providerKey] = until
+	if !ok || !existing.After(now) {
+		o.reportRateLimited(providerKey, d)
+	}
 }

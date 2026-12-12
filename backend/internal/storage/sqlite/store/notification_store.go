@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // CreateNotification inserts one unread notification. It returns created=false
@@ -252,7 +253,7 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 		}
 		unresolved := false
 		for _, c := range comments {
-			if domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+			if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
 				unresolved = true
 				break
 			}

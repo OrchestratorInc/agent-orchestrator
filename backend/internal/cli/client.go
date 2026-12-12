@@ -52,6 +52,8 @@ type apiResponseError struct {
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
 
+const startDaemonHint = "start it with `ao start`"
+
 // errDaemonNotRunning distinguishes a missing/stale run file from transport
 // failures so hooks can keep expected restart noise out of the agent's stderr.
 var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
@@ -62,9 +64,11 @@ var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
 type daemonUnavailableError struct {
 	message string
 	cause   error
+	hint    string
 }
 
-func (e daemonUnavailableError) Error() string { return e.message }
+func (e daemonUnavailableError) Error() string     { return e.message }
+func (e daemonUnavailableError) errorHint() string { return e.hint }
 
 func (e daemonUnavailableError) Unwrap() error { return e.cause }
 
@@ -83,6 +87,17 @@ func (b daemonResponseBody) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+var apiErrorHints = map[string]string{ // #nosec G101 -- daemon error codes, not credentials
+	"SESSION_NOT_FOUND":     "list session ids with `ao session ls`",
+	"PROJECT_NOT_FOUND":     "list project ids with `ao project ls`",
+	"AUTOMATION_NOT_FOUND":  "list automation ids with `ao automation ls`",
+	"GRANT_REFUSED":         "see what this caller may run with `ao whoami`",
+	"SERVICE_KEY_FORBIDDEN": "see what this caller may run with `ao whoami`",
+	"AGENT_TOKEN_INVALID":   "ask for a new AO_TOKEN, or unset it to act as yourself",
+}
+
+func (e apiResponseError) errorHint() string { return apiErrorHints[e.ErrorBody.Code] }
 
 func (e apiResponseError) Error() string {
 	if e.ErrorBody.Message == "" {
@@ -132,10 +147,10 @@ func (c *commandContext) postStream(ctx context.Context, path string, body io.Re
 		return err
 	}
 	if info == nil {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	if !c.daemonAlive(ctx, info) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, fullPath)
@@ -277,6 +292,13 @@ func (c *commandContext) accessVerdict(ctx context.Context, method, path string,
 }
 
 func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	if c.json {
+		if err := writeJSON(c.deps.Out, verdict); err != nil {
+			return err
+		}
+		return *c.dry
+	}
 	what := cmp.Or(verdict.Action, method+" "+path)
 	if verdict.Target.Session != "" {
 		what += " on " + verdict.Target.Session
@@ -297,7 +319,6 @@ func (c *commandContext) reportVerdict(method, path string, verdict accessCheckR
 		nothing = "Nothing was sent."
 	}
 	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
-	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
 	return *c.dry
 }
 
@@ -411,10 +432,10 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 		return nil, err
 	}
 	if info == nil {
-		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	if !c.daemonAlive(ctx, info) {
-		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
@@ -582,7 +603,7 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	case len(named) == 1:
 		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao remote` on it", named[0].Label)
 	}
-	return accountHost{}, fmt.Errorf("no machine named %q on your account; run `ao hosts`", c.host)
+	return accountHost{}, hintedError{fmt.Errorf("no machine named %q on your account", c.host), "list your machines with `ao hosts`"}
 }
 
 func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {

@@ -59,17 +59,16 @@ import {
 	type JSX,
 	type KeyboardEvent,
 } from "react";
-import { Box, Folder, Image as ImageIcon } from "@/components/app-icons";
+import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
-import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
-import { composerFileIcon } from "./composerFileIcon";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -79,6 +78,7 @@ import {
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
 } from "./composerLinks";
+import { FEATURE_CHIP_PREFIX, type ComposerFeature } from "./composerFeatures";
 import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
@@ -246,7 +246,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 
 type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
 
-export type ComposerTokenValue = string | ComposerMention | ComposerReference;
+export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -394,28 +394,21 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				/>
 			);
 		}
-		const provider = this.__kind === "session" ? sessionChipProvider(this.__value) : undefined;
-		const Icon = this.__kind === "skill"
-			? Box
-			: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
+		const session = this.__kind === "session" ? sessionChipValue(this.__value) : undefined;
+		// The same chip a sent message draws, with the same hover card.
 		return (
-			<span
-				data-composer-token={this.__kind}
-				data-value={this.__value}
-				contentEditable={false}
-				className={cn(
-					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
-					this.__kind === "skill"
-						? "text-logo-accent-text"
-						: "text-foreground",
-					this.__kind === "session" && "max-w-64",
-				)}
-			>
-				{this.__kind === "session"
-					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
-					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
-				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
-			</span>
+			<ComposerChipPreview kind={this.__kind} value={this.__value} label={this.__display} href={session?.href}>
+				<ComposerChip
+					data-composer-token={this.__kind}
+					data-value={this.__value}
+					contentEditable={false}
+					className="select-none"
+					kind={this.__kind}
+					value={this.__value}
+					label={this.__display}
+					provider={session?.provider}
+				/>
+			</ComposerChipPreview>
 		);
 	}
 }
@@ -446,12 +439,15 @@ function $createSessionNode({ href, title, provider }: Extract<ComposerReference
 	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
 }
 
-function sessionChipProvider(value: string): string | undefined {
+function sessionChipValue(value: string): { href?: string; provider?: string } {
 	try {
-		const provider = (JSON.parse(value) as { provider?: unknown }).provider;
-		return typeof provider === "string" && provider ? provider : undefined;
+		const { href, provider } = JSON.parse(value) as { href?: unknown; provider?: unknown };
+		return {
+			href: typeof href === "string" && href ? href : undefined,
+			provider: typeof provider === "string" && provider ? provider : undefined,
+		};
 	} catch {
-		return undefined;
+		return {};
 	}
 }
 
@@ -459,6 +455,8 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
 	if (value.kind === "session") return $createSessionNode(value);
+	// Reads as the feature's name and sends the agent its instruction.
+	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
 	return $createMentionNode(value);
 }
 
@@ -542,6 +540,12 @@ function $composerTokens(): ComposerSentToken[] {
  * chip, such as AO's `/model`: the typed trigger is removed and nothing inserted.
  */
 export const CONSUME_TRIGGER = Symbol("consume-trigger");
+
+/**
+ * What onComplete returns when the key acted inside the menu, such as opening a
+ * folder or going back a level: the typed trigger stays and nothing is inserted.
+ */
+export const KEEP_TRIGGER = Symbol("keep-trigger");
 
 function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
 	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
@@ -978,7 +982,7 @@ const EditorBridge = forwardRef<
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
@@ -1442,6 +1446,13 @@ const EditorBridge = forwardRef<
 				return true;
 			}
 			const value = onComplete(snapshot, key);
+			if (snapshot.trigger && value === KEEP_TRIGGER) {
+				if (event) {
+					completionHandledEvents.add(event);
+					event.preventDefault();
+				}
+				return true;
+			}
 			if (snapshot.trigger && value === CONSUME_TRIGGER) {
 				if (!$removeComposerTrigger(snapshot.trigger)) return false;
 				if (event) {
@@ -1598,7 +1609,7 @@ export const ComposerEditor = forwardRef<
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
 		compact?: boolean;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 		onCompositionChange: (isComposing: boolean) => void;
 		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
