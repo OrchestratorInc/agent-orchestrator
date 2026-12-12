@@ -1102,6 +1102,31 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("does not offer to expand a call with only an empty result wrapper", () => {
+		render(
+			<ActivityRow activity={{
+				...base, id: "clear", status: "completed", summary: "Called samples/clear_cache",
+				detail: { result: { content: [], structuredContent: null, _meta: null } },
+			}} />,
+		);
+		const row = screen.getByRole("button", { name: /Clear cache/ });
+		expect(row).toBeDisabled();
+		expect(row).not.toHaveAttribute("aria-expanded");
+	});
+
+	it("still opens onto arguments without showing an empty result wrapper", () => {
+		const { container } = render(
+			<ActivityRow activity={{
+				...base, id: "refresh", status: "completed", summary: "Called samples/refresh_index",
+				detail: { arguments: { index: "demo" }, result: { content: [] } },
+			}} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Refresh index/ }));
+		expect(screen.getByText("Arguments")).toBeInTheDocument();
+		expect(container.querySelector("code")).toHaveTextContent('"index": "demo"');
+		expect(screen.queryByText("Result")).not.toBeInTheDocument();
+	});
+
 	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
 		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
 		render(
