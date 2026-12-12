@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -153,5 +154,50 @@ func TestNormalizeSessionOptionsSkipsModesThatRepeatAnOption(t *testing.T) {
 	modes.AvailableModes = []acpsdk.SessionMode{{Id: "ask", Name: "Ask"}, {Id: "code", Name: "Code"}}
 	if got := normalizeSessionOptions([]acpsdk.SessionConfigOption{thinking}, nil, modes); len(got) != 2 {
 		t.Fatalf("options = %+v, want the thinking option and the mode", got)
+	}
+}
+
+// An agent can leave a mode itself and report only current_mode_update. The
+// picker follows it there and nowhere else, keeping the mode's choices and the
+// other options as they were.
+func TestCurrentModeUpdateMovesOnlyTheModeOption(t *testing.T) {
+	effort := selectOption("effort", "Effort", "high", "high", "low")
+	sessionModes := &acpsdk.SessionModeState{CurrentModeId: "plan", AvailableModes: []acpsdk.SessionMode{
+		{Id: "plan", Name: "Plan"}, {Id: "build", Name: "Build"},
+	}}
+	ownMode := selectOption("mode", "Mode", "plan", "plan", "build")
+	for _, tc := range []struct {
+		name    string
+		options []acpsdk.SessionConfigOption
+		modes   *acpsdk.SessionModeState
+		mode    string
+		want    string
+	}{
+		{name: "mode built from session modes", options: []acpsdk.SessionConfigOption{effort}, modes: sessionModes, mode: "build", want: "build"},
+		{name: "agent's own mode option", options: []acpsdk.SessionConfigOption{effort, ownMode}, modes: sessionModes, mode: "build", want: "build"},
+		{name: "mode not offered", options: []acpsdk.SessionConfigOption{effort}, modes: sessionModes, mode: "review", want: "plan"},
+		{name: "no session modes", options: []acpsdk.SessionConfigOption{effort, ownMode}, mode: "build", want: "plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := newTestConversation()
+			conv.sessionID = "session-1"
+			conv.legacyMode = tc.modes != nil
+			conv.configOptions = normalizeSessionOptions(tc.options, nil, tc.modes)
+
+			if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "session-1", Update: acpsdk.SessionUpdate{
+				CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeId: acpsdk.SessionModeId(tc.mode)},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+
+			options, err := conv.ListConfigOptions(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(options) != 2 || options[0].ID != "effort" || options[0].Current.Select != "high" ||
+				options[1].ID != "mode" || options[1].Current.Select != tc.want || len(options[1].Choices) != 2 {
+				t.Fatalf("options = %+v, want effort high and mode %s with both choices", options, tc.want)
+			}
+		})
 	}
 }

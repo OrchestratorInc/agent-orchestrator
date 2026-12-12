@@ -1127,6 +1127,11 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
 		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+	case update.CurrentModeUpdate != nil:
+		// A replayed mode is history; the session/load response states the current one.
+		if !replaying {
+			c.applyCurrentMode(string(update.CurrentModeUpdate.CurrentModeId))
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one
