@@ -32,6 +32,8 @@ function decodeEntities(value: string): string {
 	});
 }
 
+const TEXT_ELEMENTS = new Set(["style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "script"]);
+
 function* startTags(markup: string) {
 	const start = /<([a-z][a-z0-9-]*)\b/gi;
 	const attribute = /[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)/y;
@@ -44,8 +46,16 @@ function* startTags(markup: string) {
 		while ((token = attribute.exec(markup))) {
 			const [, end, name, hasValue] = token;
 			if (end) {
+				const tag = match[1].toLowerCase();
 				start.lastIndex = attribute.lastIndex;
-				yield { tag: match[1].toLowerCase(), attrs };
+				yield { tag, attrs };
+				if (tag === "plaintext") return;
+				if (TEXT_ELEMENTS.has(tag)) {
+					const close = new RegExp(`</${tag}(?=[\\s/>])[^>]*>`, "gi");
+					close.lastIndex = start.lastIndex;
+					if (!close.exec(markup)) return;
+					start.lastIndex = close.lastIndex;
+				}
 				break;
 			}
 			let raw = "";

@@ -44,6 +44,12 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(`<img alt= 'unterminated><img src=private.png>`)).toEqual([]);
 	});
 
+	it("ignores apparent tags in raw text and RCDATA without losing CSS or later images", () => {
+		const html = `<style>body { background: url(bg.png) } /* <img alt=" */</style>
+<textarea><img src=private.png></textarea><img src=cover.png>`;
+		expect(pageFileReferences(html)).toEqual([{ url: "bg.png" }, { url: "cover.png" }]);
+	});
+
 	it("skips comments, scripts and a stylesheet link", () => {
 		const html = `<!-- <img src="hidden.png"> --><script>const s = '<img src="script.png">';</script><link rel="stylesheet" href="a.css"><img src="shown.png">`;
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
