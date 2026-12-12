@@ -500,7 +500,7 @@ Report meaningful progress to `+s.reportsTo+`:
 - When a decision or missing input blocks progress, run `+"`"+`ao report --needs-input --note <text>`+"`"+`.
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
-- A note or free-form report is at most 1000 characters. Summarize routine progress and validation within this limit. Use `+"`"+`--artifact`+"`"+` for longer detail only when it belongs in a requested or reviewable deliverable, or a requested diagnostic, in the session artifact directory.
+- A note or free-form report is at most 1000 characters. Summarize routine progress and validation within this limit. Use `+"`"+`--artifact`+"`"+` for longer detail only when it belongs in a requested or reviewable deliverable, or a diagnostic that is requested or needed to explain an actionable failure, in the session artifact directory.
 
 Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for each deliverable as soon as it exists (run `+"`"+`ao artifact add <path>`+"`"+` first); it takes only files in the session artifact directory, so put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
