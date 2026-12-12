@@ -2890,7 +2890,7 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
  * command line in the detail. Prose titles never yield one.
  */
 function summaryCommand(activity: ConversationActivity): string | undefined {
-	return summaryShellCommand(activity);
+	return summaryShellCommand(activity)?.command;
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -3121,7 +3121,10 @@ const LiveStepDetail = memo(function LiveStepDetail({ activity }: { activity: Co
  */
 function CommandExploreBody({ activity, showCommand = true }: { activity: ConversationActivity; showCommand?: boolean }) {
 	const detail = activity.detail;
-	const command = ranCommand(detail) ?? summaryCommand(activity);
+	const detailCommand = ranCommand(detail);
+	const summary = detailCommand === undefined ? summaryShellCommand(activity) : undefined;
+	const command = detailCommand ?? summary?.command;
+	const writtenCommand = summary?.writtenCommand ?? (detail?.rawCommand?.trim() || detail?.command?.trim());
 	const reason = (detail?.reason ?? detail?.text)?.trim();
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);
@@ -3138,12 +3141,15 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 			) : null}
 
 			{command && showCommand ? (
-				<div data-command-line="" className="flex min-w-0 items-center">
+				<div data-command-line="" className="flex min-w-0 items-center gap-2">
 					{/* The whole command, wrapped: seeing what ran is why the row was opened. */}
 					<pre data-no-swipe-nav="" title={command} className="scrollbar-none m-0 max-h-40 min-w-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
+					{writtenCommand && writtenCommand !== command ? (
+						<CopyButton compact size="icon-xs" text={command} label="Copy command" className="ml-auto shrink-0" />
+					) : null}
 				</div>
 			) : null}
 

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { aoBridge } from "../../lib/bridge";
 import { ActivityRow, TurnChangedFiles, TurnResults } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ActivityRun } from "./ActivityRun";
@@ -639,34 +640,45 @@ describe("ActivityRow command labels", () => {
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("summarizes a command with its human label and reveals the full command on expand", async () => {
+	it.each([
+		{ detail: { command: "/bin/zsh -lc 'go test ./...'" }, label: "Ran tests", script: "go test ./..." },
+		{ detail: { command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' }, label: "Ran printf", script: "printf ok" },
+		{ detail: { command: "pwd", rawCommand: "/bin/zsh -lc pwd" }, label: "Ran pwd", script: "pwd" },
+		{ detail: {}, summary: 'bash -c -- "printf ok"', label: "Ran printf", script: "printf ok" },
+	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, summary, label, script }) => {
 		const user = userEvent.setup();
+		const clipboard = vi.spyOn(aoBridge.clipboard, "writeText");
+		const activity = commandActivity({ ...detail, output: "ok" }, "completed");
 		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ command: "/bin/zsh -lc 'go test ./...'", output: "ok" }, "completed")}
+				activity={summary ? { ...activity, summary } : activity}
 			/>,
 		);
-		expect(screen.getByText("Ran tests")).toBeInTheDocument();
+		const row = screen.getByRole("button", { name: new RegExp(`^${label}`), expanded: false });
 		expect(container.querySelector("[data-command-title]")).toBeNull();
 
-		await user.click(container.querySelector(".activity-row-toggle")!);
-		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ go test ./...");
+		await user.click(row);
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent(`$ ${script}`);
 		expect(screen.getByText("ok")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Copy command" }));
+		expect(clipboard).toHaveBeenCalledWith(script);
+		clipboard.mockRestore();
 	});
 
-	it("opens a command row onto its full command even when it printed no output", async () => {
+	it.each(["detail", "summary"])("opens a plain command from %s even when it printed no output", async (source) => {
 		const user = userEvent.setup();
-		render(
-			<ActivityRow
-				activity={commandActivity({ command: `printf "%s" "hello world"` }, "completed")}
-			/>,
-		);
+		const command = 'printf "%s" "hello world"';
+		const activity = source === "detail"
+			? commandActivity({ command }, "completed")
+			: { ...commandActivity({}, "completed"), summary: `\`${command}\`` };
+		render(<ActivityRow activity={activity} />);
 
 		const row = screen.getByRole("button", { name: /Ran printf/ });
 		expect(row).not.toBeDisabled();
 		expect(row).toHaveAttribute("aria-expanded", "false");
 		await user.click(row);
 		expect(screen.getByText(/printf "%s" "hello world"/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
 	});
 
 	it("uses the same compact treatment as a grouped command summary", () => {

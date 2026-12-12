@@ -495,6 +495,8 @@ describe("activityCommandStep", () => {
 		expect(row(`bash -lc "ao session get 'app-\\$s'"`)).toBe("Checked session app-$s");
 		// A single-quoted script still has its own variable found inside it.
 		expect(row("/bin/zsh -lc 'for s in 1 2; do ao session get app-$s; done'")).toBe("Checked session");
+		expect(row("bash -c -- 'ao session get app-$s'")).toBe("Checked session");
+		expect(row("bash -c -- 'ao session get app-$s'", "Check the app sessions")).toBe("Check the app sessions");
 	});
 
 	it("keeps the command's own name when its target is literal", () => {
@@ -706,6 +708,7 @@ describe("unwrapShellCommand", () => {
 
 	it("keeps a wrapper it cannot read whole", () => {
 		expect(unwrapShellCommand("bash -lc 'a' && b")).toBe("bash -lc 'a' && b");
+		expect(unwrapShellCommand('bash -c -- "printf \\"ok\\"')).toBe('bash -c -- "printf \\"ok\\"');
 		expect(unwrapShellCommand("npm test")).toBe("npm test");
 	});
 });
@@ -719,5 +722,31 @@ describe("ranCommand", () => {
 		expect(ranCommand({ command: "npm test" })).toBe("npm test");
 		expect(ranCommand({ command: "npm test", rawCommand: "npm test" })).toBe("npm test");
 		expect(ranCommand({})).toBeUndefined();
+	});
+
+	it("unwraps a complete script after the shell option terminator", () => {
+		expect(ranCommand({ command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' })).toBe("printf ok");
+		expect(ranCommand({ command: "/bin/sh -lc -- 'printf ok'" })).toBe("printf ok");
+	});
+
+	it.each([
+		{ command: "pwd", rawCommand: "/bin/zsh -lc pwd" },
+		{ command: "ls", rawCommand: "/bin/zsh -lc ls" },
+		{ command: "make", rawCommand: "bash -lc make" },
+	])("uses the normalized command for an unquoted script ($rawCommand)", ({ command, rawCommand }) => {
+		expect(ranCommand({ command, rawCommand })).toBe(command);
+	});
+
+	it("keeps the original invocation when -- is the script or the script has arguments", () => {
+		for (const rawCommand of ['fish -c -- "printf ok"', 'bash -c -- "printf ok" "arg0"']) {
+			const command = rawCommand.slice(rawCommand.indexOf("--"));
+			expect(ranCommand({ command, rawCommand })).toBe(rawCommand);
+		}
+	});
+
+	it("keeps the shell wrapper around a quoted script with positional arguments", () => {
+		const command = `'printf "%s" "$1"' ignored hello`;
+		const rawCommand = `bash -c ${command}`;
+		expect(ranCommand({ command, rawCommand })).toBe(rawCommand);
 	});
 });
