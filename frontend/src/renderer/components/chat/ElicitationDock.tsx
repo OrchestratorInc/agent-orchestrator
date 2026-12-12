@@ -127,10 +127,7 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 	content?: Record<string, unknown>;
 	labelled?: boolean;
 }) {
-	const answers = properties.filter(([name]) => {
-		const value = content?.[name];
-		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
-	});
+	const answers = properties.filter(([name, property]) => !isEmpty(content?.[name], property));
 	if (answers.length === 0) {
 		return <p className="text-muted-foreground">{content ? "No answer provided" : "Answer unavailable"}</p>;
 	}
@@ -399,8 +396,8 @@ function FormRequest({
 		// accepts it in the question's place on the same marker.
 		const absent = new Set(
 			visibleProperties
-				.filter(([name]) => {
-					if (!required.has(name) || !isEmpty(values[name])) return false;
+				.filter(([name, property]) => {
+					if (!required.has(name) || !isEmpty(values[name], property)) return false;
 					const other = otherAnswers.get(name);
 					return other === undefined || isBlank(values[other]);
 				})
@@ -440,7 +437,7 @@ function FormRequest({
 			return;
 		}
 		// With every question left blank, the whole form was skipped.
-		const answered = properties.some(([name]) => !isBlank(next[name]));
+		const answered = properties.some(([name, property]) => !isBlank(next[name], property));
 		void (answered ? onResolve("accept", next) : onResolve("decline"));
 	}
 
@@ -491,7 +488,7 @@ function FormRequest({
 									setValues((current) => {
 										const next: Record<string, InputValue> = { ...current, [name]: value };
 										const singleChoice = sibling && !Array.isArray(current[question ?? name]) && !Array.isArray(value);
-										if (singleChoice && !isBlank(value) && sibling in current) delete next[sibling];
+										if (singleChoice && !isBlank(value, property) && sibling in current) delete next[sibling];
 										return next;
 									});
 									setMissing((current) => {
@@ -937,13 +934,14 @@ function toggleValue(values: string[], value: string): string[] {
 	return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
 
-function isEmpty(value: InputValue | undefined): boolean {
-	return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+function isEmpty(value: unknown, property?: Record<string, unknown>): boolean {
+	if (value === "") return !property || property.type === "array" || !enumOptions(property).some((option) => option.value === "");
+	return value === undefined || (Array.isArray(value) && value.length === 0);
 }
 
 /** Empty, or text that is only whitespace, which the adapter ignores as an Other answer. */
-function isBlank(value: InputValue | undefined): boolean {
-	return typeof value === "string" ? value.trim() === "" : isEmpty(value);
+function isBlank(value: InputValue | undefined, property?: Record<string, unknown>): boolean {
+	return typeof value === "string" && value !== "" ? value.trim() === "" : isEmpty(value, property);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -2058,7 +2058,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	};
 	const submit = () => {
 		const visibleRequired = visibleProperties.flatMap(([name]) => schema?.required?.includes(name) ? [name] : []);
-		const missing = missingRequiredInputs(visibleRequired, values);
+		const missing = missingRequiredInputs(visibleRequired, values, schema?.properties);
 		if (missing.length) { setValidationError(`Complete ${missing.join(", ")} before continuing.`); haptics.error(); return; }
 		for (const [name, property] of visibleProperties) {
 			const problem = validateInput(property, values[name]);
