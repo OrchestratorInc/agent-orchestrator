@@ -1679,18 +1679,29 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 }
 
 function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
-	const files = fileChanges(activity.detail?.files);
-	return <View style={useThemedStyles(makeStyles).activityWrap}><ExpandableFileList title={activity.summary || `${files.length} changed files`} files={files} fallbackPatch={activity.detail?.patchOutput} fallbackPatchTruncated={activity.detail?.patchOutputTruncated} live={activity.status === "running"} /></View>;
-}
-
-function ExpandableFileList({ title, files, fallbackPatch, fallbackPatchTruncated, live }: { title: string; files: ReturnType<typeof fileChanges>; fallbackPatch?: string; fallbackPatchTruncated?: boolean; live?: boolean }) {
+	const { files: rawFiles, patchOutput, patchOutputTruncated, output } = activity.detail ?? {};
+	const files = fileChanges(rawFiles);
+	const diagnostic = activity.status === "failed" ? commandOutputText(output) : "";
+	const live = activity.status === "running";
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-	const open = openOverride ?? Boolean(live && (fallbackPatch || files.some((file) => file.patch)));
-	const expandable = files.length > 0 || Boolean(fallbackPatch);
-	return <View><Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpenOverride(!open)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name="edit-3" size={iconSize.xs} color={t.accent} /><Text numberOfLines={2} style={styles.activitySummary}>{title}</Text>{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open ? <View style={styles.activityDetail}>{files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live={live} />)}{fallbackPatch ? <PatchBlock patch={fallbackPatch} truncated={fallbackPatchTruncated} /> : null}</View> : null}</View>;
+	const open = openOverride ?? Boolean(live && (patchOutput || files.some((file) => file.patch)));
+	const expandable = files.length > 0 || Boolean(patchOutput || diagnostic);
+	return <View style={styles.activityWrap}>
+		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpenOverride(!open)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
+			<Feather name="edit-3" size={iconSize.xs} color={t.accent} />
+			<Text numberOfLines={2} style={styles.activitySummary}>{activity.summary || `${files.length} changed files`}</Text>
+			{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}
+			{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+		</Pressable>
+		{open ? <View style={styles.activityDetail}>
+			{diagnostic ? <CodeOutput value={diagnostic} /> : null}
+			{files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live={live} />)}
+			{patchOutput ? <PatchBlock patch={patchOutput} truncated={patchOutputTruncated} /> : null}
+		</View> : null}
+	</View>;
 }
 
 function FileChangeRow({ file, live }: { file: ReturnType<typeof fileChanges>[number]; live?: boolean }) {

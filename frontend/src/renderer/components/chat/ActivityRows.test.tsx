@@ -217,6 +217,22 @@ describe("step rows and their threads", () => {
 		expect(reads.container.querySelector("[data-run-kind]")).toHaveAttribute("data-run-kind", "read");
 	});
 
+	it("opens a failed edit without a patch onto the provider's error", () => {
+		const output = "Replacement failed: the old text was not found in title.js.";
+		const { container } = render(
+			<ActivityRow activity={activity({
+				activityKind: "file_change",
+				status: "failed",
+				summary: "Edit title.js",
+				detail: { output },
+			})} />,
+		);
+		const row = container.querySelector(".activity-row-toggle")!;
+		expect(row).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(row);
+		expect(container.querySelector("pre")).toHaveTextContent(output);
+	});
+
 	it("hangs an edit's list of files on its own rail inside a run", () => {
 		const { container } = render(
 			<ActivityRun
