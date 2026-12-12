@@ -2192,3 +2192,22 @@ describe("composer add menu", () => {
 		expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
 	});
 });
+
+// Claude's Don't Ask refuses what is not allowed. AO has no mode for it, so it
+// carries no permission mode, but it must not share Manual's hand.
+describe("Don't Ask's mark", () => {
+	it("draws Don't Ask with its own shield, and Manual with the hand", async () => {
+		const user = userEvent.setup();
+		const modes: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "dontAsk", choices: [
+			{ value: "default", name: "Manual", permissionMode: "default" },
+			{ value: "dontAsk", name: "Don't Ask" },
+		] }];
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={modes}
+			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+		const trigger = screen.getByRole("button", { name: "Mode" });
+		expect(trigger.querySelector(".icon-shield-x")).not.toBeNull();
+		await user.click(trigger);
+		expect(screen.getByRole("menuitemradio", { name: /Don't Ask/ }).querySelector(".icon-shield-x")).not.toBeNull();
+		expect(screen.getByRole("menuitemradio", { name: /Manual/ }).querySelector(".icon-hand")).not.toBeNull();
+	});
+});

@@ -166,6 +166,21 @@ export function conversationConfigOptionsQueryKey(sessionId: string, hostId?: st
 	return hostId ? (["remote-conversation-config-options", hostId, sessionId] as const) : (["conversation-config-options", sessionId] as const);
 }
 
+/** The key a pick of an agent option is saved under, while it is being saved. */
+export function conversationConfigOptionsWriteKey(sessionId: string, hostId?: string) {
+	return [...conversationConfigOptionsQueryKey(sessionId, hostId), "write"] as const;
+}
+
+/**
+ * Whether a pick of this chat's agent options is being saved. A change event
+ * then reads nothing: a read landing inside the save could put the old value
+ * back (see useConversationConfigOptions), and the save's own answer brings
+ * the new set.
+ */
+export function conversationConfigOptionsWriting(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
+}
+
 const conversationDispatchTrackingQueryKey = ["conversation-dispatch-tracking"] as const;
 const conversationLocalEchosQueryKey = ["conversation-local-echos"] as const;
 type ConversationDispatchOperation = "edit" | "retry" | "send";
@@ -2586,6 +2601,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		},
 	});
 	const mutation = useMutation({
+		mutationKey: conversationConfigOptionsWriteKey(sessionId ?? "", hostId),
 		// Held across the whole write, paired with the cancel below: `onMutate`
 		// runs before the request and `onSettled` after the result is committed,
 		// so no poll can start or land inside that window.

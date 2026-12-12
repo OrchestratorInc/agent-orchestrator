@@ -39,7 +39,9 @@ const fixtures = vi.hoisted(() => {
 		configOptions: [],
 		models: [],
 		refresh: vi.fn(async () => {}),
+		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
+		syncTurnSettings: vi.fn(),
 		rollback: vi.fn(async () => 0),
 		editMessage: vi.fn(async () => {}),
 	});
@@ -64,6 +66,7 @@ const host = vi.hoisted(() => async (name: string) => {
 	return ({ children, ...props }: { children?: import("react").ReactNode }) => React.createElement(name, props, children);
 });
 
+vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("react-native", async () => ({
 	Alert: { alert: vi.fn() },
 	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
@@ -80,7 +83,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
@@ -409,6 +412,21 @@ describe("Switching the chat's agent", () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
 	});
+
+	// Fast mode goes with the switch only where the model picked has it, as
+	// the daemon refuses it for any other.
+	it("starts the switch in Fast mode only on a model that has it", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue({ ...menu, fast: { codex: { models: ["gpt-5.5"], byDefault: false } } });
+		await mount();
+		const sendWith = async (pick: object) => {
+			await act(async () => composer().props.otherAgents.onPick(pick));
+			await act(async () => { await composer().props.onSend("hi"); });
+			return fixtures.conversation.send.mock.calls.at(-1)?.[4];
+		};
+		expect(await sendWith({ harness: "codex", model: "gpt-5.5", modelLabel: "GPT-5.5", fastMode: true })).toEqual({ targetHarness: "codex", model: "gpt-5.5", fastMode: true });
+		expect(await sendWith({ harness: "codex", model: "gpt-5.5", modelLabel: "GPT-5.5" })).toEqual({ targetHarness: "codex", model: "gpt-5.5", fastMode: undefined });
+		expect(await sendWith({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini", fastMode: true })).toEqual({ targetHarness: "codex", model: "gpt-5.1-mini", fastMode: undefined });
+	});
 });
 
 // Resume on the usage limit notice: with another agent picked it moves the chat
@@ -416,7 +434,7 @@ describe("Switching the chat's agent", () => {
 describe("Resume after a usage limit", () => {
 	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
 	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
-	const limited = async (send: (...args: unknown[]) => Promise<string>) => {
+	const limited = async (send: typeof fixtures.conversation.send) => {
 		fixtures.agentSwitchMenu.mockReturnValue(menu);
 		fixtures.conversation = {
 			...fixtures.conversation,

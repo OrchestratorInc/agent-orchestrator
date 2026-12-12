@@ -334,6 +334,7 @@ var shippedMigrations = map[int64]string{
 	20261208095001276: "20261208095001276_report_target_session.sql",
 	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
 	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
+	20261212092157000: "20261212092157000_conversation_settings_cdc.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -375,7 +376,11 @@ func burnedVersion(v int64) bool {
 		// 20261203003411701, 20261204103338141 and 20261204203649860 were the
 		// automation Run now column's numbers before main's 20261203143023430,
 		// 20261204164523378 and 20261205090000000 landed above them.
-		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860
+		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860 ||
+		// 20261203120000000 was the conversation turn-settings CDC migration's
+		// number before main's 20261203143023430 through 20261206130229175
+		// landed above it.
+		v == 20261203120000000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

@@ -1,30 +1,33 @@
 import {
+	Box,
 	Column,
 	DropdownMenu,
 	DropdownMenuItem,
 	Host,
 	HorizontalDivider,
 	Icon,
-	IconButton,
+	RNHostView,
 	Text,
 	TextButton,
 } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth, padding, semantics, testID } from "@expo/ui/jetpack-compose/modifiers";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { fillMaxWidth, height, padding, semantics, testID, width } from "@expo/ui/jetpack-compose/modifiers";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
+import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
-import { useEffortSliderSwitch } from "./useEffortSlider";
 import { haptics } from "./haptics";
+import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { defaultModelChoice, listedModels } from "./spawnModel";
+import { useSpawnPickers } from "./spawnPickers";
 import type { Theme } from "./theme";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
-import { font, iconSize, space } from "./tokens";
+import { font, iconSize, space, touchTarget } from "./tokens";
 
-type OpenMenu = "host" | "project" | "approval" | "harness";
+type OpenMenu = "host" | "project" | "account" | "harness";
 
 type MenuOption = { id: string; label: string; leading?: ReactNode; sectionBreakBefore?: boolean };
 
@@ -58,6 +61,9 @@ export function SpawnComposerControls({
 	onSelectApprovalMode,
 	effortChoices,
 	onSelectEffort,
+	fast,
+	ultracode,
+	settingsTemplate,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
@@ -81,12 +87,11 @@ export function SpawnComposerControls({
 	const [openAgent, setOpenAgent] = useState<string | null>(null);
 	const [olderOpen, setOlderOpen] = useState<string | null>(null);
 	const close = () => { setOpenMenu(null); setOpenAgent(null); setOlderOpen(null); };
-	// Whether the effort slider is open, and the composer's height it floats
-	// above, live in its switch: opening it re-renders the gauge and the slider,
-	// not this whole form.
-	const effortSlider = useEffortSliderSwitch();
-	// Typing is a tap outside the slider that the keyboard, not the app, hears.
-	useEffect(() => { effortSlider.setOpen(false); }, [prompt, effortSlider]);
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
+	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	const effortSlider = pickers.effortSlider;
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);
 	// Each menu's trigger opens it and closes it again.
 	const triggers = useMenuTriggers();
@@ -95,7 +100,6 @@ export function SpawnComposerControls({
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose harness";
-	const approvalOption = approvalModes.find((mode) => mode.id === approvalMode);
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
@@ -152,14 +156,16 @@ export function SpawnComposerControls({
 				</Column>
 			</Host>
 
-			{/* The effort slider floats just above the composer, over the rows. */}
-			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} />
+			{/* The chat's pickers, over the keyboard in a window of their own. */}
+			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
+			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
 					prompt={prompt}
 					attachments={attachments}
 					onChangePrompt={onChangePrompt}
+					pickers={pickerSwitches}
 					onLoadSkills={onLoadSkills}
 					placeholder={placeholder}
 					onChoosePhoto={onChoosePhoto}
@@ -180,7 +186,7 @@ export function SpawnComposerControls({
 									onDismiss={triggers.onDismiss("harness", close)}
 									harness={harness}
 									title={agentTitle}
-									onClick={toggle("harness")}
+									onClick={() => { effortSlider.setOpen(false); pickers.permissions.slider.setOpen(false); toggle("harness")(); }}
 									enabled={!busy}
 									testTag="spawn-harness"
 									// The capsule shows the model alone; TalkBack hears the agent too, as VoiceOver does.
@@ -237,23 +243,23 @@ export function SpawnComposerControls({
 								</ModelCapsuleMenu>
 							}
 							// The effort as a speedometer lit to the chosen level; a tap
-							// opens the effort slider above the composer.
-							effort={effortChoices.length ? <EffortSliderGauge slider={effortSlider} choices={effortChoices} onPress={close} disabled={busy} testID="spawn-effort" /> : null}
-							// The approval mode as its symbol alone, as the chat's; the menu
-							// and TalkBack name it.
+							// opens the effort slider over the keyboard. A model with no
+							// levels still has it while the slider carries a switch.
+							effort={effortChoices.length || fast || ultracode ? <EffortSliderGauge slider={effortSlider} choices={effortChoices} toggles={effortGaugeToggles(fast, ultracode)} onPress={() => { close(); pickers.closeAllBut("effort"); }} disabled={busy} testID="spawn-effort" /> : null}
+							// The approval mode as its own icon, as the chat's; a tap opens
+							// the chat's permission picker.
 							end={
-								<DropdownMenu expanded={openMenu === "approval"} properties={KEEP_KEYBOARD} onDismissRequest={triggers.onDismiss("approval", close)} color={t.bgElevated}>
-									<DropdownMenu.Trigger>
-										<IconButton onClick={toggle("approval")} enabled={!busy} colors={{ contentColor: t.textSecondary }} modifiers={[testID("spawn-approval")]}>
-											<Icon source={materialDrawable("verified_user")} size={iconSize.lg} contentDescription={`Approval, ${approvalOption?.label ?? "Auto"}`} />
-										</IconButton>
-									</DropdownMenu.Trigger>
-									<DropdownMenu.Items>
-										{approvalModes.map((mode) => (
-											<MenuRow key={mode.id} label={mode.label} selected={mode.id === approvalMode} onClick={() => choose(approvalMode, onSelectApprovalMode)(mode.id)} />
-										))}
-									</DropdownMenu.Items>
-								</DropdownMenu>
+								<Box contentAlignment="center" modifiers={[width(touchTarget), height(touchTarget)]}>
+									<RNHostView matchContents>
+										<PermissionPickerButton
+											slider={pickers.permissions.slider}
+											choices={pickers.permissions.choices}
+											disabled={busy}
+											onPress={() => { close(); pickers.closeAllBut("permissions"); }}
+											testID="spawn-approval"
+										/>
+									</RNHostView>
+								</Box>
 							}
 						/>
 					}

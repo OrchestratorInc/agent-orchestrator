@@ -12,12 +12,16 @@ const fixture = vi.hoisted(() => ({
 	harness: "claude-code",
 	skills: [] as unknown[],
 	patch: undefined as Promise<unknown[]> | undefined,
+	// Holds the next options read until released, to cross it with a save.
+	readGate: undefined as Promise<void> | undefined,
+	// The chat's event stream listener, to announce a change made elsewhere.
+	listener: undefined as ((event: unknown) => void) | undefined,
 }));
 vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
-vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
+vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: (_cfg: unknown, _id: string, listener: (event: unknown) => void) => { fixture.listener = listener; return () => {}; } }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
@@ -40,12 +44,14 @@ async function open(id: string) {
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixture.controller = "ready"; fixture.capabilities = ["config_options"]; fixture.options = []; fixture.models = [];
-	fixture.harness = "claude-code"; fixture.patch = undefined; fixture.skills = [];
+	fixture.harness = "claude-code"; fixture.patch = undefined; fixture.skills = []; fixture.readGate = undefined;
 	fixture.request.mockReset().mockImplementation(async (_cfg: ServerConfig, path: string) => {
 		if (path.includes("/conversation/config-options/")) return { json: async () => ({ options: await fixture.patch }) };
 		if (path.endsWith("/conversation/config-options")) {
-			if (fixture.options instanceof Error) throw fixture.options;
-			return { json: async () => ({ options: fixture.options }) };
+			const answer = fixture.options;
+			await fixture.readGate;
+			if (answer instanceof Error) throw answer;
+			return { json: async () => ({ options: answer }) };
 		}
 		if (path.endsWith("/conversation/models")) return { json: async () => ({ models: fixture.models }) };
 		if (path.endsWith("/conversation/skills")) return { json: async () => ({ skills: fixture.skills }) };
@@ -293,4 +299,65 @@ it("does not bring the outgoing agent's remembered catalog back when a switched 
 	expect(conversation.configOptions).toEqual([]);
 	await act(async () => { await expect(conversation.loadTurnOptions({ refresh: true })).rejects.toThrow("CHAT_CONTROLLER_NOT_READY"); });
 	expect(conversation.configOptions).toEqual([]);
+});
+
+// A mode switched elsewhere (the desktop, the API, the agent) is announced by
+// no daemon event: an open chat reads the agent's options again.
+const modeOption = (currentValue: string) => ({
+	id: "mode", name: "Mode", category: "mode", type: "select", currentValue,
+	choices: [{ value: "default", name: "Manual" }, { value: "dontAsk", name: "Don't Ask" }],
+});
+const modeShown = () => conversation.configOptions.find((option) => option.id === "mode")?.currentValue;
+
+it("picks up a permission mode switched elsewhere", async () => {
+	fixture.options = [modeOption("default")];
+	await open("synced-elsewhere");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.options = [modeOption("dontAsk")];
+	await act(async () => { conversation.syncTurnSettings(); });
+	await act(async () => {});
+	expect(modeShown()).toBe("dontAsk");
+});
+
+it("reads nothing while a pick of its own is being saved", async () => {
+	fixture.options = [modeOption("default")];
+	await open("synced-while-saving");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	let save!: (options: unknown[]) => void;
+	fixture.patch = new Promise((resolve) => { save = resolve; });
+	let saving: Promise<unknown> | undefined;
+	act(() => { saving = conversation.setConfigOption("mode", { value: "dontAsk" }).catch(() => {}); });
+	fixture.request.mockClear();
+	await act(async () => { conversation.syncTurnSettings(); });
+	expect(paths()).not.toContain("/config-options");
+	await act(async () => { save([modeOption("dontAsk")]); await saving; });
+	expect(modeShown()).toBe("dontAsk");
+});
+
+it("drops a read that a save of its own crossed", async () => {
+	fixture.options = [modeOption("default")];
+	await open("synced-crossed");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	// The read starts with the old mode and is held while the phone saves a new one.
+	let release!: () => void;
+	fixture.readGate = new Promise((resolve) => { release = resolve; });
+	await act(async () => { conversation.syncTurnSettings(); });
+	fixture.patch = Promise.resolve([modeOption("dontAsk")]);
+	await act(async () => { await conversation.setConfigOption("mode", { value: "dontAsk" }); });
+	expect(modeShown()).toBe("dontAsk");
+	await act(async () => { release(); });
+	await act(async () => {});
+	expect(modeShown()).toBe("dontAsk");
+});
+
+// A daemon that announces the change (turnSettings) has the options read again
+// at once, rather than at the next poll.
+it("reads the agent's options again when the daemon announces a change", async () => {
+	fixture.options = [modeOption("default")];
+	await open("announced-elsewhere");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.options = [modeOption("dontAsk")];
+	await act(async () => { fixture.listener?.({ seq: 1, projectId: "p", type: "session_updated", payload: { conversationId: "c", turnSettings: true }, createdAt: "" }); });
+	await act(async () => {});
+	expect(modeShown()).toBe("dontAsk");
 });

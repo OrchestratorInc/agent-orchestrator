@@ -346,6 +346,7 @@ type Conversation struct {
 	OpencodeMode               string
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
+	ConfigOptionsRevision      int64
 }
 
 type ConversationActivity struct {

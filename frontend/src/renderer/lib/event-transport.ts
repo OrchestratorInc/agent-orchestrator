@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationConfigOptionsQueryKey, conversationConfigOptionsWriting, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -76,6 +76,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
+			// Chats whose settings or agent options changed (turnSettings): their options too.
+			const pendingTurnSettingsSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
 			const pendingInterfaceTransitionSessions = new Set<string>();
@@ -294,7 +296,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
@@ -303,6 +305,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
+									// The agent's options are not in the chat's page: read them again too.
+									if (payload.turnSettings === true && !conversationConfigOptionsWriting(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
@@ -407,6 +411,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						refreshLocalChat(sessionId);
 					}
 					pendingConversationSessions.clear();
+					// The agent's options are not in the chat's page: read them again too.
+					// Not while a pick is being saved: its own answer brings them.
+					for (const sessionId of pendingTurnSettingsSessions) {
+						if (!conversationConfigOptionsWriting(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
+					}
+					pendingTurnSettingsSessions.clear();
 					for (const sessionId of pendingReviewSessions) {
 						invalidate(sessionReviewsQueryKey(sessionId));
 					}
@@ -555,6 +565,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload.conversationId
 						) {
 							pendingConversationSessions.add(decoded.sessionId);
+							if ((payload as { turnSettings?: unknown }).turnSettings === true) pendingTurnSettingsSessions.add(decoded.sessionId);
 							conversationOnly = true;
 						}
 						if (
@@ -738,6 +749,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (refreshTimer !== undefined) clearTimeout(refreshTimer);
 				if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
 				pendingConversationSessions.clear();
+				pendingTurnSettingsSessions.clear();
 				pendingReviewSessions.clear();
 				pendingInterfaceTransitionSessions.clear();
 				pendingModelCatalogScopes.clear();

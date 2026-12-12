@@ -51,6 +51,7 @@ import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { sameJson } from "../keepUnchanged";
 import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
@@ -68,7 +69,7 @@ export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
-import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
  * How long after a read the machine did not answer, with the transcript shown,
@@ -106,6 +107,7 @@ function savedRead(key: string): Promise<ConversationPage | null> {
 export type PendingSend = {
 	id: string;
 	draftText: string;
+	typedDraft?: string;
 	text: string;
 	kind?: "send" | "steer";
 	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
@@ -181,13 +183,25 @@ export type MobileConversation = {
 	 */
 	loadTurnOptions(options?: { refresh?: boolean; ifMissing?: boolean }): Promise<{ models: ChatModel[]; configOptions: ChatConfigOption[] }>;
 	loadSkills(): Promise<ChatSkill[]>;
-	/** With `providerSwitch`, the chat switches to that agent and sends to it in one request. */
-	/** `id` is the send's `clientMessageId` when the caller needs it up front (see ChatTimeline's optimistic message). */
-	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string): Promise<string>;
+	/**
+	 * Reads the chat's settings and the agent's options again, for a change made
+	 * elsewhere (the desktop, the API, the agent itself): the daemon announces
+	 * neither, so an open chat asks (see TURN_SETTINGS_POLL_MS). Skipped while a
+	 * pick of this phone's is being saved, and an answer that crossed one is dropped.
+	 */
+	syncTurnSettings(): void;
+	/**
+	 * With `providerSwitch`, the chat switches to that agent and sends to it in
+	 * one request. `id` is the send's `clientMessageId` when the caller needs it
+	 * up front (see ChatTimeline's optimistic message). `typed` is the draft as
+	 * the composer held it, where `text` adds to it (Ultracode's prefix): a
+	 * retry's completion is matched to it.
+	 */
+	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string, typed?: string): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string, id?: string): Promise<string>;
+	steer(text: string, id?: string, typed?: string): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -347,6 +361,9 @@ export function useMobileConversation(
 	// lands late must not undo it. `ifMissing` waits on the one in flight.
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
+	// Saves of this phone's own picks: how many are on their way, and how many
+	// have started, so a read that crossed one is not shown over it.
+	const settingsWrites = useRef({ open: 0, started: 0 });
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// The read again after one the machine did not answer (see `refresh`).
 	const quietRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -685,10 +702,15 @@ export function useMobileConversation(
 		}
 	}, [cacheKey, cfg, hasConversation, sessionId, skills, unavailable]);
 
+	// The newest syncTurnSettings, for the event stream's listener (defined below).
+	const syncTurnSettingsRef = useRef<() => void>(() => {});
 	useEffect(() => {
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
 		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
+			// A daemon that announces a change to the chat's settings or the agent's
+			// options (turnSettings) has them read again at once, not at the next
+			// TURN_SETTINGS_POLL_MS; the transcript is read again either way.
 			const payload = event.payload;
 			if (payload?.conversationId) scheduleRefresh();
 			// A starting chat learns it is up only from the session's own update
@@ -700,6 +722,7 @@ export function useMobileConversation(
 				typeof payload?.shellTerminalHandleId !== "string" &&
 				sessionUpdateRefreshesChat(payload, controllerStateRef.current)
 			) scheduleRefresh();
+			if (payload?.turnSettings === true) syncTurnSettingsRef.current();
 		});
 	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, unavailable]);
 
@@ -937,14 +960,14 @@ export function useMobileConversation(
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
 	const send = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
 			const stillHere = sameVisit();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
 			const { cfg, restore } = await connectionForSend({
-				id, draftText: excerptDraftText(text, excerpts), text, excerpts, kind: "send", state: "waiting",
+				id, ...pendingDraft(text, typed, excerpts), text, excerpts, kind: "send", state: "waiting",
 				hasAttachments: Boolean(attachments?.length || resources?.length),
 			});
 			let message = text;
@@ -971,7 +994,7 @@ export function useMobileConversation(
 					stillHere();
 				}
 				saved = await reservePendingSend(pendingKey, {
-					id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
+					id, ...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
 					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
@@ -1002,7 +1025,7 @@ export function useMobileConversation(
 			const pending = pendingSends.find((item) => item.id === id);
 			if (pending) {
 				await deliver(pending);
-				setCompletedRetry({ id, draftText: pending.draftText });
+				setCompletedRetry({ id, draftText: retriedDraft(pending) });
 			}
 		},
 		[pendingSends, deliver],
@@ -1019,11 +1042,11 @@ export function useMobileConversation(
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steer = useCallback(async (text: string, requestedId?: string) => {
+	const steer = useCallback(async (text: string, requestedId?: string, typed?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
 		const stillHere = sameVisit();
-		const { cfg, restore } = await connectionForSend({ id, draftText: text, text, hasAttachments: false, kind: "steer", state: "waiting" });
+		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
 			const delivered = await settleFailedSend(cfg, { kind: "steer", draftText: text, hasAttachments: false });
@@ -1032,7 +1055,7 @@ export function useMobileConversation(
 				return delivered;
 			}
 			stillHere();
-			saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
+			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer" });
 		} catch (cause) {
 			restore();
 			throw cause;
@@ -1100,14 +1123,14 @@ export function useMobileConversation(
 		[withConnection, runAction, sessionId],
 	);
 	const chooseSettings = useCallback(
-		(settings: TurnSettings) => runAction("settings", () => withConnection((c) => setConversationSettings(c, sessionId, settings))),
+		(settings: TurnSettings) => runAction("settings", () => whileSaving(settingsWrites.current, () => withConnection((c) => setConversationSettings(c, sessionId, settings)))),
 		[withConnection, runAction, sessionId],
 	);
 	const setConfigOption = useCallback(
 		(optionId: string, value: { value: string } | { enabled: boolean }) =>
 			runAction("config", async () => {
 				const harness = harnessRef.current;
-				const options = await withConnection((c) => setConversationConfigOption(c, sessionId, optionId, value));
+				const options = await whileSaving(settingsWrites.current, () => withConnection((c) => setConversationConfigOption(c, sessionId, optionId, value)));
 				// An agent switch during the request leaves these options the previous
 				// agent's: neither shown nor remembered for the new one.
 				if (harnessRef.current !== harness) return options;
@@ -1138,6 +1161,26 @@ export function useMobileConversation(
 		[withConnection, runAction, sessionId],
 	);
 
+	const syncTurnSettings = useCallback(() => {
+		const writes = settingsWrites.current;
+		if (!cfg || unavailable || !hasConversation || writes.open) return;
+		scheduleRefresh();
+		// The agent's options: only once this chat has a catalog of its own (the
+		// screen's load owns the first one), and only for the agent it was read for.
+		if (!turnOptionsLoaded.current) return;
+		const started = writes.started;
+		const request = turnOptionsRequest.current;
+		const harness = harnessRef.current;
+		void getConversationConfigOptions(cfg, sessionId).then((options) => {
+			if (!mounted.current || !options.length) return;
+			if (writes.open || writes.started !== started || request !== turnOptionsRequest.current || harnessRef.current !== harness) return;
+			setConfigOptions((old) => sameJson(old, options) ? old : options);
+			turnOptionsCache.set(cacheKey, { models, configOptions: options });
+			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
+		}, () => {});
+	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
+	syncTurnSettingsRef.current = syncTurnSettings;
+
 	return {
 		snapshot,
 		liveReplies,
@@ -1161,6 +1204,7 @@ export function useMobileConversation(
 		loadOlder,
 		loadTurnOptions,
 		loadSkills,
+		syncTurnSettings,
 		send,
 		retrySend,
 		discardSend,
@@ -1214,4 +1258,15 @@ function classifyConversationError(error: unknown, reviewer = false): { permanen
 
 function conversationPageCacheKey(machine: string, scope: string): string {
 	return `${machine}/${scope}`;
+}
+
+/** Runs a save of the chat's settings, counted while it is on its way (see `syncTurnSettings`). */
+async function whileSaving<T>(writes: { open: number; started: number }, save: () => Promise<T>): Promise<T> {
+	writes.open++;
+	writes.started++;
+	try {
+		return await save();
+	} finally {
+		writes.open--;
+	}
 }

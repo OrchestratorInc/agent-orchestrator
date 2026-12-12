@@ -12,13 +12,24 @@ vi.mock("./harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("./effort-gauge", async () => {
 	const React = await import("react");
-	return { EffortGaugeButton: (props: object) => React.createElement("EffortGaugeButton", props) };
+	return {
+		EffortGaugeButton: (props: object) => React.createElement("EffortGaugeButton", props),
+		effortGaugeToggles: (fast?: { on: boolean }, ultracode?: { on: boolean }) => (fast || ultracode ? { fast: fast?.on, ultracode: ultracode?.on } : undefined),
+	};
 });
 vi.mock("./effort-slider", async () => {
 	const React = await import("react");
 	return { EffortSliderOverlay: (props: object) => React.createElement("EffortSlider", props) };
 });
 vi.mock("expo-asset", () => ({ Asset: { fromModule: vi.fn() } }));
+// The chat's own pickers, tested on their own; here, what New task hands them.
+vi.mock("./permission-picker", async () => {
+	const React = await import("react");
+	return {
+		PermissionPickerButton: (props: object) => React.createElement("PermissionPickerButton", props),
+		PermissionPickerHost: (props: object) => React.createElement("PermissionPickerHost", props),
+	};
+});
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
@@ -258,13 +269,14 @@ describe("iOS spawn selectors", () => {
 		expect(codex.findAll((node) => hostType(node) === "Button" && String(node.props.label).startsWith("All models"))).toHaveLength(0);
 	});
 
-	it("picks the approval mode from its own symbol at the controls row's end", async () => {
+	// As in chat: the approval mode's own icon opens the permission picker.
+	it("opens the chat's permission picker from the approval mode's icon", async () => {
 		const props = baseProps({ approvalMode: "bypass-permissions" });
 		const root = await render(props);
-		const menu = identified(root, "spawn-approval");
-		expect(modifier(menu, "accessibilityLabel")?.args).toEqual(["Approval, Bypass permissions"]);
-		expect(choices(menu).map((choice) => [choiceLabel(choice), choice.props.isOn])).toEqual([["Auto", false], ["Bypass permissions", true]]);
-		await act(async () => choices(menu)[0].props.onIsOnChange(true));
+		expect(root.findByType("PermissionPickerButton" as never).props.testID).toBe("spawn-approval");
+		const picker = root.findByType("PermissionPickerHost" as never);
+		expect(picker.props.choices.map((choice: { label: string; selected: boolean }) => [choice.label, choice.selected])).toEqual([["Auto", false], ["Bypass permissions", true]]);
+		await act(async () => picker.props.onChoose("auto"));
 		expect(props.onSelectApprovalMode).toHaveBeenCalledWith("auto");
 	});
 
@@ -286,6 +298,42 @@ describe("iOS spawn selectors", () => {
 		expect(root.findAll((node) => hostType(node) === "EffortSlider")).toHaveLength(0);
 	});
 
+	// Fast mode rides on the slider as its bolt, as in chat, where the task can start in it.
+	it("hands the effort slider Fast mode's bolt only where the task offers it", async () => {
+		const fast = { on: true, toggle: vi.fn() };
+		const root = await render(baseProps({ fast }));
+		await act(async () => gaugeOf(root).props.onPress());
+		const slider = root.findAll((node) => hostType(node) === "EffortSlider")[0];
+		expect(slider.props.fast).toBe(fast);
+		act(() => renderer?.unmount());
+		const plain = await render(baseProps());
+		await act(async () => gaugeOf(plain).props.onPress());
+		expect(plain.findAll((node) => hostType(node) === "EffortSlider")[0].props.fast).toBeUndefined();
+	});
+
+	// Claude Code's Ultracode rides on the slider as its switch, as in chat.
+	it("hands the effort slider Ultracode's switch only where the task offers it", async () => {
+		const ultracode = { on: true, toggle: vi.fn() };
+		const root = await render(baseProps({ ultracode }));
+		await act(async () => gaugeOf(root).props.onPress());
+		expect(root.findAll((node) => hostType(node) === "EffortSlider")[0].props.ultracode).toBe(ultracode);
+		act(() => renderer?.unmount());
+		const plain = await render(baseProps());
+		await act(async () => gaugeOf(plain).props.onPress());
+		expect(plain.findAll((node) => hostType(node) === "EffortSlider")[0].props.ultracode).toBeUndefined();
+	});
+
+	// Claude Haiku takes no effort, but its Ultracode is still on the slider.
+	it("keeps the speedometer for a model with no levels while the slider carries a switch", async () => {
+		const ultracode = { on: false, toggle: vi.fn() };
+		const root = await render(baseProps({ effortChoices: [], ultracode }));
+		// The gauge is handed the switches, to show and name them.
+		expect(gaugeOf(root).props.toggles).toEqual({ fast: undefined, ultracode: false });
+		await act(async () => gaugeOf(root).props.onPress());
+		const slider = root.findAll((node) => hostType(node) === "EffortSlider")[0];
+		expect(slider.props).toMatchObject({ choices: [], ultracode, visible: true });
+	});
+
 	it("draws no speedometer for a model that takes no effort", async () => {
 		const root = await render(baseProps({ effortChoices: [] }));
 		expect(gaugeOf(root)).toBeUndefined();
@@ -295,9 +343,11 @@ describe("iOS spawn selectors", () => {
 	// is at least a touch target; its text scales with Dynamic Type.
 	it("answers taps across a full touch target and scales text with Dynamic Type", async () => {
 		const root = await render(baseProps());
-		for (const id of ["spawn-host", "spawn-project", "spawn-harness", "spawn-approval"]) {
+		// The approval mode is the chat's own button, measured in permission-picker's tests.
+		for (const id of ["spawn-host", "spawn-project", "spawn-harness"]) {
 			let face: ReactTestRenderer | undefined;
-			await act(async () => { face = create(identified(root, id).props.label); });
+			const trigger = identified(root, id);
+			await act(async () => { face = create(trigger.props.label ?? trigger.props.children); });
 			const top = face!.root.findAll((node) => hostType(node) !== "")[0];
 			const frame = modifier(top, "frame")?.args[0] as { minHeight?: number; height?: number };
 			expect(frame.minHeight ?? frame.height).toBeGreaterThanOrEqual(touchTarget);

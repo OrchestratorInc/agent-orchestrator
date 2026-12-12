@@ -14,17 +14,19 @@ import {
 	tint,
 	truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { logoKey } from "./harnessLogo";
 import { hasMenuIcon } from "./harnessMenuIcons";
+import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
-import { useEffortSliderSwitch } from "./useEffortSlider";
-import { ApprovalMenu, Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { haptics } from "./haptics";
+import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
+import { useSpawnPickers } from "./spawnPickers";
 import { defaultModelChoice, listedModels } from "./spawnModel";
-import { approvalSymbol } from "./approvalSymbol";
 import type { IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
@@ -46,7 +48,6 @@ export function SpawnComposerControls({
 	onSelectProject,
 	agents,
 	harness,
-	onSelectHarness,
 	agentModels,
 	modelSelection,
 	modelLabel,
@@ -58,6 +59,9 @@ export function SpawnComposerControls({
 	onSelectApprovalMode,
 	effortChoices,
 	onSelectEffort,
+	fast,
+	ultracode,
+	settingsTemplate,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
@@ -74,12 +78,11 @@ export function SpawnComposerControls({
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	// Whether the effort slider is open, and the composer's height it floats
-	// above, live in its switch: opening it re-renders the gauge and the slider,
-	// not this whole form.
-	const effortSlider = useEffortSliderSwitch();
-	// Typing is a tap outside the slider that the keyboard, not the app, hears.
-	useEffect(() => { effortSlider.setOpen(false); }, [prompt, effortSlider]);
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
+	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	const effortSlider = pickers.effortSlider;
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
@@ -153,14 +156,16 @@ export function SpawnComposerControls({
 				</VStack>
 			</Host>
 
-			{/* The effort slider floats just above the composer, over the rows. */}
-			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} />
+			{/* The chat's pickers, over the keyboard in a window of their own. */}
+			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
+			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
 					prompt={prompt}
 					attachments={attachments}
 					onChangePrompt={onChangePrompt}
+					pickers={pickerSwitches}
 					onLoadSkills={onLoadSkills}
 					placeholder={placeholder}
 					onChoosePhoto={onChoosePhoto}
@@ -206,19 +211,19 @@ export function SpawnComposerControls({
 									) : null}
 								</Menu>
 								{/* The effort as a speedometer lit to the chosen level; a tap
-								    opens the effort slider above the composer. */}
-								{effortChoices.length ? (
+								    opens the effort slider over the keyboard. A model with no
+								    levels still has it while the slider carries a switch. */}
+								{effortChoices.length || fast || ultracode ? (
 									<RNHostView matchContents>
-										<EffortSliderGauge slider={effortSlider} choices={effortChoices} disabled={busy} testID="spawn-effort" />
+										<EffortSliderGauge slider={effortSlider} choices={effortChoices} toggles={effortGaugeToggles(fast, ultracode)} disabled={busy} onPress={() => pickers.closeAllBut("effort")} testID="spawn-effort" />
 									</RNHostView>
 								) : null}
 								<Spacer minLength={0} />
-								<ApprovalMenu
-									choices={approvalModes.map((mode) => ({ value: mode.id, label: mode.label, symbol: approvalSymbol(mode.id, harness), selected: mode.id === approvalMode }))}
-									onChoose={onSelectApprovalMode}
-									disabled={busy}
-									id="spawn-approval"
-								/>
+								{/* The approval mode as its own icon; a tap opens the chat's
+								    permission picker. */}
+								<RNHostView matchContents>
+									<PermissionPickerButton slider={pickers.permissions.slider} choices={pickers.permissions.choices} disabled={busy} onPress={() => pickers.closeAllBut("permissions")} testID="spawn-approval" />
+								</RNHostView>
 							</HStack>
 						</Host>
 					}
