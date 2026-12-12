@@ -6,6 +6,7 @@ import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
+import { markCloudTried } from "../lib/cloud-tried";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
@@ -1090,7 +1091,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
-	openMoveSession: (session) => set({ moveSessionTarget: session }),
+	openMoveSession: (session) => {
+		// Any move, from any surface, counts as trying Cloud on this project.
+		markCloudTried(session.workspaceId);
+		set({ moveSessionTarget: session });
+	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
