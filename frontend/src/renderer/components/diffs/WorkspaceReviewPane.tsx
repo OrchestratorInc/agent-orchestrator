@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from "react";
 import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
 import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
 import { usePRViewEnabled } from "../../lib/pr-view";
@@ -834,6 +834,14 @@ export function WorkspaceReviewPane({
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [activeBatchCount, batches, items, pendingDiffPaths, pendingScrollPath, regularBatches.length, reviewSelectionKey]);
+	const cancelPendingReveal = (event: SyntheticEvent<HTMLDivElement>) => {
+		if (!pendingScrollPath || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+		setPendingScrollPath(null);
+		if (pendingThreadPath === pendingScrollPath) {
+			requestedPending.current = undefined;
+			setPendingThread(null);
+		}
+	};
 	const staleSnapshot = patchQueries.some((query) => isStaleWorkspaceSnapshotError(query.error));
 	const staleRefreshVersion = useRef<string | undefined>(undefined);
 	const staleRefreshKey = `${hostId ?? "local"}:${sessionId}:${workspaceVersion ?? ""}`;
@@ -987,7 +995,20 @@ export function WorkspaceReviewPane({
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}
-			<div className={cn("min-h-0 overflow-hidden", files.length > 0 && "flex-1")}>
+			<div
+				className={cn("min-h-0 overflow-hidden", files.length > 0 && "flex-1")}
+				onWheel={(event) => {
+					if (event.deltaY && !event.ctrlKey) cancelPendingReveal(event);
+				}}
+				onTouchMove={cancelPendingReveal}
+				onKeyDown={(event) => {
+					if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
+					const target = event.target as HTMLElement;
+					if (target.closest("input, textarea, select, [contenteditable], [role='textbox'], [role='menu'], [role='listbox']")) return;
+					if (event.key === " " && target.closest("button, [role='button']")) return;
+					cancelPendingReveal(event);
+				}}
+			>
 				{items.length > 0 || fallbackFiles.length > 0 ? (
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}

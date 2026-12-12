@@ -2,7 +2,7 @@ import { parsePatchFiles } from "@pierre/diffs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as codeSelection from "./useCodeSelection";
 import { subscribeChatComposerReferences } from "../../lib/chat-context-bus";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -298,7 +298,8 @@ describe("WorkspaceReviewPane", () => {
 		expect(postMock).toHaveBeenCalledTimes(1);
 	});
 
-	it.each([false, true])("keeps loaded text mounted while deferred files load (expand all: %s)", async (expandAll) => {
+	it.each(["expand file", "expand all", "wheel", "PageDown"])("keeps loaded text mounted and reveals a deferred file only if still requested (%s)", async (action) => {
+		const expandAll = action === "expand all";
 		scrollToMock.mockReset();
 		const data = workspace([
 			{ path: "package-lock.json", status: "modified", additions: 1, deletions: 0, size: 20, binary: false },
@@ -316,11 +317,13 @@ describe("WorkspaceReviewPane", () => {
 		expect(existing).toBeInTheDocument();
 		expect(screen.getByTestId("review-patch")).toBe(existing);
 		expect(scrollToMock).not.toHaveBeenCalled();
+		if (action === "wheel") fireEvent.wheel(existing, { deltaY: 100 });
+		if (action === "PageDown") fireEvent.keyDown(existing, { key: "PageDown" });
 		await act(async () => finish({ data: { sessionId: "sess-1", workspaceVersion: "workspace-1", groups: [{ repository: "", patch: "diff --git a/package-lock.json b/package-lock.json\n", truncated: false, includedPaths: ["package-lock.json"], deferred: [] }] } }));
 		await waitFor(() => expect(screen.getAllByTestId("review-patch")).toHaveLength(2));
 		expect(existing).toBeInTheDocument();
-		if (expandAll) expect(scrollToMock).not.toHaveBeenCalled();
-		else await waitFor(() => expect(scrollToMock).toHaveBeenCalledExactlyOnceWith({ type: "item", id: `${reviewTarget(data).key}:package-lock.json`, align: "start" }));
+		if (action === "expand file") await waitFor(() => expect(scrollToMock).toHaveBeenCalledExactlyOnceWith({ type: "item", id: `${reviewTarget(data).key}:package-lock.json`, align: "start" }));
+		else expect(scrollToMock).not.toHaveBeenCalled();
 		scrollToMock.mockClear();
 		await userEvent.click(screen.getByRole("button", { name: "Collapse package-lock.json" }));
 		await userEvent.click(screen.getByRole("button", { name: "Expand package-lock.json" }));
