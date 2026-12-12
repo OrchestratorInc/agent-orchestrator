@@ -167,24 +167,18 @@ func (m *Manager) recordHold(key, sig, reason string, f feedbackFacts) {
 	m.fb.hold(key, sig, reason, m.clock(), f.observedAt)
 }
 
-// holdForInput keeps the nudges that may still be sent while the session waits
-// on the user (urgent ones) and records the rest as held, so their eventual
-// delivery reports how long the wait was. Nothing is sent from here.
-func (m *Manager) holdForInput(ctx context.Context, prURL string, nudges []pendingNudge, reason string) []pendingNudge {
-	kept := nudges[:0]
+// recordInputHolds records the due nudges a session waiting on the user holds
+// back, so their eventual delivery reports how long the wait was. The session
+// guard decides what is actually held: a merge conflict carries the rest.
+func (m *Manager) recordInputHolds(ctx context.Context, prURL string, nudges []pendingNudge, reason string) {
 	for _, n := range nudges {
-		if n.urgent {
-			kept = append(kept, n)
-			continue
-		}
-		if m.delivery == nil || n.fb.kind == "" {
+		if n.urgent || m.delivery == nil || n.fb.kind == "" {
 			continue
 		}
 		if due, _, err := m.nudgeDue(ctx, prURL, n.key, n.sig, n.maxAttempts); err == nil && due {
 			m.recordHold(n.key, n.sig, reason, n.fb)
 		}
 	}
-	return kept
 }
 
 // handOffFeedback registers a feedback message about to be written to a Chat

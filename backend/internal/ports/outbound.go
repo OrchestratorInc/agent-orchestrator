@@ -113,6 +113,11 @@ func ClientMessageIDFromContext(ctx context.Context) string {
 // message is not lost; callers must not resend it as if it never arrived.
 var ErrDeliveryUnconfirmed = errors.New("session: message delivery was not acknowledged")
 
+// ErrComposerBusy means a terminal session's composer holds an unsent human
+// draft, so a send was refused rather than joined to the operator's
+// half-typed text (#5711). Retry once the draft is submitted or cleared.
+var ErrComposerBusy = errors.New("session: composer has an unsent draft")
+
 // ---- runtime / agent / workspace plugin ports ----
 
 // Runtime is the full runtime adapter contract: session creation/teardown plus

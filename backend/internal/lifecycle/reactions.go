@@ -373,7 +373,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
-		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
+		m.recordInputHolds(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
@@ -384,16 +384,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil {
 		return err
 	}
-	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb); err != nil {
-			return err
-		}
-	}
-	// After the review-feedback nudges above, so a "review done" notice
-	// follows the inline comments of the review it reports. A failure is left
-	// to the notice sweep rather than replaying this observation.
-	if err := m.DeliverReviewDoneNotices(ctx, id); err != nil {
-		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
+	// The session's flush sends these with its other PRs' feedback and any
+	// "review done" notice, which goes after the comments it reports on.
+	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
+		return err
 	}
 	// Surface deferred policy/parent-stack read errors only after independent
 	// nudges have been sent, so one failed lookup cannot hide another reaction.

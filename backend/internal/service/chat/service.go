@@ -106,14 +106,19 @@ type Service struct {
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
-	wakeMu                sync.Mutex
-	waking                map[domain.SessionID]int
-	wakeRuns              map[domain.SessionID]*wakeRun
-	backgroundWakes       map[domain.SessionID]bool
-	autoResumeMu          sync.Mutex
-	autoResumeRetryAt     map[string]time.Time
-	autoResumeInFlight    map[string]bool
-	autoResumeScanning    bool
+	// drafts holds, per session, the expiry of the app's report that its
+	// composer has unsent text (see SetComposerDraft).
+	draftMu            sync.Mutex
+	drafts             map[domain.SessionID]*time.Timer
+	draftCleared       func(domain.SessionID)
+	wakeMu             sync.Mutex
+	waking             map[domain.SessionID]int
+	wakeRuns           map[domain.SessionID]*wakeRun
+	backgroundWakes    map[domain.SessionID]bool
+	autoResumeMu       sync.Mutex
+	autoResumeRetryAt  map[string]time.Time
+	autoResumeInFlight map[string]bool
+	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
 	// resume loop then waits longer, and arming a turn wakes it (autoResumeWake).
 	autoResumeIdle bool

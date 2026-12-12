@@ -112,3 +112,19 @@ func TestParkedRelayDoesNotWakeAHibernatedSession(t *testing.T) {
 		t.Fatal("release did not wake the hibernated session")
 	}
 }
+
+func TestComposerDraftClearCallsTheHookOnce(t *testing.T) {
+	h := newHarness(t)
+	var cleared []domain.SessionID
+	h.svc.SetDraftClearedHook(func(id domain.SessionID) { cleared = append(cleared, id) })
+	h.svc.SetComposerDraft(testSession, true)
+	h.svc.SetComposerDraft(testSession, true) // a repeat report only extends it
+	if !h.svc.HasComposerDraft(testSession) || len(cleared) != 0 {
+		t.Fatalf("draft = %v, cleared = %v", h.svc.HasComposerDraft(testSession), cleared)
+	}
+	h.svc.SetComposerDraft(testSession, false)
+	h.svc.SetComposerDraft(testSession, false) // nothing left to clear
+	if h.svc.HasComposerDraft(testSession) || len(cleared) != 1 || cleared[0] != testSession {
+		t.Fatalf("draft = %v, cleared = %v; want one clear", h.svc.HasComposerDraft(testSession), cleared)
+	}
+}

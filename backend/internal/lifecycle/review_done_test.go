@@ -751,7 +751,7 @@ func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 			m.SweepReviewDoneNotices(ctx)
 			m.SweepReviewDoneNotices(ctx)
 			var done []string
-			for _, message := range msg.msgs {
+			for _, message := range batchItems(msg.msgs) {
 				if strings.HasPrefix(message, "AO review done:") {
 					done = append(done, message)
 				}

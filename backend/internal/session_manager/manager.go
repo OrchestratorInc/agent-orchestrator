@@ -151,7 +151,7 @@ var (
 	// so delivering now would concatenate with the operator's half-typed text and
 	// submit both as one prompt (#5711). The API maps it to a retryable 409; the
 	// caller retries once the operator submits or discards their draft.
-	ErrComposerBusy = errors.New("session: composer has an unsent draft")
+	ErrComposerBusy = ports.ErrComposerBusy
 	// ErrDeliveryUnconfirmed means the prompt was written to the pane, but the
 	// harness never confirmed that the agent became active before the
 	// confirmation budget was exhausted (e.g. trailing Enter absorbed or dropped).
