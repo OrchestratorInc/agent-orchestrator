@@ -107,6 +107,8 @@ type Service struct {
 	refreshes map[string]*accountRefresh
 	readSeq   uint64
 	logins    map[string]*login
+
+	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
 	removing       map[string]bool
 	removed        map[string]bool
@@ -221,7 +223,8 @@ func New(store ports.AgentAccountStore, providers []ports.AgentAccountProviderCL
 	}
 	return &Service{
 		store: store, providers: byProvider, root: filepath.Clean(root), terminals: terminals, log: log,
-		now: func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{},
+		backgroundWaiters: map[string]bool{},
+		now:               func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{},
 	}
 }
 
@@ -338,6 +341,15 @@ type accountRefresh struct {
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh, false)
+}
+
+// ListDisplay reuses cached readings while stale accounts refresh in the background.
+func (s *Service) ListDisplay(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh, true)
+}
+
+func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountView, error) {
 	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -345,6 +357,20 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 	var wg sync.WaitGroup
 	for _, account := range accounts {
 		if s.needsReading(account.ID, refresh) {
+			if display && !refresh && s.cachedReading(account.ID) != nil {
+				s.mu.Lock()
+				if !s.backgroundWaiters[account.ID] {
+					s.backgroundWaiters[account.ID] = true
+					go func() {
+						s.refreshReading(context.WithoutCancel(ctx), account, false)
+						s.mu.Lock()
+						delete(s.backgroundWaiters, account.ID)
+						s.mu.Unlock()
+					}()
+				}
+				s.mu.Unlock()
+				continue
+			}
 			wg.Go(func() { s.refreshReading(ctx, account, refresh) })
 		}
 	}

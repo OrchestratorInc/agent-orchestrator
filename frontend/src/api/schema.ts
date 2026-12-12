@@ -16151,6 +16151,8 @@ export interface operations {
             query?: {
                 /** @description Read identity and limits again even when the last reading is fresh. */
                 refresh?: boolean;
+                /** @description Return cached readings and refresh stale accounts in the background. For polling displays. */
+                cached?: boolean;
             };
             header?: never;
             path?: never;

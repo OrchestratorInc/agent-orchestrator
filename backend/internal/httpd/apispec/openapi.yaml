@@ -1858,6 +1858,14 @@ paths:
           description: Read identity and limits again even when the last reading is
             fresh.
           type: boolean
+      - description: Return cached readings and refresh stale accounts in the background.
+          For polling displays.
+        in: query
+        name: cached
+        schema:
+          description: Return cached readings and refresh stale accounts in the background.
+            For polling displays.
+          type: boolean
       responses:
         "200":
           content:
