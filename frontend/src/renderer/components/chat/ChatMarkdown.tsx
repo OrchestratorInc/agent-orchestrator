@@ -321,9 +321,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		const base = renderMath ? MATH_PLUGINS : PLUGINS;
 		return remarkPlugins ? [...base, ...remarkPlugins] : base;
 	}, [renderMath, remarkPlugins]);
+	const bomOffset = text.startsWith("\uFEFF") ? 1 : 0;
 	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
-		[rehypePlugins],
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: bomOffset }]],
+		[rehypePlugins, bomOffset],
 	);
 
 	return (
