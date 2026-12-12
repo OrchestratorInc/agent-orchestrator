@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -21,8 +20,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // OfficialBuild is set from the CLI release stamp before any exporter starts.
@@ -484,6 +485,36 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"outcome":              {},
 		"waiting_input_count":  {},
 	},
+	// SCM feedback latency (internal/deliverytelemetry/feedback.go): how long
+	// after a CI failure, review or merge conflict happened on GitHub AO told
+	// the worker, and for Chat sessions when the agent picked it up.
+	"ao.pr_feedback.delivered": {
+		"feedback_kind":         {},
+		"harness":               {},
+		"mode":                  {},
+		"trigger":               {},
+		"event_to_delivered_ms": {},
+		"event_to_observed_ms":  {},
+		"observed_to_sent_ms":   {},
+		"held_ms":               {},
+		"hold_reason":           {},
+		"clock_skew_suspect":    {},
+		"project_telemetry_id":  {},
+		"session_telemetry_id":  {},
+	},
+	"ao.pr_feedback.picked_up": {
+		"feedback_kind":        {},
+		"harness":              {},
+		"pickup_ms":            {},
+		"project_telemetry_id": {},
+		"session_telemetry_id": {},
+	},
+	// SCM observer health (internal/observe/scm/telemetry.go): one event per
+	// rate-limit cooldown. Its poll summary's keys are added in init.
+	"ao.scm_providers.rate_limited": {
+		"provider":    {},
+		"cooldown_ms": {},
+	},
 	"ao.sessions.input_wait_started": {
 		"state": {},
 	},
@@ -535,6 +566,7 @@ func init() {
 	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
+	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
 }
 
 type postHogClient interface {
@@ -601,10 +633,10 @@ func (s *PostHogSink) SetLifetimeSessions(read func(context.Context) (int64, err
 // NewPostHogSink starts a buffered PostHog exporter with a stable install ID.
 func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, client postHogClient, log *slog.Logger) (*PostHogSink, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		return nil, fmt.Errorf("posthog api key is required")
+		return nil, errors.Errorf("posthog api key is required")
 	}
 	if strings.TrimSpace(host) == "" {
-		return nil, fmt.Errorf("posthog host is required")
+		return nil, errors.Errorf("posthog host is required")
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -837,20 +869,20 @@ func (s *PostHogSink) sendQueued(ctx context.Context, entry queuedPostHogEvent) 
 func (s *PostHogSink) sendOnce(ctx context.Context, payload []byte) (retryable bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.host+"/capture/", bytes.NewReader(payload))
 	if err != nil {
-		return false, fmt.Errorf("build request: %w", err)
+		return false, errors.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return true, fmt.Errorf("do request: %w", err)
+		return true, errors.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return false, nil
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	rejected := fmt.Errorf("rejected status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(b)))
+	rejected := errors.Errorf("rejected status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(b)))
 	return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, rejected
 }
 
@@ -1187,22 +1219,22 @@ func loadOrCreateInstallID(dataDir string) (string, error) {
 			}
 			return recoverEmptyInstallID(dataDir, path)
 		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("read telemetry install id: %w", err)
+			return "", errors.Errorf("read telemetry install id: %w", err)
 		}
 
 		id := "ins_" + uuid.NewString()
 		tmp, err := os.CreateTemp(dataDir, ".telemetry_install_id_*")
 		if err != nil {
-			return "", fmt.Errorf("create telemetry install id: %w", err)
+			return "", errors.Errorf("create telemetry install id: %w", err)
 		}
 		if _, err := tmp.WriteString(id + "\n"); err != nil {
 			_ = tmp.Close()
 			_ = os.Remove(tmp.Name())
-			return "", fmt.Errorf("write telemetry install id: %w", err)
+			return "", errors.Errorf("write telemetry install id: %w", err)
 		}
 		if err := tmp.Close(); err != nil {
 			_ = os.Remove(tmp.Name())
-			return "", fmt.Errorf("close telemetry install id: %w", err)
+			return "", errors.Errorf("close telemetry install id: %w", err)
 		}
 		err = os.Link(tmp.Name(), path)
 		_ = os.Remove(tmp.Name())
@@ -1210,10 +1242,10 @@ func loadOrCreateInstallID(dataDir string) (string, error) {
 			return id, nil
 		}
 		if !os.IsExist(err) {
-			return "", fmt.Errorf("publish telemetry install id: %w", err)
+			return "", errors.Errorf("publish telemetry install id: %w", err)
 		}
 	}
-	return "", fmt.Errorf("telemetry install id creation did not settle")
+	return "", errors.Errorf("telemetry install id creation did not settle")
 }
 
 // recoverEmptyInstallID serializes repair of a legacy empty file with the
@@ -1228,21 +1260,21 @@ func recoverEmptyInstallID(dataDir, path string) (string, error) {
 			break
 		}
 		if !os.IsExist(err) {
-			return "", fmt.Errorf("lock telemetry install id recovery: %w", err)
+			return "", errors.Errorf("lock telemetry install id recovery: %w", err)
 		}
 		info, err := os.Stat(lockPath)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("inspect telemetry install id recovery: %w", err)
+			return "", errors.Errorf("inspect telemetry install id recovery: %w", err)
 		}
 		if time.Since(info.ModTime()) > 10*time.Second {
 			_ = os.Remove(lockPath)
 			continue
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("timed out waiting for telemetry install id recovery")
+			return "", errors.Errorf("timed out waiting for telemetry install id recovery")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -1253,10 +1285,10 @@ func recoverEmptyInstallID(dataDir, path string) (string, error) {
 			return id, nil
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("remove empty telemetry install id: %w", err)
+			return "", errors.Errorf("remove empty telemetry install id: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("read telemetry install id during recovery: %w", err)
+		return "", errors.Errorf("read telemetry install id during recovery: %w", err)
 	}
 	return loadOrCreateInstallID(dataDir)
 }
