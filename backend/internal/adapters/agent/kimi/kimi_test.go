@@ -1098,6 +1098,71 @@ key = "oauth/kimi-code"
 	}
 }
 
+func TestShareCredentialsIgnoresTripleQuoteInsideBasicString(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	configFor := func(providerType string) string {
+		return `[providers."managed:kimi-code"]
+type = "` + providerType + `"
+api_key = "x'''y"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/kimi-code"
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+
+` + kimiHooksConfigBlock()
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(configFor("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(configFor("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(configFor("anthropic")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	managed, _ := providers["managed:kimi-code"].(map[string]any)
+	if got := managed["type"]; got != "anthropic" {
+		t.Fatalf("provider type = %v, want anthropic:\n%s", got, data)
+	}
+	if _, ok := parsed["models"].(map[string]any); !ok {
+		t.Fatalf("AO config lost the models table:\n%s", data)
+	}
+	if got := strings.Count(string(data), kimiHooksSentinelStart); got != 1 {
+		t.Fatalf("managed hook start sentinel count = %d, want 1:\n%s", got, data)
+	}
+}
+
 func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *testing.T) {
 	workspace := t.TempDir()
 	userHome := t.TempDir()
