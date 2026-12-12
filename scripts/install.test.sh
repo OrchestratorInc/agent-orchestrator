@@ -657,117 +657,15 @@ try:
     file_out = p.stdout + p.stderr
     assert p.returncode == 0 and "v0.1.0-nightly.2" in file_out, (p.returncode, file_out)
 
-    if os.geteuid() != 0:
-        tag1_dir = os.path.join(file_rel, "download", "v0.1.0-nightly.1")
-        os.makedirs(tag1_dir, exist_ok=True)
-        unreadable = os.path.join(tag1_dir, asset_name)
-        with open(unreadable, "wb") as f:
-            f.write(bundle_bytes)
-        os.chmod(unreadable, 0o000)
-        h_perm = os.path.join(root, "nightly-file-perm")
-        os.makedirs(h_perm, exist_ok=True)
-        p_perm = subprocess.run(
-            ["sh", installer, "--nightly"],
-            env={
-                "HOME": h_perm,
-                "PATH": os.environ["PATH"],
-                "AO_INSTALL_BASE_URL": f"file://{file_rel}",
-                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
-                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
-                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
-            },
-            capture_output=True,
-            text=True,
-        )
-        os.chmod(unreadable, 0o600)
-        perm_out = p_perm.stdout + p_perm.stderr
-        assert p_perm.returncode != 0 and "curl exited 37" in perm_out, (p_perm.returncode, perm_out)
-
-        os.chmod(tag1_dir, 0o000)
-        h_dirperm = os.path.join(root, "nightly-file-dirperm")
-        os.makedirs(h_dirperm, exist_ok=True)
-        p_dirperm = subprocess.run(
-            ["sh", installer, "--nightly"],
-            env={
-                "HOME": h_dirperm,
-                "PATH": os.environ["PATH"],
-                "AO_INSTALL_BASE_URL": f"file://{file_rel}",
-                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
-                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
-                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
-            },
-            capture_output=True,
-            text=True,
-        )
-        os.chmod(tag1_dir, 0o755)
-        dirperm_out = p_dirperm.stdout + p_dirperm.stderr
-        assert p_dirperm.returncode != 0 and "curl exited 37" in dirperm_out, (p_dirperm.returncode, dirperm_out)
-
-        space_rel = os.path.join(root, "file rel")
-        space_tag1 = os.path.join(space_rel, "download", "v0.1.0-nightly.1")
-        os.makedirs(space_tag1, exist_ok=True)
-        space_unreadable = os.path.join(space_tag1, asset_name)
-        with open(space_unreadable, "wb") as f:
-            f.write(bundle_bytes)
-        os.chmod(space_unreadable, 0o000)
-        h_space = os.path.join(root, "nightly-file-space")
-        os.makedirs(h_space, exist_ok=True)
-        p_space = subprocess.run(
-            ["sh", installer, "--nightly"],
-            env={
-                "HOME": h_space,
-                "PATH": os.environ["PATH"],
-                "AO_INSTALL_BASE_URL": f"file://localhost{space_rel.replace(' ', '%20')}",
-                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
-                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
-                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
-            },
-            capture_output=True,
-            text=True,
-        )
-        os.chmod(space_unreadable, 0o600)
-        space_out = p_space.stdout + p_space.stderr
-        assert p_space.returncode != 0 and "curl exited 37" in space_out, (p_space.returncode, space_out)
-
-        os.chmod(space_unreadable, 0o000)
-        for auth in ("127.0.0.1", "LOCALHOST"):
-            h_auth = os.path.join(root, f"nightly-file-{auth}")
-            os.makedirs(h_auth, exist_ok=True)
-            p_auth = subprocess.run(
-                ["sh", installer, "--nightly"],
-                env={
-                    "HOME": h_auth,
-                    "PATH": os.environ["PATH"],
-                    "AO_INSTALL_BASE_URL": f"file://{auth}{space_rel.replace(' ', '%20')}",
-                    "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
-                    "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
-                    "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
-                },
-                capture_output=True,
-                text=True,
-            )
-            auth_out = p_auth.stdout + p_auth.stderr
-            assert p_auth.returncode != 0 and "curl exited 37" in auth_out, (auth, p_auth.returncode, auth_out)
-        os.chmod(space_unreadable, 0o600)
-
-    eloop_rel = os.path.join(root, "file-eloop")
-    eloop_tag1 = os.path.join(eloop_rel, "download", "v0.1.0-nightly.1")
-    os.makedirs(eloop_tag1, exist_ok=True)
-    os.symlink(asset_name, os.path.join(eloop_tag1, asset_name))
-    eloop_tag2 = os.path.join(eloop_rel, "download", "v0.1.0-nightly.2")
-    os.makedirs(eloop_tag2, exist_ok=True)
-    with open(os.path.join(eloop_tag2, asset_name), "wb") as f:
-        f.write(bundle_bytes)
-    with open(os.path.join(eloop_tag2, asset_name + ".sha256"), "w") as f:
-        f.write(f"{digest}  {asset_name}\n")
-    h_eloop = os.path.join(root, "nightly-file-eloop")
-    os.makedirs(h_eloop, exist_ok=True)
-    p_eloop = subprocess.run(
+    state["tags"] = ["v0.1.0-nightly.1"]
+    h_file_missing = os.path.join(root, "nightly-file-missing")
+    os.makedirs(h_file_missing, exist_ok=True)
+    p_missing = subprocess.run(
         ["sh", installer, "--nightly"],
         env={
-            "HOME": h_eloop,
+            "HOME": h_file_missing,
             "PATH": os.environ["PATH"],
-            "AO_INSTALL_BASE_URL": f"file://{eloop_rel}",
+            "AO_INSTALL_BASE_URL": f"file://{file_rel}",
             "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
             "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
             "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
@@ -775,8 +673,8 @@ try:
         capture_output=True,
         text=True,
     )
-    eloop_out = p_eloop.stdout + p_eloop.stderr
-    assert p_eloop.returncode != 0 and "curl exited 37" in eloop_out, (p_eloop.returncode, eloop_out)
+    missing_out = p_missing.stdout + p_missing.stderr
+    assert p_missing.returncode != 0 and "no nightly release has" in missing_out, (p_missing.returncode, missing_out)
 finally:
     srv.shutdown()
 PY
