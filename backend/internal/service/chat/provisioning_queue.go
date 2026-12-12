@@ -131,8 +131,9 @@ func (s *Service) queueWithoutController(
 	}
 	// The controller may have appeared after Send read the provisioning row, or
 	// after a prior drain found the queue empty. Kicking the same serialized drain
-	// here closes both races; NextQueuedTurn still owns ordering.
-	if controller, controllerErr := s.Controller(record.ID); controllerErr == nil && controller.State() != ports.ChatControllerStopped {
+	// here closes both races; NextQueuedTurn still owns ordering. A parked
+	// message waits for the user's next message or a release instead.
+	if controller, controllerErr := s.Controller(record.ID); controllerErr == nil && controller.State() != ports.ChatControllerStopped && !msg.Parked {
 		_ = controller.drainOne(ctx) // The message is already accepted; drain logs failures.
 	}
 	return turn, nil
@@ -165,11 +166,37 @@ func (s *Service) ensureConversation(
 	return conversation, nil
 }
 
-// DrainQueued dispatches messages saved before the controller started.
+// DrainQueued dispatches messages saved before the controller started. The
+// first goes alone, so a new session's opening prompt reaches the agent as
+// written; the rest follow at that turn's end.
 func (s *Service) DrainQueued(ctx context.Context, id domain.SessionID) error {
 	controller, err := s.Controller(id)
 	if err != nil {
 		return err
 	}
 	return controller.drainOne(ctx)
+}
+
+// ReleaseQueued starts a turn with the messages parked in id's queue: at once
+// when the agent is idle, after the wake when it is asleep, and at the running
+// turn's end when it is busy.
+func (s *Service) ReleaseQueued(ctx context.Context, id domain.SessionID) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if record.HibernatedAt != nil {
+		s.startBackgroundWake(id)
+		return nil
+	}
+	return s.drainAll(ctx, id)
+}
+
+// drainAll sends everything waiting in the queue as one turn.
+func (s *Service) drainAll(ctx context.Context, id domain.SessionID) error {
+	controller, err := s.Controller(id)
+	if err != nil {
+		return err
+	}
+	return controller.drain(ctx)
 }
