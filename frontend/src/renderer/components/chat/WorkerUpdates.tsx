@@ -21,9 +21,8 @@ import { isSteer, type BatchedDelivery, type ConversationItem } from "../../type
 import type { WorkspaceSession } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { BubbleLeadReply, formatMessageTimestamp, formatTime, humanVisibleText, LiveWorkingMarkOverride, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
-import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
@@ -921,36 +920,57 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 }
 
 /**
- * The workers a turn started, in a bubbles chat (a bot's): the bot says it in a
- * reply bubble, "I started A, B and C." A name opens that worker's session, and
- * hovering it opens the card a session link shows, which has its state.
+ * The workers a turn started, in a bubbles chat (a bot's): one card each, under
+ * the turn's replies. A card shows the worker's agent, its title and what it is
+ * doing now, and opens its session; hovering it opens the card a session link shows.
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
-	const { t } = useTranslation();
-	const names = useMemo(() => spawns.map((spawn) => <SpawnedAgentName key={spawn.sessionId} spawn={spawn} />), [spawns]);
-	return <StartedAgentsBubble data-testid="spawned-agents" createdAt={spawns.find((spawn) => spawn.createdAt)?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSessions", { list })} />;
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
+	const cards = (
+		<div className="flex min-w-0 flex-1 flex-col items-start gap-1.5" data-testid="spawned-agents">
+			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
+		</div>
+	);
+	if (face === undefined) return cards;
+	return (
+		<div className="flex items-start gap-2">
+			<span className="flex w-5 shrink-0 justify-center pt-2.5">{leadReply === undefined ? face : null}</span>
+			{cards}
+		</div>
+	);
 }
 
-function SpawnedAgentName({ spawn }: { spawn: SpawnedWorker }) {
+const AGENT_CARD_CLASS = "chat-agent-card flex w-[min(78%,400px)] min-w-0 items-center gap-3 py-2 pl-2 pr-3 text-sm text-foreground no-underline";
+
+function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	const { sessionId } = spawn;
 	const session = useWorkerSession(sessionId);
 	// Before the session list has the worker, or once it is deleted, its spawn record names it.
 	const name = session?.title || spawn.displayName || sessionId;
 	const provider = session?.provider ?? spawn.harness;
 	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
-	const mark = provider ? <AgentAvatar decorative provider={provider} className={STARTED_AGENT_MARK_CLASS} /> : null;
-	if (!href) return <span data-testid="spawned-agent">{mark}{name}</span>;
+	const body = (
+		<>
+			<span className="chat-agent-card-tile flex size-10 shrink-0 items-center justify-center rounded-lg">
+				{provider ? <AgentAvatar decorative provider={provider} className="size-icon-lg" /> : null}
+			</span>
+			<span className="grid min-w-0 flex-1">
+				<span className="truncate font-medium">{name}</span>
+				{session ? <span className="truncate text-xs text-muted-foreground">{waitingState(session).label}</span> : null}
+			</span>
+			{href ? <ChevronRight aria-hidden="true" className="size-icon-md shrink-0 text-passive" /> : null}
+		</>
+	);
+	if (!href) return <div className={AGENT_CARD_CLASS} data-testid="spawned-agent">{body}</div>;
 	return (
-		<span data-testid="spawned-agent">
-			{mark}
-			<SessionLabelLink
-				href={href}
-				preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
-				className={STARTED_AGENT_NAME_CLASS}
-			>
-				{name}
-			</SessionLabelLink>
-		</span>
+		<SessionLabelLink
+			href={href}
+			preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+			className={AGENT_CARD_CLASS}
+		>
+			<span className="contents" data-testid="spawned-agent">{body}</span>
+		</SessionLabelLink>
 	);
 }
 

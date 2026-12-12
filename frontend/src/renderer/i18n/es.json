@@ -6443,6 +6443,7 @@
 	"bots.working.working": "Trabajando en ello",
 	"chat.newMessages": "Mensajes nuevos",
 	"chat.delivered": "Entregado",
+	"chat.read": "Leído {{time}}",
 	"orchestratorView.pageTitle": "¿De qué debería encargarse este orquestador?",
 	"bots.repos.trayAdd": "Repo",
 	"bots.agent": "Agente",

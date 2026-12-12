@@ -1470,6 +1470,8 @@ export const BubbleLeadReply = createContext<string | undefined>(undefined);
 export const FirstNewMessage = createContext<string | undefined>(undefined);
 /** The user's messages that show the time above them (a chat drawn as bubbles). */
 export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
+/** The user's newest message, which says "Read" and when under its bubble (a chat drawn as bubbles). */
+export const LatestSentMessage = createContext<string | undefined>(undefined);
 
 
 /**
@@ -1516,6 +1518,11 @@ export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } |
 export const BotEraLook = createContext<{ face: ReactNode; bubbles: boolean } | undefined>(undefined);
 
 export function formatTime(iso: string): string {
+	const parsed = new Date(iso);
+	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
+}
+
+function formatMessageTime(iso: string): string {
 	const parsed = new Date(iso);
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
 }
@@ -1729,8 +1736,9 @@ export function HumanMessage({
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
 	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
-	// A message just sent says so for a moment, then the word goes.
-	const delivered = bubbleChat && animateIn && !queued && !editing;
+	// The newest message says it was read, and when. One just sent says "Delivered" first.
+	const read = useContext(LatestSentMessage) === message.id && !queued && !editing;
+	const delivered = read && animateIn;
 	const { t } = useTranslation();
 	const messageActions = (
 		<>
@@ -1873,9 +1881,10 @@ export function HumanMessage({
 					) : null}
 				</>
 			)}
-			{delivered ? (
-				<span className="chat-delivered pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive" data-message-delivered="">
-					{t("chat.delivered")}
+			{read ? (
+				<span className="grid justify-items-end px-1 text-caption tabular-nums text-passive" data-message-read="">
+					{delivered ? <span className="chat-delivered col-start-1 row-start-1" aria-hidden="true">{t("chat.delivered")}</span> : null}
+					<span className={cn("col-start-1 row-start-1", delivered && "chat-read-after")}>{t("chat.read", { time: formatMessageTime(message.createdAt) })}</span>
 				</span>
 			) : null}
 			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (

@@ -4594,10 +4594,36 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: 16px 4px 16px 16px;
 }
 
-/* "Delivered" under a message just sent: it shows for a moment and goes, taking no room. */
+/* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
+.chat-agent-card {
+	border-radius: 16px;
+	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	transition: background var(--duration-fast) var(--ease-out);
+}
+
+.chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-bg-elevated) 92%, black);
+}
+
+.chat-agent-card-tile {
+	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
+}
+
+:root[data-theme="light"] .chat-agent-card {
+	background: var(--color-raised);
+}
+
+:root[data-theme="light"] .chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-raised) 92%, black);
+}
+
+/* Under a message just sent: "Delivered" shows for a moment, then gives way to "Read" and the time. */
 .chat-delivered {
-	opacity: 0;
-	animation: chat-delivered 2.4s ease-out 0.25s both;
+	animation: chat-delivered 1.5s ease-out 0.2s both;
+}
+
+.chat-read-after {
+	animation: chat-read-in 0.35s ease-out 1.6s both;
 }
 
 @keyframes chat-delivered {
@@ -4605,12 +4631,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		opacity: 0;
 		transform: translateY(-3px);
 	}
-	12%,
-	75% {
+	18%,
+	78% {
 		opacity: 1;
 		transform: none;
 	}
 	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes chat-read-in {
+	from {
 		opacity: 0;
 	}
 }
@@ -4660,7 +4692,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-delivered,
+	.chat-delivered {
+		display: none;
+	}
+
+	.chat-read-after,
 	.bot-typing-enter,
 	.bot-typing-dot {
 		animation: none;
