@@ -26,8 +26,14 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	if len(text) <= AgentTextLimit {
 		return text, nil
 	}
-	if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
+	// The name is per batch, so an existing file already holds this text: a
+	// batch is rendered once to validate it and again to send it.
+	if exists, err := s.Exists(ctx, id, name); err != nil {
 		return "", err
+	} else if !exists {
+		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
+			return "", err
+		}
 	}
 	return overflowPointer(path.Join(WorkspaceDir, name), items), nil
 }

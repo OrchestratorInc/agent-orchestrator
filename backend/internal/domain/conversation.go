@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -783,6 +784,23 @@ func WithoutRelayHeader(text string) string {
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
 func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
+}
+
+// Client message id prefixes of the PR feedback lifecycle relays to an agent:
+// CI failures, merge conflicts and changes-requested reviews, review comments,
+// and AO reviewer "review done" notices.
+const (
+	SCMFeedbackClientIDPrefix    = "scm-feedback:"
+	ReviewFeedbackClientIDPrefix = "review-feedback:"
+	ReviewDoneClientIDPrefix     = "review-done:"
+)
+
+// PRFeedbackClientID reports whether a client message id is PR feedback AO
+// relayed, as opposed to a message a person or another agent sent.
+func PRFeedbackClientID(id string) bool {
+	return strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }
 
 // ConversationMessage is one readable block of text.

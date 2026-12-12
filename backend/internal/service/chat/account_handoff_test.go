@@ -575,7 +575,8 @@ func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
 	go func() {
 		prepared <- hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain)
 	}()
-	for _, text := range []string{"finish this task", "note 1", "note 2"} {
+	// The two notes drain as one turn, led by "note 1".
+	for _, text := range []string{"finish this task", "note 1"} {
 		var running string
 		hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 			running = ""

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -762,7 +764,7 @@ func TestQueuedBatchDoesNotTruncateProviderInput(t *testing.T) {
 	}
 }
 
-func TestQueuedTypedMessagesDrainOnePerTurn(t *testing.T) {
+func TestQueuedTypedMessagesJoinTheBatchFirst(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
@@ -772,7 +774,7 @@ func TestQueuedTypedMessagesDrainOnePerTurn(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
 	for _, msg := range []ports.ChatUserMessage{
-		{Text: "worker one", ClientMessageID: "typed-worker-one", Origin: domain.MessageOriginAutomation},
+		{Text: "CI is failing", ClientMessageID: domain.SCMFeedbackClientIDPrefix + "ci", Origin: domain.MessageOriginAutomation},
 		{Text: "worker two", ClientMessageID: "typed-worker-two", Origin: domain.MessageOriginDaemon},
 		{Text: "typed one", ClientMessageID: "typed-one", Origin: domain.MessageOriginHuman},
 		{Text: "typed two", ClientMessageID: "typed-two", Origin: domain.MessageOriginHuman},
@@ -782,28 +784,66 @@ func TestQueuedTypedMessagesDrainOnePerTurn(t *testing.T) {
 			t.Fatalf("queue %q: turn=%+v err=%v", msg.Text, turn, err)
 		}
 	}
-	complete := func(turn int) {
-		t.Helper()
-		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
-			ProviderTurnID: "provider-turn-" + string(rune('0'+turn)), TurnState: domain.TurnStateCompleted})
-		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == turn+1 })
-	}
-
-	complete(1)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
 	items := parseDeliveredBatch(t, h.conv.sentTexts()[1])
-	if len(items) != 2 || items[0].Text != "worker one" || items[1].Text != "worker two" {
-		t.Fatalf("agent messages ahead of typed ones = %+v", items)
+	want := []string{"typed one", "typed two", "CI is failing", "worker two", "worker three"}
+	if len(items) != len(want) {
+		t.Fatalf("one input should carry all %d queued messages: %+v", len(want), items)
 	}
-	complete(2)
-	if got := h.conv.sentTexts()[2]; got != "typed one" {
-		t.Fatalf("third provider input = %q, want the first typed message alone", got)
+	for i, item := range items {
+		if item.Text != want[i] {
+			t.Fatalf("item %d = %q, want %q (typed messages first, the rest in arrival order)", i, item.Text, want[i])
+		}
 	}
-	complete(3)
-	if got := h.conv.sentTexts()[3]; got != "typed two" {
-		t.Fatalf("fourth provider input = %q, want the second typed message alone", got)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+	time.Sleep(50 * time.Millisecond)
+	if n := len(h.conv.sentTexts()); n != 2 {
+		t.Fatalf("provider inputs = %d, want 2: nothing should be left for another turn", n)
 	}
-	complete(4)
-	if got := h.conv.sentTexts()[4]; got != "worker three" {
-		t.Fatalf("fifth provider input = %q", got)
+}
+
+func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", ClientMessageID: "cap-active", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	long := strings.Repeat("x", 2500)
+	for _, msg := range []ports.ChatUserMessage{
+		{Text: "New review comment on a.go\n" + long, ClientMessageID: domain.ReviewFeedbackClientIDPrefix + "a:0", Origin: domain.MessageOriginAutomation},
+		{Text: "typed while busy", ClientMessageID: "cap-typed", Origin: domain.MessageOriginHuman},
+		{Text: "New review comment on b.go\n" + long, ClientMessageID: domain.ReviewFeedbackClientIDPrefix + "b:0", Origin: domain.MessageOriginAutomation},
+		{Text: "a worker's note", ClientMessageID: "cap-worker", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"},
+	} {
+		if _, err := h.svc.Send(ctx, testSession, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	items := parseDeliveredBatch(t, h.conv.sentTexts()[1])
+	if len(items) != 3 || items[0].Text != "typed while busy" || items[2].Text != "a worker's note" {
+		t.Fatalf("items = %+v", items)
+	}
+	pointer := items[1].Text
+	if !strings.Contains(pointer, "Read .ao/attachments/attachment-pr-updates-") ||
+		!strings.Contains(pointer, "- New review comment on a.go\n- New review comment on b.go") {
+		t.Fatalf("pointer = %q", pointer)
+	}
+	matches, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-pr-updates-*.md"))
+	if len(matches) != 1 {
+		t.Fatalf("overflow files = %v", matches)
+	}
+	data, _ := os.ReadFile(matches[0])
+	if !strings.Contains(string(data), "a.go\n"+long) || !strings.Contains(string(data), "b.go\n"+long) {
+		t.Fatalf("overflow file is missing the full text (%d bytes)", len(data))
 	}
 }
