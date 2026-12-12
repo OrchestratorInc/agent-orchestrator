@@ -32,6 +32,8 @@ type fakeLanguageServer struct {
 	// dropReverted drops the reverted step too, as a server with the other
 	// semantics would.
 	dropReverted bool
+	// readBack, when set, is the answer to every trajectory read after a revert.
+	readBack string
 	// skew makes the next revert keep that many steps fewer, or more when
 	// negative, than it was asked to.
 	skew int
@@ -72,6 +74,10 @@ func (f *fakeLanguageServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(f.reverts) > 0 && f.failReads > 0 {
 			f.failReads--
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if len(f.reverts) > 0 && f.readBack != "" {
+			fmt.Fprint(w, f.readBack)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"trajectory": map[string]any{"steps": f.steps}})
@@ -659,5 +665,37 @@ func TestRevertThatChangedNothingReleasesPrompts(t *testing.T) {
 	requireRefusal(t, rollbackErr(context.Background(), req))
 	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
 		t.Fatalf("an unchanged history blocks prompts: %v", err)
+	}
+}
+
+func TestReadBackWithoutATrajectoryDoesNotConfirmARevert(t *testing.T) {
+	// The revert fails and leaves the first turn, but the read-back answers
+	// with no trajectory: read as no steps, it would confirm an emptied chat.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), revertFails: true, readBack: `{}`}
+	req := startRollback(t, server,
+		"Remember the word APPLE. Reply with just OK.",
+		"Remember the word BANANA. Reply with just OK.",
+		"Remember the word CHERRY. Reply with just OK.")
+
+	result, err := testRewinder().run(context.Background(), req)
+	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("result = %+v, err = %v; want unconfirmed", result, err)
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("unsettled = %v, want prompts blocked", err)
+	}
+}
+
+func TestEmptyTrajectoryWithoutStepsConfirmsAnEmptiedChat(t *testing.T) {
+	// Connect's JSON leaves an empty list out.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), readBack: `{"trajectory":{"cascadeId":"cascade-1"}}`}
+	req := startRollback(t, server,
+		"Remember the word APPLE. Reply with just OK.",
+		"Remember the word BANANA. Reply with just OK.",
+		"Remember the word CHERRY. Reply with just OK.")
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil || !result.Emptied {
+		t.Fatalf("result = %+v, err = %v; want an emptied chat", result, err)
 	}
 }

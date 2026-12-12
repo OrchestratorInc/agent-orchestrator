@@ -496,14 +496,22 @@ func (s trajectoryStep) text() string {
 	return joined.String()
 }
 
+// steps reads the conversation's steps. The answer must hold a trajectory: an
+// empty conversation is a trajectory with no steps, which Connect's JSON writes
+// without the empty list, but an answer with no trajectory at all says nothing
+// about the conversation, and read as no steps it would confirm a revert that
+// emptied it.
 func (r *rewinder) steps(ctx context.Context, base, cascadeID string) ([]trajectoryStep, error) {
 	var resp struct {
-		Trajectory struct {
+		Trajectory *struct {
 			Steps []trajectoryStep `json:"steps"`
 		} `json:"trajectory"`
 	}
 	if err := r.call(ctx, base, "GetCascadeTrajectory", map[string]any{"cascadeId": cascadeID}, &resp); err != nil {
 		return nil, err
+	}
+	if resp.Trajectory == nil {
+		return nil, errors.New("agy answered GetCascadeTrajectory without a trajectory")
 	}
 	return resp.Trajectory.Steps, nil
 }
