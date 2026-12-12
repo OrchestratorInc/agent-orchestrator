@@ -1,7 +1,7 @@
 // Oxlint honours eslint-disable as well as oxlint-disable. An eslint-disable
 // naming only rules Oxlint does not run here (react-hooks/...) suppresses nothing.
 const LINT_DISABLE = /^\s*(oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)(.*)$/su;
-const DESIGN_RULE = /^(?:ao|shadcn)\/|^no-restricted-imports$/u;
+const DESIGN_RULE = /^(?:eslint\/)?(?:(?:ao|shadcn)\/|no-restricted-imports$)/u;
 const TS_DIRECTIVE = /^\s*@ts-(?:expect-error|ignore|nocheck)\b(.*)$/su;
 
 /** Every lint or type-checker suppression says why, so the next reader can judge it. */
