@@ -148,59 +148,8 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 	run_child curl $(tls_only "$1") -sIL --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null -w '%{http_code}' "$1" >"$stage/probe.code" || probe_rc=$?
 	case "$1" in
 		file://*)
-			case "$probe_rc" in
-				0) return 0 ;;
-				37)
-					file_path="${1#file://}"
-					case "$file_path" in
-						/*) ;;
-						*)
-							file_auth="$(printf '%s' "${file_path%%/*}" | tr '[:upper:]' '[:lower:]')"
-							case "$file_auth" in
-								localhost|127.0.0.1) file_path="/${file_path#*/}" ;;
-							esac
-							;;
-					esac
-					case "$file_path" in
-						*%*)
-							file_path="$(printf '%s' "$file_path" | awk 'BEGIN { hex_chars = "0123456789abcdef" } {
-								out = ""
-								for (i = 1; i <= length($0); i++) {
-									c = substr($0, i, 1)
-									if (c == "%" && i + 2 <= length($0)) {
-										hex = tolower(substr($0, i + 1, 2))
-										hi = index(hex_chars, substr(hex, 1, 1)) - 1
-										lo = index(hex_chars, substr(hex, 2, 1)) - 1
-										if (hi >= 0 && lo >= 0) {
-											out = out sprintf("%c", hi * 16 + lo)
-											i += 2
-											continue
-										}
-									}
-									out = out c
-								}
-								printf "%s", out
-							}')"
-							;;
-					esac
-					[ ! -e "$file_path" ] && [ ! -L "$file_path" ] || return "$probe_rc"
-					probe_dir="$(dirname "$file_path")"
-					while [ "$probe_dir" != / ] && [ "$probe_dir" != . ]; do
-						if [ -L "$probe_dir" ]; then
-							return "$probe_rc"
-						fi
-						if [ -e "$probe_dir" ]; then
-							if [ -d "$probe_dir" ] && [ -x "$probe_dir" ]; then
-								return 22
-							fi
-							return "$probe_rc"
-						fi
-						probe_dir="$(dirname "$probe_dir")"
-					done
-					return 22
-					;;
-				*) return "$probe_rc" ;;
-			esac
+			[ "$probe_rc" -ne 37 ] || return 22
+			return "$probe_rc"
 			;;
 	esac
 	if [ "$probe_rc" -ne 0 ]; then
