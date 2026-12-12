@@ -8,6 +8,7 @@ import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
+import { normalizeModelSearch } from "../../../lib/model-search";
 import { groupModelProviders } from "../../../lib/model-providers";
 import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
@@ -186,9 +187,9 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const providerModels = families
 		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
 		: claude ? [...claude.current, ...claude.other] : catalogModels;
-	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
+	const normalizedModelSearch = normalizeModelSearch(modelSearch);
 	const models = normalizedModelSearch
-		? providerModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? providerModels.filter((model) => normalizeModelSearch(`${model.label} ${model.id}`).includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.

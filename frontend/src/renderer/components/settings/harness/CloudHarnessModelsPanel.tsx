@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
+import { normalizeModelSearch } from "../../../lib/model-search";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
@@ -44,9 +45,9 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	if (gap === "unavailable") {
 		return <p className="px-3 py-8 text-center text-sm text-settings-muted">{t("settings.harness.cloud.modelsUnavailable", { agent })}</p>;
 	}
-	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
+	const normalizedModelSearch = normalizeModelSearch(modelSearch);
 	const models = normalizedModelSearch
-		? allModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? allModels.filter((model) => normalizeModelSearch(`${model.label} ${model.id}`).includes(normalizedModelSearch))
 		: allModels;
 	const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PAGE_SIZE));
 	const currentPage = Math.min(page, pageCount - 1);
