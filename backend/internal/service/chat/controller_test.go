@@ -36,10 +36,23 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
-func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Store {
+func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
 	t.Helper()
-	dir := t.TempDir()
-	st := sqlitetest.MustOpenAt(t, dir)
+	st := openStoreAt(t, t.TempDir(), imports...)
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close SQLite test store: %v", err)
+		}
+	})
+	return st
+}
+
+func openStoreAt(t testing.TB, dir string, imports ...*domain.SessionImportSource) *sqlite.Store {
+	t.Helper()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatalf("open SQLite test store: %v", err)
+	}
 
 	ctx := context.Background()
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{
@@ -47,6 +60,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		Path:         dir,
 		RegisteredAt: time.Now().UTC().Truncate(time.Second),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed project: %v", err)
 	}
 	var source *domain.SessionImportSource
@@ -63,6 +77,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed session: %v", err)
 	}
 	return st

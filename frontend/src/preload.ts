@@ -285,6 +285,16 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
 
+// Synchronous so the renderer's first frame can be the onboarding rather than
+// the startup screen; main answers from a value it read at its own launch.
+const firstRunLaunch = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:firstRunLaunch") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
@@ -1047,6 +1057,8 @@ const api = {
 		},
 	},
 	appState: {
+		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
+		firstRunLaunch: () => firstRunLaunch,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,

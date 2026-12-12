@@ -140,11 +140,17 @@ describe("refreshLocalConversationTail", () => {
 		expect(livePage.items.find((item) => item.id === "r2")).toMatchObject({ text: "partial and more" });
 	});
 
-	it("reads the whole chat when a running turn or an unsettled row reaches an older loaded page", async () => {
+	it("reads the whole chat when a mutable turn or an unsettled row reaches an older loaded page", async () => {
 		// t2 is long enough to span pages: its streaming command sits on the older page, below the live page's floor.
 		const liveSplit = page([turn("t2", "running")], [message("r2", "t2", 5, "partial"), tool("a3", "t2", 6, "running")], { hasMoreBefore: true, oldestSequence: 5 });
 		const olderSplit = page([turn("t1", "completed"), turn("t2", "running")], [message("m1", "t1", 1), message("r1", "t1", 2), message("m2", "t2", 3), tool("a2", "t2", 4, "running")]);
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [liveSplit, olderSplit], pageParams: [undefined, 5] });
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
+
+		// Undo can still remove the newest completed turn, including its older prompt.
+		const reply = page([turn("t2", "completed")], [message("r2", "t2", 5)], { hasMoreBefore: true, oldestSequence: 5 });
+		const prompt = page([turn("t2", "completed")], [message("m2", "t2", 4)]);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [reply, prompt], pageParams: [undefined, 5] });
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 
 		// An older page holding an unsettled row of a finished turn is not covered by the tail either.
