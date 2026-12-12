@@ -119,7 +119,7 @@ func TestTransferBundleFetchAlign(t *testing.T) {
 		t.Fatalf("align with local-only commit err = %v, want ErrTransferBranchDiverged", err)
 	}
 
-	if err := wsA.ReleaseTransferBranch(ctx, info); err != nil {
+	if err := wsA.ReleaseTransferBranch(ctx, info, head4); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != head4 {
@@ -145,7 +145,7 @@ func TestAlignTransferBranchReplacesBranchItsSessionLeft(t *testing.T) {
 		return gitOutput(t, git, repoA, "commit-tree", tree, "-p", left+"^", "-m", message)
 	}
 	runGit(t, git, repoA, "worktree", "remove", "--force", info.Path)
-	if err := wsA.ReleaseTransferBranch(ctx, info); err != nil {
+	if err := wsA.ReleaseTransferBranch(ctx, info, left); err != nil {
 		t.Fatalf("release without a worktree: %v", err)
 	}
 	amended := amend("one, amended")
@@ -156,11 +156,14 @@ func TestAlignTransferBranchReplacesBranchItsSessionLeft(t *testing.T) {
 		t.Fatalf("branch = %s, want %s", got, amended)
 	}
 
-	if err := wsA.ReleaseTransferBranch(ctx, info); err != nil {
+	if err := wsA.ReleaseTransferBranch(ctx, info, amended); err != nil {
 		t.Fatalf("release again: %v", err)
 	}
 	added := gitOutput(t, git, repoA, "commit-tree", tree, "-p", amended, "-m", "added here")
 	runGit(t, git, repoA, "update-ref", "refs/heads/"+info.Branch, added)
+	if err := wsA.ReleaseTransferBranch(ctx, info, amended); err != nil {
+		t.Fatal(err)
+	}
 	if err := wsA.AlignTransferBranch(ctx, repoA, info.Branch, amend("one, amended again")); !errors.Is(err, ports.ErrTransferBranchDiverged) {
 		t.Fatalf("align over a commit added since = %v, want ErrTransferBranchDiverged", err)
 	}

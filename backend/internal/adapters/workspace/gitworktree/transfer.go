@@ -328,6 +328,11 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return err
 	}
+	unlock, err := repoTeardownLock(repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	local := "refs/heads/" + branch
 	exists, err := w.refExists(ctx, repo, local)
 	if err != nil {
@@ -375,13 +380,13 @@ func (w *Workspace) RevParse(ctx context.Context, repoPath, ref string) (string,
 
 // ReleaseTransferBranch records the branch's commit at movedRef, then detaches
 // HEAD in the worktree when it is still there, keeping its files.
-func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.WorkspaceInfo) error {
+func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.WorkspaceInfo, departure string) error {
 	repo, err := w.repoPathForInfo(info)
 	if err != nil {
 		return err
 	}
-	if tip, err := w.revParse(ctx, repo, "refs/heads/"+info.Branch); err == nil {
-		if out, err := w.run(ctx, w.binary, "-C", repo, "update-ref", movedRef(info.Branch), tip); err != nil {
+	if departure != "" {
+		if out, err := w.run(ctx, w.binary, "-C", repo, "update-ref", movedRef(info.Branch), departure); err != nil {
 			return errors.Errorf("gitworktree: record moved %s: %w: %s", info.Branch, err, strings.TrimSpace(string(out)))
 		}
 	}

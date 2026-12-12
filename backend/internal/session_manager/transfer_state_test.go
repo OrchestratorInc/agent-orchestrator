@@ -89,7 +89,7 @@ func (w *moveWorkspace) AlignTransferBranch(context.Context, string, string, str
 	return nil
 }
 func (w *moveWorkspace) RevParse(context.Context, string, string) (string, error) { return w.head, nil }
-func (w *moveWorkspace) ReleaseTransferBranch(_ context.Context, info ports.WorkspaceInfo) error {
+func (w *moveWorkspace) ReleaseTransferBranch(_ context.Context, info ports.WorkspaceInfo, departure string) error {
 	w.released = append(w.released, info.Branch)
 	return nil
 }
@@ -299,6 +299,18 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 		t.Fatalf("ended destination: %v", err)
 	}
 
+	rt.aliveByHandle[ended.Metadata.RuntimeHandleID] = true
+	if err := m.CancelReceive(ctx, transfer.TransferID); !errors.Is(err, ErrTransferUnconfirmed) {
+		t.Fatalf("runtime still alive: %v", err)
+	}
+	rt.aliveByHandle[ended.Metadata.RuntimeHandleID] = false
+	if err := m.CancelReceive(ctx, transfer.TransferID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReceiveTransfer(ctx, "web", transfer, ""); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("cancelled receipt reopened: %v", err)
+	}
+
 	rt.destroyErr = errors.New("still running")
 	transfer.TransferID = "trfourth0"
 	add("mer-4", "transfer-trfourth0", false)
@@ -473,5 +485,26 @@ func TestTransferTranscriptCleanupIsBoundToExport(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTransferReplayKeepsConfirmedReceipt(t *testing.T) {
+	m, _, _, _ := newMoveManager(t)
+	move := domain.SessionTransfer{TransferID: "trreceipt", Native: &domain.SessionTransferNative{NativeID: "abc"}}
+	path := m.receiptPath(move.TransferID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(path, receiveReceipt{Prompt: "initial note"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.SessionRecord{ID: "web-1", Harness: domain.HarnessCodex}
+	rec.Metadata.AgentSessionID = "abc"
+	for _, first := range []bool{true, false} {
+		resumed, fresh, err := m.ConfirmReceive(ctx, move, rec)
+		if err != nil || !resumed || fresh != first {
+			t.Fatalf("resumed %v first %v err %v", resumed, fresh, err)
+		}
+		rec.Metadata.AgentSessionID = ""
 	}
 }
