@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1074,6 +1075,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			env, prepareErr := cfg.PrepareControllerEnv(prepareCtx, cfg.ExpectedControllerOwner)
 			if prepareErr != nil {
 				return nil, errors.Errorf("prepare chat controller environment: %w", prepareErr)
+			}
+			if target := cfg.Env[aoconfig.EnvComputerUseTarget]; target != "" {
+				launch := make(map[string]string, len(env)+1)
+				maps.Copy(launch, env)
+				launch[aoconfig.EnvComputerUseTarget] = target
+				env = launch
 			}
 			if compactionOff {
 				return withOpenCodeAutoCompactOff(env)

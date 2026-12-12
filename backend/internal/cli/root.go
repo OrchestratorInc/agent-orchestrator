@@ -400,6 +400,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
+	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))
 	root.AddCommand(newHooksCommand(ctx))
