@@ -543,3 +543,34 @@ func TestRefusedRevertLeavesNothingPending(t *testing.T) {
 		t.Fatalf("a refused revert blocks prompts: %v", err)
 	}
 }
+
+func TestRollbackFindsATurnWhetherAgyRecordsItsSteerOrNot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []trajectoryStep
+	}{
+		{"steer as its own input", []trajectoryStep{
+			userStep("first"), agentStep(),
+			userStep("second"), agentStep(), userStep("use the other file"), agentStep(),
+			userStep("third"), agentStep(),
+		}},
+		{"steer folded into the turn", []trajectoryStep{
+			userStep("first"), agentStep(),
+			userStep("second"), agentStep(),
+			userStep("third"), agentStep(),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &fakeLanguageServer{cascade: "cascade-1", steps: tc.steps}
+			req := startRollback(t, server, "second", "use the other file", "third")
+			req.Target.MaybeUndelivered = []bool{false, true, false}
+
+			if err := rollbackErr(context.Background(), req); err != nil {
+				t.Fatalf("rollback: %v", err)
+			}
+			if server.reverts[0]["stepIndex"] != float64(1) || len(server.steps) != 2 {
+				t.Fatalf("revert = %v leaving %d steps, want the first turn kept", server.reverts[0], len(server.steps))
+			}
+		})
+	}
+}

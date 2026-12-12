@@ -831,7 +831,8 @@ type ChatRollbackTarget struct {
 	ClientMessageID string
 	// UserMessages is the text of every user message the provider was sent from
 	// the turn's opening message on, in delivery order: the turn's own first,
-	// then its steers and every later turn's. A provider that records neither
+	// then its steers and every later turn's. Steers are marked MaybeUndelivered:
+	// an agent may record one as its own user input or fold it into the turn. A provider that records neither
 	// AO's ids nor its own per turn finds the turn by lining this up with the
 	// end of its history. Empty when the turn has no user message.
 	UserMessages []string
