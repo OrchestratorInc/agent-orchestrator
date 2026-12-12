@@ -111,7 +111,7 @@ import { type DaemonLaunchSpec, bundledDaemonIdentityError, bundledDaemonMissing
 import { daemonExitReason } from "./shared/daemon-exit-reason";
 import { waitForFile } from "./main/wait-for-file";
 import { childStdioDrained } from "./main/child-stdio-drained";
-import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
+import { createDaemonStderrFilter, createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
 import {
@@ -1785,12 +1785,18 @@ async function createWindowInternal(): Promise<void> {
 		// Leaving the app (switching apps, hiding, minimizing) finishes dictation.
 		dictation.stop();
 	});
-	shellWebContents.on("render-process-gone", () => {
+	// Reload a crashed shell, but not twice in a minute, so a page that crashes on load cannot loop.
+	let lastCrashReloadAt = 0;
+	shellWebContents.on("render-process-gone", (_event, details) => {
 		keybindingRecordingActive = false;
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
+		if (details.reason === "clean-exit" || shellWebContents.isDestroyed() || Date.now() - lastCrashReloadAt < 60_000) return;
+		lastCrashReloadAt = Date.now();
+		lifecycleLog("shell_reloaded_after_crash", { reason: details.reason, exitCode: details.exitCode });
+		shellWebContents.reload();
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
@@ -3202,6 +3208,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	if (!keep) {
 		const scanStdout = createListenPortScanner(reportBoundPort);
 		const scanStderr = createListenPortScanner(reportBoundPort);
+		const copyStderr = createDaemonStderrFilter((level, line) => console[level](line));
 
 		child.stdout?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
@@ -3213,9 +3220,10 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.error(text.trimEnd());
+			copyStderr.write(text);
 			scanStderr(text);
 		});
+		child.stderr?.on("end", () => copyStderr.end());
 	}
 
 	const handshakePath = runFilePath();
