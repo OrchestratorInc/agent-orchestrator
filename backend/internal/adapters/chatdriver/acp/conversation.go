@@ -150,6 +150,9 @@ type conversation struct {
 	// needs to find the agent's copy of the conversation. See rollback.go.
 	rollback       *Rollback
 	rollbackLaunch LaunchConfig
+	// openedWith is how the live session was opened, to reopen it after a
+	// rollback. Guarded by mu.
+	openedWith *sessionParams
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.

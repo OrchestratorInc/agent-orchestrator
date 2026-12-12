@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -82,9 +83,39 @@ func TestMessageAnchoredRollbackNamesTheTurnByItsClientMessageID(t *testing.T) {
 	if discarded != 1 {
 		t.Errorf("discarded = %d, want 1", discarded)
 	}
-	want := ports.ChatRollbackTarget{ProviderTurnID: "provider-turn-2", ClientMessageID: "client-2"}
-	if targets := recorder.rollbackTargets(); len(targets) != 1 || targets[0] != want {
+	want := ports.ChatRollbackTarget{
+		ProviderTurnID: "provider-turn-2", ClientMessageID: "client-2", UserMessages: []string{"second"},
+	}
+	if targets := recorder.rollbackTargets(); len(targets) != 1 || !reflect.DeepEqual(targets[0], want) {
 		t.Fatalf("rollback targets = %+v, want [%+v]", targets, want)
+	}
+}
+
+func TestMessageAnchoredRollbackSendsEveryLaterMessageInOrder(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	// The same text twice: only the position tells the two turns apart.
+	first := sendWithClientID(t, h, "same", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	sendWithClientID(t, h, "same", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 6 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"same", "same", "third"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	if targets[0].ProviderTurnID != "provider-turn-1" || targets[0].ClientMessageID != "client-1" {
+		t.Fatalf("target = %+v, want the first turn", targets[0])
 	}
 }
 
