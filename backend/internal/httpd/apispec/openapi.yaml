@@ -28795,6 +28795,11 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        agent:
+          description: The agent of the account that made the requests. The hour counts
+            under this agent, while harness, the session's agent now, names the session.
+            Defaults to harness.
+          type: string
         cacheCreationInputTokens:
           format: int64
           minimum: 0
