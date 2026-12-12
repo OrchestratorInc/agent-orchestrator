@@ -83,7 +83,10 @@ func (a *Agy) Limits(ctx context.Context, home string) (domain.AgentAccountLimit
 // email. A folder without one is signed out and agy is not run: agy would wait
 // for a browser sign-in until killed. A signed-in folder's limits come from
 // /usage run in it; when that fails, the folder stays signed in and only its
-// limits are unknown.
+// limits are unknown. The exception is agy asking for a sign-in with the
+// folder's file: it rejected that login, so the folder is signed out and keeps
+// the email its file names (#10322). A timeout, a token renewal that could not
+// reach Google, or an API-key /usage refusal says nothing about the login.
 func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
 	if home == "" {
 		return a.readUsage(ctx, "")
@@ -97,6 +100,11 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	switch {
 	case usage.IdentityErr != nil:
 		probe.LimitsErr = usage.IdentityErr
+	case !usage.Identity.SignedIn && !usage.Identity.LoggedIn:
+		// readUsage reports a clean sign-out only when agy asked for a sign-in
+		// and no offline renewal explains it.
+		probe.Identity.SignedIn, probe.Identity.LoggedIn = false, false
+		probe.LimitsErr = ports.ErrAgentAccountSignedOut
 	case !usage.Identity.SignedIn:
 		probe.LimitsErr = ports.ErrAgentAccountSignedOut
 	default:
