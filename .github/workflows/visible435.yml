@@ -1,0 +1,119 @@
+name: Session 435 sidebar hit testing
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/visual-lab']
+    paths: ['.github/workflows/visible435.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd ../packages/product-ui && npm ci
+      - run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci && npx playwright install chromium
+      - name: Measure production sidebar
+        run: |
+          cat >e2e/visible435.spec.ts <<'PROBE'
+          import {test} from "@playwright/test";
+          import {installFakeAgent} from "./support/fake-bridge";
+          test("sidebar workload",async({page})=>{
+           test.setTimeout(480000);
+           await page.setViewportSize({width:1440,height:900});
+           await page.emulateMedia({reducedMotion:"no-preference"});
+           const count=Number(process.env.ROWS);
+           const busy=Number(process.env.BUSY);
+           const workers=Array.from({length:count},(_,i)=>({id:"bench-"+i,title:"Inspect request "+i+" for active project",mode:"chat" as const,provider:"codex",status:i<busy?"working":"idle",activity:i<busy?"active" as const:"idle" as const}));
+           await installFakeAgent(page,{workers,expandProject:true});
+           await page.goto("/#/projects/fake-proj");
+           await page.locator("[data-session-row]").first().waitFor({timeout:15000});
+           for(let i=0;i<6;i++){
+            const b=page.getByRole("button",{name:/show .*more (agents|sessions)/i}).first();
+            if(!await b.isVisible()) break;
+            await b.click();
+           }
+           await page.mouse.move(1100,800);
+           await page.waitForTimeout(2200);
+           const c=await page.context().newCDPSession(page);
+           await c.send("Performance.enable");
+           let layers=[];
+           c.on("LayerTree.layerTreeDidChange",e=>{if(e.layers)layers=e.layers});
+           await c.send("LayerTree.enable");
+           const report=await page.evaluate(()=>{
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            let el=rows[0].parentElement;
+            while(el&&!(el.scrollHeight>el.clientHeight+5&&/(auto|scroll)/.test(getComputedStyle(el).overflowY)))el=el.parentElement;
+            window.sc=el;
+            return {rows:rows.length,shimmer:document.querySelectorAll(".sidebar-working-shimmer").length,scroll:el?.scrollHeight,first:rows[0].clientHeight,buttons:[...document.querySelectorAll("button")].map(x=>x.innerText).filter(x=>x.includes("more")).slice(0,2),post:typeof scheduler.postTask,cv:CSS.supports("content-visibility","auto")};
+           });
+           console.log("SETUP",JSON.stringify(report));
+           if(report.rows<count||!report.scroll||report.shimmer!==busy)throw Error("not expanded");
+           const metrics=async()=>Object.fromEntries((await c.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+           const sides=["base","auto","contain","layer","paint"];
+           const apply=async(side)=>{
+            await page.evaluate(side=>{
+             window.sc.scrollTop=0;
+             window.io?.disconnect();
+             document.querySelector("#trial")?.remove();
+             for(const e of document.querySelectorAll(".away"))e.classList.remove("away");
+             const style=document.createElement("style");style.id="trial";
+             if(side==="auto")style.textContent=".session-spinner{content-visibility:auto}";
+             if(side==="contain")style.textContent=".session-spinner{contain:strict}";
+             if(side==="layer")style.textContent=".session-spinner{will-change:transform}";
+             if(side==="paint")style.textContent="@keyframes session-spinner-fade{0%{background-color:currentColor}85%,100%{background-color:color-mix(in srgb,currentColor 18%,transparent)}}";
+             document.head.append(style);
+            },side);
+           };
+           const spin=page.locator("[data-session-row] .session-spinner").first();
+           const results=new Map();
+           const hit=()=>page.evaluate(()=>{
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            return JSON.stringify(rows.slice(0,8).flatMap(row=>{
+             const r=row.getBoundingClientRect();
+             return [-24,-16,-8,-2,2,8,40,r.width/2,r.width-4].flatMap(x=>[-3,-2,-1,0,1,15,r.height-1,r.height,r.height+1,r.height+2].map(y=>rows.indexOf(document.elementFromPoint(r.left+x,r.top+y)?.closest("[data-session-row]"))))
+            }));
+           });
+           const points=await hit();
+           for(const side of sides){
+            await page.emulateMedia({reducedMotion:"no-preference"});
+            await page.evaluate(()=>delete document.documentElement.dataset.windowInactive);
+            await apply(side);
+            await page.waitForTimeout(250);
+            if(await hit()!==points)throw Error("hit targets "+side);
+            await page.evaluate(()=>document.documentElement.dataset.windowInactive="true");
+            await page.waitForTimeout(120);
+            if(!await spin.evaluate(el=>el.getAnimations({subtree:true}).length===8&&el.getAnimations({subtree:true}).every(a=>a.playState==="paused")))throw Error("paused "+side);
+            let changed=0;
+            for(const ms of [...Array.from({length:16},(_,i)=>i*50),-1]){
+             if(ms===-1)await page.emulateMedia({reducedMotion:"reduce"});
+             await spin.evaluate((el,ms)=>{for(const a of el.getAnimations({subtree:true})){a.pause();a.currentTime=ms}},ms);
+             await page.waitForTimeout(70);
+             if(ms===-1&&await spin.evaluate(el=>!!el.getAnimations({subtree:true}).length))throw Error("motion "+side);
+             const img=await spin.screenshot({path:"/tmp/evidence/"+side+ms+".png"});
+             if(side==="base")results.set(ms,img);
+             else if(!img.equals(results.get(ms)))changed++;
+            }
+            console.log("RESULT",JSON.stringify({side,changed,frames:17,points:720}));
+           }
+          });
+          PROBE
+          mkdir -p /tmp/evidence
+          export AO_PERF_APP=1 AO_PERF_PRODUCTION=1 AO_PERF_BUILD_DIR="$RUNNER_TEMP/site" AO_E2E_PORT=5497
+          sed -i '' 's/60_000/180_000/g' playwright.config.ts
+          for pair in 32-6; do
+            ROWS=${pair%-*} BUSY=${pair#*-} npx playwright test visible435 --workers=1 --retries=0 --reporter=list
+            export AO_PERF_SKIP_BUILD=1
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sidebar-pixels
+          path: /tmp/evidence
