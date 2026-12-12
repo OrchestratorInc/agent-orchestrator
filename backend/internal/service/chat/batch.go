@@ -1,11 +1,9 @@
 package chat
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -54,8 +52,14 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		combined.Origin = batch[0].Origin
 	}
 	clientIDs := make([]string, 0, len(batch))
-	for _, queued := range typedFirst(batch) {
+	// The overflow file is named for the first PR feedback item: AO's items keep
+	// their order however the batch is drawn, so both renders name one file.
+	var firstFeedback string
+	for _, queued := range batch {
 		clientIDs = append(clientIDs, queued.ClientMessageID)
+		if firstFeedback == "" && domain.PRFeedbackClientID(queued.ClientMessageID) {
+			firstFeedback = queued.TurnID
+		}
 		msg := ports.ChatUserMessage{
 			Text: queued.Text, Origin: queued.Origin, ClientMessageID: queued.ClientMessageID,
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
@@ -98,8 +102,8 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			return msg, nil
 		}
 	}
-	if len(batch) > 0 {
-		items = c.fitPRFeedback(ctx, items, clientIDs, overflowToken(batch[0].TurnID))
+	if firstFeedback != "" {
+		items = c.fitPRFeedback(ctx, items, clientIDs, overflowToken(firstFeedback))
 	}
 	if steer != nil {
 		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
@@ -143,7 +147,7 @@ func queuedBatchIDs(batch []domain.QueuedTurn) []string {
 
 // drainRun is how many queued messages, from the front, the next turn takes:
 // everything waiting goes as one input, the user's typed messages included
-// (queuedBatchInput puts those first). It stops before a message sent to
+// (the claim puts those first, see domain.TypedFirst). It stops before a message sent to
 // another agent, which waits for its switch.
 func drainRun(queue []domain.QueuedTurn) int {
 	if len(queue) == 0 {
@@ -154,24 +158,6 @@ func drainRun(queue []domain.QueuedTurn) int {
 		n++
 	}
 	return n
-}
-
-// typedFirst returns batch with the user's own messages first, each group in
-// enqueue order, so the agent reads what the user wrote before what arrived
-// around it.
-func typedFirst(batch []domain.QueuedTurn) []domain.QueuedTurn {
-	ordered := slices.Clone(batch)
-	slices.SortStableFunc(ordered, func(a, b domain.QueuedTurn) int {
-		return cmp.Compare(typedRank(a), typedRank(b))
-	})
-	return ordered
-}
-
-func typedRank(q domain.QueuedTurn) int {
-	if domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser) {
-		return 0
-	}
-	return 1
 }
 
 // fitPRFeedback replaces the batch's PR feedback items with one pointer item
