@@ -1,0 +1,72 @@
+package autohandacp
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// Chat runs the CLI's own ACP server, not the archived autohand-acp adapter.
+func TestConfigureLaunchesTheBuiltInACPServer(t *testing.T) {
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{SystemPrompt: "standing"})
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	if len(args) != 1 || args[0] != "--acp" {
+		t.Fatalf("args = %q, want [--acp]", args)
+	}
+	if len(env) != 0 {
+		t.Fatalf("env = %v, want none", env)
+	}
+}
+
+// Background tasks ask for a text-only launch. Autohand has no verified way
+// to switch its tools off, so the launch is refused instead of run with tools.
+func TestConfigureRefusesTextOnlyLaunches(t *testing.T) {
+	guarded := nativeacp.RefuseDisabledTools("Autohand ACP", configure)
+	if _, _, err := guarded(context.Background(), acpdriver.LaunchConfig{DisableTools: true}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("configure(DisableTools) error = %v, want ErrChatCapabilityUnavailable", err)
+	}
+}
+
+// Every mode short of bypass keeps Autohand in Ask, so gated actions reach
+// AO's permission policy; bypass selects YOLO.
+func TestSessionModeMapsAOApprovalsOntoAutohandModes(t *testing.T) {
+	for permission, want := range map[ports.PermissionMode]string{
+		ports.PermissionModeDefault:           modeAsk,
+		ports.PermissionModeAcceptEdits:       modeAsk,
+		ports.PermissionModeAuto:              modeAsk,
+		ports.PermissionModeBypassPermissions: modeYOLO,
+	} {
+		if got := sessionMode(permission); got != want {
+			t.Fatalf("sessionMode(%q) = %q, want %q", permission, got, want)
+		}
+	}
+}
+
+// A model the session does not list must not stop it from starting.
+func TestSessionOptionsMarkTheModelOptional(t *testing.T) {
+	got := sessionOptions(ports.ChatTurnSettings{Model: " autohandai/fantail "})
+	if len(got) != 1 || got[0].ID != "model" || got[0].Value != "autohandai/fantail" || !got[0].Optional {
+		t.Fatalf("sessionOptions = %+v, want one optional model option", got)
+	}
+	if got := sessionOptions(ports.ChatTurnSettings{}); got != nil {
+		t.Fatalf("sessionOptions(no model) = %+v, want nil", got)
+	}
+}
+
+// Autohand's ACP server ignores system-prompt flags, so AO's standing
+// instructions lead the first prompt.
+func TestSessionPreambleCarriesStandingInstructions(t *testing.T) {
+	if got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "  "}); got != nil {
+		t.Fatalf("sessionPreamble(blank) = %+v, want nil", got)
+	}
+	got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Report with ao."})
+	if len(got) != 1 || got[0].Text == nil || got[0].Text.Text == "" {
+		t.Fatalf("sessionPreamble = %+v, want one text block", got)
+	}
+}
