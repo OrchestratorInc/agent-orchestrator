@@ -6855,6 +6855,7 @@
 	"bots.working.waiting": "Oturumu bekliyor",
 	"bots.working.working": "Üzerinde çalışıyor",
 	"chat.newMessages": "Yeni mesajlar",
+	"chat.delivered": "İletildi",
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",
 	"bots.repos.trayAdd": "Depo",
 	"bots.agent": "Ajan",

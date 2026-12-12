@@ -191,10 +191,9 @@ import {
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
-	LatestSentMessage,
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
-import { latestUserMessageId, timeStampedMessageIds } from "./chatTimeStamps";
+import { timeStampedMessageIds } from "./chatTimeStamps";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -5561,7 +5560,6 @@ export function Timeline({
 	const bubbleReplies = useContext(BubbleReplies);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
 	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
-	const latestSent = useMemo(() => (bubbleReplies ? latestUserMessageId(timelineItems) : undefined), [bubbleReplies, timelineItems]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -6836,7 +6834,6 @@ export function Timeline({
 		<LiveStepChoices.Provider value={liveStepChoices}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
 		<TimeStampedMessages.Provider value={timeStamped}>
-		<LatestSentMessage.Provider value={latestSent}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7202,7 +7199,6 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
-		</LatestSentMessage.Provider>
 		</TimeStampedMessages.Provider>
 		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>

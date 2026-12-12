@@ -6442,6 +6442,7 @@
 	"bots.working.waiting": "Aguardando a sessão",
 	"bots.working.working": "Trabalhando nisso",
 	"chat.newMessages": "Novas mensagens",
+	"chat.delivered": "Entregue",
 	"orchestratorView.pageTitle": "Do que este orquestrador deve cuidar?",
 	"bots.repos.trayAdd": "Repo",
 	"bots.agent": "Agente",

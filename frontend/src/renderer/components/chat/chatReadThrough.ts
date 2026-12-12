@@ -23,7 +23,8 @@ export function useFirstNewMessageId(enabled: boolean, sessionId: string, latest
 	// The newest item when this visit began.
 	const [opened, setOpened] = useState<{ sessionId: string; sequence: number }>();
 	useEffect(() => {
-		if (!enabled || latestSequence === undefined) return;
+		// An empty chat (still loading, or never used) has nothing to have read.
+		if (!enabled || !latestSequence) return;
 		setOpened((current) => (current?.sessionId === sessionId ? current : { sessionId, sequence: latestSequence }));
 		if (document.hidden) return;
 		try {
