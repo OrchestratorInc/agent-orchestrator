@@ -524,6 +524,7 @@ type Manager struct {
 	runBackground     func(func())
 	backgroundWorkers sync.WaitGroup
 	asyncChatSpawnsMu sync.Mutex
+	subagentMu        sync.Mutex
 	asyncChatSpawns   map[domain.SessionID]*asyncChatSpawnRun
 	// provisionObserver hears provision-state writes (SetProvisionObserver).
 	provisionObserver ProvisionObserver
@@ -1169,6 +1170,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	defer func() {
 		resultErr = RelabelSpawnTimeout(resultErr, requestCtx, budget)
 	}()
+	if cfg.Kind == domain.KindSubagent {
+		return m.spawnSubagent(ctx, cfg)
+	}
 	if isBot, err := m.isBotSpawn(ctx, &cfg); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	} else if isBot {
@@ -1234,14 +1238,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		projectPermission = rolePermission
 	}
 	if cfg.ParentSessionID != "" {
-		parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
+		parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 		if sameProject {
-			ceiling := projectPermission
+			// Compared by what each mode allows: Codex's default is full access.
+			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
 			if ceiling == "" && isOrchestrator {
-				ceiling = parentPermission
+				ceiling = domain.PortablePermissionMode(parentHarness, parentPermission)
 				if ceiling == "" {
 					ceiling = ports.PermissionModeAuto
 				}
@@ -1250,23 +1255,22 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
-			if requested != "" && ceiling != "" {
-				allowed := false
-				for _, mode := range ports.PermissionModesStrictestFirst {
-					if mode == requested {
-						allowed = true
-						break
-					}
-					if mode == ceiling {
-						break
-					}
-				}
-				if !allowed {
-					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
-				}
-			}
 			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
 				cfg.AgentConfig.Permissions = parentPermission
+				if requested == "" {
+					requested = parentPermission
+				}
+			}
+			if requested != "" && ceiling != "" {
+				mode := domain.PortablePermissionMode(resolvedHarness, requested)
+				if permissionRank(mode) > permissionRank(ceiling) {
+					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, mode, ceiling)
+				}
+			}
+		}
+		if !sameProject || !isOrchestrator {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config); err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
 	}
@@ -2447,35 +2451,35 @@ func containsString(values []string, value string) bool {
 // inheritedSpawnPermissions identifies an in-project parent and derives a
 // worker override only from an orchestrator. Saved Chat settings take precedence
 // over the orchestrator's starting permission mode.
-func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (domain.PermissionMode, bool, bool, error) {
+func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (domain.AgentHarness, domain.PermissionMode, bool, bool, error) {
 	parent, ok, err := m.store.GetSession(ctx, parentID)
 	if err != nil {
-		return "", false, false, errors.Errorf("load parent session %s: %w", parentID, err)
+		return "", "", false, false, errors.Errorf("load parent session %s: %w", parentID, err)
 	}
 	if !ok || parent.ProjectID != projectID {
-		return "", false, false, nil
+		return "", "", false, false, nil
 	}
 	if parent.Kind != domain.KindOrchestrator {
 		// AO_SESSION_ID is available in every session, not only orchestrators.
 		// Workers do not provide an inherited mode, but the project's ceiling
 		// still applies to a worker-initiated spawn.
-		return "", false, true, nil
+		return "", "", false, true, nil
 	}
 	conversations, ok := m.store.(conversationSettingsStore)
 	if !ok {
-		return parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.Permissions, true, true, nil
 	}
 	conversation, err := conversations.ConversationForSession(ctx, parentID)
 	if errors.Is(err, domain.ErrNoConversation) {
-		return parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.Permissions, true, true, nil
 	}
 	if err != nil {
-		return "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
+		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
 	if conversation.Settings.ApprovalMode != "" {
-		return conversation.Settings.ApprovalMode, true, true, nil
+		return parent.Harness, conversation.Settings.ApprovalMode, true, true, nil
 	}
-	return parent.Metadata.Permissions, true, true, nil
+	return parent.Harness, parent.Metadata.Permissions, true, true, nil
 }
 
 // loadProject loads the project record so spawn can resolve its per-project
@@ -3526,6 +3530,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
+	if err := m.EndSubagents(ctx, id); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
+	}
 	if m.isBotSession(rec) {
 		return m.killBot(ctx, rec)
 	}
@@ -3692,6 +3699,9 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	}
 	if !ok || rec.IsTerminated {
 		return nil
+	}
+	if err := m.EndSubagents(ctx, id); err != nil {
+		return errors.Errorf("retire replacement %s: end subagents: %w", id, err)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
@@ -4203,6 +4213,27 @@ func (m *Manager) HibernateIdleChats(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// HibernateIdleSubagents does the same for subagents only.
+func (m *Manager) HibernateIdleSubagents(ctx context.Context) error {
+	lister, ok := m.store.(interface {
+		ListLiveSubagents(context.Context) ([]domain.LiveSubagent, error)
+	})
+	if !ok {
+		return nil
+	}
+	subagents, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, subagent := range subagents {
+		if subagent.Activity == domain.ActivityIdle {
+			errs = append(errs, m.hibernateEligibleChat(ctx, subagent.ID))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID) error {
 	hibernator, ok := m.chat.(interface {
 		HibernateChat(context.Context, domain.SessionID) (bool, error)
@@ -4516,6 +4547,9 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 ) (RestoreResult, error) {
 	if m.isBotSession(rec) {
 		return m.resumeBotRecord(ctx, operation, rec, forceFresh, requireNativeHistory, reservedGeneration)
+	}
+	if rec.BorrowsWorkspace() {
+		return m.resumeSubagent(ctx, operation, rec, requireNativeHistory, false, reservedGeneration)
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -5194,6 +5228,13 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	}
 	if m.isBotSession(rec) {
 		return m.reconcileBot(ctx, rec)
+	}
+	if rec.BorrowsWorkspace() {
+		if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+			return nil
+		}
+		_, err := m.resumeSubagent(ctx, "reconcile", rec, false, false, "")
+		return err
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -7600,6 +7641,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if err != nil {
 		return "", err
 	}
+	if kind == domain.KindSubagent {
+		rec, err := m.getRecord(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
+	}
 	// The first-run chat's agent answers questions and may add a first
 	// project; it gets the onboarding guide instead of the worker role and none
 	// of the artifact or computer-use guidance.
@@ -7607,6 +7655,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
+		Chat:       chat,
 		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}

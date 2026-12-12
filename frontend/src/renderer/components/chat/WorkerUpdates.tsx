@@ -26,6 +26,7 @@ import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
+import { isSubagentSpawn } from "./subagent-team";
 
 export interface WorkerUpdate {
 	key: string;
@@ -807,7 +808,7 @@ function completedActionTarget(item: ConversationItem, action: string): string |
  * the session exists, well before the provider reports `ao spawn` finished.
  */
 export function spawnedBy(item: ConversationItem): string | undefined {
-	return completedActionTarget(item, "session.spawned");
+	return isSubagentSpawn(item) ? undefined : completedActionTarget(item, "session.spawned");
 }
 
 /** A worker a recorded spawn started, with the name, harness and link the record carries. */

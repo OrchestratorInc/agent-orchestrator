@@ -2558,6 +2558,13 @@ html[data-new-desktop-ui] .chat-tree {
 	--chat-tree-elbow: 5px;
 	--chat-tree-indent: calc(var(--chat-tree-x) + var(--chat-tree-arm) + 4px);
 	--chat-tree-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
+	/* A straight arm with a round above and below where it leaves the spine. */
+	--chat-tree-arm-paint:
+		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
 	margin-left: 0;
 	border-left: 0;
 	padding-left: var(--chat-tree-indent);
@@ -2589,12 +2596,7 @@ html[data-new-desktop-ui] .chat-tree > :not(:last-child)::after {
 	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
 	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
 	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
-	background:
-		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
+	background: var(--chat-tree-arm-paint);
 }
 
 /* The last child: the spine runs down to its header and turns into its arm. */
@@ -3957,9 +3959,45 @@ html:not([data-new-desktop-ui]) {
 		background: var(--thread-arm);
 	}
 }
-/* Interface v2 has no rail on a subagent team: its rows keep their plain inset. */
-html[data-new-desktop-ui] .subagent-thread {
-	padding-left: 12px;
+/* Interface v2: a subagent team hangs from the chat's tree rail (`.chat-tree`), its spine
+   under the first (18px) mark in the team's row. An agent's row is one or two lines tall
+   and can open its conversation under itself, so the row (`data-thread-anchor`), not the
+   list item, draws the arm at its own middle; the list item keeps the spine. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread {
+	--chat-tree-x: 9px;
+	--chat-tree-gap: 0px;
+	padding-left: var(--chat-tree-indent);
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li::after,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child::before {
+	display: none;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor],
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor] {
+	position: relative;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor]::before {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	top: calc(50% - var(--chat-tree-stroke) / 2 - var(--chat-tree-fillet));
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
+	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
+	background: var(--chat-tree-arm-paint);
+}
+/* The last agent: the spine runs down to its row's middle and turns into its arm. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [data-thread-anchor]::before {
+	top: 0;
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) - var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) + var(--chat-tree-stroke) / 2);
+	height: calc(50% + var(--chat-tree-stroke) / 2);
+	border-left: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom-left-radius: var(--chat-tree-elbow);
+	background: none;
 }
 
 /* Keep Worked disclosure motion in lockstep with tool-call accordions. Radix

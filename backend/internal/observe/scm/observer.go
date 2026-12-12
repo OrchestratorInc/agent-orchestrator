@@ -1346,7 +1346,7 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 	out := map[string]*subject{}
 	var sessionRepos []sessionRepo
 	for _, sess := range sessions {
-		if sess.IsTerminated {
+		if sess.IsTerminated || sess.Kind == domain.KindSubagent {
 			continue
 		}
 		branch := strings.TrimSpace(sess.Metadata.Branch)
