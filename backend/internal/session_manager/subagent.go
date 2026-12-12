@@ -14,19 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const (
-	maxSubagentDepth      = 3
-	maxWorkingPerParent   = 6
-	maxWorkingPerTree     = 12
-	maxSubagentNameLength = 60
-)
+const maxSubagentNameLength = 60
 
-var (
-	// ErrSubagentInvalid reports a subagent spawn the daemon refuses.
-	ErrSubagentInvalid = errors.New("cannot start a subagent")
-	// ErrSubagentLimit reports a subagent past the depth or count limit.
-	ErrSubagentLimit = errors.New("subagent limit reached")
-)
+// ErrSubagentInvalid reports a subagent spawn the daemon refuses.
+var ErrSubagentInvalid = errors.New("cannot start a subagent")
 
 type subagentLaunch struct {
 	cfg          ports.SpawnConfig
@@ -208,39 +199,15 @@ func subagentName(prompt string) string {
 	return strings.TrimSpace(string([]rune(line)[:maxSubagentNameLength-1])) + "…"
 }
 
-// createSubagent checks the limits and creates the row as one step, so parallel starts cannot pass them together.
 func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	m.subagentMu.Lock()
 	defer m.subagentMu.Unlock()
-	recs, err := m.familyRecords(ctx, seed.ProjectID)
+	parent, found, err := m.store.GetSession(ctx, seed.ParentSessionID)
 	if err != nil {
 		return domain.SessionRecord{}, false, err
 	}
-	byID := make(map[domain.SessionID]domain.SessionRecord, len(recs))
-	for _, rec := range recs {
-		byID[rec.ID] = rec
-	}
-	if parent, ok := byID[seed.ParentSessionID]; !ok || parent.IsTerminated || m.sessionEnding(parent.ID) {
+	if !found || parent.IsTerminated || m.sessionEnding(parent.ID) {
 		return domain.SessionRecord{}, false, errors.Errorf("%w: start it from a running session", ErrSubagentInvalid)
-	}
-	if depth := subagentDepth(byID, seed); depth > maxSubagentDepth {
-		return domain.SessionRecord{}, false, errors.Errorf("%w: subagents nest at most %d deep; do this work yourself", ErrSubagentLimit, maxSubagentDepth)
-	}
-	root := subagentRoot(byID, seed)
-	siblings, tree := 0, 0
-	for _, rec := range recs {
-		if rec.Kind != domain.KindSubagent || !subagentWorking(rec) {
-			continue
-		}
-		if rec.ParentSessionID == seed.ParentSessionID {
-			siblings++
-		}
-		if subagentRoot(byID, rec) == root {
-			tree++
-		}
-	}
-	if siblings >= maxWorkingPerParent || tree >= maxWorkingPerTree {
-		return domain.SessionRecord{}, false, errors.Errorf("%w: %d of your subagents are working (at most %d, and %d in one tree); wait for one to finish", ErrSubagentLimit, siblings, maxWorkingPerParent, maxWorkingPerTree)
 	}
 	if seed.ClientRequestID != "" {
 		return m.store.CreateClientRequestSession(ctx, seed)
@@ -256,57 +223,19 @@ func (m *Manager) sessionEnding(id domain.SessionID) bool {
 	return operation == agentOperationKill || operation == agentOperationRetire
 }
 
-func (m *Manager) familyRecords(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
-	if project == "" {
-		return m.store.ListAllSessions(ctx)
-	}
-	return m.store.ListSessions(ctx, project)
-}
-
-func subagentWorking(rec domain.SessionRecord) bool {
-	if rec.IsTerminated {
-		return false
-	}
-	if state := rec.ProvisionState.WithDefault(); state != domain.SessionProvisionReady {
-		return state.IsProvisioning()
-	}
-	return rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited
-}
-
-func subagentDepth(byID map[domain.SessionID]domain.SessionRecord, rec domain.SessionRecord) int {
-	depth := 0
-	for seen := 0; seen <= len(byID); seen++ {
-		if rec.Kind == domain.KindSubagent {
-			depth++
-		}
-		parent, ok := byID[rec.ParentSessionID]
-		if !ok {
-			break
-		}
-		rec = parent
-	}
-	return depth
-}
-
-func subagentRoot(byID map[domain.SessionID]domain.SessionRecord, rec domain.SessionRecord) domain.SessionID {
-	for seen := 0; seen <= len(byID) && rec.Kind == domain.KindSubagent; seen++ {
-		parent, ok := byID[rec.ParentSessionID]
-		if !ok {
-			return rec.ParentSessionID
-		}
-		rec = parent
-	}
-	return rec.ID
-}
-
 // sessionWorkspace is the folder rec works in: its own, or for a subagent that has none the nearest ancestor's.
 func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
-	for depth := 0; rec.BorrowsWorkspace(); depth++ {
+	seen := make(map[domain.SessionID]bool)
+	for rec.BorrowsWorkspace() {
+		if seen[rec.ID] {
+			return ports.WorkspaceInfo{}, errors.Errorf("%w: cycle in subagent parents at %s", ErrSubagentInvalid, rec.ID)
+		}
+		seen[rec.ID] = true
 		parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
-		if !found || parent.IsTerminated || depth > maxSubagentDepth {
+		if !found || parent.IsTerminated {
 			return ports.WorkspaceInfo{}, errors.Errorf("%w: the session it works for has ended", ErrSubagentInvalid)
 		}
 		rec = parent
@@ -548,7 +477,13 @@ func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 }
 
 func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]domain.SessionRecord, error) {
-	recs, err := m.familyRecords(ctx, rec.ProjectID)
+	var recs []domain.SessionRecord
+	var err error
+	if rec.ProjectID == "" {
+		recs, err = m.store.ListAllSessions(ctx)
+	} else {
+		recs, err = m.store.ListSessions(ctx, rec.ProjectID)
+	}
 	return slices.DeleteFunc(recs, func(child domain.SessionRecord) bool {
 		return child.Kind != domain.KindSubagent || child.ParentSessionID != rec.ID
 	}), err
@@ -656,11 +591,7 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 }
 
 func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
-	canStart, err := m.canStartSubagents(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	sections := []string{subagentPrompt(canStart, isolated), "## Git\n\n" + worktreeRule}
+	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",
@@ -681,20 +612,4 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 	sections = append(sections, m.skillIndexPrompt(ctx, id, true), timeZonePrompt(userTimeZone(ctx, m.dataDir)))
 	sections = slices.DeleteFunc(sections, func(section string) bool { return strings.TrimSpace(section) == "" })
 	return strings.Join(sections, "\n\n"), nil
-}
-
-func (m *Manager) canStartSubagents(ctx context.Context, id domain.SessionID) (bool, error) {
-	rec, found, err := m.store.GetSession(ctx, id)
-	if err != nil || !found {
-		return false, err
-	}
-	recs, err := m.familyRecords(ctx, rec.ProjectID)
-	if err != nil {
-		return false, err
-	}
-	byID := make(map[domain.SessionID]domain.SessionRecord, len(recs))
-	for _, rec := range recs {
-		byID[rec.ID] = rec
-	}
-	return subagentDepth(byID, rec) < maxSubagentDepth, nil
 }

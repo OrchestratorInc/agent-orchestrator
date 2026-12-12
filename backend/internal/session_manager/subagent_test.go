@@ -164,37 +164,36 @@ func TestArchiveAndDeleteTakeSubagentsAlong(t *testing.T) {
 	}
 }
 
-func TestSubagentLimits(t *testing.T) {
-	m, st, _ := newChatManager(t, &recordingLauncher{})
-	deferredBackground(m)
+func TestSubagentsShareWorkspaceAcrossWideAndDeepTrees(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	deferred := deferredBackground(m)
 	parent := subagentParent(t, st, ports.PermissionModeAuto)
-	last := parent.ID
-	for depth := 1; depth <= maxSubagentDepth; depth++ {
-		rec, _, _, err := m.Spawn(context.Background(), subagentConfig(last))
+	spawn := func(id domain.SessionID) domain.SessionID {
+		t.Helper()
+		rec, _, _, err := m.Spawn(t.Context(), subagentConfig(id))
 		if err != nil {
-			t.Fatalf("depth %d: %v", depth, err)
+			t.Fatalf("start under %s: %v", id, err)
 		}
-		last = rec.ID
+		return rec.ID
 	}
-	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(last)); !errors.Is(err, ErrSubagentLimit) {
-		t.Fatalf("depth %d: err = %v, want ErrSubagentLimit", maxSubagentDepth+1, err)
+	var last domain.SessionID
+	for range 8 {
+		last = spawn(parent.ID)
 	}
-	for i := 1; i < maxWorkingPerParent; i++ {
-		if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); err != nil {
-			t.Fatalf("subagent %d: %v", i, err)
+	for range 8 {
+		last = spawn(last)
+	}
+	for _, work := range *deferred {
+		work()
+	}
+	if len(launcher.started) != 16 {
+		t.Fatalf("started %d chats, want 16", len(launcher.started))
+	}
+	for _, chat := range launcher.started {
+		if chat.WorkspacePath != parent.Metadata.WorkspacePath {
+			t.Fatalf("%s started in %q, want %q", chat.SessionID, chat.WorkspacePath, parent.Metadata.WorkspacePath)
 		}
-	}
-	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentLimit) {
-		t.Fatalf("err = %v, want ErrSubagentLimit", err)
-	}
-	for id, rec := range st.sessions {
-		if rec.Kind == domain.KindSubagent {
-			rec.ProvisionState, rec.Activity.State = domain.SessionProvisionReady, domain.ActivityIdle
-			st.sessions[id] = rec
-		}
-	}
-	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); err != nil {
-		t.Fatalf("finished subagents still count: %v", err)
 	}
 }
 

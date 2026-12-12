@@ -2361,10 +2361,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrSubagentLimit):
-		return apierr.Conflict("SUBAGENT_LIMIT", subagentErrorText(err), nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
-		return apierr.Invalid("SUBAGENT_INVALID", subagentErrorText(err), nil)
+		return apierr.Invalid("SUBAGENT_INVALID", strings.TrimPrefix(err.Error(), "spawn: "), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
@@ -2534,10 +2532,6 @@ func projectNotARepoError(err error) error {
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
-func subagentErrorText(err error) string {
-	return strings.TrimPrefix(err.Error(), "spawn: ")
-}
-
 func toSpawnAPIError(err error) error {
 	if err == nil {
 		return nil

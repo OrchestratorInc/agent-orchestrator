@@ -5,8 +5,8 @@ Start subagents on any installed agent, list them, and collect their results.
 A subagent is a helper for one session. It works in that session's folder,
 sees its uncommitted changes, and shows in that session's Subagents tab instead
 of the sidebar. It is held to that session's permission mode, ends with it, and
-can start subagents of its own up to 3 deep. For work that needs its own branch
-and pull request, use [`ao spawn`](spawn.md).
+can start subagents of its own. For work that needs its own branch and pull
+request, use [`ao spawn`](spawn.md).
 
 ## Syntax
 
