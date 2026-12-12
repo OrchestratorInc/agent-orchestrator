@@ -16,6 +16,7 @@ function renderCombobox(
 			aria-label="Worker model"
 			value=""
 			models={models}
+			catalogLoaded={overrides.catalogLoaded ?? true}
 			allowCustom
 			onChange={onChange}
 			onCustom={onCustom}
@@ -37,6 +38,7 @@ describe("AgentModelCombobox", () => {
 					{ id: "capable", label: "Capable", efforts: ["low", "high"] },
 					{ id: "plain", label: "Plain", efforts: ["default", "low"], defaultEffort: "low" },
 				]}
+				catalogLoaded={true}
 				onChange={setModel} onCustom={setModel} compact
 				tuning={{ effort, onEffortChange: setEffort }} />;
 		}
@@ -206,6 +208,7 @@ describe("AgentModelCombobox", () => {
 			const [effort, setEffort] = useState("");
 			return <AgentModelCombobox aria-label="Worker model" value={model}
 				models={[{ id: "plain", label: "Plain" }]}
+				catalogLoaded={true}
 				onChange={setModel} onCustom={setModel} compact
 				tuning={{ effort, onEffortChange: setEffort }} />;
 		}
@@ -644,7 +647,7 @@ describe("AgentModelCombobox", () => {
 		expect(onChange).toHaveBeenCalledWith("claude-opus-4-8-thinking-high");
 	});
 
-	it("renders an unverified effort picker when a gateway or off-catalog model has no reported efforts", async () => {
+	it("renders an unverified effort picker for a configured gateway with no reported efforts", async () => {
 		const onEffortChange = vi.fn();
 		const onValidityChange = vi.fn();
 		renderCombobox(
@@ -652,16 +655,43 @@ describe("AgentModelCombobox", () => {
 			{
 				value: "glm-5",
 				effortPlacement: "chip",
+				catalogSource: "configured",
 				tuning: { effort: "", onEffortChange, onValidityChange, roleLabel: "Worker" },
 			},
 		);
 		expect(onEffortChange).not.toHaveBeenCalled();
 		expect(onValidityChange).toHaveBeenLastCalledWith(true);
 		const effortButton = screen.getByRole("button", { name: "Worker Effort" });
-		expect(effortButton).toHaveTextContent("(unverified)");
+		expect(effortButton).not.toHaveTextContent("unverified");
 		await userEvent.click(effortButton);
 		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("menuitemradio", { name: "Medium" }));
 		expect(onEffortChange).toHaveBeenCalledWith("medium");
+	});
+
+	it("waits for the catalog before guessing efforts for an unlisted model", () => {
+		const onEffortChange = vi.fn();
+		const view = renderCombobox(
+			[],
+			{
+				value: "custom-model",
+				effortPlacement: "chip",
+				catalogLoaded: false,
+				tuning: { effort: "high", onEffortChange, roleLabel: "Worker" },
+			},
+		);
+		expect(screen.queryByRole("button", { name: "Worker Effort" })).not.toBeInTheDocument();
+		view.rerender(
+			<AgentModelCombobox
+				aria-label="Worker model"
+				value="custom-model"
+				models={[]}
+				effortPlacement="chip"
+				catalogLoaded={true}
+				tuning={{ effort: "high", onEffortChange, roleLabel: "Worker" }}
+				onChange={vi.fn()}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toBeInTheDocument();
 	});
 });

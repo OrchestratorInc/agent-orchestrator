@@ -5,16 +5,37 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
+import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger, useCloseOptionSubmenu } from "../ui/option-menu";
+import { listsModelVariants } from "../../lib/model-variants";
 
 export const FALLBACK_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+export const CUSTOM_EFFORT_MAX_LENGTH = 32;
 
-export function resolveEffortChoices(reportedEfforts: readonly string[] | undefined, hasModel: boolean): {
+const CUSTOM_EFFORT_ALIASES: Record<string, string> = {
+	"extra high": "xhigh",
+	"extra-high": "xhigh",
+	"x-high": "xhigh",
+	"x high": "xhigh",
+};
+
+/** A typed effort as the level that is sent, or undefined when it is not a usable effort. */
+export function normalizeCustomEffort(value: string): string | undefined {
+	const next = value.trim().toLowerCase().replace(/\s+/g, " ");
+	if (!next || next === "default" || next.length > CUSTOM_EFFORT_MAX_LENGTH) return undefined;
+	return CUSTOM_EFFORT_ALIASES[next] ?? next;
+}
+
+/** Unreported efforts are only guessed for a model the catalog does not list, or a configured gateway. */
+export function allowsUnverifiedEffortFallback(agentId: string | undefined, catalogLoaded: boolean, modelListed: boolean, gateway: boolean): boolean {
+	return catalogLoaded && !listsModelVariants(agentId) && (!modelListed || gateway);
+}
+
+export function resolveEffortChoices(reportedEfforts: readonly string[] | undefined, offerFallback: boolean): {
 	choices: string[];
 	unverified: boolean;
 } {
 	if (reportedEfforts === undefined) {
-		return hasModel ? { choices: [...FALLBACK_EFFORT_LEVELS], unverified: true } : { choices: [], unverified: false };
+		return offerFallback ? { choices: [...FALLBACK_EFFORT_LEVELS], unverified: true } : { choices: [], unverified: false };
 	}
 	const explicit = reportedEfforts.filter((value) => value && value.toLowerCase() !== "default");
 	return { choices: explicit, unverified: false };
@@ -35,6 +56,8 @@ export type EffortMenuProps = {
 	unverified?: boolean;
 	/** Chat composer menus: 12px rows with muted inactive items, like the model list. */
 	compact?: boolean;
+	/** Called after a custom effort is applied, so the menu can close. */
+	onApplied?: () => void;
 };
 
 const EFFORT_LEVEL_KEYS = {
@@ -79,9 +102,11 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 	return effortLevelKey(reported) ? formatEffortLabel(reported, t) : followLabel;
 }
 
-export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, compact = false }: EffortMenuProps) {
+export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, compact = false, onApplied }: EffortMenuProps) {
 	const { t } = useTranslation();
+	const closeSubmenu = useCloseOptionSubmenu();
 	const [customEffort, setCustomEffort] = useState("");
+	const normalizedCustomEffort = normalizeCustomEffort(customEffort);
 	const customInputRef = useRef<HTMLInputElement>(null);
 	const rowSize = compact ? "text-xs" : "text-control";
 	const levels = choices.filter((choice) => choice.value !== defaultValue && choice.value.toLowerCase() !== "default");
@@ -123,10 +148,11 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 					onSubmit={(event) => {
 						event.preventDefault();
 						event.stopPropagation();
-						const next = customEffort.trim();
-						if (!next) return;
-						onChange(next);
+						if (!normalizedCustomEffort) return;
+						onChange(normalizedCustomEffort);
 						setCustomEffort("");
+						onApplied?.();
+						closeSubmenu?.();
 					}}
 				>
 					<Input
@@ -138,9 +164,10 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 						}}
 						placeholder={t("settings.models.customEffortPlaceholder")}
 						aria-label={t("settings.models.customEffortPlaceholder")}
+						maxLength={CUSTOM_EFFORT_MAX_LENGTH}
 						className="h-7 min-w-0 flex-1 text-xs"
 					/>
-					<Button type="submit" size="sm" variant="secondary" disabled={!customEffort.trim()}>
+					<Button type="submit" size="sm" variant="secondary" disabled={!normalizedCustomEffort}>
 						{t("common.apply")}
 					</Button>
 				</form>
@@ -151,6 +178,7 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 
 export function EffortPicker(props: EffortMenuProps & { disabled?: boolean; label?: string; triggerClassName?: string; triggerVariant?: "secondary" | "ghost"; menuClassName?: string; footer?: ReactNode; /** Trigger text while following the default; "Effort" when omitted. */ followLabel?: string }) {
 	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
 	const following = props.value === (props.defaultValue ?? "") || (!props.value && props.defaultValue === "default");
 	const label = effortDisplayLabel({
 		value: following ? "" : props.value,
@@ -160,11 +188,10 @@ export function EffortPicker(props: EffortMenuProps & { disabled?: boolean; labe
 		defaultEffort: props.defaultEffort,
 	});
 	if (!props.choices.some((choice) => choice.value && choice.value.toLowerCase() !== "default") && (!props.value || following)) return null;
-	return <OptionMenu>
+	return <OptionMenu open={open} onOpenChange={setOpen}>
 		<OptionMenuTrigger variant={props.triggerVariant} disabled={props.disabled} aria-label={props.label || t("settings.models.effort")} title={props.unverified ? t("settings.models.unverifiedEfforts") : undefined} className={props.triggerClassName}>
 			<span className="min-w-0 truncate">{label}</span>
-			{props.unverified ? <span className="shrink-0 text-caption text-muted-foreground">({t("settings.models.unverifiedTag")})</span> : null}
 		</OptionMenuTrigger>
-		<OptionMenuContent align="end" className={cn("w-[min(16rem,calc(100vw-2rem))]! min-w-0! max-w-[calc(100vw-2rem)]!", props.menuClassName)}><EffortMenuItems {...props} />{props.footer ? <div className="mt-1 border-t border-border pt-1">{props.footer}</div> : null}</OptionMenuContent>
+		<OptionMenuContent align="end" className={cn("w-[min(16rem,calc(100vw-2rem))]! min-w-0! max-w-[calc(100vw-2rem)]!", props.menuClassName)}><EffortMenuItems {...props} onApplied={() => { props.onApplied?.(); setOpen(false); }} />{props.footer ? <div className="mt-1 border-t border-border pt-1">{props.footer}</div> : null}</OptionMenuContent>
 	</OptionMenu>;
 }

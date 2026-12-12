@@ -108,18 +108,18 @@ describe("ModelTuningControls", () => {
 		expect(change).toHaveBeenLastCalledWith("");
 	});
 
-	it("falls back to unverified low/medium/high and custom entry when efforts are unreported", async () => {
+	it("falls back to unverified low/medium/high and custom entry for a configured gateway", async () => {
 		const change = vi.fn();
 		const validity = vi.fn();
 		const parentSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
 		render(
 			<form onSubmit={parentSubmit}>
-				<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" onEffortChange={change} onValidityChange={validity} variant="settings" />
+				<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" catalogSource="configured" onEffortChange={change} onValidityChange={validity} variant="settings" />
 			</form>,
 		);
 		expect(validity).toHaveBeenLastCalledWith(true);
 		const trigger = screen.getByRole("button", { name: "Effort" });
-		expect(trigger).toHaveTextContent("(unverified)");
+		expect(trigger).not.toHaveTextContent("unverified");
 		await userEvent.click(trigger);
 		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
@@ -133,12 +133,35 @@ describe("ModelTuningControls", () => {
 		expect(parentSubmit).not.toHaveBeenCalled();
 	});
 
+	it("does not guess efforts for a listed model whose catalog reports none", () => {
+		render(<ModelTuningControls models={[{ id: "plain", label: "Plain" }]} model="plain" effort="" onEffortChange={vi.fn()} variant="composer" />);
+		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+	});
+
+	it("resets an effort carried onto a model the catalog does not list", () => {
+		const change = vi.fn();
+		const view = render(<ModelTuningControls models={models} model="capable" effort="high" onEffortChange={change} variant="composer" />);
+		view.rerender(<ModelTuningControls models={models} model="custom" effort="high" onEffortChange={change} variant="composer" />);
+		expect(change).toHaveBeenCalledWith("");
+	});
+
+	it("waits for the catalog before resetting or guessing an unlisted model", () => {
+		const change = vi.fn();
+		const validity = vi.fn();
+		const view = render(<ModelTuningControls models={undefined} model="capable" effort="high" onEffortChange={change} onValidityChange={validity} variant="composer" />);
+		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+		expect(change).not.toHaveBeenCalled();
+		expect(validity).toHaveBeenLastCalledWith(true);
+		view.rerender(<ModelTuningControls models={models} model="custom" effort="high" onEffortChange={change} onValidityChange={validity} variant="composer" />);
+		expect(screen.getByRole("button", { name: "Effort" })).toBeInTheDocument();
+	});
+
 	it("falls back to unverified effort choices for an unlisted custom model with lenient validation", async () => {
 		const validity = vi.fn();
 		render(<ModelTuningControls models={models} model="custom" effort="high" onEffortChange={vi.fn()} onValidityChange={validity} variant="composer" />);
 		expect(validity).toHaveBeenLastCalledWith(true);
 		const trigger = screen.getByRole("button", { name: "Effort" });
-		expect(trigger).toHaveTextContent("(unverified)");
+		expect(trigger).not.toHaveTextContent("unverified");
 		await userEvent.click(trigger);
 		expect(screen.getByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "Medium" })).toBeInTheDocument();

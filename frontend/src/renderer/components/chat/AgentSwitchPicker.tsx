@@ -581,7 +581,7 @@ export function AgentModelPicker({
 			<OptionMenuSub key="effort" closeOnSelect>
 				<OptionMenuSubTrigger
 					label={t("agentSwitch.effort")}
-					value={`${source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}${source.unverifiedEfforts ? ` (${t("settings.models.unverifiedTag")})` : ""}`}
+					value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}
 				/>
 				<OptionMenuSubContent align="end" sideOffset={10} className={SUB_CLASS}>
 					{source.unverifiedEfforts ? <div className="px-2 py-1 text-caption text-muted-foreground">{t("settings.models.unverifiedEfforts")}</div> : null}

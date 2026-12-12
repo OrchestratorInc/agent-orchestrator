@@ -33,7 +33,7 @@ import {
 } from "../ui/option-menu";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
-import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
+import { allowsUnverifiedEffortFallback, effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
 import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -42,7 +42,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, autoCompactKind, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { queryShown } from "../../lib/dom-selectors";
-import { listsModelVariants, providerQualifiedChoice } from "../../lib/model-variants";
+import { providerQualifiedChoice } from "../../lib/model-variants";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -235,9 +235,10 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
+	const offerEffortFallback = allowsUnverifiedEffortFallback(harness, !modelsLoading, Boolean(selected ?? fallback), false);
 	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
 		(selected ?? fallback)?.efforts,
-		Boolean((settings.model || selected || fallback) && !listsModelVariants(harness)),
+		offerEffortFallback,
 	);
 	const selectedEffort =
 		settings.reasoningEffort && settings.reasoningEffort !== "default"
@@ -878,7 +879,7 @@ function ModelEffortPicker({
 					<OptionMenuSub closeOnSelect>
 						<OptionMenuSubTrigger
 							label={t("settings.models.effort")}
-							value={`${effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}${unverified ? ` (${t("settings.models.unverifiedTag")})` : ""}`}
+							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}
 						/>
 						<OptionMenuSubContent data-telemetry-surface="model_picker" className={CHAT_MENU_CLASS}>
 							<EffortMenuItems

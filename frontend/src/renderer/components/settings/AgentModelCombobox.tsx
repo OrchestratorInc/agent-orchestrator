@@ -10,7 +10,7 @@ import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
 import { cn } from "../../lib/utils";
 import { ToggleRow } from "../chat/AgentSwitchPicker";
-import { EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "./EffortPicker";
+import { EffortMenuItems, EffortPicker, formatEffortLabel } from "./EffortPicker";
 import { useModelTuning, type ModelTuningControlsProps } from "./ModelTuningControls";
 import { OptionMenuItem, OptionMenuSub, OptionMenuSubContent, OptionMenuSubTrigger } from "../ui/option-menu";
 import { Pressable } from "../ui/pressable";
@@ -92,6 +92,10 @@ export function AgentModelCombobox({
 	agentId,
 	tuning,
 	disabled = false,
+	/** The catalog has answered; an empty list is then a real answer, not a load still in flight. */
+	catalogLoaded,
+	/** A configured gateway catalog may omit efforts for models it can still run. */
+	catalogSource,
 	"aria-label": ariaLabel,
 }: {
 	hostId?: string;
@@ -146,6 +150,10 @@ export function AgentModelCombobox({
 	/** Where the unsupported-effort warning sits in the caller's layout. */
 	warningClassName?: string;
 	disabled?: boolean;
+	/** The catalog has answered; an empty list is then a real answer, not a load still in flight. */
+	catalogLoaded?: boolean;
+	/** A configured gateway catalog may omit efforts for models it can still run. */
+	catalogSource?: string;
 	"aria-label": string;
 }) {
 	const { t } = useTranslation();
@@ -163,7 +171,7 @@ export function AgentModelCombobox({
 	const listedModels = useMemo(() => families
 		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, provider: family.group }))
 		: concreteModels, [concreteModels, families]);
-	const { selected: effortModel, invalidEffort } = useModelTuning({
+	const { selected: effortModel, invalidEffort, effortChoices: effortOptions, unverifiedEfforts } = useModelTuning({
 		models: concreteModels,
 		model: explicitModel,
 		effort: tuning?.effort ?? "",
@@ -171,13 +179,12 @@ export function AgentModelCombobox({
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
+		catalogLoaded,
+		catalogSource,
+		agentId,
 	});
-	const { choices: effortOptions, unverified: unverifiedEfforts } = resolveEffortChoices(
-		effortModel?.efforts,
-		Boolean((explicitModel || effortModel) && !listsModelVariants(agentId)),
-	);
 	const explicitEffort = tuning?.effort?.toLowerCase() === "default" ? "" : tuning?.effort;
-	const showEffort = Boolean(tuning && (effortOptions.length || explicitEffort));
+	const showEffort = Boolean(tuning && catalogLoaded && (effortOptions.length || explicitEffort));
 	const providerEffort = effortModel?.defaultEffort;
 	const defaultEffort = !unverifiedEfforts && providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
 	// No provider default for these levels: AO picks one and saves it when the
@@ -193,11 +200,7 @@ export function AgentModelCombobox({
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
-	const currentEffortLabel = effectiveEffort
-		? formatEffortLabel(effectiveEffort, t)
-		: unverifiedEfforts
-			? `${t("settings.models.effort")} (${t("settings.models.unverifiedTag")})`
-			: t("settings.models.effortNotReported");
+	const currentEffortLabel = effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.models.effortNotReported");
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
 	const allowDirectCustom = entryMode === "direct";
 	const [search, setSearch] = useState("");

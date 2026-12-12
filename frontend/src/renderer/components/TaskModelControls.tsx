@@ -118,6 +118,8 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
+			catalogLoaded={catalog !== undefined}
+			catalogSource={catalog?.source}
 			allowCustom={allowNativeSelection ? catalog?.allowCustom : directEntry}
 			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : directEntry ? "direct" : catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			onCustom={acceptsCustom ? onModelChange : undefined}
@@ -165,7 +167,16 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onEffortReset: props.onEffortReset });
+	const { selected, invalidEffort } = useModelTuning({
+		models,
+		model: selectedModel,
+		effort,
+		onEffortChange,
+		onEffortReset: props.onEffortReset,
+		catalogLoaded: catalog !== undefined,
+		catalogSource: catalog?.source,
+		agentId,
+	});
 	const problemId = useId();
 	const problem = props.warning ?? (invalidEffort ? t("settings.models.unsupportedTuning", { role: "" }) : undefined);
 	// Only an agent with no models to pick, or a level its model no longer offers, cannot be saved;

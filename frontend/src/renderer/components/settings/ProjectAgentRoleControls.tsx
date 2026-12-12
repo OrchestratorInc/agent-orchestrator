@@ -260,6 +260,8 @@ export function AgentModelField({
 				aria-label={label}
 				value={model}
 				models={models}
+				catalogLoaded={catalog !== undefined}
+				catalogSource={catalog?.source}
 				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
