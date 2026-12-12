@@ -1,7 +1,7 @@
 import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import { can } from "./types";
 import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
-import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
+import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant, splitVariantEffort } from "../../../shared/models/model-variants";
 
 export type TurnSettingChoice = {
 	value: string;
@@ -32,6 +32,8 @@ export type TurnSettingRow = {
 	 * default again, even after that default changes.
 	 */
 	defaultValue?: string;
+	/** The folded model an agent's per-effort id runs: an effort picked here saves it in that id's place. */
+	baseModel?: string;
 	choices: TurnSettingChoice[];
 	target:
 		| { kind: "settings"; key: keyof TurnSettings }
@@ -265,7 +267,12 @@ export function usesProviderControls(snapshot: ConversationSnapshot, options: re
 }
 
 export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatModel[], options: ChatConfigOption[]): TurnSettingRow[] {
-	const selectedModel = models.find((model) => model.id === snapshot.settings.model) ?? models.find((model) => model.default);
+	// A session started on an agent's per-effort id ("gemini-4-neon-high") runs the folded model at that effort.
+	const saved = snapshot.settings.model ? splitVariantEffort(snapshot.settings.model) : undefined;
+	const savedVariant = models.some((model) => model.id === snapshot.settings.model) || !saved?.effort
+		? undefined
+		: models.find((model) => model.id === saved.base && model.efforts?.includes(saved.effort!));
+	const selectedModel = models.find((model) => model.id === snapshot.settings.model) ?? savedVariant ?? models.find((model) => model.default);
 	const providerModel = options.some((option) => option.category === "model" || option.id === "model" || option.id === "agent");
 	const providerMode = options.some(isPermissionModeOption);
 	const providerControls = usesProviderControls(snapshot, options);
@@ -290,13 +297,14 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 			target: { kind: "settings", key: "model" },
 		});
 		if (selectedModel?.efforts?.length) {
-			const effort = snapshot.settings.reasoningEffort ?? selectedModel.defaultEffort;
+			const effort = snapshot.settings.reasoningEffort ?? (savedVariant ? saved?.effort : undefined) ?? selectedModel.defaultEffort;
 			rows.push({
 				id: "effort",
 				label: "Effort",
 				value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
 				kind: "select",
 				defaultValue: selectedModel.defaultEffort,
+				...(savedVariant ? { baseModel: savedVariant.id } : {}),
 				choices: selectedModel.efforts.map((value) => ({ value, label: effortChoiceLabel(value), selected: value === effort })),
 				target: { kind: "settings", key: "reasoningEffort" },
 			});
@@ -332,6 +340,8 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 
 // A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
 function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
+	// A list the daemon already folded names each model once with its efforts: the usual Effort row serves it.
+	if (models.some((model) => model.efforts?.length)) return undefined;
 	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
 	if (families.length === models.length) return undefined;
 	const running = selected ? findModelVariant(families, selected.id) : undefined;
@@ -538,6 +548,7 @@ export function turnSettingWrite(settings: TurnSettings, row: TurnSettingRow, ch
 function applyTurnSettingChoice(settings: TurnSettings, row: TurnSettingRow, value: string): TurnSettings {
 	if (row.target.kind !== "settings") return settings;
 	if (row.target.key === "model") return { ...settings, model: value, reasoningEffort: undefined };
+	if (row.baseModel) settings = { ...settings, model: row.baseModel };
 	if (row.defaultValue !== undefined && value === row.defaultValue) return { ...settings, [row.target.key]: undefined };
 	return { ...settings, [row.target.key]: value } as TurnSettings;
 }

@@ -220,6 +220,16 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByText("Thinking")).toBeInTheDocument();
 	});
 
+	it("shows a folded model saved with its effort apart at that effort", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "agy", {
+			models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"], defaultEffort: "high" }],
+			modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [], effort: "low",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(screen.getByRole("menuitem", { name: /Effort.*Low/ })).toBeInTheDocument();
+	});
+
 	it("keeps the settings in place while the agent answers a change", async () => {
 		const user = userEvent.setup();
 		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() }, true);

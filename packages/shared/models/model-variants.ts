@@ -6,7 +6,12 @@
  */
 
 export interface ModelVariant {
+	/** What is sent to run this variant. */
 	id: string;
+	/** The catalog entry it comes from: the variant itself, or the model the daemon folded it into. */
+	source: string;
+	/** The variant at the effort its folded source lists as its default. */
+	sourceDefault?: boolean;
 	/** Absent when the family has no effort levels. */
 	effort?: string;
 	thinking: boolean;
@@ -103,10 +108,71 @@ function baseLabel(label: string): string {
 	return text;
 }
 
-/** Folds a variant-per-setting catalog into one entry per model. Order is kept. */
-export function collapseModelVariants(models: Array<{ id: string; label: string }>): ModelFamily[] {
+/**
+ * The effort a variant id carries, with only that word removed: "claude-4.6-opus-high-thinking" is
+ * "claude-4.6-opus-thinking" at high. The daemon reads ids the same way (backend/pkg/modelvariants).
+ */
+export function splitVariantEffort(id: string): { base: string; effort?: string } {
+	const tokens = id.split("-");
+	const seen = new Set<string>();
+	for (let end = tokens.length; end > 1; end--) {
+		const last = tokens[end - 1].toLowerCase();
+		if ((last === "fast" || last === "thinking") && !seen.has(last)) {
+			seen.add(last);
+			continue;
+		}
+		if (last === "high" && end > 2 && tokens[end - 2].toLowerCase() === "extra") {
+			return { base: [...tokens.slice(0, end - 2), ...tokens.slice(end)].join("-"), effort: "xhigh" };
+		}
+		const previous = tokens[end - 2].toLowerCase();
+		const first = tokens[0].toLowerCase();
+		if (!EFFORT_ORDER.includes(last) || (last === "max" && previous === "codex") || first.startsWith("qwen") || first.startsWith("mistral")) break;
+		return { base: [...tokens.slice(0, end - 1), ...tokens.slice(end)].join("-"), effort: last };
+	}
+	return { base: id };
+}
+
+/** The id that runs a model the daemon folded at one of its efforts: the effort goes before a trailing "-fast". */
+export function modelEffortVariantId(id: string, effort: string | undefined): string {
+	if (!effort || splitVariantEffort(id).effort) return id;
+	return id.endsWith("-fast") ? `${id.slice(0, -"-fast".length)}-${effort}-fast` : `${id}-${effort}`;
+}
+
+/** Whether two ids name the same variant: "gpt-5.5-extra-high" and "gpt-5.5-xhigh" do. */
+export function sameModelVariant(a: string, b: string): boolean {
+	return a === b || variantKey(a) === variantKey(b);
+}
+
+function variantKey(id: string): string {
+	const { base, effort } = splitVariantEffort(id);
+	return `${base}\u0000${effort ?? ""}`;
+}
+
+type CatalogModel = { id: string; label: string; efforts?: string[] | null; defaultEffort?: string | null };
+
+/**
+ * Folds a variant-per-setting catalog into one entry per model. Order is kept. A model the daemon
+ * already folded (it lists its efforts) offers one variant per effort, named as the agent takes it.
+ */
+export function collapseModelVariants(models: CatalogModel[]): ModelFamily[] {
 	const families = new Map<string, { labels: string[]; plain?: string; variants: ModelVariant[] }>();
 	for (const model of models) {
+		if (model.efforts && model.efforts.length > 0) {
+			const parsed = parseVariantId(model.id);
+			const family = families.get(parsed.base) ?? { labels: [], variants: [] };
+			families.set(parsed.base, family);
+			const label = baseLabel(model.label);
+			family.labels.push(label);
+			const defaultEffort = model.defaultEffort && model.efforts.includes(model.defaultEffort) ? model.defaultEffort : model.efforts[0];
+			if (cleanLabel(model.label) === label && !parsed.fast) family.plain ??= modelEffortVariantId(model.id, defaultEffort);
+			for (const effort of model.efforts) {
+				family.variants.push({
+					id: modelEffortVariantId(model.id, effort), source: model.id, effort, thinking: parsed.thinking, fast: parsed.fast,
+					...(effort === defaultEffort ? { sourceDefault: true } : {}),
+				});
+			}
+			continue;
+		}
 		const parsed = parseVariantId(model.id);
 		const family = families.get(parsed.base) ?? { labels: [], variants: [] };
 		families.set(parsed.base, family);
@@ -114,7 +180,7 @@ export function collapseModelVariants(models: Array<{ id: string; label: string 
 		family.labels.push(label);
 		// The entry the agent lists with no qualifier is the model's own default.
 		if (cleanLabel(model.label) === label && !parsed.fast) family.plain ??= model.id;
-		family.variants.push({ id: model.id, effort: parsed.effort, thinking: parsed.thinking, fast: parsed.fast });
+		family.variants.push({ id: model.id, source: model.id, effort: parsed.effort, thinking: parsed.thinking, fast: parsed.fast });
 	}
 	return [...families.entries()].map(([id, family]) => {
 		const explicit = new Set(family.variants.map((variant) => variant.effort).filter(Boolean));
@@ -125,6 +191,8 @@ export function collapseModelVariants(models: Array<{ id: string; label: string 
 		const efforts = EFFORT_ORDER.filter((effort) => variants.some((variant) => variant.effort === effort));
 		const defaultVariant =
 			variants.find((variant) => variant.id === family.plain) ??
+			variants.find((variant) => !variant.fast && variant.sourceDefault) ??
+			variants.find((variant) => variant.sourceDefault) ??
 			variants.find((variant) => !variant.fast && variant.effort === "high") ??
 			variants.find((variant) => !variant.fast && variant.effort === "medium") ??
 			variants.find((variant) => !variant.fast) ??
@@ -142,14 +210,28 @@ export function collapseModelVariants(models: Array<{ id: string; label: string 
 	});
 }
 
-/** The family and variant a variant id belongs to. */
+/**
+ * The family and variant a variant id belongs to. An id the agent listed ("claude-4.6-opus-high-thinking")
+ * finds the variant a folded catalog names "claude-4.6-opus-thinking-high", and a folded model's own id its default.
+ * A folded model's id finds its own default even where its family is named apart ("claude-opus-4-7-thinking").
+ */
 export function findModelVariant(families: ModelFamily[], variantId: string | undefined) {
 	if (!variantId) return undefined;
 	for (const family of families) {
 		const variant = family.variants.find((candidate) => candidate.id === variantId);
 		if (variant) return { family, variant };
 	}
-	return undefined;
+	const key = variantKey(variantId);
+	for (const family of families) {
+		const variant = family.variants.find((candidate) => variantKey(candidate.id) === key);
+		if (variant) return { family, variant };
+	}
+	for (const family of families) {
+		const variant = family.variants.find((candidate) => candidate.source === variantId && candidate.sourceDefault);
+		if (variant) return { family, variant };
+	}
+	const family = families.find((candidate) => candidate.id === variantId);
+	return family ? { family, variant: family.defaultVariant } : undefined;
 }
 
 /** The family's variant closest to the wanted settings: effort over thinking over speed, as not every combination exists. */

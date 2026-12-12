@@ -427,6 +427,71 @@ func TestResolveChatAgentConfigValidatesAndResetsDependentTuning(t *testing.T) {
 	}
 }
 
+func TestResolveAgentConfigMapsFoldedModelEffortToVariant(t *testing.T) {
+	catalog := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{SelectionMode: ports.ModelSelectionCatalog, Models: []ports.AgentModelInfo{
+		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)", IsDefault: true},
+		{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+		{ID: "claude-4.6-opus-high-thinking", Label: "Claude Opus 4.6 High Thinking"},
+		{ID: "claude-4.6-opus-max-thinking", Label: "Claude Opus 4.6 Max Thinking"},
+		{ID: "gpt-5.5", Label: "GPT-5.5"},
+		{ID: "gpt-5.5-extra-high", Label: "GPT-5.5 Extra High"},
+	}})
+	m := &Manager{modelCatalog: tuningCatalog{catalog: catalog}}
+	cases := []struct {
+		harness       domain.AgentHarness
+		model, effort string
+		want          string
+	}{
+		{domain.HarnessAgy, "gemini-4-neon", "low", "gemini-4-neon-low"},
+		{domain.HarnessAgy, "gemini-4-neon", "", "gemini-4-neon-high"},
+		{domain.HarnessAgy, "", "low", "gemini-4-neon-low"},
+		{domain.HarnessAgy, "gemini-4-neon-high", "", "gemini-4-neon-high"},
+		{domain.HarnessCursor, "claude-4.6-opus-thinking", "max", "claude-4.6-opus-max-thinking"},
+		{domain.HarnessCursor, "claude-4.6-opus-thinking-high", "", "claude-4.6-opus-high-thinking"},
+		{domain.HarnessCursor, "gpt-5.5", "xhigh", "gpt-5.5-extra-high"},
+		{domain.HarnessCursor, "gpt-5.5-xhigh", "", "gpt-5.5-extra-high"},
+		{domain.HarnessCursor, "gpt-5.5", "medium", "gpt-5.5"},
+		{domain.HarnessCursor, "custom-model", "", "custom-model"},
+	}
+	for _, tc := range cases {
+		resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: tc.harness,
+			AgentConfig: ports.AgentConfig{Model: tc.model, Effort: tc.effort}, EffortOverride: tc.effort != "",
+		}, domain.ProjectConfig{})
+		if err != nil || resolved.Model != tc.want {
+			t.Errorf("%s %q at %q = %#v, %v; want model %q", tc.harness, tc.model, tc.effort, resolved, err, tc.want)
+		}
+	}
+	_, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor,
+		AgentConfig: ports.AgentConfig{Model: "gpt-5.5-xhigh", Effort: "low"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("an effort the id's model lacks = %v; want ErrUnsupportedEffort", err)
+	}
+	chat, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon"},
+	}, domain.ProjectConfig{})
+	if err != nil || chat.Model != "gemini-4-neon" || chat.Effort != "high" {
+		t.Fatalf("chat spawn = %#v, %v; want the model apart at its default effort", chat, err)
+	}
+	_, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon", Effort: "xhigh"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("unsupported effort error = %v", err)
+	}
+	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon"},
+	}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "max"}})
+	if err != nil || resolved.Model != "gemini-4-neon-high" || resolved.Effort != "high" {
+		t.Fatalf("inherited unsupported effort = %#v, %v; want the default effort instead", resolved, err)
+	}
+}
+
 // refreshRecordingCatalog serves a saved catalog and a rediscovered one. It
 // records the spawn's own (saved) reads in refreshes; a rediscovery runs in
 // the background and is reported on refreshed, when set, after release (when
@@ -773,7 +838,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter") {
+		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, agy, and cursor") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the

@@ -110,6 +110,16 @@ describe("turnSettingsRows", () => {
 		expect(rows[1]?.choices.map((choice) => choice.label)).toEqual(["Medium", "High"]);
 	});
 
+	it("shows a session started on an agent's per-effort id as the folded model at that effort", () => {
+		const models: ChatModel[] = [
+			{ id: "gemini-4-neon", displayName: "Gemini 4 Neon", default: true, efforts: ["low", "high"], defaultEffort: "high" },
+			{ id: "gemini-9-pro", displayName: "Gemini 9 Pro", default: false, efforts: ["low", "high"], defaultEffort: "high" },
+		];
+		const rows = turnSettingsRows(snapshot({ harness: "agy", capabilities: [], settings: { model: "gemini-9-pro-low" } }), models, []);
+		expect(rows.slice(0, 2).map((row) => [row.id, row.value])).toEqual([["model", "Gemini 9 Pro"], ["effort", "Low"]]);
+		expect(turnSettingWrite({ model: "gemini-9-pro-low" }, rows[1]!, "high")).toEqual({ kind: "settings", settings: { model: "gemini-9-pro" } });
+	});
+
 	it("summarizes the selected model and permission level without repeating the harness", () => {
 		const models: ChatModel[] = [{ id: "opus", displayName: "Opus", default: true }];
 		expect(turnSettingsSummary(

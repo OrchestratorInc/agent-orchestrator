@@ -295,6 +295,11 @@ describe("recordedModelName", () => {
 		expect(recordedModelName("claude-code", "haiku", claudeCatalog)).toBe("Haiku 5.5");
 	});
 
+	it("names an agent's per-effort id by the model the daemon folded it into", () => {
+		const folded = [{ id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"], defaultEffort: "high" }];
+		expect(recordedModelName("agy", "gemini-4-neon-high", folded)).toBe("Gemini 4 Neon");
+	});
+
 	it("names a recorded id by its own catalog entry", () => {
 		expect(recordedModelName("claude-code", "claude-haiku-4-5-20251001", claudeCatalog)).toBe("Haiku 4.5");
 	});

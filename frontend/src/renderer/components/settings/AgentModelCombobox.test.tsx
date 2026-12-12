@@ -643,4 +643,17 @@ describe("AgentModelCombobox", () => {
 		await userEvent.click(await screen.findByText("Thinking"));
 		expect(onChange).toHaveBeenCalledWith("claude-opus-4-8-thinking-high");
 	});
+
+	it("shows a folded model saved with its effort apart at that effort, and keeps the two together", async () => {
+		const onEffortChange = vi.fn();
+		const { onChange } = renderCombobox([
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" },
+		], { agentId: "agy", value: "gemini-4-neon", preserveDefaultSelection: true, tuning: { effort: "low", onEffortChange } });
+		expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Low");
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /Reasoning effort/ }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: /High/ }));
+		expect(onChange).toHaveBeenCalledWith("gemini-4-neon-high");
+		expect(onEffortChange).toHaveBeenCalledWith("high");
+	});
 });

@@ -439,6 +439,9 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 }
 
 func (s *Service) gateModels(ctx context.Context, agentID string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
+	if ports.FoldsModelEffortVariants(agentID) {
+		catalog = ports.CollapseModelEffortVariants(catalog)
+	}
 	if s.modelGate == nil {
 		return catalog
 	}
