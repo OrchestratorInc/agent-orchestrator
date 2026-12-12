@@ -410,7 +410,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false }: { 
 				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">
 					<span aria-hidden="true" className="flex shrink-0">
 						{session?.provider
-							? <AgentAvatar provider={session.provider} decorative className="size-4" />
+							? <AgentAvatar provider={session.provider} decorative className="size-icon-md" />
 							: <Bot className="size-icon-sm" />}
 					</span>
 					<span className="flex min-w-0 flex-1 flex-col">
