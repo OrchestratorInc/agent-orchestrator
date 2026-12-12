@@ -197,7 +197,7 @@ These pages also feed `llms.txt`, `llms-full.txt` and `agents.md` (`src/lib/llms
 
 - With access to `OrchestratorInc/ao-landing`, open a companion PR there and link the two PRs. Its CI fails unless every changed string is translated into all locales (`npm run check:i18n`), and `npm run build` with `npm run test:static-facts` passes.
 - Describe what shipped, not what is planned. A change that reaches only nightly builds says "in nightly" on the site, and the claim is updated again when it reaches a stable release.
-- Without access, fill in **Site impact** in this repo's PR description with the pages and the facts that changed, so a maintainer can update the site. Write `Site impact: none` when nothing on the site changes.
+- Without access, fill in **Site impact** in this repo's PR description with the pages and the facts that changed, and when the PR merges `.github/workflows/site-impact.yml` opens an issue in ao-landing from that section. Write `none` there when nothing on the site changes.
 
 ## PR hygiene
 
