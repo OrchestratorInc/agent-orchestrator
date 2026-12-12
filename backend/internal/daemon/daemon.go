@@ -1003,6 +1003,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
 		}()
 	})
+	// PR feedback goes to an agent per session: PRs checked within this window
+	// go together, and Chat feedback parks in the queue for the user's message.
+	lcStack.LCM.SetBatchWindow(2 * time.Second)
+	lcStack.LCM.SetChatQueue(chatSvc)
+	chatSvc.SetDraftClearedHook(lcStack.LCM.KickFeedback)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
 	// pane writes. Holding it here deadlocked every reaction to a hibernated
