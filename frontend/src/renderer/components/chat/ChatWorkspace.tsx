@@ -341,10 +341,7 @@ const CHAT_FONT_SIZE_DEFAULT = 14;
  */
 export const SENT_OUTSIDE_TRANSCRIPT = Symbol("chat.sentOutsideTranscript");
 
-// The daemon enriches this request with the interrupted task and response tail.
-// Continue starts another turn in the existing conversation; it is not an exact
-// execution checkpoint.
-export const CONTINUE_STOPPED_TURN_PROMPT = "Continue from where you stopped.";
+export { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 
 /** The latest turn that still counts is one the user stopped. */
 export function continuableTurnId(snapshot: ConversationSnapshot): string {

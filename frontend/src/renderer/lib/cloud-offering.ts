@@ -35,6 +35,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
+export const TURN_CONTINUE_FEATURE = "turn-continue";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
