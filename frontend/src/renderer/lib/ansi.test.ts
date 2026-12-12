@@ -66,6 +66,19 @@ describe("stripAnsi", () => {
 		expect(stripAnsi("abc\b\bX")).toBe("aXc");
 	});
 
+	it("overwrites by terminal columns, keeping wide and combined characters whole", () => {
+		expect(stripAnsi("12345\r进度")).toBe("进度5");
+		expect(stripAnsi("e\u0301a\rZ")).toBe("Za");
+		expect(stripAnsi("ab\b\b😀")).toBe("😀");
+		expect(stripAnsi("x\r👩‍👩‍👧 done")).toBe("👩‍👩‍👧 done");
+		expect(stripAnsi("[ ] 1/3\r[✅]")).toBe("[✅]1/3");
+	});
+
+	it("blanks the rest of a wide character when half of it is overwritten", () => {
+		expect(stripAnsi("😀\rX")).toBe("X ");
+		expect(stripAnsi("进度\bX")).toBe("进 X");
+	});
+
 	it("keeps carriage-return handling per line", () => {
 		// A carriage return on one line must not reach into the next.
 		expect(stripAnsi("one\rtwo\nfour\rfive")).toBe("two\nfive");
