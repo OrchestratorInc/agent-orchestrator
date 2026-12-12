@@ -1,6 +1,9 @@
 package review
 
 import (
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -93,6 +96,37 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 	}
 }
 
+// OpenCode 2's reviewer policy denies every shell command it does not list, so
+// its prompt names the permitted commands and the shell syntax that is denied.
+func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerOpenCodeV2
+	prompt, _ := reviewTexts(spec)
+	for _, want := range []string{
+		"Your shell runs only these read commands",
+		"`base.sha` in `gh api repos/{owner}/{repo}/pulls/{number}`",
+		"only `--paginate` and `--jq <expression>` (or `-q`), with no quotes",
+		"`git rev-parse`, `git merge-base`, and `git ls-tree`",
+		"read a file at a commit with `git show <commit>:<path>`. Use no `*` or `?` patterns, and no `git -C` or `git --no-pager`",
+		"without pipes, redirections (including `2>&1`), chaining, or environment assignments",
+		"such as `gh pr view`",
+		"The submit commands below are the only pipelines allowed.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("OpenCode 2 review prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if !strings.Contains(prompt, "conclusions.\n\nYour shell runs only") || !strings.Contains(prompt, "allowed.\n\nDo these steps") {
+		t.Fatalf("OpenCode 2 shell rules are not a separate paragraph:\n%s", prompt)
+	}
+
+	spec.Harness = domain.ReviewerClaudeCode
+	prompt, _ = reviewTexts(spec)
+	if strings.Contains(prompt, "Your shell runs only") || !strings.Contains(prompt, "conclusions.\n\nDo these steps") {
+		t.Fatalf("shell rules leaked into another harness's prompt:\n%s", prompt)
+	}
+}
+
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
@@ -111,10 +145,52 @@ func TestSingleLineSubmitExamples(t *testing.T) {
 			if strings.Contains(cmd, "<<") || strings.Contains(cmd, "\n") || !strings.HasPrefix(cmd, "printf '%s'") {
 				t.Errorf("%s expected single-line pipeline, got %q", harness, cmd)
 			}
-			if strings.Contains(cmd, " | base64 --decode | ") != (harness == domain.ReviewerKiro || harness == domain.ReviewerOpenCodeV2) {
+			if strings.Contains(cmd, " | base64 --decode | ") != (harness == domain.ReviewerKiro) {
 				t.Errorf("%s unexpected encoding in %q", harness, cmd)
 			}
 		}
+		if strings.HasSuffix(record, " --body-json -") != (harness == domain.ReviewerOpenCodeV2) {
+			t.Errorf("%s unexpected record body flag in %q", harness, record)
+		}
+	}
+}
+
+// OpenCode 2's policy allows no base64 encoder and denies shell-special
+// characters in printf, so its bodies are JSON with those characters escaped.
+func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
+	post, record, rules := reviewSubmitExamples(LaunchSpec{Harness: domain.ReviewerOpenCodeV2, WorkerID: "worker-1"})
+	if post != "printf '%s' '<review JSON>' | ao review post-github" {
+		t.Fatalf("post = %q", post)
+	}
+	if want := "printf '%s' '<review Markdown as one JSON string>' | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body-json -"; record != want {
+		t.Fatalf("record = %q, want %q", record, want)
+	}
+	for _, r := range "'$`|;&<>" {
+		if want := fmt.Sprintf("%c as \\"+"u%04x", r, r); !strings.Contains(rules, want) {
+			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	for _, want := range []string{`"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews"`, "one JSON string in double quotes", `each newline inside a string as \n and each tab as \t`, "Do not use base64."} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	// Following the instructions literally must produce JSON that decodes to
+	// the original character: exactly one backslash before each u escape.
+	escapes := regexp.MustCompile(`(.) as (\S+u[0-9a-f]{4})`).FindAllStringSubmatch(rules, -1)
+	if len(escapes) != len("'$`|;&<>") {
+		t.Fatalf("found %d escape instructions, want %d:\n%s", len(escapes), len("'$`|;&<>"), rules)
+	}
+	for _, m := range escapes {
+		var decoded string
+		if err := json.Unmarshal([]byte(`"`+m[2]+`"`), &decoded); err != nil || decoded != m[1] {
+			t.Errorf("escape %q for %q decodes to %q (err %v), want the character itself", m[2], m[1], decoded, err)
+		}
+	}
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerOpenCodeV2
+	if prompt, _ := reviewTexts(spec); strings.Contains(prompt, "base64 --decode") {
+		t.Fatalf("OpenCode 2 prompt still asks for base64:\n%s", prompt)
 	}
 }
 

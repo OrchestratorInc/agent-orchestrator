@@ -28,7 +28,7 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 Complete every review task in the queue autonomously. Do not ask the user whether to continue to the next PR, and do not stop after the first PR unless the provider or checkout is genuinely unusable for every queued task.
 
 For each task, use its queued head commit as the review target. Read PR metadata to identify the base commit, then use `+"`git diff <base-sha>...<head-commit-from-queue>`"+` to compare the PR's merge base with that target. Read source and tests at the target commit with `+"`git show`"+`. The worker may change the checkout while you review: do not substitute the working tree, local HEAD, or a newer PR head for the queued commit. Inspect relevant callers, callees, and repository guidance before drawing conclusions.
-
+%[6]s
 Do these steps in order for each PR:
 1. Post a separate review on the pull request and capture its id in one call. Use the command below to attach inline comments and return the created GitHub review ID.
 
@@ -57,8 +57,23 @@ Do these steps in order for each PR:
 
 If step 2 reports that the run was superseded, skip it without retrying and continue with the next queued PR.
 Do not retry a failing submit command more than twice. If step 1 still fails, go on to step 2 without --review-id. If step 2 still fails, stop and report the command's error output in your final message instead of trying again.`,
-		spec.WorkerID, queueText, post, record, rules)
+		spec.WorkerID, queueText, post, record, rules, reviewShellText(spec))
 	return prompt, systemPrompt
+}
+
+// reviewShellText describes the shell commands a reviewer harness permits when
+// its policy denies everything else, so the reviewer does not spend its turn on
+// denied variants. It must match that harness's permission rules.
+func reviewShellText(spec LaunchSpec) string {
+	if spec.Harness != domain.ReviewerOpenCodeV2 {
+		return ""
+	}
+	return `
+Your shell runs only these read commands; use the read, glob, and grep tools for files:
+- ` + "`gh api repos/{owner}/{repo}/...`" + ` for PR metadata. The base commit is ` + "`base.sha`" + ` in ` + "`gh api repos/{owner}/{repo}/pulls/{number}`" + `. After the endpoint you may add only ` + "`--paginate`" + ` and ` + "`--jq <expression>`" + ` (or ` + "`-q`" + `), with no quotes, for example ` + "`gh api repos/{owner}/{repo}/pulls/{number}/files --paginate --jq .[].filename`" + `.
+- ` + "`git diff`, `git log`, `git show`, `git status`, `git rev-parse`, `git merge-base`, and `git ls-tree`" + `, with the subcommand first; read a file at a commit with ` + "`git show <commit>:<path>`" + `. Use no ` + "`*`" + ` or ` + "`?`" + ` patterns, and no ` + "`git -C`" + ` or ` + "`git --no-pager`" + `.
+Run each one alone, without pipes, redirections (including ` + "`2>&1`" + `), chaining, or environment assignments. Every other command, such as ` + "`gh pr view`" + `, ` + "`ls`" + `, ` + "`cat`" + `, or ` + "`head`" + `, is denied; use an allowed command instead of retrying a denied one. The submit commands below are the only pipelines allowed.
+`
 }
 
 func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {
@@ -75,14 +90,17 @@ func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {
 - Run the command exactly as shown: no other commands, redirections, or files around it.
 
 If a heredoc command fails because the shell cannot create a temp file for the here document (some reviewer sandboxes are read-only), run the same command once more with the text piped through printf instead: `+"`printf '%%s' '<the same text>' | <the same command without the heredoc>`"+`. In that form, replace every single quote in the text with '\''.`, delimiter, delimiter)
-	case domain.ReviewerKiro, domain.ReviewerOpenCodeV2:
-		body, target := payload, gh
-		if spec.Harness == domain.ReviewerOpenCodeV2 {
-			target = "ao review post-github"
-			body = `{"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
-		}
+	case domain.ReviewerOpenCodeV2:
+		// The shell policy denies these characters anywhere in a printf, and
+		// allows no base64 encoder, so the bodies travel as JSON with escapes.
+		body := `{"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
+		record := strings.TrimSuffix(ao, " --body -") + " --body-json -"
+		return "printf '%s' '<review JSON>' | ao review post-github",
+			"printf '%s' '<review Markdown as one JSON string>' | " + record,
+			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t (JSON allows no raw control characters in a string), escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes() + ". Do not use base64."
+	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
-		return "printf '%s' '<base64 of review JSON>" + pipe + target, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + body
+		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
 	case domain.ReviewerCodex:
 		body := `{"runId":"<run-id>","endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
 		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
@@ -96,6 +114,21 @@ For any other "check review run before posting" error, do not bypass the check o
 	}
 	return post, "printf '%s' '<one-paragraph review Markdown>' | " + ao, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.`
 
+}
+
+// openCodeV2DeniedPrintfChars are the characters the OpenCode 2 reviewer policy
+// denies in a printf operand (besides newline); see reviewerPermissions.
+const openCodeV2DeniedPrintfChars = "'$`|;&<>"
+
+// shellSafeJSONEscapes lists each denied character with its four-digit JSON
+// unicode escape, for example a dollar sign as backslash, u, 0024.
+func shellSafeJSONEscapes() string {
+	parts := make([]string, 0, len(openCodeV2DeniedPrintfChars))
+	for _, r := range openCodeV2DeniedPrintfChars {
+		// One backslash: the reviewer copies this escape into its JSON verbatim.
+		parts = append(parts, fmt.Sprintf("%c as "+`\`+"u%04x", r, r))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func reviewSystemPrompt() string {
