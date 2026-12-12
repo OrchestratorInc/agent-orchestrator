@@ -1103,7 +1103,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
 			FreshIfMissing:         freshIfMissing,
-			HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered,
+			HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered && !s.everyTurnRolledBack(ctx, conversation.ID),
 			DataDir:                cfg.DataDir,
 			WorkspacePath:          cfg.WorkspacePath,
 			Env:                    cfg.Env,
@@ -2924,6 +2924,26 @@ func withHandoffNote(systemPrompt, note string) string {
 		return systemPrompt
 	}
 	return strings.TrimSpace(strings.TrimSpace(systemPrompt) + "\n\nAO provider handoff context:\n\n" + note)
+}
+
+// everyTurnRolledBack reports a conversation that had turns and has none left
+// on its active branch: each was rolled back, so the agent holds no history
+// either, and the next prompt is its first and must carry the standing
+// instructions again. The sequence only grows, so it cannot tell this apart
+// from a conversation that still has turns. False when it cannot be read.
+func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string) bool {
+	reader, ok := s.store.(interface {
+		HasConversationTurns(ctx context.Context, conversationID string) (bool, error)
+		LatestConversationTurn(ctx context.Context, conversationID string) (domain.ConversationTurn, error)
+	})
+	if !ok {
+		return false
+	}
+	if had, err := reader.HasConversationTurns(ctx, conversationID); err != nil || !had {
+		return false
+	}
+	_, err := reader.LatestConversationTurn(ctx, conversationID)
+	return errors.Is(err, domain.ErrNoConversationTurn)
 }
 
 // branchUnanswered reports a branch whose agent never had a turn, so its
