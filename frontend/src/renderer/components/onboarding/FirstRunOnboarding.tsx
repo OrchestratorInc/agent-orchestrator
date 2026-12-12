@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Archive, ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
+import { ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	createContext,
@@ -96,7 +96,7 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Three pages: the tools a worker needs (GitHub CLI and a coding agent), the
 // defaults new projects start with (the agent they run on, review, auto-fix,
-// archive on merge, assigned issues), where the preview plays the
+// assigned issues), where the preview plays the
 // orchestrator chat starting its workers, and last the optional AO Cloud
 // account. Your tools and Log in are skipped when there is nothing to do on
 // them, the first page included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
@@ -542,7 +542,6 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 			return chosen ? {
 				orchestrator_agent: chosen.orchestratorAgent,
 				worker_agent: chosen.workerAgent,
-				archive_on_merge: chosen.archiveOnMerge,
 				auto_review: chosen.review,
 				assigned_issues: chosen.assignedIssues,
 				fix_checks: chosen.fixChecks,
@@ -1677,7 +1676,7 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 		save();
 		onNext();
 	};
-	const row = (id: string, key: "archiveOnMerge" | "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
+	const row = (id: string, key: "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
 		<CheckRow
 			key={id}
 			icon={icon}
@@ -1701,7 +1700,6 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 				{row("onboarding-review", "review", <Eye className={iconClass} />, t("firstRun.defaultsReview"), t("firstRun.defaultsReviewDetail"))}
 				{row("onboarding-fix-checks", "fixChecks", <ListChecks className={iconClass} />, t("firstRun.defaultsFixChecks"), t("firstRun.defaultsFixChecksDetail"))}
 				{row("onboarding-fix-comments", "fixReviewComments", <MessageSquare className={iconClass} />, t("firstRun.defaultsFixComments"), t("firstRun.defaultsFixCommentsDetail"))}
-				{row("onboarding-archive-on-merge", "archiveOnMerge", <Archive className={iconClass} />, t("firstRun.defaultsArchive"), t("firstRun.defaultsArchiveDetail"))}
 				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
 			</ul>
 			{/* The projects an import adds start with the choices above, so they

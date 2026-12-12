@@ -136,7 +136,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if err != nil || !ok {
 			return err
 		}
-		if rec.IsTerminated || !rec.TerminateOnPRMerge {
+		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 			return nil
 		}
 		// A merge must not race the still-working agent (#2879). A session whose
@@ -467,13 +467,21 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 	return kept, nil
 }
 
+func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
+	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
+}
+
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
 	if m.sessionMutationInProgress(id) {
 		return nil
 	}
 	m.mu.Lock()
 	terminator := m.completionTerminator
+	archiveOnMerge := m.archiveOnMerge
 	m.mu.Unlock()
+	if archiveOnMerge != nil && !archiveOnMerge(ctx) {
+		return nil
+	}
 	if terminator == nil {
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}

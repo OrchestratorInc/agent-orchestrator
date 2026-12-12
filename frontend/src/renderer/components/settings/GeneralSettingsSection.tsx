@@ -31,7 +31,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -171,6 +171,32 @@ function SkillSharingRow() {
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
 				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Hidden on a daemon that predates the setting, where the switch would do nothing. */
+function ArchiveOnMergeRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateArchiveOnMerge();
+	if (settings?.archiveOnMerge === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.archiveOnMerge.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.archiveOnMerge.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.archiveOnMerge.label")}
+				checked={settings.archiveOnMerge}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -532,6 +558,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				<VersionRefreshRow />
 				<SkillSharingRow />
+				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>

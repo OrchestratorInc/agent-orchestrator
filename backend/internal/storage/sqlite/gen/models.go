@@ -198,6 +198,7 @@ type AppSetting struct {
 	BotsExperience       bool
 	Canvas               bool
 	ClaudeInChrome       string
+	ArchiveOnMerge       bool
 }
 
 type Automation struct {
