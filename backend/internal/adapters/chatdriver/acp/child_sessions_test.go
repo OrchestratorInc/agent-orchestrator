@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -837,5 +838,163 @@ func TestChildSessionRunStaysOpenWhileTheChildWorks(t *testing.T) {
 	}
 	if canHibernate(t, conv) {
 		t.Fatal("conversation can hibernate while its child works")
+	}
+}
+
+func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	var mu sync.Mutex
+	var seen []ports.ChatEvent
+	go func() {
+		for event := range conv.Events() {
+			mu.Lock()
+			seen = append(seen, event)
+			mu.Unlock()
+		}
+	}()
+	follow := func(call, child string) {
+		t.Helper()
+		records.record(childTestParent, call, child)
+		childSessionUpdate(t, agent, childTestParent, invokeSubagentCall(call, acpsdk.ToolCallStatusCompleted))
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			conv.mu.Lock()
+			_, found := conv.childStateLocked().launchOf[child]
+			conv.mu.Unlock()
+			if found {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s was never followed", child)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	follow("call-working", "working")
+	childSessionUpdate(t, agent, "working", childRead("call-read-1"))
+	for i := range maxChildSessions {
+		child := fmt.Sprintf("child-%d", i)
+		follow("call-"+child, child)
+		childSessionUpdate(t, agent, child, childSendsMessage("send-"+child, childTestParent, "done"))
+	}
+	childSessionUpdate(t, agent, "working", childRead("call-read-2"))
+	step := conv.childItemID("working", "call-read-2")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		var filed *ports.ChatEvent
+		for i := range seen {
+			if seen[i].ProviderItemID == step {
+				filed = &seen[i]
+			}
+		}
+		mu.Unlock()
+		if filed != nil {
+			if parent := childDetail(t, *filed)["parentProviderItemId"]; parent != conv.providerItemID("call-working") {
+				t.Fatalf("the working child's step files under %v", parent)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the working child's later step was not filed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestChildSessionExpiredLookupsMakeRoomForNewLaunches(t *testing.T) {
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	conv.childFindTimeout = 50 * time.Millisecond
+	conv.mu.Unlock()
+	followed := func(child string) bool {
+		conv.mu.Lock()
+		defer conv.mu.Unlock()
+		_, found := conv.childStateLocked().launchOf[child]
+		return found
+	}
+	for i := range maxChildSessions {
+		childSessionUpdate(t, agent, childTestParent, invokeSubagentCall(fmt.Sprintf("call-lost-%d", i), acpsdk.ToolCallStatusCompleted))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conv.mu.Lock()
+		looking := len(conv.childStateLocked().looking)
+		conv.mu.Unlock()
+		if looking == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d lookups never expired", looking)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	records.record(childTestParent, "call-lost-0", "late")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-lost-0", acpsdk.ToolCallStatusCompleted))
+	records.record(childTestParent, "call-next", "next")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-next", acpsdk.ToolCallStatusCompleted))
+	deadline = time.Now().Add(3 * time.Second)
+	for !followed("next") {
+		if time.Now().After(deadline) {
+			t.Fatal("the launch after the expired lookups was never followed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(2 * childSessionFindEvery)
+	if followed("late") {
+		t.Fatal("a replay of an expired launch was looked up again")
+	}
+}
+
+func TestChildSessionStreamingDuringItsLookupTakesTheLookupsPlace(t *testing.T) {
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	s := conv.childStateLocked()
+	for i := range maxChildSessions - 1 {
+		s.run[fmt.Sprintf("working-%d", i)] = "1"
+	}
+	conv.mu.Unlock()
+	// Recorded with its launch, but not yet listed among the parent's children,
+	// so the lookup is still under way when the child streams.
+	records.mu.Lock()
+	records.launches["late"] = [2]string{childTestParent, "call-late"}
+	records.mu.Unlock()
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-late", acpsdk.ToolCallStatusCompleted))
+	childSessionEvents(t, conv)
+	childSessionUpdate(t, agent, "late", childRead("call-read"))
+	step := conv.childItemID("late", "call-read")
+	filed := false
+	for _, event := range childSessionEvents(t, conv) {
+		if event.ProviderItemID == step {
+			if parent := childDetail(t, event)["parentProviderItemId"]; parent != conv.providerItemID("call-late") {
+				t.Fatalf("the child's step files under %v", parent)
+			}
+			filed = true
+		}
+	}
+	if !filed {
+		t.Fatal("the child's step was dropped")
+	}
+
+	conv.mu.Lock()
+	delete(s.run, "working-0")
+	conv.mu.Unlock()
+	records.record(childTestParent, "call-next", "next")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-next", acpsdk.ToolCallStatusCompleted))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conv.mu.Lock()
+		_, followed := conv.childStateLocked().launchOf["next"]
+		conv.mu.Unlock()
+		if followed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the next launch was refused while a place was free")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
