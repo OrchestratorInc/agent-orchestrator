@@ -24,7 +24,10 @@ const mocks = vi.hoisted(() => ({
 	cloudProjects: [] as unknown[],
 	cloudProjectsReady: true,
 	workspaces: [] as unknown[],
+	navigate: vi.fn(),
 }));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: mocks.cloudEnabled }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status, signIn: vi.fn() }) }));
@@ -104,6 +107,16 @@ describe("in-app nudges", () => {
 			renderWith(<CloudChatNudge shared={false} />);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+		});
+
+		it("See usage opens Usage on Cloud > AO Cloud, not Plans", async () => {
+			useUiStore.setState({ settingsModal: null });
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "see_usage" })]);
+			expect(useUiStore.getState().settingsModal).toBeNull();
 		});
 
 		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
