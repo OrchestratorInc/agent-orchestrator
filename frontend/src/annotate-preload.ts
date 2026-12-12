@@ -6,6 +6,7 @@ import {
 	annotationElementKind,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
+	truncateAnnotationText,
 	type BrowserAnnotationDraft,
 	type BrowserAdjustmentProperty,
 	type BrowserAnnotationCancelReason,
@@ -1917,8 +1918,7 @@ function elementCaption(element: Element): { kind: string; text: string } {
 	const raw = (element as HTMLElement).innerText || element.textContent || element.getAttribute("alt") || element.getAttribute("aria-label") || "";
 	const text = raw.replace(/\s+/g, " ").trim();
 	if (!text || text.toLowerCase() === kind.toLowerCase()) return { kind, text: "" };
-	const limit = 72;
-	return { kind, text: text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text };
+	return { kind, text: truncateAnnotationText(text, 72, "…") };
 }
 
 function escapeAttribute(value: string): string { return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
