@@ -835,10 +835,10 @@ function AutomationDetails({ item, projectName, busy, runNowPending, onClose, on
 												// The error stays one hover or focus away, so a long message never stretches the row.
 												<Tooltip>
 													<TooltipTrigger asChild>
-														<button type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn(GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+														<Pressable type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
 															{status}
 															<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
-														</button>
+														</Pressable>
 													</TooltipTrigger>
 													<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
 												</Tooltip>
@@ -1009,10 +1009,10 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 											// The reason stays one hover or focus away, so a long message never stretches the row.
 											<Tooltip>
 												<TooltipTrigger asChild>
-													<button type="button" aria-label={runStatusLabel(status, runError)} className={cn(GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+													<Pressable type="button" aria-label={runStatusLabel(status, runError)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
 														{status}
 														<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
-													</button>
+													</Pressable>
 												</TooltipTrigger>
 												<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
 											</Tooltip>

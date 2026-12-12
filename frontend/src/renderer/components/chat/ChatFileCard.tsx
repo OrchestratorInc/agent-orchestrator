@@ -21,6 +21,7 @@ import { ChangeCounts, WorkspacePathSegments } from "../ChangedFilesList";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon } from "./ChatFileIcon";
 import "./code-theme.css";
+import { Pressable } from "../ui/pressable";
 
 /** Where a file sits in the workspace, for the card header. */
 export function fileCardPath(path: string, hints: { cwd?: string; summary?: string } = {}): string {
@@ -161,13 +162,13 @@ export function FileReadCard({ path, label, file }: { path: string; label: strin
 			copyText={() => linesText(file.lines)}
 			copyLabel="Copy file"
 			footer={hidden > 0 ? (
-				<button
+				<Pressable
 					type="button"
 					onClick={() => setShowAll(true)}
-					className="self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+					className="text-center self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					{`Show all ${file.lines.length.toLocaleString()} lines`}
-				</button>
+				</Pressable>
 			) : undefined}
 		>
 			{shown.map((line, index) => (

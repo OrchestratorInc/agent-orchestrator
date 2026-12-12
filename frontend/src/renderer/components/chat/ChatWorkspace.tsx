@@ -9869,7 +9869,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}

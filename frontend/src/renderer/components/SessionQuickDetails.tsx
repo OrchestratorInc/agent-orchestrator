@@ -63,6 +63,7 @@ import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Pressable } from "./ui/pressable";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -289,9 +290,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						{title}
 					</div>
 					{showBranch && branch ? (
-						<button
+						<Pressable
 							aria-label={t("command.copyBranch")}
-							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="text-center mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 							onClick={() => copyToClipboard(branch)}
 							title={branch}
 							type="button"
@@ -300,7 +301,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 							</span>
 							<span className="min-w-0 truncate">{branchTopic(branch)}</span>
-						</button>
+						</Pressable>
 					) : null}
 				</div>
 				<DropdownMenu>
@@ -329,7 +330,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
-				<button
+				<Pressable
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-changes-row"
@@ -359,12 +360,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: "—"}
 						</span>
 					)}
-				</button>
+				</Pressable>
 			) : null}
 
 			{/* Design: the frames on the session's canvas */}
 			{canvasAvailable && designFrames > 0 ? (
-				<button
+				<Pressable
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-design-row"
@@ -378,7 +379,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 						{t("quickDetails.frames", { count: designFrames })}
 					</span>
-				</button>
+				</Pressable>
 			) : null}
 
 			{/* Pull Requests */}
@@ -472,13 +473,13 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									testId="quick-details-artifact-overflow-toggle"
 								/>
 								{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
-									<button
-										className="rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+									<Pressable
+										className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 										onClick={() => jumpTo("artifacts")}
 										type="button"
 									>
 										{t("shell.openArtifactsInInspector")}
-									</button>
+									</Pressable>
 								) : null}
 							</div>
 						) : null}
@@ -538,7 +539,7 @@ function QuickArtifactPreviewTile({
 		hostId,
 	};
 	return (
-		<button
+		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 			data-testid="quick-details-artifact-preview"
 			onClick={onOpen}
@@ -556,7 +557,7 @@ function QuickArtifactPreviewTile({
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
 				{artifact.name}
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -574,15 +575,15 @@ function QuickOverflowToggle({
 }) {
 	const { t } = useTranslation();
 	return (
-		<button
+		<Pressable
 			aria-expanded={expanded}
-			className="self-start rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+			className="text-center self-start rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 			data-testid={testId}
 			onClick={onToggle}
 			type="button"
 		>
 			{expanded ? t("shell.showLess") : moreLabel}
-		</button>
+		</Pressable>
 	);
 }
 
@@ -669,7 +670,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 		);
 	}
 	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
-	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
+	const fade = "transition-opacity duration-normal ease-out motion-reduce:transition-none";
 	return (
 		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
 			<span aria-hidden="true" className="relative inline-flex size-3 shrink-0">
@@ -895,7 +896,7 @@ function QuickRow({
 	// changes it; the next open reads the new rows.
 	const [openEntries, setOpenEntries] = useState<MenuEntry[] | null>(null);
 	const row = (
-		<button
+		<Pressable
 			className={cn(
 				// The row stays lit while its right-click menu is open.
 				"group flex w-full min-w-0 justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -938,7 +939,7 @@ function QuickRow({
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
 			</span>}
-		</button>
+		</Pressable>
 	);
 	if (!menuEntries?.length) return row;
 	return (

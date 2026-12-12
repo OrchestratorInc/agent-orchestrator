@@ -10,6 +10,7 @@ import { isWebImageUrl, linksOnlyImages, PRDescriptionImage } from "./PRDescript
 import { PRImageGallery } from "./PRImageGallery";
 import { descriptionMarkdown, descriptionMedia } from "../lib/pr-description";
 import { prDetailsStatus, prDetailsStatusMessage } from "../lib/pr-display";
+import { Pressable } from "./ui/pressable";
 
 // Reading type for the whole body, shared by the tab and the drawer.
 const readingBaseClass = cn(
@@ -50,9 +51,9 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
 	const [failed, setFailed] = useState(false);
 	const name = alt?.trim() || t("pr.description.image");
 	return (
-		<button aria-label={t("pr.description.openImage", { name })} className={cn("my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
+		<Pressable aria-label={t("pr.description.openImage", { name })} className={cn("text-center", "my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
 			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
-		</button>
+		</Pressable>
 	);
 }
 

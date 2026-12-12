@@ -3311,14 +3311,14 @@ function CommandOutputView({
 				</p>
 			) : null}
 			{cutBytes !== undefined && wholeOutput === undefined && canFetch ? (
-				<button
+				<Pressable
 					type="button"
 					disabled={loading}
 					onClick={showWhole}
-					className="self-start px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+					className="text-center self-start px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
 				>
 					{loading ? "Loading the whole output…" : `Show the whole output (${Math.ceil(cutBytes / 1024)} KB)`}
-				</button>
+				</Pressable>
 			) : null}
 			{detail?.outputTruncated ? (
 				<p className="text-xs leading-relaxed text-warning">

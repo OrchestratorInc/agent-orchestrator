@@ -74,6 +74,7 @@ function ColorControl({ label, value, onPick }: { label: string; value: string |
 						aria-hidden="true"
 						className={cn(
 							"size-4 rounded-xs shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_18%,transparent)]",
+							// oxlint-disable-next-line ao/no-decorative-gradient -- the hatch is the "no colour" swatch, a state, not decoration
 							!hex && "bg-[repeating-linear-gradient(135deg,transparent_0_3px,color-mix(in_oklab,var(--foreground)_30%,transparent)_3px_4px)]",
 						)}
 						style={hex ? { backgroundColor: hex } : undefined}
