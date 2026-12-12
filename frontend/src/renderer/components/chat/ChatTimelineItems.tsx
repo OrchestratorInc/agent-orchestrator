@@ -4960,7 +4960,7 @@ export function ApprovalCard({
 									variant="accent"
 									size="icon-sm"
 									aria-label="More approval options"
-									className="rounded-s-none rounded-e-full"
+									className="button-split-menu rounded-s-none rounded-e-full"
 									disabled={busy}
 								>
 									<ChevronDown aria-hidden="true" className="size-icon-sm" />
