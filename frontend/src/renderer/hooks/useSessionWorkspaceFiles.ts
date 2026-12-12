@@ -1083,11 +1083,8 @@ export function isChangedWorkspaceFile(file: WorkspaceFileSummary): boolean {
 	return file.status !== "unmodified";
 }
 
-// Keep the lightweight summary query warm while the inspector is open. The
-// Files view then mounts against current cache data instead of flashing a
-// misleading zero while its first request starts. The same moment also
-// preloads the default review's diffs, because that view is unmounted until
-// the Files tab is selected.
+const REVIEW_PREFETCH_QUIET_MS = 350;
+
 export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
 	const queryClient = useQueryClient();
 	const query = useQuery({
@@ -1104,11 +1101,15 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
 		if (!sessionId || query.data === undefined) return;
-		// A picked branch or set of changes is not what the default would warm.
-		if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[sessionUiKey(sessionId, hostId)]?.filesSelection)) return;
-		const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
-		if (!data) return;
-		void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		const key = sessionUiKey(sessionId, hostId);
+		const warm = () => {
+			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
+			const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
+			if (data) void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		};
+		if (!prefetchedReviews.get(queryClient)?.has(key)) return warm();
+		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
+		return () => clearTimeout(timer);
 	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
 	return sessionId ? query.data : undefined;
 }
