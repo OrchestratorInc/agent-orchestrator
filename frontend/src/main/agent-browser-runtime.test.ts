@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -8,6 +9,7 @@ import {
 	AGENT_BROWSER_UNIX_SOCKET_PATH_MAX_BYTES,
 	BROWSER_RUNTIME_RECLAIM_GRACE_MS,
 	agentBrowserSocketPath,
+	lentRawArgs,
 	nativeArgumentsForAction,
 	parseAgentBrowserJSON,
 	scavengeBrowserRuntime,
@@ -491,6 +493,32 @@ describe("agent-browser runtime lifecycle", () => {
 		}
 	});
 
+	it("runs a lent screenshot into a private directory and returns the file by the agent's path", async () => {
+		const target = path.join(shortTempDir, `ao-lent-${process.pid}-${Date.now()}.png`);
+		let written = "";
+		const { dataDir, runtime } = await fixture({
+			processRunner: async (...args) => {
+				const command = args[1] as string[];
+				if (command[0] === "screenshot") {
+					written = command[1];
+					await writeFile(written, "png-bytes");
+					return { stdout: `Screenshot saved to ${written}`, stderr: "", exitCode: 0 };
+				}
+				return { stdout: "", stderr: "", exitCode: 0 };
+			},
+		});
+		try {
+			const result = await runtime.runRaw("session-1", ["screenshot", target], provider);
+			expect(written).not.toBe(target);
+			await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+			await expect(stat(written)).rejects.toMatchObject({ code: "ENOENT" });
+			expect(result).toEqual({ output: `Screenshot saved to ${target}`, files: { [target]: Buffer.from("png-bytes").toString("base64") } });
+		} finally {
+			await runtime.dispose();
+			await cleanup(dataDir);
+		}
+	});
+
 	it("runs tab new when streaming is already disabled", async () => {
 		const calls: string[][] = [];
 		const { dataDir, runtime } = await fixture({
@@ -771,6 +799,28 @@ describe("agent-browser structured output", () => {
 
 const nativeBinary = process.env.AO_AGENT_BROWSER_TEST_BINARY;
 describe.skipIf(!nativeBinary)("agent-browser native compatibility", () => {
+	it("blocks every global option of the pinned binary on lent commands except the safe set", () => {
+		const help = execFileSync(nativeBinary as string, ["--help"], { encoding: "utf8" }).split("\n");
+		const from = help.indexOf("Snapshot Options:");
+		const to = help.indexOf("Configuration:");
+		expect(from).toBeGreaterThan(0);
+		expect(to).toBeGreaterThan(from);
+		const globals = help.slice(from, to).flatMap((line) => line.match(/^  (-[a-zA-Z], )?--[a-z][a-z-]*/)?.[0].trim().split(", ") ?? []);
+		expect(globals.length).toBeGreaterThan(40);
+		const accepted = globals.filter((flag) => {
+			try {
+				lentRawArgs(["snapshot", flag], "/tmp/lent");
+				return true;
+			} catch {
+				return false;
+			}
+		});
+		expect(accepted.sort()).toEqual([
+			"--annotate", "--compact", "--content-boundaries", "--depth", "--interactive", "--json", "--max-output",
+			"--screenshot-format", "--screenshot-quality", "--selector", "-c", "-d", "-i", "-s",
+		].sort());
+	});
+
 	function setupNativeFixture() {
 		class DebuggerFixture extends EventEmitter {
 			attached = false;
@@ -939,5 +989,80 @@ describe.skipIf(!nativeBinary)("agent-browser native compatibility", () => {
 		} finally {
 			await runtime.dispose();
 		}
+	});
+});
+
+describe("lent raw args", () => {
+	const dir = "/private/run/lend-x";
+
+	it("refuses flags that read or write a path on the lending Mac", () => {
+		for (const argv of [
+			["diff", "snapshot", "--baseline", "/etc/hosts"],
+			["diff", "snapshot", "--baseline=/etc/hosts"],
+			["diff", "snapshot", "-b", "/etc/hosts"],
+			["diff", "snapshot", "-o", "x"],
+			["diff", "snapshot", "--output=x"],
+			["screenshot", "--screenshot-dir", "/tmp"],
+		]) {
+			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
+		}
+	});
+
+	it("moves screenshot paths into the private directory and records each one", () => {
+		const absolute = lentRawArgs(["screenshot", "/tmp/x.png"], dir);
+		expect(absolute.argv).toEqual(["screenshot", `${dir}/x.png`]);
+		expect([...absolute.captures]).toEqual([["/tmp/x.png", `${dir}/x.png`]]);
+		expect(lentRawArgs(["screenshot", "~/.zshrc"], dir).argv).toEqual(["screenshot", `${dir}/.zshrc`]);
+		const selector = lentRawArgs(["screenshot", "#main"], dir);
+		expect(selector.argv).toEqual(["screenshot", "#main", `${dir}/screenshot.png`]);
+		expect([...selector.captures]).toEqual([["screenshot.png", `${dir}/screenshot.png`]]);
+		expect(lentRawArgs(["click", "@e2"], dir)).toEqual({ argv: ["click", "@e2"], captures: new Map() });
+	});
+
+	it("moves the output path after a selector, even with no extension", () => {
+		const named = lentRawArgs(["screenshot", "body", "package.json"], dir);
+		expect(named.argv).toEqual(["screenshot", "body", `${dir}/package.json`]);
+		expect([...named.captures]).toEqual([["package.json", `${dir}/package.json`]]);
+		expect(lentRawArgs(["screenshot", "--threshold", "0.1", "body", "out"], dir).argv)
+			.toEqual(["screenshot", "--threshold", "0.1", "body", `${dir}/out`]);
+		expect(lentRawArgs(["screenshot", "--full", "--threshold=0.1", "--json", "out.png"], dir).argv)
+			.toEqual(["screenshot", "--full", "--threshold", "0.1", "--json", `${dir}/out.png`]);
+	});
+
+	it("refuses screenshot flags it cannot read, so no value hides the output path", () => {
+		for (const argv of [
+			["screenshot", "--max-output", "100", "--user-agent", "AO", "/tmp/lend-probe.png"],
+			["screenshot", "-d", "1", "/tmp/x.png"],
+			["screenshot", "--threshold", "--full", "/tmp/x.png"],
+			["screenshot", "--threshold", "2", "/tmp/x.png"],
+			["screenshot", "--screenshot-quality=high", "/tmp/x.png"],
+			["screenshot", "--screenshot-format", "--json", "/tmp/x.png"],
+			["screenshot", "--screenshot-format=gif", "/tmp/x.png"],
+			["screenshot", "body", "/tmp/x.png", "/tmp/y.png"],
+		]) {
+			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
+		}
+	});
+
+	it("refuses global options that reach the Mac's files or browser setup on any lent command", () => {
+		for (const argv of [
+			["snapshot", "--config", "/Users/me/.ssh/config"],
+			["snapshot", "--config=/tmp/c.json"],
+			["open", "https://example.com", "--allow-file-access"],
+			["click", "@e1", "--ca-cert", "/tmp/ca.pem"],
+			["wait", "1000", "--action-policy", "/tmp/p.json"],
+			["get", "url", "--download-path=/tmp"],
+			["snapshot", "-p", "ios"],
+			["snapshot", "--engine", "firefox"],
+		]) {
+			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
+		}
+		expect(lentRawArgs(["snapshot", "-i", "-c", "--depth", "3", "--json"], dir).argv).toEqual(["snapshot", "-i", "-c", "--depth", "3", "--json"]);
+		expect(lentRawArgs(["select", "@e2", "--by", "label", "Two"], dir).argv).toEqual(["select", "@e2", "--by", "label", "Two"]);
+	});
+
+	it("rebuilds a lent screenshot with exactly one private output path", () => {
+		expect(lentRawArgs(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality=80", "#main", "/etc/shot.jpg"], dir).argv)
+			.toEqual(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality", "80", "#main", `${dir}/shot.jpg`]);
 	});
 });
