@@ -1189,8 +1189,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	cliCalls := isolateSCMCredentials(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)
@@ -1198,8 +1197,11 @@ func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
 		t.Fatal("newMultiTracker = nil, want non-nil: the GitHub slot is lazily constructed and always present")
 	}
 	// With no credentials the lazy GitHub adapter fails to resolve, so an
-	// error from Preflight is fine — it just must not panic.
+	// error from Preflight is fine — it just must not panic or go online.
 	_ = tracker.Preflight(context.Background())
+	if cliCalls("gh") == 0 {
+		t.Fatal("token resolution did not reach the logged-out gh stand-in")
+	}
 }
 
 // TestWiring_NewMultiTracker_ReturnsNonNilWhenGitHubHasToken verifies the
