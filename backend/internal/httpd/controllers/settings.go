@@ -37,10 +37,12 @@ type SettingsService interface {
 // disagree with the others.
 type SettingsController struct {
 	Svc SettingsService
+	// ClaudeInChrome reports the Claude in Chrome page; nil answers 501.
+	ClaudeInChrome ClaudeInChromeStatusSource
 }
 
 // Register mounts the settings routes.
-func (c *SettingsController) Register(r chi.Router) {
+func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/settings", c.get)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
@@ -49,6 +51,8 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
+	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
+	r.Patch("/settings/claude-in-chrome", c.setClaudeInChrome)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
@@ -197,6 +201,92 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+// ClaudeInChromeSettings saves the Claude in Chrome choice. It is separate
+// from SettingsService so services that predate it need not implement it.
+type ClaudeInChromeSettings interface {
+	SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) setClaudeInChrome(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(ClaudeInChromeSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/claude-in-chrome")
+		return
+	}
+	var req UpdateClaudeInChromeRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	mode, valid := claudeInChromeModeFromWire(req.Mode)
+	if !valid {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"CLAUDE_IN_CHROME_INVALID", "mode must be follow, on or off", nil)
+		return
+	}
+	snapshot, err := svc.SetClaudeInChrome(r.Context(), mode)
+	if errors.Is(err, settingssvc.ErrClaudeInChromeUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/claude-in-chrome")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// ClaudeInChromeStatusSource reports what the Claude in Chrome settings page
+// shows.
+type ClaudeInChromeStatusSource interface {
+	ClaudeInChromeStatus(ctx context.Context) (domain.ClaudeInChromeStatus, error)
+}
+
+func (c *SettingsController) getClaudeInChrome(w http.ResponseWriter, r *http.Request) {
+	if c.ClaudeInChrome == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/claude-in-chrome")
+		return
+	}
+	status, err := c.ClaudeInChrome.ClaudeInChromeStatus(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	overrides := make([]ClaudeInChromeOverrideDTO, 0, len(status.Overrides))
+	for _, override := range status.Overrides {
+		overrides = append(overrides, ClaudeInChromeOverrideDTO{ProjectID: override.ProjectID, Name: override.Name, On: override.On})
+	}
+	envelope.WriteJSON(w, http.StatusOK, ClaudeInChromeStatusResponse{
+		Mode:          claudeInChromeModeToWire(status.Mode),
+		ClaudeSetting: status.ClaudeSetting,
+		Enabled:       status.Enabled,
+		SignIn:        string(status.SignIn),
+		Progress: ClaudeInChromeProgressDTO{
+			Open: status.Progress.Open, Restarting: status.Progress.Restarting, Restarted: status.Progress.Restarted,
+		},
+		Overrides: overrides,
+	})
+}
+
+func claudeInChromeModeFromWire(mode string) (domain.ClaudeInChromeMode, bool) {
+	switch mode {
+	case "follow":
+		return domain.ClaudeInChromeFollow, true
+	case "on":
+		return domain.ClaudeInChromeOn, true
+	case "off":
+		return domain.ClaudeInChromeOff, true
+	default:
+		return "", false
+	}
+}
+
+func claudeInChromeModeToWire(mode domain.ClaudeInChromeMode) string {
+	if mode == domain.ClaudeInChromeFollow {
+		return "follow"
+	}
+	return string(mode)
+}
+
 func (c *SettingsController) setVersionRefresh(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/version-refresh")
@@ -303,6 +393,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ChatHibernationEnabled: snapshot.ChatHibernationEnabled,
 		VersionRefresh:         snapshot.VersionRefresh,
 		ComputerUse:            snapshot.ComputerUse,
+		ClaudeInChrome:         claudeInChromeModeToWire(snapshot.ClaudeInChrome),
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
