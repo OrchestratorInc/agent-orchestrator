@@ -190,3 +190,22 @@ func TestDetectAsksASingleStyleHarnessOnce(t *testing.T) {
 		t.Fatalf("refused key: err = %v, want ErrKeyRejected", err)
 	}
 }
+
+// A base URL copied with an empty query or fragment marker still lists models
+// under its path, for both harnesses, instead of in the query or fragment.
+func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
+	var requested string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.URL.RequestURI()
+		_, _ = io.WriteString(w, listing)
+	}))
+	defer server.Close()
+	for agentID, want := range map[string]string{"claude-code": "/gateway/v1/models", "codex": "/gateway/models"} {
+		for _, suffix := range []string{"?", "#", "/?#"} {
+			got, err := ListModels(context.Background(), server.Client(), agentID, server.URL+"/gateway"+suffix, AuthBearer, "sk-test")
+			if err != nil || !slices.Equal(got, []string{"glm-5", "glm-4.6"}) || requested != want {
+				t.Errorf("%s %q: ListModels = %v, %v; requested %q, want %q", agentID, suffix, got, err, requested, want)
+			}
+		}
+	}
+}

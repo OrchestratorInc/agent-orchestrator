@@ -418,7 +418,7 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 	// Load reports nothing saved when the saved file is unreadable too: there
 	// is no key to probe with, and Save itself reports the missing key.
 	existing, saved, _ := s.Load(agentID)
-	sameURL := saved && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL
+	sameURL := saved && canonicalBaseURL(existing.BaseURL) == cfg.BaseURL
 	if cfg.APIKey != "" {
 		target := ProbeTarget{BaseURL: cfg.BaseURL, Key: cfg.APIKey}
 		if sameURL {
@@ -791,7 +791,7 @@ func normalize(spec Spec, in Input) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		BaseURL:   strings.TrimRight(baseURL, "/"),
+		BaseURL:   canonicalBaseURL(baseURL),
 		AuthStyle: style,
 		APIKey:    apiKey,
 		Model:     model,
@@ -847,6 +847,28 @@ func secureEndpoint(baseURL string) bool {
 		return isLoopbackHost(parsed.Hostname())
 	}
 	return false
+}
+
+// canonicalBaseURL drops trailing slashes and the empty query or fragment
+// marker a copied URL can end with ("…/v1?", "…/v1#"). Request paths are
+// appended to the base URL as text, so a kept marker would turn "/models" into
+// the query or fragment instead of the path. Non-empty components are kept.
+func canonicalBaseURL(baseURL string) string {
+	for {
+		trimmed := strings.TrimRight(baseURL, "/")
+		if parsed, err := url.Parse(trimmed); err == nil {
+			switch {
+			case strings.HasSuffix(trimmed, "#") && parsed.Fragment == "":
+				trimmed = strings.TrimSuffix(trimmed, "#")
+			case strings.HasSuffix(trimmed, "?") && parsed.RawQuery == "" && parsed.Fragment == "":
+				trimmed = strings.TrimSuffix(trimmed, "?")
+			}
+		}
+		if trimmed == baseURL {
+			return baseURL
+		}
+		baseURL = trimmed
+	}
 }
 
 func isLoopbackHost(host string) bool {
