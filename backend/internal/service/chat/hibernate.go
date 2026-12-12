@@ -802,6 +802,55 @@ func agentAnswered(err error) bool {
 	return errors.As(err, &caused) && caused.FailureCause() == "agent_error"
 }
 
+// exitedWakeRetry is how long after a relay put an exited agent to sleep to
+// wake it before another relay does so again, so an agent that cannot start is
+// not restarted by every message sent to it.
+const exitedWakeRetry = 5 * time.Minute
+
+// sleepExitedForWake marks a chat session with no running agent (it exited, or
+// was idle when the app quit) as asleep, so a message someone sent
+// (MessageDeliveryOptions.WakeIfExited) queues and wakes it in the background
+// as it would a hibernated one, and is delivered once the agent is up. A terminated or still starting session is left alone, and so is
+// one put to sleep for a wake within exitedWakeRetry: the message is refused as
+// before. False when nothing was marked; the caller reads the session again
+// when true.
+func (s *Service) sleepExitedForWake(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	marker, ok := s.sessions.(hibernationStore)
+	if !ok || s.wakeChat == nil || rec.IsTerminated || rec.HibernatedAt != nil || rec.ProvisionState.IsProvisioning() {
+		return false, nil
+	}
+	now := s.now()
+	s.wakeMu.Lock()
+	last, tried := s.sleptForWake[rec.ID]
+	s.wakeMu.Unlock()
+	if tried && now.Sub(last) < exitedWakeRetry {
+		return false, nil
+	}
+	applied, err := marker.SetSessionHibernated(ctx, rec.ID, rec.Revision, &now)
+	if err != nil {
+		return false, err
+	}
+	if applied {
+		s.wakeMu.Lock()
+		s.sleptForWake[rec.ID] = now
+		s.wakeMu.Unlock()
+		s.log.Info("chat relay woke an agent that was not running, to deliver its message", "session", rec.ID)
+	}
+	// Not applied: the session changed since it was read; the caller reads it again.
+	return true, nil
+}
+
+// SetStartupGate holds background wakes until ready closes: the daemon closes
+// it once it listens and its startup reconcile ends. A wake resumes an agent,
+// and a Codex agent's resume holds the operation gate startup takes
+// exclusively, so a wake begun during startup kept the daemon from binding
+// its port. A queued message waits durably meanwhile.
+func (s *Service) SetStartupGate(ready <-chan struct{}) {
+	s.wakeMu.Lock()
+	s.startupReady = ready
+	s.wakeMu.Unlock()
+}
+
 // startBackgroundWake accepts a hibernated send before provider startup. The
 // durable queue is the acknowledgement boundary; wake and drain happen after
 // the HTTP request returns so the composer never exposes startup latency.
@@ -812,6 +861,7 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		return
 	}
 	s.backgroundWakes[id] = true
+	ready := s.startupReady
 	s.wakeMu.Unlock()
 	go func() {
 		defer func() {
@@ -819,6 +869,9 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 			delete(s.backgroundWakes, id)
 			s.wakeMu.Unlock()
 		}()
+		if ready != nil {
+			<-ready
+		}
 		ctx := context.Background()
 		if err := s.wakeHibernated(ctx, id); err != nil {
 			if s.stoppedForUpdate(id) {

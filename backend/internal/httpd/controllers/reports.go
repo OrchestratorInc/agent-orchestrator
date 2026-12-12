@@ -22,6 +22,10 @@ type reportProjectReader interface {
 	ListProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
 }
 
+type reportEscalator interface {
+	Escalate(context.Context, domain.SessionID) error
+}
+
 // ReportsController owns the /reports routes.
 type ReportsController struct{ Svc ReportService }
 
@@ -29,6 +33,21 @@ type ReportsController struct{ Svc ReportService }
 func (c *ReportsController) Register(r chi.Router) {
 	r.Post("/reports", c.create)
 	r.Get("/reports", c.list)
+	r.Post("/sessions/{sessionId}/escalate", c.escalate)
+}
+
+// escalate hands a worker's open question from its orchestrator to the user.
+func (c *ReportsController) escalate(w http.ResponseWriter, r *http.Request) {
+	escalator, ok := c.Svc.(reportEscalator)
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/escalate")
+		return
+	}
+	if err := escalator.Escalate(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId"))); err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "REPORT_ESCALATE_FAILED", "Unable to escalate the question")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +103,7 @@ func (c *ReportsController) create(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := c.Svc.Create(r.Context(), reportsvc.CreateInput{
 		SessionID: domain.SessionID(req.SessionID), State: domain.ReportState(req.State),
-		Note: req.Note, Message: req.Message, Outputs: outputs,
+		Note: req.Note, Message: req.Message, Outputs: outputs, For: domain.ReportAudience(req.For),
 	})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_CREATE_FAILED", "Unable to create report")

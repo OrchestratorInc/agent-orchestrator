@@ -10,7 +10,6 @@ import {
 	CircleDotIcon,
 	GitBranchIcon,
 	GitPullRequestIcon,
-	LoaderCircleIcon,
 	MessageSquareIcon,
 } from "./icons";
 import {
@@ -18,6 +17,7 @@ import {
 	defaultProductUITranslator,
 	getDisplayStatusLabel,
 	getKanbanColumnView,
+	sessionAwaitsDecision,
 	getSessionStatusView,
 	toKanbanColumn,
 	type KanbanColumnView,
@@ -25,6 +25,7 @@ import {
 } from "./session-presentation";
 import type { KanbanColumn, SessionActivity, SessionStatus } from "./session-models";
 import { branchTopic } from "./formatting";
+import { KanbanColumnGlyph } from "./KanbanColumnGlyph";
 import { UserAvatar } from "./UserAvatar";
 import { cn } from "./utils";
 
@@ -50,6 +51,17 @@ export type BoardSessionPresentation = {
 	 * send one falls back to the translated {@link status} label.
 	 */
 	displayStatus?: string;
+	/**
+	 * Daemon-derived note on what happens next to the session's open PR work
+	 * while its agent is not working, and when ("Follow-up due 11:16",
+	 * "Reminded 3 times, needs you"), so a person can tell work a loop will
+	 * pick up from work that waits on them. Renderable as-is; follows the
+	 * status, muted.
+	 */
+	nextStep?: string;
+	/** What {@link nextStep} names: PRs by number ("#11855") with their URLs,
+	 * and the sessions that own PRs the card waits on, by id, to open. */
+	nextStepLinks?: BoardNextStepLink[];
 	/**
 	 * How a multi-PR session's live PRs stand when they do not all agree with
 	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
@@ -85,18 +97,6 @@ export type BoardSessionStatusPresentation = {
 };
 
 export type BoardPullRequestState = "closed" | "open" | "draft" | "merged";
-
-// Display statuses that mean work is still turning, and so earn the spinning
-// loader beside the card's status label: the review the PR is waiting on, or an
-// AO-driven loop working the PR. Settled phrases ("Mergeable", "Approved",
-// "Merged") are deliberately absent — see #4725 and #5081.
-const IN_PROGRESS_DISPLAY_STATUSES = new Set<string>([
-	"Working",
-	"Fixing CI failures",
-	"Addressing comments",
-	"Reviewing",
-	"Retrying review",
-]);
 
 export type BoardReviewerPresentation = {
 	id: string;
@@ -157,7 +157,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 }: SessionsBoardGridViewProps<TSession>) {
 	const byColumn = new Map<KanbanColumn, TSession[]>();
 	for (const session of sessions) {
-		const column = toKanbanColumn(session.kanbanColumn, session.status);
+		const column = toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus);
 		const sessionsForColumn = byColumn.get(column);
 		if (sessionsForColumn) sessionsForColumn.push(session);
 		else byColumn.set(column, [session]);
@@ -165,10 +165,15 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
-			className="board-horizontal-scrollbar scrollbar-none h-full overflow-x-auto overflow-y-hidden"
+			// The scrollbar stays visible: lanes past the window's edge need a
+			// control a mouse can reach.
+			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
-			<div className="relative grid h-full min-w-[64rem] grid-cols-4 divide-x divide-border-strong xl:min-w-0">
+			{/* One row, one equal column per lane, however many lanes there are:
+			    a fixed column count wraps the extra lanes onto a second row that
+			    halves every lane's height. 16rem per lane before the board scrolls. */}
+			<div className="relative grid h-full min-w-[80rem] grid-flow-col auto-cols-fr divide-x divide-border-strong">
 				<div
 					aria-hidden="true"
 					className="pointer-events-none absolute inset-x-0 top-12 z-10 border-t border-border-strong"
@@ -198,10 +203,14 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
 }) {
+	// A card waiting on a person's decision leads its lane, as its sidebar row
+	// leads the sidebar (sessionAwaitsDecision decides both); then cards that
+	// need attention; then the newest.
 	const ordered = [...sessions].sort((left, right) => {
+		const decisionPriority = Number(sessionAwaitsDecision(right)) - Number(sessionAwaitsDecision(left));
 		const attentionPriority =
 			Number(boardSessionNeedsAttention(right)) - Number(boardSessionNeedsAttention(left));
-		return attentionPriority || right.updatedAt.localeCompare(left.updatedAt);
+		return decisionPriority || attentionPriority || right.updatedAt.localeCompare(left.updatedAt);
 	});
 	return (
 		<section
@@ -211,16 +220,17 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			data-column={column.column}
 		>
 			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4" data-telemetry-zone="board.column_header">
-				<span
-					data-testid="board-column-swatch"
-					className="size-[var(--size-swatch)] rounded-full"
-					style={{ backgroundColor: column.dot }}
-				/>
+				<KanbanColumnGlyph className="size-icon-sm" column={column.column} data-testid="board-column-glyph" decorative />
 				<span className={cn("text-xs font-medium", column.titleClassName)}>
 					{column.label}
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
+			{column.hint ? (
+				<p className="-mt-1.5 px-4 text-xs text-passive" data-testid="board-column-hint">
+					{column.hint}
+				</p>
+			) : null}
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
@@ -231,6 +241,10 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 		</section>
 	);
 }
+
+/** Something a card's next step names: a PR ("#N") with its URL, or a session
+ * by its id, to open in the app. */
+export type BoardNextStepLink = { text: string; url?: string; session?: string };
 
 export type SessionCardViewProps = {
 		action?: ReactNode;
@@ -255,6 +269,10 @@ export type SessionCardViewProps = {
 		updatedAt: (timestamp: string) => string;
 	};
 	onOpen?: () => void;
+	/** Opens a session the next step names (the owner of a PR the card waits
+	 * on). Returns nothing for one this view cannot open, which then reads as
+	 * plain text. */
+	openSessionFor?: (sessionId: string) => (() => void) | undefined;
 	overlay?: ReactNode;
 	prs?: BoardPullRequestPresentation[];
 	renderAvatar: (provider: string) => ReactNode;
@@ -288,6 +306,7 @@ export function SessionCardView({
 	interactive = true,
 	labels,
 	onOpen,
+	openSessionFor,
 	overlay,
 	prs = [],
 	renderAvatar,
@@ -305,7 +324,7 @@ export function SessionCardView({
 	const statusPresentation = session.statusPresentation;
 	const needsAttention = boardSessionNeedsAttention(session);
 	const needsAttentionChip = needsAttention;
-	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status), translate);
+	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus), translate);
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
@@ -328,10 +347,13 @@ export function SessionCardView({
 				: (statusPresentation?.label ??
 					session.prMix?.lead ??
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
-	const statusDetail =
-		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
-			? session.prMix?.detail
-			: undefined;
+	const statusSpeaks = session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation;
+	// What happens next gets its own line on a full card, so a narrow lane
+	// does not cut it off the status; the dense archive card keeps it inline.
+	const nextStepLine = statusSpeaks && !compact ? session.nextStep : undefined;
+	const statusDetail = statusSpeaks
+		? [session.prMix?.detail, compact ? session.nextStep : undefined].filter(Boolean).join(" · ") || undefined
+		: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -343,16 +365,6 @@ export function SessionCardView({
 		prs.length > 0 && isFinishedForPullRequestProgress
 			? labels.pr.progress?.(countBoardPullRequests(prs))
 			: undefined;
-	// The loader follows the label: it spins only when the phrase itself names
-	// work in progress, so a card never spins beside a settled phrase. Fall back
-	// to `status` only for a daemon too old to send `displayStatus`.
-	const showStatusLoader =
-		session.statusReadiness === "checking" || (session.statusReadiness !== "unavailable" &&
-		!needsAttention &&
-		(session.displayStatus
-			? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
-			: session.status === "working" || session.status === "review_pending"));
-
 	const listSelection = selected !== undefined;
 	const statusLabel = (
 		<span
@@ -365,11 +377,23 @@ export function SessionCardView({
 			data-kanban-column={statusPresentation ? undefined : column.column}
 			data-testid="session-status"
 		>
-			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
-			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
+			{/* The card's lane, as the lane header and the sidebar row show it:
+			    only a working agent's card spins. */}
+			<KanbanColumnGlyph
+				className="mr-1 size-icon-xs"
+				column={column.column}
+				data-testid="session-status-glyph"
+				nextStep={session.nextStep}
+				translate={translate}
+			/>
 			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
 				{renderedStatusLabel}
-				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+				{statusDetail ? (
+					<span className="text-muted-foreground">
+						{" · "}
+						{linkNextStep(statusDetail, session.nextStepLinks, externalLink, openSessionFor)}
+					</span>
+				) : null}
 			</span>
 		</span>
 	);
@@ -564,6 +588,11 @@ export function SessionCardView({
 					<div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground">
 						{metrics}
 					</div>
+					{nextStepLine ? (
+						<div className="col-span-2 min-w-0 text-caption text-muted-foreground" data-testid="session-next-step">
+							{linkNextStep(nextStepLine, session.nextStepLinks, ExternalLink, openSessionFor)}
+						</div>
+					) : null}
 					{pullRequestProgressLabel ? (
 						<div
 							className="col-span-2 min-w-0 truncate text-caption text-muted-foreground"
@@ -583,6 +612,55 @@ export function SessionCardView({
 			{footer}
 		</div>
 	);
+}
+
+// linkPullRequests links each "#N" in text that names a PR with a URL.
+/**
+ * Links what a next step names: each PR ("#11991") opens externally, each
+ * session ("immybot-497") opens in the app. A number ends at a non-digit, so
+ * "#1199" never links inside "#11991". Neither click opens the card.
+ */
+function linkNextStep(
+	text: string,
+	links: BoardNextStepLink[] | undefined,
+	ExternalLink: ExternalLinkComponent,
+	openSessionFor?: (sessionId: string) => (() => void) | undefined,
+): ReactNode {
+	if (!links?.length) {
+		return text;
+	}
+	const byText = new Map(links.map((link) => [link.text, link]));
+	const alternatives = [...byText.keys()]
+		.sort((a, b) => b.length - a.length)
+		.map((linkText) => linkText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (linkText.startsWith("#") ? "(?!\\d)" : ""));
+	return text.split(new RegExp(`(${alternatives.join("|")})`)).map((part, index) => {
+		const link = byText.get(part);
+		if (link?.url) {
+			return (
+				<ExternalLink key={index} className="underline-offset-2 hover:underline" href={link.url} stopPropagation telemetryId="board.pr_link">
+					{part}
+				</ExternalLink>
+			);
+		}
+		const open = link?.session ? openSessionFor?.(link.session) : undefined;
+		return open ? (
+			<button
+				key={index}
+				className="rounded-sm underline-offset-2 hover:text-foreground hover:underline"
+				data-telemetry-id="board.session_link"
+				data-testid="board-next-step-session"
+				onClick={(event) => {
+					event.stopPropagation();
+					open();
+				}}
+				type="button"
+			>
+				{part}
+			</button>
+		) : (
+			part
+		);
+	});
 }
 
 function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean {

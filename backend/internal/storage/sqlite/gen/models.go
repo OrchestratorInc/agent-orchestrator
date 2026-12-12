@@ -733,6 +733,9 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	Audience               string
+	AudienceSessionID      string
+	EscalatedAt            sql.NullTime
 }
 
 type ReportOutput struct {

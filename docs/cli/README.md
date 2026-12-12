@@ -662,6 +662,7 @@ the report. Re-running skips rows that already exist.
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
 | `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
+| `ao session escalate <id>`          | `POST /api/v1/sessions/{id}/escalate`          |
 | `ao session restore <id>`           | `POST /api/v1/sessions/{id}/restore`           |
 | `ao session exit-agent <id>`        | `POST /api/v1/sessions/{id}/exit-agent`        |
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
@@ -670,6 +671,9 @@ the report. Re-running skips rows that already exist.
 | `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay, view only, on the Artifacts page. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
 | `ao session history [<id>]`        | `GET /api/v1/sessions/{id}/history`; turns newest first, defaulting to the current session. |
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
+| `ao session tree`                   | `GET /api/v1/sessions`; sessions nested by their recorded parent links, terminated ones included. A link starts as the session that spawned it and changes with `set-parent`, or when archiving its parent moves it up (`kill --children reparent`). |
+| `ao session set-parent <id> <parent-id>` / `ao session set-parent <id> --clear` | `PATCH /api/v1/sessions/{id}/parent`; records which session started `<id>`, for sessions from before spawns recorded it. The `--clear` form takes only `<id>` and removes the link. |
+| `ao session set-children <parent-id> <child-id>...` | `PATCH /api/v1/sessions/{child}/parent` for each child; set-parent for many sessions at once, reporting any it refuses. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
@@ -758,8 +762,18 @@ latest when the window closes. `--needs-input` delivers
 immediately without interrupting current orchestrator work. `--stuck` requests
 an interrupt at most once per worker every three minutes and coalesces equal
 repeats. Reports route to the active project orchestrator at each attempt and
-remain pending when none is active. AO never spawns an orchestrator to deliver
-a report.
+remain pending when none is active, without holding up other projects' reports.
+An orchestrator whose chat has no running agent is woken to take them, and its
+reports stay pending, however old, until it is.
+AO never spawns an orchestrator to deliver a report.
+
+A `--needs-input` note must ask a question (contain a `?`); one that does not
+is refused with a hint to use `--checkpoint` or `--done`. A question or stuck
+report asks the project's live orchestrator unless `--for user` is given, the
+note addresses the user by name ("Will, ..." or "..., Will?", `@Will`, or
+their full name from git's `user.name`), or no orchestrator is live. Its card shows "Waiting on orchestrator" until the orchestrator
+answers the worker directly, or runs `ao session escalate <id>`; unanswered
+for 30 minutes, it becomes the user's question.
 
 Scheduled delivery and exact same-turn user-message piggyback use Chat's
 durable semantic message boundary. Supported TUIs acknowledge delivery only

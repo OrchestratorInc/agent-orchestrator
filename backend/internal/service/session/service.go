@@ -49,6 +49,7 @@ type Store interface {
 	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionParent(ctx context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -59,6 +60,7 @@ type Store interface {
 	ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
 	ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.CurrentHeadReviewRun, error)
 	ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+	ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error)
 	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
@@ -236,6 +238,7 @@ type Service struct {
 	prMoved             PRMovedNotifier
 	usageLimits         UsageLimitAdvisor
 	manager             commander
+	followUps           followUpPlanner
 	terminalTitles      terminalTitleSource
 	store               Store
 	prClaimer           ports.PRClaimer
@@ -255,9 +258,17 @@ type Service struct {
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
-	workspaceCache      *workspaceCache
-	workspaceManifests  *workspaceManifestIndex
+	// parentMu holds a parent link's ancestry check and its write together, so
+	// two concurrent links cannot each pass the check and store a cycle.
+	parentMu sync.Mutex
+	// spawnFence is held shared by a spawn that names a parent, and exclusively
+	// by archive settlement: settlement waits for those spawns to commit their
+	// rows, so it sees every child, and one that arrives after finds its parent
+	// archived and is refused.
+	spawnFence         sync.RWMutex
+	orchestratorLocks  map[domain.ProjectID]*sync.Mutex
+	workspaceCache     *workspaceCache
+	workspaceManifests *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
 	// immutable SHAs, so entries never go stale.
 	commitSelections *commitSelectionCache
@@ -495,6 +506,15 @@ func (s *Service) SetComputerLoginCheck(check func(ctx context.Context, harness 
 // PRMovedNotifier is told when session to takes PR pr from live session from.
 type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest)
 
+// followUpPlanner reports what the PR follow-up sweep will next do about a PR.
+type followUpPlanner interface {
+	FollowUpPlan(prURL string) (domain.FollowUpPlan, bool)
+}
+
+// SetFollowUpPlanner wires the follow-up sweep's plans into the board's next
+// step.
+func (s *Service) SetFollowUpPlanner(p followUpPlanner) { s.followUps = p }
+
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
 func (s *Service) SetPRMovedNotifier(notify PRMovedNotifier) { s.prMoved = notify }
@@ -598,6 +618,20 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
+	}
+	if cfg.ParentSessionID != "" {
+		s.spawnFence.RLock()
+		defer s.spawnFence.RUnlock()
+		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+		if err != nil {
+			return domain.Session{}, 0, 0, errors.Errorf("load parent session %s: %w", cfg.ParentSessionID, err)
+		}
+		// An archived session starts nothing: its agent is gone, and an archive
+		// that settled the sessions it started must not gain a live one after.
+		// An orchestrator is never recorded as a parent, so its spawns go on.
+		if found && parent.IsTerminated && parent.Kind != domain.KindOrchestrator {
+			return domain.Session{}, 0, 0, apierr.Conflict("PARENT_SESSION_ARCHIVED", "The session asking to start this one is archived, so it cannot start sessions", map[string]any{"parentSessionId": cfg.ParentSessionID})
+		}
 	}
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
@@ -1697,6 +1731,15 @@ func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
+// MessageQueued reports that a message just sent to id waits for its agent to
+// be woken: a chat session whose agent is not running.
+func (s *Service) MessageQueued(ctx context.Context, id domain.SessionID) bool {
+	queued, ok := s.manager.(interface {
+		ChatMessageQueued(context.Context, domain.SessionID) bool
+	})
+	return ok && queued.ChatMessageQueued(ctx, id)
+}
+
 // Rename updates the user-facing session display name.
 //
 // The project orchestrator is refused: the app labels it "Orchestrator" rather
@@ -1805,6 +1848,143 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return s.Get(ctx, id)
+}
+
+// SetParent records which session started id, for a session created before
+// spawns recorded it. An empty parent clears the link. The parent must exist
+// and must not be id or one of the sessions id started. An orchestrator stands
+// for its project, so it neither takes a parent nor is one.
+func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	s.parentMu.Lock()
+	defer s.parentMu.Unlock()
+	var link *domain.SessionID
+	if parent != "" {
+		if rec, ok, err := s.store.GetSession(ctx, id); err != nil {
+			return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
+		} else if ok && rec.Kind == domain.KindOrchestrator {
+			return domain.Session{}, apierr.Invalid("ORCHESTRATOR_HAS_NO_PARENT", "An orchestrator is the root of its project and has no parent", map[string]any{"sessionId": id})
+		}
+		seen := map[domain.SessionID]bool{}
+		for ancestor := parent; ancestor != "" && !seen[ancestor]; {
+			if ancestor == id {
+				return domain.Session{}, apierr.Invalid("PARENT_SESSION_CYCLE", "A session cannot be its own ancestor", map[string]any{"sessionId": id, "parentSessionId": parent})
+			}
+			seen[ancestor] = true
+			rec, ok, err := s.store.GetSession(ctx, ancestor)
+			if err != nil {
+				return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
+			}
+			if !ok {
+				if ancestor == parent {
+					return domain.Session{}, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session")
+				}
+				break
+			}
+			if ancestor == parent && rec.Kind == domain.KindOrchestrator {
+				return domain.Session{}, apierr.Invalid("PARENT_IS_ORCHESTRATOR", "An orchestrator stands for its project, so the sessions it starts have no parent", map[string]any{"parentSessionId": parent})
+			}
+			ancestor = rec.ParentSessionID
+		}
+		link = &parent
+	}
+	updated, err := s.store.SetSessionParent(ctx, id, link, s.now())
+	if err != nil {
+		return domain.Session{}, errors.Errorf("set parent %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// What archiving a session does with the live sessions it started.
+const (
+	// ArchiveChildrenReparent moves each live child up to the archived
+	// session's own parent. A session with no parent keeps its children: there
+	// is nowhere to move them, and unlinking them would lose who started them.
+	ArchiveChildrenReparent = "reparent"
+	// ArchiveChildrenArchive archives every live descendant with it.
+	ArchiveChildrenArchive = "archive"
+)
+
+// CheckArchiveChildren refuses an archive's children choice that is neither
+// empty, "reparent" nor "archive", so it can be checked before anything changes.
+func CheckArchiveChildren(choice string) error {
+	if choice != "" && choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
+		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
+	}
+	return nil
+}
+
+// SettleChildrenForArchive applies an archive's choice for the live sessions
+// id started, once id itself is archived. An empty choice leaves them linked
+// to id. Only sessions in id's own project are touched: the caller's access was
+// checked for that project alone.
+func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error {
+	if err := CheckArchiveChildren(choice); err != nil || choice == "" {
+		return err
+	}
+	// Wait for spawns that name a parent to commit, and hold off new ones, so
+	// the snapshot below has every child; see spawnFence.
+	s.spawnFence.Lock()
+	defer s.spawnFence.Unlock()
+	if choice == ArchiveChildrenReparent {
+		// Read the links and move them under one lock, as SetParent does.
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
+	}
+	all, err := s.store.ListAllSessions(ctx)
+	if err != nil {
+		return errors.Errorf("list the sessions %s started: %w", id, err)
+	}
+	var self domain.SessionRecord
+	for _, rec := range all {
+		if rec.ID == id {
+			self = rec
+		}
+	}
+	if choice == ArchiveChildrenReparent && self.ParentSessionID == "" {
+		return nil
+	}
+	// Archived sessions stay in the index so the walk below reaches the live
+	// sessions they started.
+	children := map[domain.SessionID][]domain.SessionID{}
+	live := map[domain.SessionID]bool{}
+	for _, rec := range all {
+		live[rec.ID] = !rec.IsTerminated
+		if rec.ParentSessionID != "" && rec.ProjectID == self.ProjectID {
+			children[rec.ParentSessionID] = append(children[rec.ParentSessionID], rec.ID)
+		}
+	}
+	// Walks through archived sessions. "reparent" moves each live session whose
+	// nearest live ancestor is id; "archive" archives every live descendant, so
+	// no grandchild stays live under an archived parent. A session that cannot
+	// be moved or archived is reported and the walk goes on.
+	var failed []error
+	seen := map[domain.SessionID]bool{id: true}
+	for queue := children[id]; len(queue) > 0; {
+		child := queue[0]
+		queue = queue[1:]
+		if seen[child] {
+			continue
+		}
+		seen[child] = true
+		if !live[child] {
+			queue = append(queue, children[child]...)
+			continue
+		}
+		if choice == ArchiveChildrenReparent {
+			if _, err := s.store.SetSessionParent(ctx, child, &self.ParentSessionID, s.now()); err != nil {
+				failed = append(failed, errors.Errorf("move %s up from %s: %w", child, id, err))
+			}
+			continue
+		}
+		queue = append(queue, children[child]...)
+		if _, err := s.RequestKill(ctx, child); err != nil {
+			failed = append(failed, errors.Errorf("archive %s with %s: %w", child, id, err))
+		}
+	}
+	return errors.Join(failed...)
 }
 
 // Pin marks a session as pinned and returns the refreshed read model.
@@ -2012,6 +2192,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	if err != nil {
 		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, ids)
+	if err != nil {
+		return nil, errors.Errorf("list latest report claims: %w", err)
+	}
 	artifactsBySession, err := s.store.ListSessionArtifactsForSessions(ctx, ids)
 	if err != nil {
 		return nil, errors.Errorf("list session artifacts: %w", err)
@@ -2027,7 +2211,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], claims[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
 			return nil, err
 		}
@@ -2151,7 +2335,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2207,7 +2391,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
+	if s.followUps != nil {
+		for i := range prs {
+			if plan, ok := s.followUps.FollowUpPlan(prs[i].URL); ok {
+				prs[i].FollowUp = plan
+			}
+		}
+	}
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2231,6 +2422,8 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
+		NextStep:         presentation.NextStep,
+		NextStepLinks:    presentation.NextStepLinks,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
@@ -2438,7 +2631,7 @@ func mapSessionError(err error) error {
 	case errors.As(err, &relaunchErr) && errors.Is(err, ports.ErrChatAuthRequired):
 		return apierr.Conflict("CHAT_AUTH_REQUIRED", "The agent is installed but not authenticated", nil)
 	case errors.As(err, &relaunchErr) && errors.Is(err, ports.ErrAgentAuthRequired):
-		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but its credential was rejected", nil)
 	case errors.Is(err, ports.ErrChatRecoveryInconclusive):
 		// Checked before the envelope's transient mapping: a recovery that cannot
 		// safely take over a still-running provider fails the same way on every
@@ -2462,7 +2655,7 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
-		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but its credential was rejected", nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	case errors.Is(err, ports.ErrModelCapabilitiesUnavailable):
@@ -2617,11 +2810,15 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("interrupted turn %s: %w", rec.ID, err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, []domain.SessionID{rec.ID})
+	if err != nil {
+		return domain.Session{}, errors.Errorf("latest report claim %s: %w", rec.ID, err)
+	}
 	artifacts, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup)
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], claims[rec.ID], artifacts[rec.ID], cleanup)
 	if err != nil {
 		return domain.Session{}, err
 	}

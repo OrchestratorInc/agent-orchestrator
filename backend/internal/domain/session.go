@@ -461,7 +461,8 @@ type SessionRecord struct {
 	// BotRepoID is which of the bot's repos the session works in. Empty for
 	// the home session, a scratch session, or after the repo was removed.
 	BotRepoID BotRepoID `json:"-"`
-	// ParentSessionID is the session that started this one.
+	// ParentSessionID is the session that started this one. Empty for a
+	// session a person started, or after the parent was deleted.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	OwnerID         string    `json:"-"`
 	OwnerName       string    `json:"ownerName,omitempty"`
@@ -789,17 +790,28 @@ type Session struct {
 	LastTurnError string        `json:"lastTurnError,omitempty" description:"Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded."`
 	Status        SessionStatus `json:"status" enum:"working,pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged,needs_input,exited,idle,terminated,no_signal"`
 	SCMStatus     SessionStatus `json:"scmStatus,omitempty" enum:"pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged"`
-	// KanbanColumn is where the session sits in its delivery lifecycle and
-	// which loop is turning it: an AO-driven one (validating) or the
-	// review-feedback loop whose next turn is a person's (needs_review). It is
+	// KanbanColumn is where the session sits in its delivery lifecycle:
+	// building, validating (AO's loops, CI running, unresolved threads),
+	// needs_attention (failing CI or conflicts nobody is fixing), ready (only
+	// approval and merge left), finished (every PR merged or closed), or
+	// archive. needs_review is no longer sent; older daemons sent it. It is
 	// derived independently of Status and, like it, is never persisted.
-	KanbanColumn KanbanColumn `json:"kanbanColumn" enum:"building,validating,needs_review,ready,archive"`
+	KanbanColumn KanbanColumn `json:"kanbanColumn" enum:"building,validating,needs_attention,needs_review,ready,finished,archive"`
 	// DisplayStatus is the short phrase to render inside that column: the most
 	// important current fact about the session at the stage it sits in. It is
 	// derived after the column, from the facts that column reads, and ships in
 	// renderable form so clients print it without a mapping table of their own.
-	DisplayStatus    DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Mergeable,Approved,Merged,Closed without merge,Terminated"`
-	TerminalHandleID string        `json:"terminalHandleId,omitempty"`
+	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Waiting on orchestrator,Needs approval,Mergeable,Approved,Merged,Done,Closed without merge,Terminated"`
+	// NextStep says, for a session with open PR work whose agent is not
+	// working, what happens next and when ("Follow-up due 11:16", "Waiting on
+	// CI since 10:52", "Reminded 3 times, needs you"), so a person can tell work
+	// a loop will pick up from work that waits on them. Renderable as-is.
+	NextStep string `json:"nextStep,omitempty" description:"What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say."`
+	// NextStepLinks are what NextStep names, so a client can link them: the
+	// PRs by number ("#11855") with their URLs, and the sessions that own the
+	// PRs the card waits on, by id, to open in the app.
+	NextStepLinks    []NextStepLink `json:"nextStepLinks,omitempty" description:"What nextStep names, so a client can link it: each PR as its \"#N\" text and URL, and each session that owns a PR the card waits on as its id text and session id, to open in the app."`
+	TerminalHandleID string         `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit
 	// name outranks it. It never replaces the session's id or stored name.

@@ -1,10 +1,21 @@
 -- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id
+    settlement_deadline, repeat_count, target_session_id, audience, audience_session_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
+
+-- name: EscalateNewestQuestion :execrows
+-- Hands a session's newest question or stuck report on to the user, once.
+UPDATE reports
+SET escalated_at = COALESCE(escalated_at, sqlc.arg(escalated_at))
+WHERE id = (
+    SELECT q.id FROM reports q
+    WHERE q.session_id = sqlc.arg(session_id) AND q.state IN ('needs_input', 'stuck')
+    ORDER BY q.created_at DESC, q.id DESC
+    LIMIT 1
+);
 
 -- name: CreateReportOutput :exec
 INSERT INTO report_outputs (report_id, position, kind, reference, label)
@@ -139,3 +150,77 @@ SET unacknowledged_attempts = unacknowledged_attempts + 1
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
+
+-- name: ListReportClaimsBySessions :many
+-- Each listed session's newest report that makes a claim (done, needs input,
+-- stuck, a checkpoint), marked is_latest, and its newest question or stuck
+-- report, which a later checkpoint may only restate; one row when they are the
+-- same report. A message-only report makes no claim. A question or stuck
+-- report is marked answered once a person or another session has messaged the
+-- session since; AO's own nudges and follow-ups (automation with no sender
+-- session) do not answer it. A message counts from when it reached the
+-- session: its turn's start, or for one drained into a running turn, when its
+-- own turn was settled; one queued while the agent was busy may predate the
+-- report and still answer it. Another session's message answers it only when
+-- sent to that session alone: a broadcast, its sender messaging five or more
+-- other sessions within a minute either side (an orchestrator nudging every
+-- agent after a restart), answers no one's question. The newest such message
+-- is read from the end of the conversation, so the scan stops at the first.
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+)
+SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_session_id, r.escalated_at,
+    CAST(NOT EXISTS (
+        SELECT 1
+        FROM reports newer
+        WHERE newer.session_id = r.session_id
+          AND newer.state != ''
+          AND (newer.created_at > r.created_at
+               OR (newer.created_at = r.created_at AND newer.id > r.id))
+    ) AS INTEGER) AS is_latest,
+    CAST(CASE WHEN r.state IN ('needs_input', 'stuck') THEN COALESCE((
+        SELECT COALESCE(t.started_at, t.completed_at, m.created_at)
+        FROM conversations c
+        JOIN conversation_messages m ON m.conversation_id = c.id
+        LEFT JOIN conversation_turns t ON t.id = m.turn_id
+        WHERE c.session_id = r.session_id
+          AND m.role = 'user'
+          AND (m.origin = 'human' OR m.authored_by_user = 1
+               OR (COALESCE(m.sender_session_id, '') <> '' AND m.sender_session_id <> r.session_id
+                   AND (
+                       SELECT COUNT(DISTINCT o.conversation_id)
+                       FROM conversation_messages o
+                       WHERE o.sender_session_id = m.sender_session_id
+                         AND o.sender_session_id <> ''
+                         AND o.conversation_id <> m.conversation_id
+                         AND o.created_at >= datetime(substr(m.created_at, 1, 19), '-60 seconds')
+                         AND o.created_at < datetime(substr(m.created_at, 1, 19), '+61 seconds')
+                   ) < 5))
+        ORDER BY m.sequence DESC
+        LIMIT 1
+    ), '') > r.created_at ELSE 0 END AS INTEGER) AS answered
+FROM reports r
+JOIN wanted_session ON wanted_session.session_id = r.session_id
+WHERE r.state != ''
+  AND (
+      NOT EXISTS (
+          SELECT 1
+          FROM reports newer
+          WHERE newer.session_id = r.session_id
+            AND newer.state != ''
+            AND (newer.created_at > r.created_at
+                 OR (newer.created_at = r.created_at AND newer.id > r.id))
+      )
+      OR (
+          r.state IN ('needs_input', 'stuck')
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reports newer
+              WHERE newer.session_id = r.session_id
+                AND newer.state IN ('needs_input', 'stuck')
+                AND (newer.created_at > r.created_at
+                     OR (newer.created_at = r.created_at AND newer.id > r.id))
+          )
+      )
+  );

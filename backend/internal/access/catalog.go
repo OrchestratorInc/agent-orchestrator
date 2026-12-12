@@ -78,8 +78,11 @@ var catalog = []Action{
 	onSession("session.send", LevelOperate, http.MethodPost, "/send"),
 	onSession("session.steer", LevelOperate, http.MethodPost, "/conversation/steer-or-send"),
 	onSession("session.interrupt", LevelOperate, http.MethodPost, "/stop-turn"),
+	onSession("session.escalate", LevelOperate, http.MethodPost, "/escalate"),
 	onSession("session.restore", LevelOperate, http.MethodPost, "/restore"),
 	onSession("session.rename", LevelOperate, http.MethodPatch, ""),
+	// ao session set-parent and set-children; checked on the session that gets the parent.
+	onSession("session.set-parent", LevelOperate, http.MethodPatch, "/parent"),
 	onSession("session.kill", LevelOperate, http.MethodPost, "/kill"),
 	onSession("session.exit-agent", LevelOperate, http.MethodPost, "/exit-agent"),
 	onSession("session.resume-agent", LevelOperate, http.MethodPost, "/resume-agent"),

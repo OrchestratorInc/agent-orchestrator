@@ -16199,6 +16199,41 @@ paths:
       summary: Capture the session's device screen as a PNG
       tags:
       - devices
+  /api/v1/sessions/{sessionId}/escalate:
+    post:
+      operationId: escalateSessionQuestion
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Hand a worker's open question from its orchestrator to the user
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/exit-agent:
     post:
       operationId: exitAgent
@@ -17596,6 +17631,57 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
       summary: Read what one of the session's own terminal tabs shows
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/parent:
+    patch:
+      operationId: setSessionParent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSessionParentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set or clear the session that started a session
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/pin:
@@ -27767,6 +27853,17 @@ components:
         disabled:
           type: boolean
       type: object
+    ContractKanbanLink:
+      properties:
+        session:
+          type: string
+        text:
+          type: string
+        url:
+          type: string
+      required:
+      - text
+      type: object
     ControllersAddAgentAccountAPIKeyRequest:
       properties:
         apiKey:
@@ -28015,6 +28112,11 @@ components:
     ControllersKillSessionRequest:
       properties:
         callerSessionId:
+          type: string
+        children:
+          enum:
+          - reparent
+          - archive
           type: string
         deleteArtifacts:
           type: boolean
@@ -28659,6 +28761,7 @@ components:
           - Reviewing
           - Retrying review
           - Draft
+          - Waiting on CI
           - Awaiting review
           - Review failed
           - Review cancelled
@@ -28667,9 +28770,12 @@ components:
           - Commented
           - Changes requested
           - Waiting on base PR
+          - Waiting on orchestrator
+          - Needs approval
           - Mergeable
           - Approved
           - Merged
+          - Done
           - Closed without merge
           - Terminated
           type: string
@@ -28694,8 +28800,10 @@ components:
           enum:
           - building
           - validating
+          - needs_attention
           - needs_review
           - ready
+          - finished
           - archive
           type: string
         kind:
@@ -28738,6 +28846,18 @@ components:
           $ref: '#/components/schemas/SessionMove'
         needsResume:
           type: boolean
+        nextStep:
+          description: What happens next to the session's open PR work while its agent
+            is not working, and when; renderable as-is. Absent when the agent is working
+            or there is nothing to say.
+          type: string
+        nextStepLinks:
+          description: 'What nextStep names, so a client can link it: each PR as its
+            "#N" text and URL, and each session that owns a PR the card waits on as
+            its id text and session id, to open in the app.'
+          items:
+            $ref: '#/components/schemas/ContractKanbanLink'
+          type: array
         outputType:
           enum:
           - none
@@ -30159,6 +30279,11 @@ components:
       type: object
     CreateReportRequest:
       properties:
+        for:
+          enum:
+          - user
+          - orchestrator
+          type: string
         message:
           maxLength: 1000
           type: string
@@ -31439,6 +31564,11 @@ components:
       properties:
         artifactsDeleted:
           type: boolean
+        childrenError:
+          description: Set when the session was archived but some of the live sessions
+            it started could not be archived or moved up as asked; those stay as they
+            were.
+          type: string
         cleanupPending:
           type: boolean
         freed:
@@ -34355,6 +34485,10 @@ components:
           type: boolean
         sessionId:
           type: string
+        status:
+          description: 'Set when the session''s agent was not running: "queued; waking
+            the agent". The message is delivered once the agent is up.'
+          type: string
         url:
           description: Web address that opens this session in the Orchestrator app
             on a computer or phone, or offers to install it.
@@ -34928,6 +35062,8 @@ components:
       type: object
     SessionPRFacts:
       properties:
+        additions:
+          type: integer
         ci:
           enum:
           - unknown
@@ -34935,6 +35071,8 @@ components:
           - passing
           - failing
           type: string
+        deletions:
+          type: integer
         mergeability:
           enum:
           - unknown
@@ -36000,6 +36138,13 @@ components:
       - sessionId
       - terminateOnPrMerge
       - session
+      type: object
+    SetSessionParentRequest:
+      properties:
+        parentSessionId:
+          type: string
+      required:
+      - parentSessionId
       type: object
     SetSessionPreviewRequest:
       properties:

@@ -110,10 +110,16 @@ type Service struct {
 	waking                map[domain.SessionID]int
 	wakeRuns              map[domain.SessionID]*wakeRun
 	backgroundWakes       map[domain.SessionID]bool
-	autoResumeMu          sync.Mutex
-	autoResumeRetryAt     map[string]time.Time
-	autoResumeInFlight    map[string]bool
-	autoResumeScanning    bool
+	// sleptForWake is when a relay last put an exited agent to sleep to wake
+	// it for its messages (exitedWakeRetry).
+	sleptForWake map[domain.SessionID]time.Time
+	// startupReady holds background wakes until the daemon's startup ends
+	// (SetStartupGate).
+	startupReady       <-chan struct{}
+	autoResumeMu       sync.Mutex
+	autoResumeRetryAt  map[string]time.Time
+	autoResumeInFlight map[string]bool
+	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
 	// resume loop then waits longer, and arming a turn wakes it (autoResumeWake).
 	autoResumeIdle bool
@@ -343,6 +349,7 @@ func New(opts Options) *Service {
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]bool),
+		sleptForWake:           make(map[domain.SessionID]time.Time),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
@@ -3504,6 +3511,15 @@ func (s *Service) relayChatTurn(
 		if errors.Is(err, errAsleep) {
 			// Hibernation finished after the read: queue it after all.
 			continue
+		}
+		if errors.Is(err, ErrNoController) && options.WakeIfExited {
+			slept, sleepErr := s.sleepExitedForWake(ctx, record)
+			if sleepErr != nil {
+				return "", sleepErr
+			}
+			if slept {
+				continue
+			}
 		}
 		if err != nil {
 			return "", err

@@ -259,9 +259,158 @@ type restCheckRunsPage struct {
 // restCommitCheckRun is the subset of a GitHub check-run we condition the
 // aggregate CI-state guard on.
 type restCommitCheckRun struct {
+	ID         int64  `json:"id"`
+	HeadSHA    string `json:"head_sha"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+}
+
+// FetchBranchHistory lists branch's head and its first parents, newest first,
+// at most depth commits. A merge's second parent (the merged branch's own
+// commits) is left out: its checks ran on that branch, not on this one.
+func (p *Provider) FetchBranchHistory(ctx context.Context, repo ports.SCMRepo, branch string, depth int) ([]string, error) {
+	if strings.TrimSpace(branch) == "" || depth <= 0 {
+		return nil, errors.Errorf("%w: empty branch", ErrNotFound)
+	}
+	q := url.Values{}
+	q.Set("sha", branch)
+	q.Set("per_page", strconv.Itoa(min(100, depth*5)))
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits"), q, nil)
+	if err != nil {
+		return nil, err
+	}
+	var commits []restHistoryCommit
+	if err := json.Unmarshal(resp.Body, &commits); err != nil {
+		return nil, errors.Errorf("github scm: decode branch history: %w", err)
+	}
+	return firstParentChain(commits, depth), nil
+}
+
+// restHistoryCommit is a listed commit and its parents.
+type restHistoryCommit struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
+// firstParentChain follows first parents from the newest listed commit, as
+// far as the listing reaches or depth allows.
+func firstParentChain(commits []restHistoryCommit, depth int) []string {
+	if len(commits) == 0 {
+		return nil
+	}
+	byID := make(map[string]restHistoryCommit, len(commits))
+	for _, c := range commits {
+		byID[c.SHA] = c
+	}
+	chain := []string{commits[0].SHA}
+	for cur := commits[0]; len(chain) < depth && len(cur.Parents) > 0; {
+		next, ok := byID[cur.Parents[0].SHA]
+		if !ok {
+			break
+		}
+		chain = append(chain, next.SHA)
+		cur = next
+	}
+	return chain
+}
+
+// FetchCommitChecks reads the latest run of each check on one commit.
+func (p *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, head string) (ports.SCMBranchCheckSet, error) {
+	if strings.TrimSpace(head) == "" {
+		return ports.SCMBranchCheckSet{}, errors.Errorf("%w: empty commit", ErrNotFound)
+	}
+	runs, err := p.fetchCommitCheckRuns(ctx, repo, head)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	set := branchCheckSet(runs)
+	set.HeadSHA = head
+	return set, nil
+}
+
+// branchCheckSet keeps each check's latest run: a rerun replaces the run it
+// repeats.
+func branchCheckSet(runs []restCommitCheckRun) ports.SCMBranchCheckSet {
+	latest := map[string]restCommitCheckRun{}
+	var set ports.SCMBranchCheckSet
+	for _, run := range runs {
+		if set.HeadSHA == "" {
+			set.HeadSHA = run.HeadSHA
+		}
+		if cur, ok := latest[run.Name]; !ok || run.ID > cur.ID {
+			latest[run.Name] = run
+		}
+	}
+	for _, run := range latest {
+		completed := run.Status == "completed"
+		set.Checks = append(set.Checks, ports.SCMBranchCheck{
+			Name:   run.Name,
+			RunID:  strconv.FormatInt(run.ID, 10),
+			Failed: completed && (run.Conclusion == "failure" || run.Conclusion == "timed_out"),
+			Passed: completed && run.Conclusion == "success",
+		})
+	}
+	sort.Slice(set.Checks, func(i, j int) bool { return set.Checks[i].Name < set.Checks[j].Name })
+	return set
+}
+
+// githubAnnotationsPageSize is one page of a check run's annotations, and
+// githubAnnotationsMaxPages how many pages are read: a test reporter names
+// each failing test in one, and a failure on a later page must not be missed.
+const (
+	githubAnnotationsPageSize = 100
+	githubAnnotationsMaxPages = 10
+)
+
+// FetchCheckRunFailures reads the failing tests a check run names in its
+// failure annotations, every page of them; a test reporter titles each with
+// the test's name. A run with more annotations than it reads is an error, not
+// a partial list.
+func (p *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
+	if strings.TrimSpace(runID) == "" {
+		return nil, nil
+	}
+	var titles []string
+	for page := 1; page <= githubAnnotationsMaxPages; page++ {
+		q := url.Values{}
+		q.Set("per_page", strconv.Itoa(githubAnnotationsPageSize))
+		q.Set("page", strconv.Itoa(page))
+		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "check-runs", runID, "annotations"), q, nil)
+		if err != nil {
+			return nil, err
+		}
+		pageTitles, annotations, err := failingTestTitles(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		titles = append(titles, pageTitles...)
+		if annotations < githubAnnotationsPageSize {
+			return titles, nil
+		}
+	}
+	return nil, errors.Errorf("github scm: check run %s has more than %d annotations", runID, githubAnnotationsPageSize*githubAnnotationsMaxPages)
+}
+
+// failingTestTitles lists the titles of a page of check run annotations that
+// are failures, and how many annotations the page held.
+func failingTestTitles(body []byte) ([]string, int, error) {
+	var annotations []struct {
+		Level string `json:"annotation_level"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(body, &annotations); err != nil {
+		return nil, 0, errors.Errorf("github scm: decode check run annotations: %w", err)
+	}
+	var titles []string
+	for _, a := range annotations {
+		if a.Level == "failure" && strings.TrimSpace(a.Title) != "" {
+			titles = append(titles, strings.TrimSpace(a.Title))
+		}
+	}
+	return titles, len(annotations), nil
 }
 
 // CommitChecksGuard checks GitHub's per-commit check-runs guard. It conditions
@@ -986,10 +1135,49 @@ func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeRev
 	}
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line diffSide
-  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
+  %s
 } pageInfo{ hasPreviousPage startCursor } } } }
-}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
+}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, reviewThreadFields())
+}
+
+// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread: its
+// first comments, which say what was asked, and its latest one, which says
+// whose turn it is (a reply from the PR author answers the thread) even past
+// the first githubReviewCommentLimitPerThread.
+func reviewThreadFields() string {
+	const comment = `id body url createdAt pullRequestReview{ databaseId } author{ login __typename }`
+	return fmt.Sprintf(`id isResolved path line diffSide
+  comments(first:%d){ nodes{ %s } }
+  latestComment: comments(last:1){ nodes{ %s } }`, githubReviewCommentLimitPerThread, comment, comment)
+}
+
+// githubNodesBatch is how many ids one nodes() lookup takes.
+const githubNodesBatch = 100
+
+// FetchReviewThreadsByID re-reads review threads by their node ids, in batches
+// of githubNodesBatch. A deleted thread comes back null and is left out.
+func (p *Provider) FetchReviewThreadsByID(ctx context.Context, _ ports.SCMPRRef, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	var out []ports.SCMReviewThreadObservation
+	for start := 0; start < len(ids); start += githubNodesBatch {
+		data, err := p.client.doGraphQL(ctx, buildReviewThreadsByIDQuery(ids[start:min(start+githubNodesBatch, len(ids))]), nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, th := range nodes(data["nodes"]) {
+			if str(th["id"]) != "" {
+				out = append(out, scmThreadFromGraphQL(th))
+			}
+		}
+	}
+	return out, nil
+}
+
+func buildReviewThreadsByIDQuery(ids []string) string {
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = graphQLString(id)
+	}
+	return fmt.Sprintf("query{ nodes(ids:[%s]){ ... on PullRequestReviewThread { %s } } }", strings.Join(quoted, ","), reviewThreadFields())
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {
@@ -1032,6 +1220,18 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])
+	// The latest comment follows the first ones when they do not already hold it.
+	latest, _ := th["latestComment"].(map[string]any)
+	for _, cn := range nodes(latest["nodes"]) {
+		id := str(cn["id"])
+		seen := id == ""
+		for _, first := range commentNodes {
+			seen = seen || str(first["id"]) == id
+		}
+		if !seen {
+			commentNodes = append(commentNodes, cn)
+		}
+	}
 	allCommentsBot := len(commentNodes) > 0
 	for _, cn := range commentNodes {
 		author, _ := cn["author"].(map[string]any)

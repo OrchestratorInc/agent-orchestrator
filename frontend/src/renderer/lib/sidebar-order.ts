@@ -11,6 +11,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
+import { asksForDecision } from "./session-presentation";
 
 /**
  * Items listed in `order` keep that order; items it has never seen are placed
@@ -100,6 +101,66 @@ export function orderGroupSessions(
  */
 export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
 
+/** A session in the Ready to merge lane: a person's review and the merge are next. */
+export function isReadyToMerge(session: WorkspaceSession): boolean {
+	return session.kanbanColumn === "ready";
+}
+
+/** Sessions ready to merge first, the others in the order they had. */
+export function readyFirst(sessions: WorkspaceSession[]): WorkspaceSession[] {
+	const ready = sessions.filter(isReadyToMerge);
+	if (ready.length === 0 || ready.length === sessions.length) return sessions;
+	return [...ready, ...sessions.filter((session) => !isReadyToMerge(session))];
+}
+
+/**
+ * Sessions whose row shows the question mark (asksForDecision) first, the
+ * others in the order they had. Applied after readyFirst, a decision leads a
+ * session ready to merge.
+ */
+export function decisionsFirst(sessions: WorkspaceSession[]): WorkspaceSession[] {
+	const asking = sessions.filter(asksForDecision);
+	if (asking.length === 0 || asking.length === sessions.length) return sessions;
+	return [...asking, ...sessions.filter((session) => !asksForDecision(session))];
+}
+
+/**
+ * A tree's rows (depth-first, each with its depth) with every set of siblings
+ * reordered: a subtree holding a pinned session first, then one holding a
+ * session that asks for a decision, then one holding a session ready to merge,
+ * so such a child lifts its parent; otherwise the order they had.
+ */
+export function readyFirstTree<T extends { session: WorkspaceSession; depth: number }>(rows: T[]): T[] {
+	type Node = { row: T; children: Node[]; pinned: boolean; asking: boolean; ready: boolean };
+	const roots: Node[] = [];
+	const path: Node[] = [];
+	for (const row of rows) {
+		const node: Node = { row, children: [], pinned: false, asking: false, ready: false };
+		path.length = Math.min(path.length, row.depth);
+		(path.at(-1)?.children ?? roots).push(node);
+		path.push(node);
+	}
+	const mark = (node: Node) => {
+		for (const child of node.children) mark(child);
+		node.pinned = isPinnedWorker(node.row.session) || node.children.some((child) => child.pinned);
+		node.asking = asksForDecision(node.row.session) || node.children.some((child) => child.asking);
+		node.ready = isReadyToMerge(node.row.session) || node.children.some((child) => child.ready);
+	};
+	roots.forEach(mark);
+	const out: T[] = [];
+	const walk = (siblings: Node[]) => {
+		const sorted = [...siblings].sort(
+			(a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.asking) - Number(a.asking) || Number(b.ready) - Number(a.ready),
+		);
+		for (const node of sorted) {
+			out.push(node.row);
+			walk(node.children);
+		}
+	};
+	walk(roots);
+	return out;
+}
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;
@@ -122,6 +183,8 @@ export type SidebarOrderInput = {
 	 * use this: a session that needs the person is a target wherever it is.
 	 */
 	includeHidden?: boolean;
+	/** Each group is shown as a tree, whose published order is the rows' order as they are. */
+	tree?: boolean;
 };
 
 /**
@@ -131,11 +194,16 @@ export type SidebarOrderInput = {
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
+	tree = false,
 ): WorkspaceSession[] {
 	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
+	const published = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
+	// As a tree, a pinned session follows the session that started it. Before
+	// the group has published its rows, pins lead as in a list.
+	if (tree && published.length > 0) return applyOrder(visible, (session) => session.id, published, "end");
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
-	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
+	return orderGroupSessions(visible, splitGroupOrder(published, visible));
 }
 
 /**
@@ -152,6 +220,7 @@ export function buildSidebarSessionOrder({
 	pinnedProjectIds = [],
 	sessionOrders,
 	includeHidden = false,
+	tree = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -177,14 +246,14 @@ export function buildSidebarSessionOrder({
 			{ id: STANDALONE_WORKSPACE_ID, name: "", kind: STANDALONE_PROJECT_KIND, path: "" }),
 		sessions: scratchpads.flatMap((workspace) => workspace.sessions),
 	};
-	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
+	for (const session of listedSessions(scratchpad, sessionOrders, tree)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
 	if (!flatOrder) return entries;
@@ -220,15 +289,29 @@ function indexOfCurrent<T extends { sessionId: string; hostId?: string }>(list: 
  * optionally skipping entries that fail `accept`. With no current session
  * (home, a project board) forward starts at the first entry and backward at
  * the last. The current session itself is never returned.
+ *
+ * `shown` is the order the current session's group shows its rows. A row the
+ * list leaves out, such as an archived parent the tree shows for context,
+ * steps from its place there: to the nearest listed row in that direction,
+ * else past the group's last (or first) listed row.
  */
 export function stepSessionNav<T extends { sessionId: string; hostId?: string }>(
 	list: readonly T[],
 	current: NavCursor,
 	direction: -1 | 1,
 	accept: (entry: T) => boolean = () => true,
+	shown: readonly string[] = [],
 ): T | undefined {
 	const currentIndex = indexOfCurrent(list, current);
-	const start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	let start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	const at = currentIndex === -1 && current.sessionId ? shown.indexOf(current.sessionId) : -1;
+	if (at !== -1) {
+		const listed = (ids: readonly string[]) => ids.map((id) => indexOfCurrent(list, { sessionId: id, hostId: current.hostId })).filter((index) => index !== -1);
+		const before = listed(shown.slice(0, at)).at(-1);
+		const after = listed(shown.slice(at + 1))[0];
+		if (direction === 1) start = after !== undefined ? after - 1 : before ?? start;
+		else start = before !== undefined ? before + 1 : after ?? start;
+	}
 	for (let step = 1; step <= list.length; step += 1) {
 		const index = (((start + direction * step) % list.length) + list.length) % list.length;
 		if (index === currentIndex) return undefined;

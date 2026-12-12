@@ -68,7 +68,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_list":   object(map[string]any{"automations": anyOut, "nextCursor": textOut}),
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
 	"session_spawn":     sessionOut,
-	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut}),
+	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut, "status": textOut}),
 	"session_interrupt": object(map[string]any{"ok": boolOut}),
 	"session_stop": object(map[string]any{
 		"ok": boolOut, "sessionId": textOut, "freed": boolOut, "cleanupPending": boolOut, "artifactsDeleted": boolOut,

@@ -87,6 +87,7 @@ type fakeStore struct {
 	commentsErr         error
 	reviewRuns          map[domain.SessionID][]domain.CurrentHeadReviewRun
 	interrupted         map[domain.SessionID]bool
+	claims              map[domain.SessionID]domain.ReportClaims
 	listPRFactsCalls    int
 	listReviewRunsCalls int
 	num                 int
@@ -232,8 +233,8 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	}
 	want := map[domain.SessionID]domain.DisplayStatus{"mer-1": "Interrupted", "mer-2": "Idle"}
 	for _, sess := range list {
-		if sess.KanbanColumn != "building" || sess.DisplayStatus != want[sess.ID] {
-			t.Fatalf("list %s = %q/%q, want building/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
+		if sess.KanbanColumn != "needs_attention" || sess.DisplayStatus != want[sess.ID] {
+			t.Fatalf("list %s = %q/%q, want needs_attention/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
 		}
 	}
 	sess, err := svc.Get(context.Background(), "mer-1")
@@ -619,6 +620,20 @@ func (f *fakeStore) SetSessionAutoInjectCI(_ context.Context, id domain.SessionI
 	return true, nil
 }
 
+func (f *fakeStore) SetSessionParent(_ context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	r.ParentSessionID = ""
+	if parent != nil {
+		r.ParentSessionID = *parent
+	}
+	r.UpdatedAt = updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
 func (f *fakeStore) SetSessionReviewerConfig(_ context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -757,6 +772,16 @@ func (f *fakeStore) ListInterruptedSessions(_ context.Context, ids []domain.Sess
 	for _, id := range ids {
 		if f.interrupted[id] {
 			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ListReportClaims(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := make(map[domain.SessionID]domain.ReportClaims, len(ids))
+	for _, id := range ids {
+		if claim, ok := f.claims[id]; ok {
+			out[id] = claim
 		}
 	}
 	return out, nil
@@ -987,6 +1012,51 @@ func TestSessionSetAutoInjectCIPersistsDefault(t *testing.T) {
 func TestSessionSetAutoInjectCIUnknownSession(t *testing.T) {
 	if _, err := (&Service{store: newFakeStore()}).SetAutoInjectCI(context.Background(), "ghost-1", false); err == nil {
 		t.Fatal("expected missing session error")
+	}
+}
+
+func TestSessionSetParent(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	for _, rec := range []domain.SessionRecord{
+		{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator},
+		{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker},
+		{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-1"},
+		{ID: "mer-5", ProjectID: "mer", Kind: domain.KindWorker},
+	} {
+		st.sessions[rec.ID] = rec
+	}
+	svc := &Service{store: st}
+	code := func(err error) string {
+		var api *apierr.Error
+		if errors.As(err, &api) {
+			return api.Code
+		}
+		return fmt.Sprint(err)
+	}
+
+	if _, err := svc.SetParent(ctx, "mer-1", "mer-5"); err != nil || st.sessions["mer-1"].ParentSessionID != "mer-5" {
+		t.Fatalf("set parent: err=%v parent=%q", err, st.sessions["mer-1"].ParentSessionID)
+	}
+	for _, tc := range []struct {
+		name, id, parent, want string
+	}{
+		{"itself", "mer-1", "mer-1", "PARENT_SESSION_CYCLE"},
+		{"an orchestrator", "mer-0", "mer-2", "ORCHESTRATOR_HAS_NO_PARENT"},
+		{"under an orchestrator", "mer-2", "mer-0", "PARENT_IS_ORCHESTRATOR"},
+		{"a session it started", "mer-1", "mer-2", "PARENT_SESSION_CYCLE"},
+		{"unknown parent", "mer-1", "ghost-1", "PARENT_SESSION_NOT_FOUND"},
+		{"unknown session", "ghost-1", "mer-5", "SESSION_NOT_FOUND"},
+	} {
+		if _, err := svc.SetParent(ctx, domain.SessionID(tc.id), domain.SessionID(tc.parent)); code(err) != tc.want {
+			t.Errorf("%s: err=%v, want %s", tc.name, err, tc.want)
+		}
+	}
+	if st.sessions["mer-1"].ParentSessionID != "mer-5" {
+		t.Fatalf("a refused change moved the parent to %q", st.sessions["mer-1"].ParentSessionID)
+	}
+	if _, err := svc.SetParent(ctx, "mer-1", ""); err != nil || st.sessions["mer-1"].ParentSessionID != "" {
+		t.Fatalf("clear parent: err=%v parent=%q", err, st.sessions["mer-1"].ParentSessionID)
 	}
 }
 
@@ -4129,6 +4199,29 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 	}
 }
 
+// The launch probe checks whichever credential the agent launched with: the
+// session's account, a project's gateway key or an exported API key. The
+// message names none of them, so it never points at the wrong one.
+func TestAgentAuthRequiredBlamesNoParticularCredential(t *testing.T) {
+	const want = "The agent is installed but its credential was rejected"
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"spawn", fmt.Errorf("spawn: %w", ports.ErrAgentAuthRequired)},
+		{"relaunch", &sessionmanager.RelaunchError{Step: "chat start", Err: fmt.Errorf(
+			"resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var e *apierr.Error
+			if !errors.As(toAPIError(tc.err), &e) || e.Code != "AGENT_AUTH_REQUIRED" || e.Message != want {
+				t.Fatalf("mapped = %#v, want AGENT_AUTH_REQUIRED %q", e, want)
+			}
+		})
+	}
+}
+
 // TestToSpawnAPIErrorMapsProjectNotARepo covers #8905: a registered project
 // (or workspace root) whose .git was deleted surfaces a typed error naming the
 // folder and how to recover, not git's raw exit 128.
@@ -6164,7 +6257,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6222,15 +6315,15 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.KanbanColumn != "needs_review" {
-		t.Fatalf("column = %q, want needs_review", sess.KanbanColumn)
+	if sess.KanbanColumn != "ready" {
+		t.Fatalf("column = %q, want ready", sess.KanbanColumn)
 	}
-	if sess.DisplayStatus != "Awaiting review" {
-		t.Fatalf("displayStatus = %q, want Awaiting review", sess.DisplayStatus)
+	if sess.DisplayStatus != "Needs approval" {
+		t.Fatalf("displayStatus = %q, want Needs approval", sess.DisplayStatus)
 	}
 }
 
@@ -6381,6 +6474,74 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed}, err
+}
+
+func TestSettleChildrenForArchive(t *testing.T) {
+	ctx := context.Background()
+	seed := func() *fakeStore {
+		st := newFakeStore()
+		for _, rec := range []domain.SessionRecord{
+			{ID: "orch", Kind: domain.KindWorker},
+			{ID: "lead", Kind: domain.KindWorker, ParentSessionID: "orch"},
+			{ID: "w1", Kind: domain.KindWorker, ParentSessionID: "lead"},
+			{ID: "w1a", Kind: domain.KindWorker, ParentSessionID: "w1"},
+			{ID: "done", Kind: domain.KindWorker, ParentSessionID: "lead", IsTerminated: true},
+			// Live, under a child archived earlier without a choice.
+			{ID: "late", Kind: domain.KindWorker, ParentSessionID: "done"},
+		} {
+			rec.ProjectID = "mer"
+			st.sessions[rec.ID] = rec
+		}
+		// Linked from another project, which the archive's access check did not cover.
+		st.sessions["other"] = domain.SessionRecord{ID: "other", ProjectID: "elsewhere", Kind: domain.KindWorker, ParentSessionID: "lead"}
+		return st
+	}
+	parentOf := func(st *fakeStore, id domain.SessionID) domain.SessionID { return st.sessions[id].ParentSessionID }
+
+	st := seed()
+	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenReparent); err != nil {
+		t.Fatal(err)
+	}
+	// The live sessions whose nearest live ancestor was lead move up, the one
+	// under the archived child too; the other project's session is left alone.
+	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" || parentOf(st, "late") != "orch" || parentOf(st, "other") != "lead" {
+		t.Fatalf("after reparent: w1=%q w1a=%q done=%q late=%q other=%q, want w1 and late moved up to orch",
+			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"), parentOf(st, "late"), parentOf(st, "other"))
+	}
+
+	// A root has nowhere to move its children to: they keep their link rather
+	// than lose who started them.
+	st = seed()
+	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "orch", ArchiveChildrenReparent); err != nil || parentOf(st, "lead") != "orch" {
+		t.Fatalf("a root's child: parent=%q err=%v, want it kept under orch", parentOf(st, "lead"), err)
+	}
+
+	cmd := &fakeCommander{}
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(cmd.killed)
+	if want := []domain.SessionID{"late", "w1", "w1a"}; !slices.Equal(cmd.killed, want) {
+		t.Fatalf("archived = %v, want every live descendant in the project, through the archived one, %v", cmd.killed, want)
+	}
+
+	// A session that cannot be archived is reported, and the walk goes on to the rest.
+	cmd = &fakeCommander{killErr: errors.New("busy")}
+	err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive)
+	for _, child := range []string{"w1", "w1a", "late"} {
+		if err == nil || !strings.Contains(err.Error(), "archive "+child+" with lead: busy") {
+			t.Fatalf("failed kills: err = %v, want each live descendant named, %s included", err, child)
+		}
+	}
+
+	cmd = &fakeCommander{}
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ""); err != nil || len(cmd.killed) != 0 {
+		t.Fatalf("no choice: killed=%v err=%v, want nothing done", cmd.killed, err)
+	}
+	var api *apierr.Error
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", "orphan"); !errors.As(err, &api) || api.Code != "INVALID_ARCHIVE_CHILDREN" {
+		t.Fatalf("unknown choice: err=%v, want INVALID_ARCHIVE_CHILDREN", err)
+	}
 }
 
 func TestArchiveFlushesPendingUsageSummary(t *testing.T) {
@@ -6970,5 +7131,67 @@ func TestResumeAgentShowsImportVersionMessage(t *testing.T) {
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "SESSION_IMPORT_RESUME_FAILED" || apiErr.Message != versionErr.Message {
 		t.Fatalf("err = %#v, want SESSION_IMPORT_RESUME_FAILED with the version message", err)
+	}
+}
+
+// A spawn that names an archived session as its parent is refused: that
+// session's agent is gone, and an archive that settled its children must not
+// gain a live one afterwards.
+func TestSpawnRefusesAnArchivedParent(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	cmd := &fakeCommander{}
+	_, _, _, err := NewWithDeps(Deps{Manager: cmd, Store: st}).Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, ParentSessionID: "mer-1"})
+	var e *apierr.Error
+	if !errors.As(err, &e) || e.Code != "PARENT_SESSION_ARCHIVED" || cmd.spawned {
+		t.Fatalf("spawn under an archived parent: err = %v, spawned = %v; want PARENT_SESSION_ARCHIVED and no spawn", err, cmd.spawned)
+	}
+}
+
+// Archive settlement waits for a spawn under way that names a parent, so the
+// child it commits is archived too instead of staying live.
+func TestSettleChildrenForArchiveWaitsForASpawnUnderWay(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["lead"] = domain.SessionRecord{ID: "lead", ProjectID: "mer", Kind: domain.KindWorker}
+	st.sessions["b"] = domain.SessionRecord{ID: "b", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "lead"}
+	entered, release := make(chan struct{}), make(chan struct{})
+	cmd := &fakeCommander{
+		spawnHook: func(context.Context) { close(entered); <-release },
+		spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+			rec := domain.SessionRecord{ID: "c", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: cfg.ParentSessionID}
+			st.sessions[rec.ID] = rec
+			return rec
+		},
+	}
+	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	spawned := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, ParentSessionID: "b"})
+		spawned <- err
+	}()
+	<-entered
+	settled := make(chan error, 1)
+	go func() { settled <- svc.SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive) }()
+	select {
+	case err := <-settled:
+		t.Fatalf("settlement finished (err %v) while a child's spawn was under way", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-spawned; err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := <-settled; err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	cmd.killMu.Lock()
+	killed := slices.Clone(cmd.killed)
+	cmd.killMu.Unlock()
+	slices.Sort(killed)
+	if want := []domain.SessionID{"b", "c"}; !slices.Equal(killed, want) {
+		t.Fatalf("archived = %v, want %v: the child spawned during settlement is archived too", killed, want)
 	}
 }

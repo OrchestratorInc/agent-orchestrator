@@ -510,6 +510,14 @@ func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, cl
 	return true, nil
 }
 
+// ChatMessageQueued reports a live chat session whose agent is not running: a
+// message just sent to it waits in its queue until the agent is woken.
+func (m *Manager) ChatMessageQueued(ctx context.Context, id domain.SessionID) bool {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	return err == nil && ok && !rec.IsTerminated && m.chat != nil &&
+		domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && !m.chat.HasLiveChatController(id)
+}
+
 // SessionModeDefaults supplies the daemon-owned default session interface.
 type SessionModeDefaults interface {
 	DefaultSessionMode(ctx context.Context) domain.SessionMode
