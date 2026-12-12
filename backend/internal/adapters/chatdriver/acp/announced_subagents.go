@@ -64,6 +64,14 @@ type AnnouncedSubagents struct {
 	// ACP's subagent_update session updates, sent only to a client that
 	// advertises clientCapabilities.subagents (see session_subagents.go).
 	SessionUpdates bool
+	// Started names the child a completed launch started in the background,
+	// for an agent that announces a child only in its launch's result. Ended,
+	// required with it, reads the agent's record of that child's run: ok once
+	// it has one, with how the run ended and the child's report as
+	// subagent_finished's status and output say them, or no status while the
+	// record says the child still runs. launch is the launching tool call's id.
+	Started func(AnnouncedCall) (child string, ok bool)
+	Ended   func(env map[string]string, child, launch string) (status, report string, ok bool)
 }
 
 // AnnouncedCall is what a binding reads of a tool call to tell a launch.
@@ -105,6 +113,8 @@ type announcedChild struct {
 	run string
 	// description is the child's task, as its background task shows it.
 	description string
+	// started is when the current run opened.
+	started time.Time
 	// tools are the child's open tool calls.
 	tools map[string]*toolState
 	// message names the child's current message for an agent that sends no
@@ -112,6 +122,19 @@ type announcedChild struct {
 	message  string
 	messages int
 	said     string
+}
+
+// announcedEnd is a run whose end Ended reported. Only this conversation
+// knows that end, so the persistent host keeps it for announcedResendFor, and a
+// reattached controller sends it again in case the daemon stopped before it
+// saved it. It is kept apart from its child, so the child's next run or its
+// reclaim does not drop it.
+type announcedEnd struct {
+	Session string    `json:"session"`
+	Launch  string    `json:"launch"`
+	Turn    string    `json:"turn"`
+	Run     string    `json:"run"`
+	At      time.Time `json:"at"`
 }
 
 // announcedLaunch is one launch seen on the conversation's session, guarded
@@ -132,6 +155,17 @@ const (
 	// keeps.
 	maxAnnouncedChildren = 256
 	maxAnnouncedLaunches = 256
+	// announcedEndEvery is how often a child named by Started is checked for
+	// its end.
+	announcedEndEvery = time.Second
+	// announcedRecordedRunFor bounds how long a child's run that the agent's
+	// record says still runs keeps the conversation awake. A record no end
+	// ever reaches, as when the agent dies with the child, must not keep it
+	// awake forever.
+	announcedRecordedRunFor = 6 * time.Hour
+	// announcedResendFor is how long after a run's end Ended reported a
+	// reattached controller still sends it again.
+	announcedResendFor = 6 * time.Hour
 
 	// announcedHandbackTool, announcedRunTool and announcedResponseSummary are
 	// the names the chat reads as a child's report, as one run of it, and as what
@@ -200,6 +234,177 @@ func (c *conversation) noteAnnouncedLaunch(tool *toolState, turn string) {
 	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: turn, tool: &snapshot})
 }
 
+// startNamedChild follows the child a completed background launch names in
+// its result, for an agent that announces it nowhere else. The launch is
+// noted first (noteAnnouncedLaunch), and the child claims that launch only:
+// an earlier one whose result names the same child is another run's. A launch
+// whose run already ended, as the host replays one after a reattach, starts
+// nothing.
+func (c *conversation) startNamedChild(tool *toolState) {
+	if c.announcedSubagents == nil || c.announcedSubagents.Started == nil || tool.status != acpsdk.ToolCallStatusCompleted {
+		return
+	}
+	child, ok := c.announcedSubagents.Started(announcedCallView(tool))
+	if !ok {
+		return
+	}
+	launch, _ := c.announcedLaunchOf(tool)
+	c.mu.Lock()
+	var events []ports.ChatEvent
+	if existing := c.announced[child]; (existing == nil || existing.run != tool.id) && !c.announcedEndKeptLocked(child, tool.id) {
+		events = c.registerAnnouncedChildLocked(child, c.sessionID, nil, tool.id, child, launch.Title, tool.id)
+		c.watchNamedChildrenLocked()
+	}
+	c.mu.Unlock()
+	for _, event := range events {
+		c.emit(event)
+	}
+}
+
+// watchNamedChildrenLocked checks the children Started named for their ends
+// until none of them is running and no end is left to send again. The caller
+// holds mu.
+func (c *conversation) watchNamedChildrenLocked() {
+	if c.announcedWatching || (len(c.namedRunsLocked()) == 0 && len(c.resends) == 0) {
+		return
+	}
+	c.announcedWatching = true
+	go func() {
+		tick := time.NewTicker(announcedEndEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-c.closing:
+				return
+			case <-tick.C:
+			}
+			if !c.finishEndedNamedChildren() {
+				return
+			}
+		}
+	}()
+}
+
+// namedRunsLocked are the launches of the children Started named that are
+// running, by child. The caller holds mu.
+func (c *conversation) namedRunsLocked() map[string]string {
+	launches := map[string]string{}
+	for session, child := range c.announced {
+		if !child.finished && child.turn != "" && child.parent == "" {
+			launches[session] = child.launch
+		}
+	}
+	return launches
+}
+
+// finishEndedNamedChildren ends the run of each child the agent has recorded
+// as ended, sends again the ends a reattached controller restored, and reports
+// whether one is still to come. A run the record says still runs stays fresh
+// among the background tasks, up to announcedRecordedRunFor; one with no record
+// read says nothing either way.
+func (c *conversation) finishEndedNamedChildren() bool {
+	c.resendRestoredEnds()
+	c.mu.Lock()
+	launches := c.namedRunsLocked()
+	c.mu.Unlock()
+	for session, launch := range launches {
+		status, report, ok := c.announcedSubagents.Ended(c.announcedEnv, session, launch)
+		if !ok {
+			continue
+		}
+		c.mu.Lock()
+		child := c.announced[session]
+		if child == nil || child.finished || child.launch != launch {
+			c.mu.Unlock()
+			continue
+		}
+		if status == "" {
+			if now := time.Now(); now.Sub(child.started) < announcedRecordedRunFor {
+				c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID(session), RunID: child.run, State: "running"}, now)
+			}
+			c.mu.Unlock()
+			continue
+		}
+		// Kept before finishing, so the snapshot its end asks for has it.
+		c.keepAnnouncedEndLocked(announcedEnd{Session: session, Launch: launch, Turn: child.turn, Run: child.run, At: time.Now()})
+		events := c.finishAnnouncedChildLocked(child, session, announcedEndStatus(status), status, report)
+		c.mu.Unlock()
+		for _, event := range events {
+			c.emit(event)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.announcedWatching = len(c.namedRunsLocked()) > 0 || len(c.resends) > 0
+	return c.announcedWatching
+}
+
+// keepAnnouncedEndLocked keeps a run's end for announcedResendFor, the
+// oldest dropped past maxAnnouncedChildren. The caller holds mu.
+func (c *conversation) keepAnnouncedEndLocked(end announcedEnd) {
+	c.pruneAnnouncedEndsLocked(end.At)
+	c.announcedEnds = append(c.announcedEnds, end)
+	if extra := len(c.announcedEnds) - maxAnnouncedChildren; extra > 0 {
+		c.announcedEnds = slices.Delete(c.announcedEnds, 0, extra)
+	}
+}
+
+// announcedEndKeptLocked reports whether the run launch started of child has
+// an end kept. The caller holds mu.
+func (c *conversation) announcedEndKeptLocked(child, launch string) bool {
+	return slices.ContainsFunc(c.announcedEnds, func(end announcedEnd) bool { return end.Session == child && end.Launch == launch })
+}
+
+// pruneAnnouncedEndsLocked drops the kept ends announcedResendFor has
+// passed for. The caller holds mu.
+func (c *conversation) pruneAnnouncedEndsLocked(now time.Time) {
+	c.announcedEnds = slices.DeleteFunc(c.announcedEnds, func(end announcedEnd) bool { return now.Sub(end.At) >= announcedResendFor })
+}
+
+// resendPending reports whether a reattached controller has an end still to
+// send again: the conversation does not hibernate before it is out, as the
+// persistent host that keeps it stops then.
+func (c *conversation) resendPending(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.resends, func(end announcedEnd) bool { return now.Sub(end.At) < announcedResendFor })
+}
+
+// resendRestoredEnds sends again each end a reattached controller restored, as
+// the agent's record still says it: the run's end and its hand-back, under the
+// items they had, so one the daemon saved before it stopped is only written
+// again. One whose record cannot be read is tried again until
+// announcedResendFor has passed since its end. Each end stays among the
+// resends, which keep the conversation awake (resendPending), until it is sent
+// or that time has passed.
+func (c *conversation) resendRestoredEnds() {
+	c.mu.Lock()
+	resends := slices.Clone(c.resends)
+	c.mu.Unlock()
+	for _, end := range resends {
+		if time.Since(end.At) < announcedResendFor {
+			status, report, ok := c.announcedSubagents.Ended(c.announcedEnv, end.Session, end.Launch)
+			if !ok || status == "" {
+				continue
+			}
+			ended := announcedEndStatus(status)
+			run := &announcedChild{launch: end.Launch, turn: end.Turn, run: end.Run}
+			c.mu.Lock()
+			events := []ports.ChatEvent{
+				c.announcedRunEvent(run, end.Session, ended),
+				c.announcedHandback(run, end.Session, ended, handbackReport(ended, status, report, "")),
+			}
+			c.mu.Unlock()
+			for _, event := range events {
+				c.emit(event)
+			}
+		}
+		c.mu.Lock()
+		c.resends = slices.DeleteFunc(c.resends, func(queued announcedEnd) bool { return queued == end })
+		c.mu.Unlock()
+	}
+}
+
 // announcedSubagentNotification handles an announcement. It reports whether
 // the frame was one; one for a session this conversation does not hold is
 // dropped.
@@ -233,7 +438,7 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 		return true
 	}
 	if update.Type == announcedSpawned {
-		events := c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, update.SubagentID, update.Description, update.Attempt)
+		events := c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, "", update.SubagentID, update.Description, update.Attempt)
 		c.mu.Unlock()
 		for _, event := range events {
 			c.emit(event)
@@ -260,13 +465,7 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 // emit once the caller lets go of mu: none for a child announced outside a
 // turn. The caller holds mu.
 func (c *conversation) finishAnnouncedChildLocked(child *announcedChild, session string, status domain.ActivityStatus, ended, report string) []ports.ChatEvent {
-	report = strings.TrimSpace(report)
-	if report == "" {
-		report = strings.TrimSpace(child.said)
-	}
-	if status != domain.ActivityStatusCompleted && report == "" {
-		report = "The subagent " + ended + "."
-	}
+	report = handbackReport(status, ended, report, child.said)
 	events := c.settleAnnouncedToolsLocked(child, session, status)
 	if !child.finished {
 		events = append(events, c.closeAnnouncedRunLocked(child, session, status)...)
@@ -279,6 +478,16 @@ func (c *conversation) finishAnnouncedChildLocked(child *announcedChild, session
 		return nil
 	}
 	return events
+}
+
+// handbackReport is a run's report, else what the child said last, else how
+// it ended in the agent's words.
+func handbackReport(status domain.ActivityStatus, ended, report, said string) string {
+	report = cmp.Or(strings.TrimSpace(report), strings.TrimSpace(said))
+	if status != domain.ActivityStatusCompleted && report == "" {
+		report = "The subagent " + ended + "."
+	}
+	return report
 }
 
 // settleAnnouncedToolsLocked ends the tools a child left open when its run
@@ -302,7 +511,7 @@ func (c *conversation) settleAnnouncedToolsLocked(child *announcedChild, session
 // registerAnnouncedChildLocked follows a child by the launch that started it,
 // and returns the events that open its run. The caller holds mu and emits them
 // once it lets go.
-func (c *conversation) registerAnnouncedChildLocked(childID, parentSession string, parentChild *announcedChild, subagentID, description, attempt string) []ports.ChatEvent {
+func (c *conversation) registerAnnouncedChildLocked(childID, parentSession string, parentChild *announcedChild, launchID, subagentID, description, attempt string) []ports.ChatEvent {
 	run := cmp.Or(attempt, childID)
 	if child := c.announced[childID]; child != nil && attempt != "" && child.run == run && !child.finished {
 		// The run in progress, announced again.
@@ -322,7 +531,7 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 		// A grandchild files under the launch of the child that started it, where
 		// the chat shows a nested child anyway.
 		launch, turn, parent = parentChild.launch, parentChild.turn, parentSession
-	} else if claimed := c.claimAnnouncedLaunchLocked(subagentID, description); claimed != nil {
+	} else if claimed := c.claimAnnouncedLaunchLocked(launchID, subagentID, description); claimed != nil {
 		// The child's work files on the turn that launched it, even when the
 		// announcement comes after that turn ended.
 		launch, turn = claimed.id, claimed.turn
@@ -341,14 +550,14 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 		}
 		child.launch, child.turn, child.run, child.parent = launch, turn, run, parent
 		child.tools, child.message, child.said, child.finished = nil, "", "", false
-		child.description = description
+		child.description, child.started = description, time.Now()
 		c.announcedChangedLocked()
 		return append(events, c.openAnnouncedRunLocked(child, childID, description)...)
 	}
 	if c.announced == nil {
 		c.announced = map[string]*announcedChild{}
 	}
-	child := &announcedChild{launch: launch, parent: parent, turn: turn, run: run, description: description}
+	child := &announcedChild{launch: launch, parent: parent, turn: turn, run: run, description: description, started: time.Now()}
 	c.announced[childID] = child
 	c.announcedChangedLocked()
 	return c.openAnnouncedRunLocked(child, childID, description)
@@ -440,11 +649,11 @@ func (c *conversation) reclaimFinishedChildrenLocked(announcing string) {
 }
 
 // claimAnnouncedLaunchLocked picks the launch an announcement belongs to, or
-// nil when none fits: the launch whose result names
-// the subagent (a background launch has said so by then), else the turn's
-// oldest unclaimed launch with the child's description, else its oldest
-// unclaimed launch. The caller holds mu.
-func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string) *announcedLaunch {
+// nil when none fits: the launch launchID names when the announcement says
+// which, else the launch whose result names the subagent (a background launch
+// has said so by then), else the turn's oldest unclaimed launch with the
+// child's description, else its oldest unclaimed launch. The caller holds mu.
+func (c *conversation) claimAnnouncedLaunchLocked(launchID, subagentID, description string) *announcedLaunch {
 	pick := func(fits func(*announcedLaunch, *toolState) bool) *announcedLaunch {
 		for _, launch := range c.announcedLaunches {
 			if !launch.claimed && fits(launch, launch.tool) {
@@ -453,6 +662,9 @@ func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string
 			}
 		}
 		return nil
+	}
+	if launchID != "" {
+		return pick(func(launch *announcedLaunch, _ *toolState) bool { return launch.id == launchID })
 	}
 	if subagentID != "" {
 		if launch := pick(func(_ *announcedLaunch, tool *toolState) bool {
@@ -658,19 +870,21 @@ func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
 // that reattaches after a daemon restart.
 type rememberedClientState struct {
 	AnnouncedSubagents []rememberedChild `json:"announcedSubagents,omitempty"`
+	AnnouncedEnds      []announcedEnd    `json:"announcedEnds,omitempty"`
 }
 
 // rememberedChild is one announced child as a reattached controller needs it
 // to keep filing its frames, its report and its run's end under its launch.
 type rememberedChild struct {
-	Session     string `json:"session"`
-	Launch      string `json:"launch"`
-	Parent      string `json:"parent,omitempty"`
-	Turn        string `json:"turn,omitempty"`
-	Run         string `json:"run,omitempty"`
-	Description string `json:"description,omitempty"`
-	Finished    bool   `json:"finished,omitempty"`
-	Messages    int    `json:"messages,omitempty"`
+	Session     string    `json:"session"`
+	Launch      string    `json:"launch"`
+	Parent      string    `json:"parent,omitempty"`
+	Turn        string    `json:"turn,omitempty"`
+	Run         string    `json:"run,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Started     time.Time `json:"started,omitzero"`
+	Finished    bool      `json:"finished,omitempty"`
+	Messages    int       `json:"messages,omitempty"`
 }
 
 // rememberAnnouncedSubagents has the persistent host keep the announced
@@ -715,8 +929,10 @@ func (c *conversation) announcedChangedLocked() {
 }
 
 // rememberedAnnouncedLocked is what a reattached controller needs of the
-// children: each one still running, and a finished one that started one still
-// running, whose announcements come on its session. The caller holds mu.
+// children: each one still running, a finished one that started one still
+// running, whose announcements come on its session, and the ends Ended
+// reported within announcedResendFor, which it sends again. The caller holds
+// mu.
 func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 	parents := map[string]bool{}
 	for _, child := range c.announced {
@@ -724,7 +940,8 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 			parents[child.parent] = true
 		}
 	}
-	var state rememberedClientState
+	c.pruneAnnouncedEndsLocked(time.Now())
+	state := rememberedClientState{AnnouncedEnds: slices.Clone(c.announcedEnds)}
 	for _, session := range slices.Sorted(maps.Keys(c.announced)) {
 		child := c.announced[session]
 		if child.finished && !parents[session] {
@@ -732,7 +949,7 @@ func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
 		}
 		state.AnnouncedSubagents = append(state.AnnouncedSubagents, rememberedChild{
 			Session: session, Launch: child.launch, Parent: child.parent, Turn: child.turn, Run: child.run,
-			Description: child.description, Finished: child.finished, Messages: child.messages,
+			Description: child.description, Started: child.started, Finished: child.finished, Messages: child.messages,
 		})
 	}
 	return state
@@ -762,7 +979,7 @@ func (c *conversation) restoreAnnouncedSubagents(raw json.RawMessage) {
 		}
 		child := &announcedChild{
 			launch: kept.Launch, parent: kept.Parent, turn: kept.Turn, run: cmp.Or(kept.Run, kept.Session),
-			description: kept.Description, finished: kept.Finished, messages: kept.Messages,
+			description: kept.Description, started: cmp.Or(kept.Started, now), finished: kept.Finished, messages: kept.Messages,
 		}
 		c.announced[kept.Session] = child
 		if child.finished || child.turn == "" {
@@ -774,6 +991,12 @@ func (c *conversation) restoreAnnouncedSubagents(raw json.RawMessage) {
 		}, now)
 		if child.parent == "" {
 			c.restoredRuns = append(c.restoredRuns, kept.Session)
+		}
+	}
+	for _, end := range state.AnnouncedEnds {
+		if end.Session != "" && end.Launch != "" && end.Turn != "" && end.Run != "" && now.Sub(end.At) < announcedResendFor {
+			c.keepAnnouncedEndLocked(end)
+			c.resends = append(c.resends, end)
 		}
 	}
 }
@@ -791,5 +1014,8 @@ func (c *conversation) reopenRestoredRuns() []ports.ChatEvent {
 		}
 	}
 	c.restoredRuns = nil
+	if c.announcedSubagents != nil && c.announcedSubagents.Started != nil {
+		c.watchNamedChildrenLocked()
+	}
 	return events
 }
