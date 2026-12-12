@@ -184,10 +184,17 @@ function terminalPropsMatch(left: TerminalPaneProps, right: TerminalPaneProps): 
 	);
 }
 
+// `resetNonce` and `stallNonce` arrive as parameters on purpose. React Compiler
+// memoizes this call on its arguments, so a nonce fetched from the store in here
+// would be frozen between renders for as long as the pane's target stays the
+// same object, and a bump would never reach a cache key. The pane subscribes to
+// both and passes their current values in.
 function cacheDescriptor(
 	session: WorkspaceSession | undefined,
 	terminalTarget: TerminalTarget | undefined,
-	terminalGeneration?: string,
+	terminalGeneration: string | undefined,
+	resetNonce: number,
+	stallNonce: number,
 ): TerminalCacheDescriptor | null {
 	if (terminalTarget?.kind === "shell") {
 		if (!terminalTargetBelongsToSession(terminalTarget, session?.id)) return null;
@@ -196,7 +203,7 @@ function cacheDescriptor(
 		// wedged shell, and only it. A standalone shell has no session, and the
 		// session's agent terminal is not implicated by a stalled shell.
 		return {
-			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${terminalStallNonce(terminalTarget.handleId)}`,
+			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${stallNonce}`,
 			generation: terminalTarget.generation,
 			handleId: terminalTarget.handleId,
 			kind: "shell",
@@ -218,7 +225,6 @@ function cacheDescriptor(
 	// while `generation` stays the raw value the workspace reconcile loop compares
 	// against session.terminalGeneration — so a restore does not look like a
 	// generation change that would dispose the fresh terminal on the next render.
-	const nonce = terminalResetNonce(session.id);
 	// The worker epoch is deliberately NOT in the cache key. A fresh cloud session
 	// attaches optimistically before its worker is up, when the epoch is still
 	// unknown; the moment the worker comes online the polled epoch flips from
@@ -230,7 +236,7 @@ function cacheDescriptor(
 	// The stall nonce is keyed by this terminal's own handle: a write-stall
 	// rebuild remounts the agent terminal that stalled and nothing else.
 	return {
-		cacheKey: `${ownerKey}|handle:${handleId}|reset:${nonce}|stall:${terminalStallNonce(handleId)}`,
+		cacheKey: `${ownerKey}|handle:${handleId}|reset:${resetNonce}|stall:${stallNonce}`,
 		generation,
 		handleId,
 		kind: "worker",
@@ -855,11 +861,12 @@ export function TerminalPane({
 	const cache = useContext(TerminalCacheContext);
 	// Subscribe to this session's terminal-reset nonce so a restore (which bumps
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
-	// a fresh mount against the new worker epoch. Reading through the store hook is
-	// what makes the bump reactive; cacheDescriptor/resolveCreateMux read the same
-	// value non-reactively. Placed above the early returns so the hook order is
-	// stable regardless of the render path.
-	useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
+	// a fresh mount against the new worker epoch. Placed above the early returns
+	// so the hook order is stable regardless of the render path. The value is
+	// handed to cacheDescriptor as a parameter rather than read from the store
+	// in there: React Compiler memoizes that call on its arguments, so only an
+	// argument can carry a bump into a cache key.
+	const resetNonce = useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
 	// Same for the stall nonce of the handle this pane attaches by, which a
 	// write-stall rebuild bumps for that terminal alone. It is also part of the
 	// non-cached AttachedTerminal key (remote-worker and reviewer panes bypass
@@ -962,7 +969,7 @@ export function TerminalPane({
 		onInputRequestResult,
 		createMux,
 	};
-	const descriptor = cacheDescriptor(session, terminalTarget, terminalGeneration);
+	const descriptor = cacheDescriptor(session, terminalTarget, terminalGeneration, resetNonce, stallNonce);
 	// The retained cache validates shells against the local daemon's shell list.
 	// A caller-owned transport may belong to another host.
 	if (cache && descriptor && !createMux) {

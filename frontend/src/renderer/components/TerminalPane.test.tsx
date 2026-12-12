@@ -1038,9 +1038,7 @@ describe("TerminalCacheProvider", () => {
 			// shell's own handle: the shell is replaced, the parked agent
 			// terminal of the same session is not.
 			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(shell.handleId); });
-			// A rebuilt slot mounts through the lazy XtermTerminal import; under CI
-			// load that can outrun waitFor's default 1s.
-			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 1), { timeout: 5_000 });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 1));
 			expect(document.querySelector(workerSelector)).toBe(workerHost);
 
 			// And the other way round: a stalled agent terminal must not remount
@@ -1048,7 +1046,7 @@ describe("TerminalCacheProvider", () => {
 			const shellHost = document.querySelector(shellSelector);
 			view.show(sessionA);
 			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
-			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 2), { timeout: 5_000 });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 2));
 			expect(document.querySelector(shellSelector)).toBe(shellHost);
 		} finally {
 			view.restore();
@@ -1063,7 +1061,7 @@ describe("TerminalCacheProvider", () => {
 			// stalled one would resume from its replay cursor and never repaint.
 			const stalledFactory = terminalSessionOptions.at(-1)?.createMux;
 			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
-			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).not.toBe(stalledFactory), { timeout: 5_000 });
+			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).not.toBe(stalledFactory));
 		} finally {
 			view.restore();
 		}
