@@ -162,8 +162,8 @@ func TestWorktreeRefsReuseTheRefreshLookup(t *testing.T) {
 		t.Fatalf("worktree base ref = %q, want origin/main", refs.baseRef)
 	}
 	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 0 {
-		t.Fatalf("refresh then worktree creation ran ls-remote %d and fetch %d times, want one background lookup", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
+		t.Fatalf("refresh then worktree creation ran ls-remote %d and fetch %d times, want one background lookup and one synchronous fetch", lsRemote, fetches)
 	}
 }
 

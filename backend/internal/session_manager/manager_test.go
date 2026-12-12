@@ -7123,6 +7123,99 @@ func TestSpawn_DefaultBranchFetchFailureDoesNotBlockWorkerSpawn(t *testing.T) {
 	}
 }
 
+func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		defaultBranch string
+		advanceClock  time.Duration
+	}{
+		{name: "explicit base branch", defaultBranch: "main"},
+		{name: "automatic default branch past fresh window", defaultBranch: "", advanceClock: defaultBranchFreshWindow + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			origin := filepath.Join(tmp, "origin.git")
+			seed := filepath.Join(tmp, "seed")
+			repo := filepath.Join(tmp, "repo")
+			runManagerGit(t, tmp, "init", "--bare", origin)
+			runManagerGit(t, tmp, "init", seed)
+			runManagerGit(t, seed, "config", "user.email", "ao@example.com")
+			runManagerGit(t, seed, "config", "user.name", "AO Tests")
+			if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("c1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, seed, "add", "README.md")
+			runManagerGit(t, seed, "commit", "-m", "c1")
+			runManagerGit(t, seed, "branch", "-M", "main")
+			runManagerGit(t, seed, "remote", "add", "origin", origin)
+			runManagerGit(t, seed, "push", "-u", "origin", "main")
+			runManagerGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/main")
+			runManagerGit(t, tmp, "clone", origin, repo)
+			runManagerGit(t, repo, "config", "user.email", "ao@example.com")
+			runManagerGit(t, repo, "config", "user.name", "AO Tests")
+			c1 := strings.TrimSpace(runManagerGit(t, repo, "rev-parse", "refs/remotes/origin/main"))
+
+			gw, err := gitworktree.New(gitworktree.Options{
+				ManagedRoot:  filepath.Join(tmp, "managed"),
+				RepoResolver: gitworktree.StaticRepoResolver{"mer": repo},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := newFakeStore()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = tc.defaultBranch
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, Config: cfg}
+			m := New(Deps{
+				Runtime:   &fakeRuntime{},
+				Agents:    fakeAgents{},
+				Workspace: gw,
+				Store:     st,
+				Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: st},
+				LookPath:  func(string) (string, error) { return "/bin/true", nil },
+			})
+			now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+			m.clock = func() time.Time { return now }
+
+			first, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			if err != nil {
+				t.Fatalf("first spawn: %v", err)
+			}
+			if got := strings.TrimSpace(runManagerGit(t, first.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != c1 {
+				t.Fatalf("first worktree HEAD = %s, want %s", got, c1)
+			}
+
+			// Advance the isolated remote from C1 to C2 while the local repo's
+			// origin/main tracking ref remains at C1.
+			updater := filepath.Join(tmp, "updater")
+			runManagerGit(t, tmp, "clone", origin, updater)
+			runManagerGit(t, updater, "config", "user.email", "ao@example.com")
+			runManagerGit(t, updater, "config", "user.name", "AO Tests")
+			runManagerGit(t, updater, "checkout", "-B", "main", "origin/main")
+			if err := os.WriteFile(filepath.Join(updater, "c2.txt"), []byte("c2\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, updater, "add", "c2.txt")
+			runManagerGit(t, updater, "commit", "-m", "c2")
+			c2 := strings.TrimSpace(runManagerGit(t, updater, "rev-parse", "HEAD"))
+			runManagerGit(t, updater, "push", "origin", "HEAD:main")
+			if c1 == c2 {
+				t.Fatal("test setup did not advance remote")
+			}
+
+			now = now.Add(tc.advanceClock)
+			second, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			if err != nil {
+				t.Fatalf("second spawn: %v", err)
+			}
+			if got := strings.TrimSpace(runManagerGit(t, second.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != c2 {
+				t.Fatalf("second worktree HEAD = %s, want latest remote %s (stale was %s)", got, c2, c1)
+			}
+		})
+	}
+}
+
 func TestSpawn_DefaultsBranchUnderDevNamespaceForDevDataDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

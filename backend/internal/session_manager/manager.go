@@ -2580,16 +2580,18 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 			m.recordDefaultBranchFetch(target.repoPath, target.resolved.BaseRef)
 			continue
 		}
-		// A base fetched moments ago for another start of the same project is
-		// fresh enough; the refresh is best effort either way.
-		if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
-			continue
-		}
-		// A base fetched within the fresh window starts this session as it is;
-		// the download runs in the background for the starts after it.
-		if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
-			m.fetchDefaultBranchInBackground(project.ID, refresher, target)
-			continue
+		if strings.TrimSpace(target.configuredBranch) == "" {
+			// A base fetched moments ago for another start of the same project is
+			// fresh enough; the refresh is best effort either way.
+			if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
+				continue
+			}
+			// A base fetched within the fresh window starts this session as it is;
+			// the download runs in the background for the starts after it.
+			if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
+				m.fetchDefaultBranchInBackground(project.ID, refresher, target)
+				continue
+			}
 		}
 		if err := refresher.FetchDefaultBranch(fetchCtx, target.repoPath, target.resolved); err != nil {
 			m.logDefaultBranchFetchFailure(project.ID, target, err)
@@ -2695,7 +2697,6 @@ func (m *Manager) defaultBranchFresh(repoPath, baseRef string) bool {
 	at, ok := m.defaultBranchFreshAt[key]
 	return ok && now.Sub(at) < defaultBranchFreshWindow
 }
-
 func (m *Manager) createSessionWorkspace(ctx context.Context, project domain.ProjectRecord, cfg ports.SpawnConfig, id domain.SessionID, branch string, baseRefs map[string]string) (ports.WorkspaceInfo, *ports.WorkspaceProjectInfo, error) {
 	return m.createSessionWorkspaceAt(ctx, project, cfg, id, branch, baseRefs, "")
 }
