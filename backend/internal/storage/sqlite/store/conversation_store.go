@@ -2695,7 +2695,7 @@ func (s *Store) NoteConfigOptionsChanged(ctx context.Context, conversationID str
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	if err := q.BumpConversationConfigOptionsRevision(ctx, gen.BumpConversationConfigOptionsRevisionParams{UpdatedAt: now, ID: conversationID}); err != nil {
-		return fmt.Errorf("note config options changed for %s: %w", conversationID, err)
+		return errors.Errorf("note config options changed for %s: %w", conversationID, err)
 	}
 	return nil
 }
