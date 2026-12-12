@@ -28,6 +28,7 @@ type browserRequestCapture struct {
 	profileResult          string
 	actions                []string
 	loginCandidates        bool
+	loginAwaitingPassword  bool
 }
 
 func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Server {
@@ -82,6 +83,9 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 			result = `{"filled":true,"field":"` + capture.body.Args["field"].(string) + `","itemId":"i1","origin":"http://localhost:4173","value":"••••"}`
 		case "login":
 			result = `{"filled":["username","password"],"itemId":"i1","origin":"http://localhost:4173","value":"••••"}`
+			if capture.loginAwaitingPassword {
+				result = `{"filled":["username"],"advanced":true,"awaiting":"password","itemId":"i1","origin":"http://localhost:4173","value":"••••"}`
+			}
 			if capture.loginCandidates {
 				result = `{"filled":[],"origin":"http://localhost:4173","candidates":[{"id":"i1","label":"Demo","username":"alice","hasTotp":true},{"id":"i2","label":"Demo 2","username":"bob","hasTotp":false}]}`
 			}
@@ -1050,6 +1054,16 @@ func TestBrowserLoginOutput(t *testing.T) {
 	if !strings.Contains(out, "Signed in fields username, password on http://localhost:4173 (••••)") {
 		t.Fatalf("output = %q", out)
 	}
+
+	capture.loginAwaitingPassword = true
+	out, _, err = executeCLI(t, deps, "browser", "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Filled username on http://localhost:4173 and tried to advance, but no password field appeared.") {
+		t.Fatalf("username-first output = %q", out)
+	}
+	capture.loginAwaitingPassword = false
 
 	capture.loginCandidates = true
 	out, _, err = executeCLI(t, deps, "browser", "login")

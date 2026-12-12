@@ -37,6 +37,16 @@ type FakeFrame = {
   focusMovesAfterTyping?: boolean;
   // In-page scripts whose marker appears here throw instead of answering.
   throwsIn?: string;
+  // What the page becomes once login submits a username-only first step.
+  afterAdvance?: Partial<FakeFrame>;
+  // How many times login pressed this page's Next.
+  advances?: number;
+  // The password showed up between login's check and its press of Next.
+  revealsBeforeAdvance?: boolean;
+  // The username field is gone (its document was replaced), so it cannot be pinned.
+  pinFails?: boolean;
+  // Runs when text goes in (a page that reveals the password as you type).
+  onInsert?: (frame: FakeFrame) => void;
 };
 
 function fakeCdp(frames: FakeFrame[]) {
@@ -95,6 +105,18 @@ function fakeCdp(frames: FakeFrame[]) {
           });
           return { result: { value: roles } };
         }
+        if (expression.includes("ao-vault:pin")) {
+          return { result: { value: !frame.pinFails } };
+        }
+        if (expression.includes("ao-vault:advance") && frame.revealsBeforeAdvance) {
+          frame.fields = [{ tag: "INPUT", type: "email" }, { tag: "INPUT", type: "password", role: "password" }];
+          return { result: { value: "password" } };
+        }
+        if (expression.includes("ao-vault:advance")) {
+          frame.advances = (frame.advances ?? 0) + 1;
+          if (frame.afterAdvance) Object.assign(frame, frame.afterAdvance, { afterAdvance: undefined, focused: undefined });
+          return { result: { value: true } };
+        }
         const focusMatch = /ao-vault:focus:(\d+)/.exec(expression);
         if (focusMatch) {
           for (const other of frames) other.focused = undefined;
@@ -105,6 +127,7 @@ function fakeCdp(frames: FakeFrame[]) {
       }
       if (method === "Input.insertText") {
         inserted.push(String(params.text));
+        frames[0].onInsert?.(frames[0]);
         return {};
       }
       return {};
@@ -132,9 +155,9 @@ describe("credential filler", () => {
     ).id;
   });
 
-  const target = (frames: FakeFrame[], pageURL = frames[0].url): FillTarget & ReturnType<typeof fakeCdp> => {
+  const target = (frames: FakeFrame[], pageURL?: string): FillTarget & ReturnType<typeof fakeCdp> => {
     const fake = fakeCdp(frames);
-    return { ...fake, sessionId: "s1", projectId: "proj", pageURL: () => pageURL, documentKey: () => "tab1:0", approvedOrigin: ORIGIN };
+    return { ...fake, sessionId: "s1", projectId: "proj", pageURL: () => pageURL ?? frames[0].url, documentKey: () => "tab1:0", approvedOrigin: ORIGIN };
   };
 
   it("types the password into the focused field and returns only a mask", async () => {
@@ -481,6 +504,101 @@ describe("credential filler", () => {
     expect(t.inserted).toEqual(["alice", PASSWORD]);
     expect(result).toMatchObject({ filled: ["username", "password"], itemId, origin: ORIGIN });
     expect(JSON.stringify(result)).not.toContain(PASSWORD);
+  });
+
+  describe("username-first sign-in", () => {
+    const step1 = (afterAdvance: Partial<FakeFrame> | undefined): FakeFrame => ({
+      id: "top",
+      url: `${ORIGIN}/signin`,
+      fields: [{ tag: "INPUT", type: "email", role: "username" }],
+      afterAdvance,
+    });
+    const passwordStep = { fields: [{ tag: "INPUT", type: "password", role: "password" as const }] };
+    // A fake clock: each poll's sleep moves time on, so the 10 s wait ends.
+    let clock = 0;
+    let sleeps = 0;
+    const filler = () => {
+      clock = 0;
+      sleeps = 0;
+      return createCredentialFiller({ store, now: () => clock, sleep: async (ms) => void ((clock += ms), sleeps++) });
+    };
+
+    it("fills the username, advances, and fills the password that appears without navigation", async () => {
+      const t = target([step1(passwordStep)]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: true, origin: ORIGIN });
+      expect(JSON.stringify(result)).not.toContain(PASSWORD);
+    });
+
+    it("fills the password on a second page of the same origin", async () => {
+      const t = target([step1({ ...passwordStep, url: `${ORIGIN}/signin/password` })]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: true });
+    });
+
+    it("never types the password when the next step is on another origin", async () => {
+      const t = target([step1({ ...passwordStep, url: "https://evil.test/password" })]);
+      await expect(filler().login(t, {})).rejects.toThrow(/not the approved/);
+      expect(t.inserted).toEqual(["alice"]);
+    });
+
+    it("reports the username step when no password field appears, within the wait", async () => {
+      const t = target([step1(undefined)]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice"]);
+      expect(result).toMatchObject({ filled: ["username"], advanced: true, awaiting: "password" });
+      expect(clock).toBe(10_000);
+      expect(sleeps).toBe(40);
+    });
+
+    it("fills a password that typing the username revealed, without pressing the page's button", async () => {
+      const frame = step1(passwordStep);
+      frame.onInsert = (f) => {
+        if (f.fields!.length === 1) f.fields = [{ tag: "INPUT", type: "email" }, { tag: "INPUT", type: "password", role: "password" }];
+      };
+      const t = target([frame]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: false });
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("fills a password already shown by a document that replaced the username step", async () => {
+      const frame = step1(passwordStep);
+      frame.onInsert = (f) => {
+        if (f.pinFails === undefined) Object.assign(f, { pinFails: true, url: `${ORIGIN}/signin/password`, fields: passwordStep.fields });
+      };
+      const t = target([frame]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: false });
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("fills a password revealed just before Next, without pressing anything", async () => {
+      const frame = { ...step1(passwordStep), revealsBeforeAdvance: true };
+      const t = target([frame]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: false });
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("does not press Next once the command is cancelled", async () => {
+      const controller = new AbortController();
+      const frame = step1(passwordStep);
+      frame.onInsert = () => controller.abort();
+      const t = { ...target([frame]), signal: controller.signal };
+      await expect(filler().login(t, {})).rejects.toThrow(/cancelled/);
+      expect(t.inserted).toEqual(["alice"]);
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("is accepted by describe before the approval prompt", async () => {
+      await expect(filler().describe(target([step1(passwordStep)]), { action: "login" })).resolves.toMatchObject({ item: { username: "alice" } });
+    });
   });
 
   it("login fills a TOTP code on a second-factor page", async () => {
