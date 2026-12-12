@@ -2,15 +2,18 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sync"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -200,5 +203,73 @@ func TestRollbackThatEmptiesTheConversationRearmsTheStandingInstructions(t *test
 				t.Fatalf("prompt after rollback carries the standing instructions = %v, want %v", got, emptied)
 			}
 		})
+	}
+}
+
+func TestReattachedLiveHostRemembersSessionParametersForRollback(t *testing.T) {
+	initialize, err := json.Marshal(acpsdk.InitializeResponse{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+		AgentCapabilities: acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{
+				Resume: &acpsdk.SessionResumeCapabilities{},
+				Close:  &acpsdk.SessionCloseCapabilities{},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, host := net.Pipe()
+	t.Cleanup(func() { _ = host.Close() })
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+		},
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "fake"}, nil
+		},
+		Rollback: &Rollback{
+			Supported: func(acpsdk.InitializeResponse) bool { return true },
+			Run: func(context.Context, RollbackRequest) (RollbackResult, error) {
+				return RollbackResult{}, nil
+			},
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: daemon, Stdout: daemon, Reconnected: true,
+			ACPState: &persistenthost.ACPState{
+				InitializeResult: initialize, SessionResult: session, SessionID: "provider-session",
+			},
+		}, nil
+	}
+
+	workspace := t.TempDir()
+	opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: workspace,
+		ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	conv := opened.(*conversation)
+	t.Cleanup(func() { _ = conv.Close() })
+
+	if !conv.Capabilities()[ports.ChatCapabilityRollback] {
+		t.Fatalf("reattached capabilities = %#v", conv.Capabilities())
+	}
+	conv.mu.Lock()
+	params := conv.openedWith
+	conv.mu.Unlock()
+	if params == nil {
+		t.Fatal("reattached conversation forgot how its session was opened; a rollback would stop the provider")
+	}
+	if params.cwd != workspace {
+		t.Fatalf("remembered cwd = %q, want %q", params.cwd, workspace)
 	}
 }
