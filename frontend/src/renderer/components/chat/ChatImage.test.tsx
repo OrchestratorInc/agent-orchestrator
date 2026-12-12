@@ -148,10 +148,21 @@ describe("ChatImage source fallback", () => {
 		expect(screen.queryByText("Image 1")).toBeNull();
 	});
 
-	it("settles on the alt text if the replacement fails too", () => {
+	it("retries the failed replacement once on return, then settles on the alt text again", () => {
+		const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 		const onLocalError = vi.fn();
 		render(<Tile onLocalError={onLocalError} />);
 		fireEvent.error(screen.getByRole("img"));
+		fireEvent.error(screen.getByRole("img"));
+		expect(screen.getByText("Image 1")).toBeInTheDocument();
+
+		visibility.mockReturnValue("hidden");
+		fireEvent(document, new Event("visibilitychange"));
+		expect(screen.queryByRole("img")).toBeNull();
+		visibility.mockReturnValue("visible");
+		fireEvent(document, new Event("visibilitychange"));
+		expect(screen.getByRole("img")).toHaveAttribute("src", url);
+
 		fireEvent.error(screen.getByRole("img"));
 		expect(onLocalError).toHaveBeenCalledOnce();
 		expect(screen.queryByRole("img")).toBeNull();
