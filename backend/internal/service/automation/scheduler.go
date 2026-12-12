@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rivo/uniseg"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -508,7 +510,13 @@ func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerS
 func runError(err error) string {
 	message := strings.Join(strings.Fields(err.Error()), " ")
 	if len(message) > maxRunErrorBytes {
-		message = message[:maxRunErrorBytes]
+		graphemes := uniseg.NewGraphemes(message)
+		for graphemes.Next() {
+			start, end := graphemes.Positions()
+			if end > maxRunErrorBytes {
+				return message[:start]
+			}
+		}
 	}
 	return message
 }
