@@ -1,3 +1,4 @@
+import { formatFileSize } from "../../lib/file-size";
 import { fileMediaKind } from "../../lib/file-media";
 
 // These are AO-owned prompt suffixes, not general markdown. Chat and spawn used
@@ -109,10 +110,8 @@ export function attachmentTypeLabel(name: string): string | undefined {
 	return /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toUpperCase();
 }
 
-export function formatAttachmentSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+export function formatAttachmentSize(bytes: number, locale: string): string {
+	return formatFileSize(bytes, locale, 1);
 }
 
 /**
