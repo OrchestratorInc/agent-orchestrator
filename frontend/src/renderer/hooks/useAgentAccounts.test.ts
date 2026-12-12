@@ -7,14 +7,16 @@ describe("agentAccountProviderFor", () => {
 		expect(agentAccountProviderFor("codex")).toBe("codex");
 		expect(agentAccountProviderFor("agy")).toBe("agy");
 		expect(agentAccountProviderFor("gemini")).toBeNull();
+		// Grok reports usage limits but has no managed account switching.
+		expect(agentAccountProviderFor("grok")).toBeNull();
 	});
 });
 
 describe("agentAccountProviderHarness", () => {
-	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
-		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy" });
+	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor for managed providers", () => {
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", grok: "grok" });
 		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
-			expect(agentAccountProviderFor(harness)).toBe(provider);
+			expect(agentAccountProviderFor(harness)).toBe(provider === "grok" ? null : provider);
 		}
 	});
 });

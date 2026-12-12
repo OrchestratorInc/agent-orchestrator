@@ -28,11 +28,15 @@ func TestAgentLimitReadingsRoundTripAndExpire(t *testing.T) {
 		AccountID: "device-agy", Provider: domain.AgentAccountProviderAgy, WindowID: "gemini-5h", Label: "Gemini · Session (5h)",
 		DurationMinutes: 300, UsedPercent: 15, ResetsAt: &resets, ReadAt: t0.Add(2 * time.Minute),
 	}}))
+	mustNoError(t, s.RecordAgentLimitReadings(ctx, []domain.AgentLimitReading{{
+		AccountID: "device-grok", Provider: domain.AgentAccountProviderGrok, Plan: "SuperGrok", WindowID: "weekly", Label: "Weekly",
+		DurationMinutes: 10080, UsedPercent: 21, ResetsAt: &resets, ReadAt: t0.Add(3 * time.Minute),
+	}}))
 
 	got, err := s.ListAgentLimitReadings(ctx, t0.Add(-time.Hour))
 	mustNoError(t, err)
-	if len(got) != 3 {
-		t.Fatalf("readings = %+v, want the Claude, Codex, and Agy reads", got)
+	if len(got) != 4 {
+		t.Fatalf("readings = %+v, want the Claude, Codex, Agy, and Grok reads", got)
 	}
 	byAccount := make(map[string]domain.AgentLimitReading, len(got))
 	for _, r := range got {
@@ -50,6 +54,11 @@ func TestAgentLimitReadingsRoundTripAndExpire(t *testing.T) {
 	agyReading := byAccount["device-agy"]
 	if agyReading.Provider != domain.AgentAccountProviderAgy || agyReading.WindowID != "gemini-5h" || agyReading.UsedPercent != 15 {
 		t.Fatalf("agy reading = %+v", agyReading)
+	}
+	grokReading := byAccount["device-grok"]
+	if grokReading.Provider != domain.AgentAccountProviderGrok || grokReading.WindowID != "weekly" || grokReading.Plan != "SuperGrok" ||
+		grokReading.DurationMinutes != 10080 || grokReading.UsedPercent != 21 {
+		t.Fatalf("grok reading = %+v", grokReading)
 	}
 
 	mustNoError(t, s.RecordAgentLimitReadings(ctx, []domain.AgentLimitReading{reading(t0.Add(15*24*time.Hour), 30)}))

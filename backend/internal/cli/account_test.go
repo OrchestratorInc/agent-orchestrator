@@ -35,7 +35,8 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 		`{"id":"device-claude","provider":"claude","device":true,"email":"me@example.com","plan":"max","default":true,"signedIn":true,"loggedIn":true},` +
 		`{"id":"work","provider":"claude","device":false,"email":"work@example.com","plan":"team","default":false,"signedIn":true,"loggedIn":true,"orgId":"org-team-1","orgName":"Team"},` +
 		`{"id":"device-codex","provider":"codex","device":true,"default":true,"signedIn":false,"loggedIn":false},` +
-		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true}]}`
+		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true},` +
+		`{"id":"device-grok","provider":"grok","device":true,"default":false,"plan":"SuperGrok","signedIn":true,"loggedIn":true}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/telemetry/cli-invoked" {
 			w.WriteHeader(http.StatusNoContent)
@@ -108,15 +109,22 @@ func TestAccountListFiltersByAgent(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") {
+	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") || strings.Contains(out, "device-grok") {
 		t.Fatalf("non-claude account listed under --agent claude-code:\n%s", out)
 	}
 	agyOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "agy")
 	if err != nil {
 		t.Fatalf("account ls --agent agy: %v", err)
 	}
-	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") {
+	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") || strings.Contains(agyOut, "device-grok") {
 		t.Fatalf("unexpected --agent agy output:\n%s", agyOut)
+	}
+	grokOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "grok")
+	if err != nil {
+		t.Fatalf("account ls --agent grok: %v", err)
+	}
+	if !strings.Contains(grokOut, "device-grok") || !strings.Contains(grokOut, "SuperGrok") || strings.Contains(grokOut, "device-claude") || strings.Contains(grokOut, "device-agy") {
+		t.Fatalf("unexpected --agent grok output:\n%s", grokOut)
 	}
 }
 
@@ -147,6 +155,33 @@ func TestAccountListTellsOrganizationsApart(t *testing.T) {
 	want := map[string]string{"acme-1": "Acme (aaaaaaaa)", "acme-2": "Acme (bbbbbbbb)", "personal": "Personal", "solo": "-"}
 	if !reflect.DeepEqual(orgs, want) {
 		t.Fatalf("ORG column = %#v, want %#v\n%s", orgs, want, out.String())
+	}
+}
+
+func TestAccountListStateOfALoginWithoutASubscription(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		account agentAccount
+		want    string
+	}{
+		{"subscription login", agentAccount{ID: "a", Provider: "grok", Device: true, SignedIn: true, LoggedIn: true}, "signed in"},
+		{"API key only", agentAccount{ID: "a", Provider: "grok", Device: true, LoggedIn: true}, "logged in, no subscription"},
+		{"API key only, and the default", agentAccount{ID: "a", Provider: "claude", Device: true, LoggedIn: true, Default: true}, "logged in, no subscription, default"},
+		{"signed out", agentAccount{ID: "a", Provider: "grok", Device: true}, "signed out"},
+		{"another login keeps its problem", agentAccount{ID: "a", Provider: "claude", LoggedIn: true, Problem: "other_login"}, "signed out (other_login)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			if err := writeAccountList(cmd, []agentAccount{tt.account}); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if got := strings.TrimSpace(lines[1][strings.Index(lines[0], "STATE"):]); got != tt.want {
+				t.Fatalf("STATE = %q, want %q\n%s", got, tt.want, out.String())
+			}
+		})
 	}
 }
 
