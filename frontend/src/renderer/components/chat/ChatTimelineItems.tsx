@@ -3065,7 +3065,7 @@ const toolFileRead = cachedRead((activity) => {
 	// One card is one file: a read that names several paths keeps its own card.
 	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
-	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
