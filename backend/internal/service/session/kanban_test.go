@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -306,9 +307,37 @@ func TestSessionKanbanNextStepNamesTheDependencyItWaitsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.NextStep != "Waiting on #11855 (immybot-459), which needs your approval" ||
-		len(got.NextStepLinks) != 1 || got.NextStepLinks[0] != (domain.NextStepLink{Text: "#11855", URL: "pr/11855"}) {
-		t.Fatalf("next step = %q, links %+v, want #11855 named and linked", got.NextStep, got.NextStepLinks)
+	want := []domain.NextStepLink{{Text: "#11855", URL: "pr/11855"}, {Text: "immybot-459", Session: "immybot-459"}}
+	if got.NextStep != "Waiting on #11855 (immybot-459), which needs your approval" || !reflect.DeepEqual(got.NextStepLinks, want) {
+		t.Fatalf("next step = %q, links %+v, want #11855 and immybot-459 named and linked", got.NextStep, got.NextStepLinks)
+	}
+}
+
+// A clean PR stacked on another session's open PR waits on it to land: the
+// card names that PR and its session, and links both. A parent in the card's
+// own session is not named as another's.
+func TestSessionKanbanNextStepLinksTheStackParentAndItsSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, step string
+		links             []domain.NextStepLink
+	}{
+		{"another session's parent", "immybot-497", "Waiting on #11991 (immybot-497) to land",
+			[]domain.NextStepLink{{Text: "#11991", URL: "pr/11991"}, {Text: "immybot-497", Session: "immybot-497"}}},
+		{"its own parent", "immybot-485", "Waiting on #11991 to land", []domain.NextStepLink{{Text: "#11991", URL: "pr/11991"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.sessions["immybot-485"] = domain.SessionRecord{ID: "immybot-485", ProjectID: "immybot", Activity: domain.Activity{State: domain.ActivityIdle}}
+			st.pr["immybot-485"] = domain.PRFacts{URL: "pr/11992", HeadSHA: "head1", CI: domain.CIPassing, Mergeability: domain.MergeMergeable,
+				StackParent: 11991, StackParentURL: "pr/11991", StackParentSession: domain.SessionID(tc.owner)}
+			got, err := (&Service{store: st}).Get(context.Background(), "immybot-485")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.NextStep != tc.step || !reflect.DeepEqual(got.NextStepLinks, tc.links) {
+				t.Fatalf("next step = %q, links %+v; want %q, %+v", got.NextStep, got.NextStepLinks, tc.step, tc.links)
+			}
+		})
 	}
 }
 
@@ -319,13 +348,14 @@ func TestSessionKanbanNextStepWaitsOnAMovingStackParent(t *testing.T) {
 	st.sessions["immybot-462"] = domain.SessionRecord{ID: "immybot-462", ProjectID: "immybot", AutoInjectCI: true, Activity: domain.Activity{State: domain.ActivityIdle}}
 	st.pr["immybot-462"] = domain.PRFacts{URL: "pr/11873", HeadSHA: "child-1", CI: domain.CIPassing, Mergeability: domain.MergeConflicting}
 	svc := &Service{store: st}
-	svc.SetFollowUpPlanner(fakeFollowUpPlanner{"pr/11873": {ParentSettling: domain.ParentSettling{Number: 11484, URL: "pr/11484", Reason: "CI running"}}})
+	svc.SetFollowUpPlanner(fakeFollowUpPlanner{"pr/11873": {ParentSettling: domain.ParentSettling{Number: 11484, URL: "pr/11484", SessionID: "immybot-347", Reason: "CI running"}}})
 	got, err := svc.Get(context.Background(), "immybot-462")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.NextStep != "Waiting on #11484 to settle (CI running), then rebase" {
-		t.Fatalf("next step = %q, want it waiting on #11484 to settle", got.NextStep)
+	links := []domain.NextStepLink{{Text: "#11484", URL: "pr/11484"}, {Text: "immybot-347", Session: "immybot-347"}}
+	if got.NextStep != "Waiting on #11484 (immybot-347) to settle (CI running), then rebase" || !reflect.DeepEqual(got.NextStepLinks, links) {
+		t.Fatalf("next step = %q, links %+v; want it waiting on #11484 of immybot-347 to settle, both linked", got.NextStep, got.NextStepLinks)
 	}
 }
 

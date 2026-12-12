@@ -27804,13 +27804,14 @@ components:
       type: object
     ContractKanbanLink:
       properties:
+        session:
+          type: string
         text:
           type: string
         url:
           type: string
       required:
       - text
-      - url
       type: object
     ControllersAddAgentAccountAPIKeyRequest:
       properties:
@@ -28795,8 +28796,9 @@ components:
             or there is nothing to say.
           type: string
         nextStepLinks:
-          description: The PRs nextStep names by number, as their "#N" text and URL,
-            so a client can link them.
+          description: 'What nextStep names, so a client can link it: each PR as its
+            "#N" text and URL, and each session that owns a PR the card waits on as
+            its id text and session id, to open in the app.'
           items:
             $ref: '#/components/schemas/ContractKanbanLink'
           type: array

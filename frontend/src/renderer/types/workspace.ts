@@ -223,7 +223,7 @@ export type WorkspaceSession = {
 	 */
 	nextStep?: string;
 	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
-	nextStepLinks?: { text: string; url: string }[];
+	nextStepLinks?: { text: string; url?: string; session?: string }[];
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the

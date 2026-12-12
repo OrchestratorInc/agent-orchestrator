@@ -141,7 +141,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		// The parent is derived from the target branch, so only a record aimed
 		// at the same base can lend it one.
 		if next.StackParent == 0 && sameTargetBranch(next.TargetBranch, current.TargetBranch) {
-			next.StackParent = current.StackParent
+			next.StackParent, next.StackParentURL, next.StackParentSession = current.StackParent, current.StackParentURL, current.StackParentSession
 		}
 		if next.Repo == "" {
 			next.Host, next.Repo = current.Host, current.Repo
@@ -166,7 +166,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		current.HeadSHA = next.HeadSHA
 	}
 	if current.StackParent == 0 && sameTargetBranch(current.TargetBranch, next.TargetBranch) {
-		current.StackParent = next.StackParent
+		current.StackParent, current.StackParentURL, current.StackParentSession = next.StackParent, next.StackParentURL, next.StackParentSession
 	}
 	if current.Repo == "" {
 		current.Host, current.Repo = next.Host, next.Repo

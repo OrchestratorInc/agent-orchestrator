@@ -226,7 +226,11 @@ type KanbanPRFacts struct {
 	// or 0 when no open PR owns its base branch. The provider judges a
 	// stacked PR's mergeability against that parent branch, so a clean
 	// stacked PR still cannot reach the default branch until the parent lands.
-	StackParent int
+	// StackParentURL and StackParentSession are that PR's URL and the other
+	// session that owns it, empty when unknown or this card's own.
+	StackParent        int
+	StackParentURL     string
+	StackParentSession string
 	// WaitingOn are the unmerged PRs this one waits on to merge, outside a
 	// stack: its body's "Depends on #N", its agent's "waiting on #N". AO does
 	// not follow it up meanwhile.
@@ -240,10 +244,13 @@ type KanbanPRFacts struct {
 }
 
 // KanbanParentSettling is a stacked PR's parent that is still moving: its
-// number and why ("CI running", "just pushed").
+// number, URL, the other session that owns it, and why ("CI running", "just
+// pushed").
 type KanbanParentSettling struct {
-	Number int
-	Reason string
+	Number  int
+	URL     string
+	Session string
+	Reason  string
 }
 
 // KanbanDependency is an unmerged PR another waits on: its number, URL, the
@@ -262,10 +269,12 @@ type KanbanPRRef struct {
 	URL    string
 }
 
-// KanbanLink is a PR a card's next step names: its "#N" and URL.
+// KanbanLink is something a card's next step names, by its text: a PR ("#N")
+// with its URL, or a session, by its id, to open in the app.
 type KanbanLink struct {
-	Text string `json:"text"`
-	URL  string `json:"url"`
+	Text    string `json:"text"`
+	URL     string `json:"url,omitempty"`
+	Session string `json:"session,omitempty"`
 }
 
 // KanbanBaseFailure is a PR's CI failure its base branch's current head has
@@ -537,7 +546,8 @@ type KanbanPresentation struct {
 	// it waits on, a parent PR, or that a person has to act. Empty when the
 	// agent is working or there is nothing to say. Renderable as-is.
 	NextStep string
-	// NextStepLinks are the PRs NextStep names by number, to link.
+	// NextStepLinks are the PRs NextStep names by number, and the sessions it
+	// names as their owners, to link.
 	NextStepLinks []KanbanLink
 }
 
@@ -622,10 +632,7 @@ func DeriveKanbanPresentation(
 func dependencyStep(deps []KanbanDependency) string {
 	parts := make([]string, len(deps))
 	for i, dep := range deps {
-		parts[i] = fmt.Sprintf("#%d", dep.Number)
-		if dep.Session != "" {
-			parts[i] += " (" + dep.Session + ")"
-		}
+		parts[i] = fmt.Sprintf("#%d", dep.Number) + ownedBy(dep.Session)
 		if dep.Blocker == "" {
 			parts[i] += " to merge"
 		} else {
@@ -649,19 +656,28 @@ func conflictAfterDependencies(deps []KanbanDependency) string {
 	return "Merge conflicts; rebase after " + strings.Join(names, ", ") + " " + verb
 }
 
+// ownedBy names the session that owns a PR the card waits on: " (immybot-497)".
+func ownedBy(session string) string {
+	if session == "" {
+		return ""
+	}
+	return " (" + session + ")"
+}
+
 // withDependencies adds to a card's next step the open PRs waiting on its
 // live PRs ("blocks #11960"), so a person sees what landing it unblocks, and
-// links every PR the step names by number.
+// links every PR the step names by number, and every session it names as a
+// PR's owner, to open that session.
 func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (string, []KanbanLink) {
 	var links []KanbanLink
-	seen := map[int]bool{}
+	seen := map[string]bool{}
 	var blocks []string
 	for _, pr := range live {
 		for _, ref := range pr.Blocks {
-			if !seen[ref.Number] {
-				seen[ref.Number] = true
-				blocks = append(blocks, fmt.Sprintf("#%d", ref.Number))
-				links = append(links, KanbanLink{Text: fmt.Sprintf("#%d", ref.Number), URL: ref.URL})
+			if text := fmt.Sprintf("#%d", ref.Number); !seen[text] {
+				seen[text] = true
+				blocks = append(blocks, text)
+				links = append(links, KanbanLink{Text: text, URL: ref.URL})
 			}
 		}
 	}
@@ -672,13 +688,47 @@ func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (
 	default:
 		step += " · blocks " + strings.Join(blocks, ", ")
 	}
+	// The PRs the card waits on, and the sessions that own them.
+	type waited struct {
+		number       int
+		url, session string
+	}
+	var waits []waited
 	for _, dep := range chosen.WaitingOn {
-		if text := fmt.Sprintf("#%d", dep.Number); !seen[dep.Number] && strings.Contains(step, text) {
-			seen[dep.Number] = true
-			links = append(links, KanbanLink{Text: text, URL: dep.URL})
+		waits = append(waits, waited{dep.Number, dep.URL, dep.Session})
+	}
+	if waitsOnStackParent(chosen) {
+		waits = append(waits, waited{chosen.StackParent, chosen.StackParentURL, chosen.StackParentSession})
+	}
+	if s := chosen.ParentSettling; s.Number > 0 {
+		waits = append(waits, waited{s.Number, s.URL, s.Session})
+	}
+	for _, w := range waits {
+		if text := fmt.Sprintf("#%d", w.number); w.url != "" && !seen[text] && namesPR(step, text) {
+			seen[text] = true
+			links = append(links, KanbanLink{Text: text, URL: w.url})
+		}
+		if w.session != "" && !seen[w.session] && strings.Contains(step, ownedBy(w.session)) {
+			seen[w.session] = true
+			links = append(links, KanbanLink{Text: w.session, Session: w.session})
 		}
 	}
 	return step, links
+}
+
+// namesPR reports step naming the PR "#N" itself, not a longer number it
+// starts ("#1199" in "#11991").
+func namesPR(step, text string) bool {
+	for rest := step; ; {
+		i := strings.Index(rest, text)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(text):]
+		if rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return true
+		}
+	}
 }
 
 // nextStep says what happens next to a live PR whose agent is not working,
@@ -698,7 +748,7 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 		}
 		return dependencyStep(pr.WaitingOn)
 	case pr.ParentSettling.Number > 0:
-		return fmt.Sprintf("Waiting on #%d to settle (%s), then rebase", pr.ParentSettling.Number, pr.ParentSettling.Reason)
+		return fmt.Sprintf("Waiting on #%d%s to settle (%s), then rebase", pr.ParentSettling.Number, ownedBy(pr.ParentSettling.Session), pr.ParentSettling.Reason)
 	case pr.ReviewRun.Running:
 		return "Orchestrator is reviewing it"
 	case inheritsCIFailure(pr):
@@ -731,7 +781,7 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	case pr.Draft && column == KanbanNeedsAttention:
 		return "Draft, mark it ready when it is done"
 	case column == KanbanReady && waitsOnStackParent(pr):
-		return fmt.Sprintf("Waiting on #%d to land", pr.StackParent)
+		return fmt.Sprintf("Waiting on #%d%s to land", pr.StackParent, ownedBy(pr.StackParentSession))
 	case column == KanbanReady && (externallyApproved(pr) || pr.Mergeability == MergeMergeable):
 		return "Ready to merge"
 	case column == KanbanReady:

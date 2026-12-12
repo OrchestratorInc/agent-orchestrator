@@ -58,8 +58,9 @@ export type BoardSessionPresentation = {
 	 * status, muted.
 	 */
 	nextStep?: string;
-	/** The PRs {@link nextStep} names by number ("#11855"), each linked to its URL. */
-	nextStepLinks?: { text: string; url: string }[];
+	/** What {@link nextStep} names: PRs by number ("#11855") with their URLs,
+	 * and the sessions that own PRs the card waits on, by id, to open. */
+	nextStepLinks?: BoardNextStepLink[];
 	/**
 	 * How a multi-PR session's live PRs stand when they do not all agree with
 	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
@@ -252,6 +253,10 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 	);
 }
 
+/** Something a card's next step names: a PR ("#N") with its URL, or a session
+ * by its id, to open in the app. */
+export type BoardNextStepLink = { text: string; url?: string; session?: string };
+
 export type SessionCardViewProps = {
 		action?: ReactNode;
 	/** Latest session artifacts, shown as evidence below the PRs. */
@@ -275,6 +280,10 @@ export type SessionCardViewProps = {
 		updatedAt: (timestamp: string) => string;
 	};
 	onOpen?: () => void;
+	/** Opens a session the next step names (the owner of a PR the card waits
+	 * on). Returns nothing for one this view cannot open, which then reads as
+	 * plain text. */
+	openSessionFor?: (sessionId: string) => (() => void) | undefined;
 	overlay?: ReactNode;
 	prs?: BoardPullRequestPresentation[];
 	renderAvatar: (provider: string) => ReactNode;
@@ -308,6 +317,7 @@ export function SessionCardView({
 	interactive = true,
 	labels,
 	onOpen,
+	openSessionFor,
 	overlay,
 	prs = [],
 	renderAvatar,
@@ -392,7 +402,12 @@ export function SessionCardView({
 			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
 			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
 				{renderedStatusLabel}
-				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+				{statusDetail ? (
+					<span className="text-muted-foreground">
+						{" · "}
+						{linkNextStep(statusDetail, session.nextStepLinks, externalLink, openSessionFor)}
+					</span>
+				) : null}
 			</span>
 		</span>
 	);
@@ -589,7 +604,7 @@ export function SessionCardView({
 					</div>
 					{nextStepLine ? (
 						<div className="col-span-2 min-w-0 text-caption text-muted-foreground" data-testid="session-next-step">
-							{linkPullRequests(nextStepLine, session.nextStepLinks, ExternalLink)}
+							{linkNextStep(nextStepLine, session.nextStepLinks, ExternalLink, openSessionFor)}
 						</div>
 					) : null}
 					{pullRequestProgressLabel ? (
@@ -614,17 +629,48 @@ export function SessionCardView({
 }
 
 // linkPullRequests links each "#N" in text that names a PR with a URL.
-function linkPullRequests(text: string, links: { text: string; url: string }[] | undefined, ExternalLink: ExternalLinkComponent): ReactNode {
+/**
+ * Links what a next step names: each PR ("#11991") opens externally, each
+ * session ("immybot-497") opens in the app. A number ends at a non-digit, so
+ * "#1199" never links inside "#11991". Neither click opens the card.
+ */
+function linkNextStep(
+	text: string,
+	links: BoardNextStepLink[] | undefined,
+	ExternalLink: ExternalLinkComponent,
+	openSessionFor?: (sessionId: string) => (() => void) | undefined,
+): ReactNode {
 	if (!links?.length) {
 		return text;
 	}
-	const urls = new Map(links.map((link) => [link.text, link.url]));
-	return text.split(/(#\d+)/).map((part, index) => {
-		const url = urls.get(part);
-		return url ? (
-			<ExternalLink key={index} className="underline-offset-2 hover:underline" href={url} stopPropagation telemetryId="board.pr_link">
+	const byText = new Map(links.map((link) => [link.text, link]));
+	const alternatives = [...byText.keys()]
+		.sort((a, b) => b.length - a.length)
+		.map((linkText) => linkText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (linkText.startsWith("#") ? "(?!\\d)" : ""));
+	return text.split(new RegExp(`(${alternatives.join("|")})`)).map((part, index) => {
+		const link = byText.get(part);
+		if (link?.url) {
+			return (
+				<ExternalLink key={index} className="underline-offset-2 hover:underline" href={link.url} stopPropagation telemetryId="board.pr_link">
+					{part}
+				</ExternalLink>
+			);
+		}
+		const open = link?.session ? openSessionFor?.(link.session) : undefined;
+		return open ? (
+			<button
+				key={index}
+				className="rounded-sm underline-offset-2 hover:text-foreground hover:underline"
+				data-telemetry-id="board.session_link"
+				data-testid="board-next-step-session"
+				onClick={(event) => {
+					event.stopPropagation();
+					open();
+				}}
+				type="button"
+			>
 				{part}
-			</ExternalLink>
+			</button>
 		) : (
 			part
 		);

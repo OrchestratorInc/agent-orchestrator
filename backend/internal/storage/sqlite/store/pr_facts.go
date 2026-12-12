@@ -92,6 +92,7 @@ func (s *Store) ListPRStateTimes(ctx context.Context, state domain.PRState) (map
 // prFactsFromListRow maps a PR-facts row. The batch query selects the same
 // columns in the same order, so its rows convert to this type.
 func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
+	parent := stackParentFromJSON(r.StackParent)
 	return domain.PRFacts{
 		URL:                      r.URL,
 		Number:                   int(r.Number),
@@ -117,7 +118,9 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		ExternalApproved:         r.ExternalApproved,
 		ExternalChangesRequested: r.ExternalChangesRequested,
 		StaleChangesRequested:    r.StaleChangesRequested != 0,
-		StackParent:              int(r.StackParentNumber),
+		StackParent:              parent.Number,
+		StackParentURL:           parent.URL,
+		StackParentSession:       domain.SessionID(parent.Session),
 		Host:                     r.Host,
 		Repo:                     r.Repo,
 	}
@@ -138,4 +141,21 @@ func prFactsFromGen(r gen.GetDisplayPRFactsBySessionRow) domain.PRFacts {
 		HeadSHA:        r.HeadSha,
 		UpdatedAt:      r.UpdatedAt,
 	}
+}
+
+// stackParentRow is the stack_parent column: the open PR this PR targets the
+// branch of, or "" when none.
+type stackParentRow struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Session string `json:"session"`
+}
+
+func stackParentFromJSON(raw string) stackParentRow {
+	var parent stackParentRow
+	if raw != "" {
+		// A row the query wrote itself: a parse error leaves no parent.
+		_ = json.Unmarshal([]byte(raw), &parent)
+	}
+	return parent
 }

@@ -1301,6 +1301,34 @@ describe("SessionsBoard", () => {
 		expect(within(card!).queryByTestId("session-pr-progress")).not.toBeInTheDocument();
 	});
 
+	it("opens the session that owns the PR a card waits on, not the card's own", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "s-485",
+					title: "stacked worker",
+					status: "idle",
+					kanbanColumn: "ready",
+					displayStatus: "Waiting on base PR",
+					nextStep: "Waiting on #11991 (s-497) to land",
+					nextStepLinks: [{ text: "#11991", url: "https://github.com/acme/app/pull/11991" }, { text: "s-497", session: "s-497" }],
+				}),
+				boardSession({ id: "s-497", title: "base worker", status: "idle" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		const card = screen.getByText("stacked worker").closest<HTMLElement>("[data-testid='board-session-card']");
+		await userEvent.click(within(card!).getByRole("button", { name: "s-497" }));
+		expect(navigateMock).toHaveBeenCalledTimes(1);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "p1", sessionId: "s-497" },
+		});
+	});
+
 	it("restores a terminated session, refreshes workspace data, and opens the restored terminal", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([terminatedSession()])],

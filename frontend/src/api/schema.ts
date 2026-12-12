@@ -9469,8 +9469,9 @@ export interface components {
             disabled?: boolean;
         };
         ContractKanbanLink: {
+            session?: string;
             text: string;
-            url: string;
+            url?: string;
         };
         ControllersAddAgentAccountAPIKeyRequest: {
             apiKey: string;
@@ -9902,7 +9903,7 @@ export interface components {
             needsResume: boolean;
             /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
             nextStep?: string;
-            /** @description The PRs nextStep names by number, as their "#N" text and URL, so a client can link them. */
+            /** @description What nextStep names, so a client can link it: each PR as its "#N" text and URL, and each session that owns a PR the card waits on as its id text and session id, to open in the app. */
             nextStepLinks?: components["schemas"]["ContractKanbanLink"][];
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";

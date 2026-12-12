@@ -331,6 +331,10 @@ func TestListPRFactsProjectsTheOpenStackParent(t *testing.T) {
 			if f.StackParent != want[f.URL] {
 				t.Fatalf("%s: %s stack parent = %d, want %d", label, f.URL, f.StackParent, want[f.URL])
 			}
+			// The card links the parent and the session that owns it.
+			if f.URL == "stacked" && (f.StackParentURL != "parent" || f.StackParentSession != parentSession.ID) {
+				t.Fatalf("%s: stacked parent = %q in %q, want \"parent\" in %q", label, f.StackParentURL, f.StackParentSession, parentSession.ID)
+			}
 		}
 	}
 	single, err := s.ListPRFactsForSession(ctx, childSession.ID)

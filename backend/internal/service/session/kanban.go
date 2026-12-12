@@ -18,10 +18,29 @@ func deriveKanbanPresentation(
 ) contract.KanbanPresentation {
 	return contract.DeriveKanbanPresentation(
 		toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable),
-		toContractKanbanPRFacts(prs, runs),
+		withoutOwner(toContractKanbanPRFacts(prs, runs), string(rec.ID)),
 		now,
 		noSignalGrace,
 	)
+}
+
+// withoutOwner drops self as the owner of a PR the card waits on: a card
+// names, and links, only other sessions.
+func withoutOwner(prs []contract.KanbanPRFacts, self string) []contract.KanbanPRFacts {
+	for i := range prs {
+		if prs[i].StackParentSession == self {
+			prs[i].StackParentSession = ""
+		}
+		if prs[i].ParentSettling.Session == self {
+			prs[i].ParentSettling.Session = ""
+		}
+		for j := range prs[i].WaitingOn {
+			if prs[i].WaitingOn[j].Session == self {
+				prs[i].WaitingOn[j].Session = ""
+			}
+		}
+	}
+	return prs
 }
 
 // toContractKanbanSessionFacts reads rec.OutputType, the persisted column
@@ -111,8 +130,9 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 				FixPR:   pr.FollowUp.BaseFailure.FixPR,
 				Pending: pr.FollowUp.BaseFailure.Pending,
 			},
-			WaitingOn:          kanbanDependencies(pr.FollowUp.WaitingOn),
-			ParentSettling:     contract.KanbanParentSettling{Number: pr.FollowUp.ParentSettling.Number, Reason: pr.FollowUp.ParentSettling.Reason},
+			WaitingOn: kanbanDependencies(pr.FollowUp.WaitingOn),
+			ParentSettling: contract.KanbanParentSettling{Number: pr.FollowUp.ParentSettling.Number, URL: pr.FollowUp.ParentSettling.URL,
+				Session: string(pr.FollowUp.ParentSettling.SessionID), Reason: pr.FollowUp.ParentSettling.Reason},
 			Blocks:             kanbanPRRefs(pr.FollowUp.Blocks),
 			FollowUpsExhausted: pr.FollowUpsExhausted,
 			HasChecks:          pr.HasChecks,
@@ -124,7 +144,9 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 				ChangesRequested: pr.ExternalChangesRequested,
 				Comments:         pr.ExternalComments,
 			},
-			StackParent: pr.StackParent,
+			StackParent:        pr.StackParent,
+			StackParentURL:     pr.StackParentURL,
+			StackParentSession: string(pr.StackParentSession),
 		}
 	}
 	return out

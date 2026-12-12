@@ -299,6 +299,16 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
 	}, [navigate, hostId]);
+	// A card's next step can name the session that owns a PR it waits on; open
+	// it like any card, when it is one of these workspaces' sessions.
+	const sessionsById = useMemo(
+		() => new Map(workspaces.flatMap((workspace) => workspace.sessions).map((session) => [session.id, session])),
+		[workspaces],
+	);
+	const openSessionFor = useCallback((sessionId: string) => {
+		const target = sessionsById.get(sessionId);
+		return target ? () => openSession(target) : undefined;
+	}, [sessionsById, openSession]);
 	const openSessionArtifact = useCallback((session: WorkspaceSession, path: string) => {
 		useUiStore.getState().requestWorkspaceFileOpen(session.id, path, hostId, "artifact");
 		openSession(session);
@@ -457,6 +467,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 								memory={memoryBySession?.get(session.id)}
 								memoryTone={chipToneOf(session)}
 								onOpen={() => openSession(session)}
+								openSessionFor={openSessionFor}
 								onOpenArtifact={(path) => openSessionArtifact(session, path)}
 								onOpenArtifacts={() => openSessionArtifacts(session)}
 								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}

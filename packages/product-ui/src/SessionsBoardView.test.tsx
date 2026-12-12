@@ -1123,3 +1123,63 @@ describe("limitBoardPullRequests", () => {
 		expect(result.visible.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 12]);
 	});
 });
+
+// immybot-485 waits on #11991, which immybot-497 owns: the card links the PR
+// (opened outside the app) and the session (opened in it), on the full card
+// and the compact one, and neither click opens the card itself.
+describe("SessionCardView next-step links", () => {
+	const labels = { formatTime: () => "now", intakeIssue: (id: string) => id, pr: progressLabels, updatedAt: (at: string) => at };
+	const waiting: BoardSessionPresentation = {
+		...baseSession,
+		displayStatus: "Waiting on base PR",
+		kanbanColumn: "ready",
+		nextStep: "Waiting on #11991 (immybot-497) to land",
+		nextStepLinks: [
+			{ text: "#11991", url: "https://github.com/immense/immybot/pull/11991" },
+			{ text: "immybot-497", session: "immybot-497" },
+		],
+		prMix: { detail: "1 waiting on #11991" },
+		status: "idle",
+	};
+
+	it.each([false, true])("links the base PR and its session (compact: %s)", (compact) => {
+		const onOpen = vi.fn();
+		const openOwner = vi.fn();
+		const openSessionFor = vi.fn((id: string) => (id === "immybot-497" ? openOwner : undefined));
+		render(
+			<SessionCardView
+				compact={compact}
+				externalLink={ExternalLink}
+				labels={labels}
+				onOpen={onOpen}
+				openSessionFor={openSessionFor}
+				renderAvatar={() => null}
+				session={waiting}
+			/>,
+		);
+		const card = screen.getByTestId("board-session-card");
+		for (const link of within(card).getAllByRole("link", { name: "#11991" })) {
+			expect(link).toHaveAttribute("href", "https://github.com/immense/immybot/pull/11991");
+			fireEvent.click(link);
+		}
+		fireEvent.click(within(card).getByRole("button", { name: "immybot-497" }));
+		expect(openOwner).toHaveBeenCalledTimes(1);
+		expect(onOpen).not.toHaveBeenCalled();
+	});
+
+	it("leaves a session it cannot open, and a longer number, as text", () => {
+		render(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				openSessionFor={() => undefined}
+				renderAvatar={() => null}
+				session={{ ...waiting, nextStep: "Follow-up due now · blocks #11991", nextStepLinks: [{ text: "#1199", url: "https://example.com/1199" }, { text: "immybot-497", session: "immybot-497" }] }}
+			/>,
+		);
+		const step = screen.getByTestId("session-next-step");
+		expect(step).toHaveTextContent("Follow-up due now · blocks #11991");
+		expect(within(step).queryByRole("link")).toBeNull();
+		expect(within(step).queryByRole("button")).toBeNull();
+	});
+});
