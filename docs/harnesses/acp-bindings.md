@@ -207,6 +207,14 @@ the first reply, or the first message itself, can be left out. A memcode turn th
 "no model selected") fails with that notice. A Tau session id minted for a turn
 that then fails is kept only if Tau's session index already lists it.
 
+Bridged Chats get no MCP servers. The bridge ignores `mcpServers` on
+`session/new` and `session/load`, so neither AO's own tool server (`ao mcp`:
+HTML render, computer use) nor the project's connectors (`sessionMCPServers` in
+`session_manager/session_connectors.go`) reach the provider CLI, and the Chat
+UI does not say so. For example, a project with a Linear connector gets no
+Linear tools in an Amp Chat. Only the CLI's own MCP configuration applies.
+Passing stdio servers through to CLIs that accept an MCP config is a follow-up.
+
 Every recipe's argv was run against the real CLI with the prompt on stdin and
 stopped only at the provider's own login or API-key check. Full turns are
 covered with fake providers in `bridgeacp/server_test.go` and

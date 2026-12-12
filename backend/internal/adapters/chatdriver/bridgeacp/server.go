@@ -186,6 +186,9 @@ func (a *agent) Logout(context.Context, acpsdk.LogoutRequest) (acpsdk.LogoutResp
 	return acpsdk.LogoutResponse{}, nil
 }
 
+// NewSession ignores params.McpServers, as LoadSession does: no recipe passes
+// AO's tool server or the project's connectors to the provider CLI yet (see
+// "Bridge limitations" in docs/harnesses/acp-bindings.md).
 func (a *agent) NewSession(_ context.Context, params acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
 	id := uuid.NewString()
 	s := &session{state: sessionState{ID: id, Cwd: params.Cwd}, cwd: params.Cwd, mode: a.cfg.Mode}
