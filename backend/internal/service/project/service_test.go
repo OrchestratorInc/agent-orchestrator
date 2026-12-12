@@ -1,6 +1,7 @@
 package project_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1412,6 +1413,44 @@ func TestManager_InitializeRepositoryRecovery(t *testing.T) {
 		}
 		if got := strings.TrimSpace(string(marker)); got != "trunk" {
 			t.Fatalf("managed default marker = %q, want trunk", got)
+		}
+	})
+
+	t.Run("rejected initial commit preserves the unborn index", func(t *testing.T) {
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		dir := t.TempDir()
+		if out, err := exec.Command("git", "init", "-b", "main", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v (%s)", err, out)
+		}
+		hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		notes := filepath.Join(dir, "notes.txt")
+		if err := os.WriteFile(notes, []byte("draft\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		index := filepath.Join(dir, ".git", "index")
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir})
+		wantCode(t, err, "INITIAL_COMMIT_FAILED")
+		if _, err := os.Stat(index); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected no index after failure, got %v", err)
+		}
+
+		if out, err := exec.Command("git", "-C", dir, "add", "notes.txt").CombinedOutput(); err != nil {
+			t.Fatalf("git add after rejection: %v (%s)", err, out)
+		}
+		before, err := os.ReadFile(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(notes, []byte("draft with edits\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir})
+		wantCode(t, err, "INITIAL_COMMIT_FAILED")
+		if after, err := os.ReadFile(index); err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("index changed after rejection (read error: %v)", err)
 		}
 	})
 
