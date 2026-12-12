@@ -4273,6 +4273,18 @@ func (s *Store) RollbackTurns(
 		}
 		discarded = rows
 
+		// The provider may hand the discarded items' ids to its next replies.
+		if err := q.RetireRolledBackMessageProviderItems(ctx, gen.RetireRolledBackMessageProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back message provider items: %w", err)
+		}
+		if err := q.RetireRolledBackActivityProviderItems(ctx, gen.RetireRolledBackActivityProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back activity provider items: %w", err)
+		}
+
 		if err := q.InterruptRolledBackQueuedTurns(ctx,
 			gen.InterruptRolledBackQueuedTurnsParams{
 				CompletedAt:    sql.NullTime{Time: now, Valid: true},

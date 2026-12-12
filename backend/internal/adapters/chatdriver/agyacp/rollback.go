@@ -137,27 +137,27 @@ func (r *rewinder) rollback() *acpdriver.Rollback {
 	return &acpdriver.Rollback{Supported: rollbackSupported, Run: r.run}
 }
 
-func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error {
+func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
 	if len(req.Target.UserMessages) == 0 {
-		return refuse("this turn has no message agy can find it by, so it cannot be rolled back")
+		return acpdriver.RollbackResult{}, refuse("this turn has no message agy can find it by, so it cannot be rolled back")
 	}
 	logPath := rollbackLogPath(req.Launch)
 	if logPath == "" {
-		return refuse("agy's conversation server is unknown for this session")
+		return acpdriver.RollbackResult{}, refuse("agy's conversation server is unknown for this session")
 	}
 	port, err := languageServerPort(logPath)
 	if err != nil {
-		return refuse("agy's conversation server cannot be reached: %v. Restart the session to roll back", err)
+		return acpdriver.RollbackResult{}, refuse("agy's conversation server cannot be reached: %v. Restart the session to roll back", err)
 	}
 	base := fmt.Sprintf("http://%s:%d/%s/", r.host, port, languageServerService)
 
 	steps, err := r.steps(ctx, base, req.SessionID)
 	if err != nil {
-		return err
+		return acpdriver.RollbackResult{}, err
 	}
 	target, ok := turnStep(steps, req.Target.UserMessages)
 	if !ok {
-		return refuse("agy's history does not line up with this chat, so the turn cannot be found to roll back")
+		return acpdriver.RollbackResult{}, refuse("agy's history does not line up with this chat, so the turn cannot be found to roll back")
 	}
 	var reverted json.RawMessage
 	if err := r.call(ctx, base, "RevertToCascadeStep", map[string]any{
@@ -165,18 +165,19 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error
 		"stepIndex":        target - 1,
 		"conversationOnly": true,
 	}, &reverted); err != nil {
-		return err
+		return acpdriver.RollbackResult{}, err
 	}
 
 	after, err := r.steps(ctx, base, req.SessionID)
 	if err != nil {
-		return errors.Errorf("agy rolled back, but its conversation could not be read again to confirm: %w", err)
+		return acpdriver.RollbackResult{}, errors.Errorf("agy rolled back, but its conversation could not be read again to confirm: %w", err)
 	}
 	if len(after) != target {
-		return errors.Errorf("agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
+		return acpdriver.RollbackResult{}, errors.Errorf("agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
 			"the timeline was left unchanged", len(after), len(steps), target-1, target)
 	}
-	return nil
+	// The first turn's prompt carried AO's standing instructions.
+	return acpdriver.RollbackResult{Emptied: target == 0}, nil
 }
 
 // trajectoryStep is the part of one agy step rollback reads.
