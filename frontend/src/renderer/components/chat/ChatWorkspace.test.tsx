@@ -5254,6 +5254,7 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(screen.getByText("Oldest virtual prompt")).toBeInTheDocument());
 		expect(screen.queryByText("Latest virtual prompt")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+		expect(log).not.toHaveFocus();
 		fireEvent.scroll(log);
 		await waitFor(() => expect(screen.getByText("Latest virtual prompt")).toBeInTheDocument());
 		expect(screen.queryByText("Oldest virtual prompt")).not.toBeInTheDocument();
@@ -6068,11 +6069,13 @@ describe("ChatWorkspace timeline", () => {
 		expect(jump).not.toHaveClass("dark:hover:bg-input/30");
 
 		// Taking the jump re-arms following, so the control retires itself.
-		await user.click(jump);
+		jump.focus();
+		await user.keyboard("{Enter}");
 		expect(log.scrollTop).toBe(4000);
 		await waitFor(() =>
 			expect(screen.queryByRole("button", { name: /jump to latest/i })).not.toBeInTheDocument(),
 		);
+		expect(log).toHaveFocus();
 	});
 
 	it("does not yank a reader who scrolled up when the next poll arrives", async () => {
