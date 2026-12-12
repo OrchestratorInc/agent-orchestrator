@@ -1180,6 +1180,15 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
 		reviews.set(cacheKey, request);
+		const owner = hostId ? [hostId, sessionId] : [sessionId];
+		for (const name of ["session-workspace-diffs", "files-review-end-of-file"]) {
+			const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
+			queryClient.removeQueries({
+				queryKey,
+				fetchStatus: "idle",
+				predicate: (query) => query.queryKey.length === queryKey.length + 4 && query.state.isInvalidated && query.getObserversCount() === 0,
+			});
+		}
 		// A speculative read takes one connection at a time. The renderer has
 		// few to the daemon (its event streams hold most), and the view the user
 		// opens next must not queue behind a guess.
