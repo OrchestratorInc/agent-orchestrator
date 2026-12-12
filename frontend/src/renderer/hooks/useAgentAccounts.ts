@@ -48,13 +48,13 @@ function unwrap<T>({ data, error }: { data?: T; error?: unknown }): T {
 	return data as T;
 }
 
-export async function fetchAgentAccounts(refresh = false, hostId?: HostId) {
-	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : {} } }))?.accounts ?? [];
+export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false) {
+	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
 }
 
 /** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
-	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId), refetchInterval: 60_000, enabled });
+	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId, true), refetchInterval: 60_000, enabled });
 }
 
 export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };

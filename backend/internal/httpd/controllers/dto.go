@@ -5311,6 +5311,7 @@ type AgentAccountSessionIDParam struct {
 // AgentAccountListQuery documents GET /agents/accounts.
 type AgentAccountListQuery struct {
 	Refresh bool `query:"refresh" description:"Read identity and limits again even when the last reading is fresh."`
+	Cached  bool `query:"cached" description:"Return cached readings and refresh stale accounts in the background. For polling displays."`
 }
 
 // AgentAccountUsageQuery documents GET /agents/accounts/usage.
