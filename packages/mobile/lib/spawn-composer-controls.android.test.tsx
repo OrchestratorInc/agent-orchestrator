@@ -26,10 +26,6 @@ vi.mock("./effort-slider", async () => {
 });
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 // The chat's own pickers, tested on their own; here, what New task hands them.
-vi.mock("./model-wheel", async () => {
-	const React = await import("react");
-	return { ModelWheelHost: (props: object) => React.createElement("ModelWheelHost", props) };
-});
 vi.mock("./permission-picker", async () => {
 	const React = await import("react");
 	return {
@@ -245,27 +241,57 @@ describe("Android spawn model", () => {
 		expect(modifier(trigger(await render(baseProps({ agentModels: named })), "spawn-harness"), "semantics")?.args).toEqual([{ contentDescription: "Codex, GPT-6.1-Sol" }]);
 	});
 
-	// As in chat: the capsule opens the model wheels over the keyboard, every
-	// agent and its models, the default first and starred; closing them on a
-	// model picks the agent and the model at once.
-	it("opens the chat's model wheels from the capsule, and picks an agent and its model from them", async () => {
-		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, opencode: { models: [{ id: "grok", label: "Grok Code" }], total: 1 }, aider: { models: [], total: 0 } } });
+	it("closes an agent's models when its row is tapped again", async () => {
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "fable-5-1", label: "Fable 5.1" }], older: [{ id: "fable-5", label: "Fable 5" }], total: 2 }, aider: { models: [], total: 0 } } });
 		const root = await render(props);
-		const wheels = () => root.findByType("ModelWheelHost" as never);
-		expect(wheels().props.slider.isOpen()).toBe(false);
 		await act(async () => trigger(root, "spawn-harness").props.onClick());
-		expect(wheels().props.slider.isOpen()).toBe(true);
-		expect(wheels().props.agents.map((agent: { id: string; models: { key: string; label: string; starred?: boolean }[] }) => [agent.id, agent.models.map((model) => [model.key, model.label, Boolean(model.starred)])])).toEqual([
-			["codex", [["__auto__", "GPT-6.1-Sol", true], ["gpt-5", "GPT-5", false], ["gpt-4", "GPT-4", false]]],
-			["opencode", [["__auto__", "Default model", true], ["grok", "Grok Code", false]]],
-			["aider", [["__auto__", "Default model", true]]],
-		]);
-		expect(wheels().props).toMatchObject({ chosenAgent: "codex", chosenModel: "__auto__", settings: [] });
-		await act(async () => wheels().props.choose("opencode", "grok"));
-		expect(props.onSelectAgentModel).toHaveBeenCalledWith("opencode", "grok");
-		// The pair already in force changes nothing.
-		await act(async () => wheels().props.choose("codex", "__auto__"));
-		expect(props.onSelectAgentModel).toHaveBeenCalledOnce();
+		const codex = () => menuOf(trigger(root, "spawn-model-codex"));
+		expect(codex().props.properties).toMatchObject({ focusable: false, dismissOnClickOutside: false });
+		await act(async () => trigger(root, "spawn-model-codex").props.onClick());
+		expect(codex().props.expanded).toBe(true);
+		await act(async () => trigger(root, "spawn-model-codex").props.onClick());
+		expect(codex().props.expanded).toBe(false);
+		// The menu above stays open to pick another agent.
+		expect(menuOf(trigger(root, "spawn-harness")).props.expanded).toBe(true);
+	});
+
+	// are picked in one step.
+	it("nests each agent's models under it and picks both at once", async () => {
+		const props = baseProps({ modelSelection: "gpt-5", modelLabel: "GPT-5", usesDefaultModel: false });
+		const root = await render(props);
+		await act(async () => trigger(root, "spawn-harness").props.onClick());
+		const codexRow = trigger(root, "spawn-model-codex");
+		expect(text(codexRow)).toBe("Codex");
+		await act(async () => codexRow.props.onClick());
+		const codex = menuOf(trigger(root, "spawn-model-codex"));
+		expect(codex.props.expanded).toBe(true);
+		const models = codex.findByType("DropdownMenuItems" as never);
+		expect(items(models).map((node) => [text(node), isSelected(node)])).toEqual([["Default model", false], ["GPT-5", true]]);
+
+		await act(async () => item(models, "Default model").props.onClick());
+		expect(props.onSelectAgentModel).toHaveBeenCalledWith("codex", "__auto__");
+		expect(fixtures.select).toHaveBeenCalledOnce();
+		expect(menuOf(trigger(root, "spawn-harness")).props.expanded).toBe(false);
+	});
+
+	// The speedometer opens the slider above the composer; the slider picks
+	// the level and stays up until a tap lands outside it.
+	it("folds older models one level down under Older models", async () => {
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "fable-5-1", label: "Fable 5.1" }], older: [{ id: "fable-5", label: "Fable 5" }], total: 2 }, aider: { models: [], total: 0 } } });
+		const root = await render(props);
+		const models = menuOf(trigger(root, "spawn-model-codex")).findByType("DropdownMenuItems" as never);
+		expect(items(models).map(text)).toEqual(["Default model", "Fable 5.1", "Older models", "Fable 5"]);
+		await act(async () => item(models, "Fable 5").props.onClick());
+		expect(props.onSelectAgentModel).toHaveBeenCalledWith("codex", "fable-5");
+	});
+
+	it("opens a catalog too long for its menu whole", async () => {
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], total: 8929, defaultLabel: "GPT-6.1-Sol" }, aider: { models: [], total: 0 } } });
+		const root = await render(props);
+		const models = menuOf(trigger(root, "spawn-model-codex")).findByType("DropdownMenuItems" as never);
+		expect(items(models).map(text)).toEqual(["GPT-6.1-Sol · Default", "GPT-5", `All models (${(8929).toLocaleString()})`]);
+		await act(async () => item(models, `All models (${(8929).toLocaleString()})`).props.onClick());
+		expect(props.onBrowseModels).toHaveBeenCalledWith("codex");
 	});
 
 	// As in chat: the approval mode's own icon opens the permission picker.

@@ -299,7 +299,7 @@ describe("default labels", () => {
 	const choices = (options: ChatConfigOption[], id: string) =>
 		options.find((option) => option.id === id)?.choices.map((choice) => [choice.value, choice.name]);
 	const claudeChat = snapshot({ harness: "claude-code", settings: {} });
-	// A row's choices as the menus and wheels list them: [value, label].
+	// A row's choices as the menus list them: [value, label].
 	const rowChoices = (chat: ConversationSnapshot, options: ChatConfigOption[], id: string) =>
 		turnSettingsRows(chat, [], options).find((row) => row.id === `option:${id}`)?.choices.map((choice) => [choice.value, choice.label]);
 
