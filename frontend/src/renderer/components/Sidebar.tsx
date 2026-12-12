@@ -1808,6 +1808,8 @@ const ProjectItem = memo(function ProjectItem({
 	const moveProject = useMoveProject();
 	const [isSpawning, setIsSpawning] = useState(false);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
+	const developerMode = useUiStore((state) => state.developerMode);
+	const canMoveProject = developerMode || workspace.intakeMovePending;
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
@@ -2179,18 +2181,18 @@ const ProjectItem = memo(function ProjectItem({
 					accelerator: "p",
 				}]
 				: []),
-			{
-				kind: "custom",
+			...(developerMode ? [{
+				kind: "custom" as const,
 				id: "add-to-computer",
 				label: t("shell.addToComputer"),
 				render: () => <AddToComputerMenuItems workspace={workspace} />,
-			},
-			{
-				kind: "custom",
+			}] : []),
+			...(canMoveProject ? [{
+				kind: "custom" as const,
 				id: "move-project",
 				label: t("moveProject.menu"),
 				render: () => <MoveProjectMenuItems workspace={workspace} onPick={setMoveTo} />,
-			},
+			}] : []),
 			...(!isStandalone && !isAgent
 				? [
 					{
@@ -2632,7 +2634,7 @@ const ProjectItem = memo(function ProjectItem({
 						destructive
 						onConfirm={handleConfirmRemove}
 					/>
-					{moveTo ? (
+					{canMoveProject && moveTo ? (
 						<ConfirmDialog
 							open
 							onOpenChange={(open) => !open && setMoveTo(undefined)}

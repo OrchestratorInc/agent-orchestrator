@@ -7,6 +7,7 @@ import { useMoveProject, useMoveSession, useMoveTargets } from "../hooks/useMove
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { cancelWaitingMove, moveKey, showMove, useMoveStore, type MoveState, type MoveTarget } from "../lib/move-runner";
+import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
@@ -25,6 +26,7 @@ export function useMoveStepText(move: MoveState | undefined): string {
 /** A session's move, on the session: the mid-turn choice, progress, and a failure with its way out. */
 export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
+	const developerMode = useUiStore((state) => state.developerMode);
 	const key = moveKey(session.hostId, session.id);
 	const move = useMoveStore((state) => state.moves[key]);
 	const actions = useMoveSession(session);
@@ -32,7 +34,9 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	const stepText = useMoveStepText(move);
 	useEffect(() => showMove(key), [key]);
 	if (!actions) return null;
-	if (!move || (move.phase === "done" && !move.result?.commitError)) return <MoveRequestRow session={session} start={actions.start} />;
+	if (!move || (move.phase === "done" && !move.result?.commitError)) {
+		return developerMode ? <MoveRequestRow session={session} start={actions.start} /> : null;
+	}
 
 	const host = move.targetLabel;
 	const run = (work: () => Promise<void>) => {

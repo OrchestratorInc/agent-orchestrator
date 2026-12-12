@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveError } from "../lib/host-move";
 import { useMoveStore, type MoveState } from "../lib/move-runner";
+import { useUiStore } from "../stores/ui-store";
 import { MoveBanner } from "./MoveBanner";
 
 const actions = vi.hoisted(() => ({
@@ -48,6 +49,7 @@ const setMove = (move: Partial<MoveState>) => useMoveStore.setState({ moves: { "
 
 describe("MoveBanner", () => {
 	afterEach(() => {
+		useUiStore.setState({ developerMode: false });
 		useMoveStore.setState({ moves: {}, shown: {} });
 		vi.clearAllMocks();
 		moves.targets = [];
@@ -55,6 +57,7 @@ describe("MoveBanner", () => {
 	});
 
 	it("offers the agent's ask on the computer it named, and moves after the turn", async () => {
+		useUiStore.setState({ developerMode: true });
 		const studio = { hostId: "host-a", projectId: "web", label: "Studio", projectName: "Web" };
 		const macbook = { hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" };
 		moves.targets = [studio, macbook];
@@ -71,9 +74,14 @@ describe("MoveBanner", () => {
 
 	it("closes the agent's ask with Not now and moves nothing", async () => {
 		moves.targets = [{ hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" }];
+		useUiStore.setState({ developerMode: true });
 		moves.request = { reason: "" };
 		render(<MoveBanner session={session} />);
 
+		const dismiss = await screen.findByRole("button", { name: "Not now" });
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(dismiss).not.toBeInTheDocument();
+		act(() => useUiStore.setState({ developerMode: true }));
 		fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
 		await waitFor(() => expect(moves.cleared).toHaveBeenCalled());
 		expect(actions.start).not.toHaveBeenCalled();
@@ -82,6 +90,7 @@ describe("MoveBanner", () => {
 	it("moves the whole project when the orchestrator asks", async () => {
 		const macbook = { hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" };
 		moves.targets = [macbook];
+		useUiStore.setState({ developerMode: true });
 		moves.request = {};
 		render(<MoveBanner session={{ id: "web-orchestrator", title: "Orchestrator", workspaceId: "web", kind: "orchestrator", workspaceName: "Web" } as never} />);
 

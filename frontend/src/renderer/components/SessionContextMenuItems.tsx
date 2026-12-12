@@ -62,10 +62,11 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const copyToClipboard = useCopyToClipboard();
 	const { mutate: pinSession } = usePinSession();
 	const { mutate: unpinSession } = useUnpinSession();
-	const canMoveToHost = session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
+	const developerMode = useUiStore((state) => state.developerMode);
+	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
 		!isOrchestratorSession(session) && !isBotSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
-	const move = useMoveSession(session);
+	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
 	// A local worker whose agent exited and that is not switching interfaces;
 	// orchestrators and remote sessions resume elsewhere, so they skip the check.
@@ -159,13 +160,13 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (cloudEnabled && canMoveToCloud(session)) {
 		destinations.push({
 			kind: "item", id: "session-move-to-cloud", icon: <Cloud aria-hidden="true" />,
-			label: t("remote.aoCloud"), disabled: running, onSelect: () => openMoveSession(session),
+			label: developerMode ? t("remote.aoCloud") : t("move.menuItem"), disabled: running, onSelect: () => openMoveSession(session),
 		});
 	}
 	if (canMoveHere) {
 		destinations.push({
 			kind: "item", id: "session-move-here", icon: <Laptop aria-hidden="true" />,
-			label: t("remote.thisComputer"), onSelect: () => openMoveSession(session),
+			label: developerMode ? t("remote.thisComputer") : t("moveHere.menuItem"), onSelect: () => openMoveSession(session),
 		});
 	}
 	if (move && moveTargets.length) {
@@ -182,7 +183,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			});
 		}
 	}
-	if (destinations.length) {
+	if (!developerMode) {
+		entries.push(...destinations);
+	} else if (destinations.length) {
 		entries.push({
 			kind: "submenu",
 			id: "session-move",
