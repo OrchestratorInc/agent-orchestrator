@@ -5,13 +5,14 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
+import { useCloudAgents } from "../../../hooks/useCloudAgents";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
 import { Button } from "../../ui/button";
@@ -33,17 +34,20 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { t } = useTranslation();
 	const { org } = useCloudOrg();
 	const connections = useProviderConnections();
+	const cloudAgents = useCloudAgents(org?.id);
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
-	if (connections.isPending) return null;
+	if (cloudAgents.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(cloudAgents.error)}</p>;
+	if (connections.isPending || !cloudAgents.agents) return null;
 	return <>
-		{/* Mounted once connections are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
+		<CloudHarnessPages agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ agents, connections, focusAgentId, onDetailChange, orgId, search }: {
+	agents: readonly CloudHarness[];
 	connections: CloudCpProviderConnection[] | undefined;
 	focusAgentId?: string;
 	onDetailChange?: (open: boolean) => void;
@@ -52,6 +56,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 }) {
 	const { t } = useTranslation();
 	const versions = useCloudHarnessVersions();
+	// The harnesses Cloud offers, listed by the control plane.
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
@@ -74,12 +79,12 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const detailRef = useRef<HTMLDivElement>(null);
 	const focusHandledRef = useRef(false);
 	const focusPrimaryActionRef = useRef(false);
-	const targetAgentId = CLOUD_AGENT_PROVIDERS.find((agentId) => agentId === focusAgentId);
+	const targetAgentId = agents.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
-	const rows = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
+	const rows = agents.filter((agentId) =>
 		agentId === targetAgentId || agentId === loginAgent || agentId === pendingLoginAgent || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
 	);
 
