@@ -850,6 +850,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
 	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
+	"ControllersAutoReviewDecision":    "AutoReviewDecision",
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
 	"ControllersTriggerReviewResponse": "TriggerReviewResponse",

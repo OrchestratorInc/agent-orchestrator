@@ -1513,6 +1513,7 @@ func Run(buildVersion string) (retErr error) {
 		DesktopWorkspaces:  sessionSvc,
 		PRs:                prActions,
 		Reviews:            reviewSvc,
+		AutoReview:         autoReview,
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		NotificationStream: notificationHub,

@@ -24331,6 +24331,27 @@ components:
         disablePRFooter:
           type: boolean
       type: object
+    AutoReviewDecision:
+      properties:
+        code:
+          description: Machine-readable auto-review decision code.
+          type: string
+        evaluatedAt:
+          description: RFC3339Nano timestamp of the latest auto-review decision.
+          type: string
+        isError:
+          description: True when the latest evaluation represents a policy evaluation,
+            configuration, or trigger failure.
+          type: boolean
+        reason:
+          description: Human-readable explanation of the latest auto-review decision.
+          type: string
+      required:
+      - code
+      - reason
+      - isError
+      - evaluatedAt
+      type: object
     AutoSpawnPause:
       properties:
         effort:
@@ -31581,6 +31602,8 @@ components:
           items:
             $ref: '#/components/schemas/DomainReviewerSurface'
           type: array
+        autoReviewDecision:
+          $ref: '#/components/schemas/AutoReviewDecision'
         reviewerActivityState:
           enum:
           - active
