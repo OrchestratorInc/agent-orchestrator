@@ -489,7 +489,14 @@ func workspaceReposFromRecords(parent string, records []domain.WorkspaceRepoReco
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitOutputWithIndex(ctx, dir, "", args...)
+}
+
+func gitOutputWithIndex(ctx context.Context, dir, index string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	if index != "" {
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", errors.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))

@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -562,13 +563,58 @@ func (m *Service) InitializeRepository(ctx context.Context, in InitializeReposit
 		return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not record the default branch for this repository.", map[string]any{"error": err.Error()})
 	}
 
-	if _, err := gitOutput(ctx, path, "add", "-A"); err != nil {
+	var index, lock string
+	if target == repositorySetupUnbornRepo {
+		index, err = lockInitialIndex(ctx, path)
+		if err != nil {
+			return InitializeRepositoryResult{}, apierr.Invalid("GIT_ADD_FAILED", "Could not prepare the Git index for the initial commit.", map[string]any{"error": err.Error()})
+		}
+		lock = index + ".lock"
+		defer func() {
+			if retErr != nil {
+				_ = os.Remove(lock)
+			}
+		}()
+	}
+	if _, err := gitOutputWithIndex(ctx, path, lock, "add", "-A"); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("GIT_ADD_FAILED", "Could not stage files for the initial commit.", map[string]any{"error": err.Error()})
 	}
-	if _, err := gitOutput(ctx, path, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", "initial commit"); err != nil {
+	if _, err := gitOutputWithIndex(ctx, path, lock, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", "initial commit"); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("INITIAL_COMMIT_FAILED", "Could not create the initial commit.", map[string]any{"error": err.Error()})
 	}
+	if lock != "" {
+		if err := os.Rename(lock, index); err != nil {
+			return InitializeRepositoryResult{}, apierr.Invalid("INITIAL_COMMIT_FAILED", "Created the initial commit but could not update the Git index.", map[string]any{"error": err.Error()})
+		}
+	}
 	return InitializeRepositoryResult{Path: path}, nil
+}
+
+func lockInitialIndex(ctx context.Context, path string) (string, error) {
+	out, err := aoprocess.CommandContext(ctx, "git", "-C", path, "rev-parse", "--git-path", "index").Output()
+	if err != nil {
+		return "", err
+	}
+	index := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
+	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	src, err := os.Open(index)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err == nil {
+		_, err = io.Copy(lock, src)
+		_ = src.Close()
+	}
+	closeErr := lock.Close()
+	if missing {
+		_, err = gitOutputWithIndex(ctx, path, lock.Name(), "read-tree", "--empty")
+	}
+	if err := errors.Join(err, closeErr); err != nil {
+		_ = os.Remove(lock.Name())
+		return "", err
+	}
+	return index, nil
 }
 
 func classifyRepositorySetupTarget(ctx context.Context, path string) (repositorySetupTarget, error) {
