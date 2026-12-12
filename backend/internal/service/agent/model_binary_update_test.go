@@ -1,0 +1,363 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// binaryAwareDiscoverer fingerprints the executable and the configuration
+// separately, like the real discoverer: a self-updated agent CLI changes only
+// the binary part.
+type binaryAwareDiscoverer struct {
+	*fakeModelDiscoverer
+	binaryVersion string
+	configVersion string
+}
+
+func (d *binaryAwareDiscoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+	_ = d.fakeModelDiscoverer.CatalogFingerprint(ctx, request)
+	if request.Binary == "" {
+		return d.configVersion
+	}
+	return d.configVersion + "|" + d.binaryVersion
+}
+
+func newBinaryAwareService(t *testing.T) (*Service, *fakeModelCache, *binaryAwareDiscoverer) {
+	t.Helper()
+	cache := &fakeModelCache{}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	return svc, cache, discoverer
+}
+
+func storedModelIDs(t *testing.T, cache *fakeModelCache) ([]string, ports.CachedAgentModelCatalog) {
+	t.Helper()
+	record, ok, err := cache.GetAgentModelCatalog(context.Background(), "cursor", "")
+	if err != nil || !ok {
+		t.Fatalf("stored catalog ok=%v err=%v", ok, err)
+	}
+	var catalog ports.AgentModelCatalog
+	if err := json.Unmarshal([]byte(record.CatalogJSON), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(catalog.Models))
+	for _, model := range catalog.Models {
+		ids = append(ids, model.ID)
+	}
+	return ids, record
+}
+
+func TestFailedUpdateAfterAgentSelfUpdateKeepsSavedModels(t *testing.T) {
+	svc, cache, discoverer := newBinaryAwareService(t)
+
+	// The agent CLI updated itself and its model command now fails.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" || !got.Stale {
+		t.Fatalf("catalog = %#v, want the saved models kept and marked stale", got)
+	}
+	ids, record := storedModelIDs(t, cache)
+	if len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the saved models kept", ids)
+	}
+	if record.BinaryVersion != "signed-in|cursor-2" {
+		t.Fatalf("stored fingerprint = %q, want the current one so retries follow the normal budget", record.BinaryVersion)
+	}
+	if record.RetryCount != 1 {
+		t.Fatalf("retry count = %d, want one retry spent", record.RetryCount)
+	}
+	// A transient failure of an automatic update after a self-update is not
+	// shown beside the still-valid models.
+	if got.Warning != "" || got.RefreshError != "" || record.RefreshError != "" || record.RefreshState != "error" {
+		t.Fatalf("catalog warning=%q refreshError=%q, record state=%q error=%q; want a quiet error state",
+			got.Warning, got.RefreshError, record.RefreshState, record.RefreshError)
+	}
+}
+
+func TestFailedUpdateAfterConfigChangeDropsSavedModels(t *testing.T) {
+	svc, cache, discoverer := newBinaryAwareService(t)
+
+	// A credential or configuration change can invalidate provider model IDs,
+	// so the saved list must not survive a failed rediscovery.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.configVersion = "signed-in-other-account"
+	discoverer.err = errors.New("cursor model discovery: exit status 1")
+	discoverer.catalog.Models = nil
+
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 0 {
+		t.Fatalf("catalog = %#v, want no models carried over from other credentials", got)
+	}
+	if ids, _ := storedModelIDs(t, cache); len(ids) != 0 {
+		t.Fatalf("stored models = %v, want none carried over from other credentials", ids)
+	}
+}
+
+// realFingerprintDiscoverer fakes the model command but fingerprints with the
+// production discoverer, so the test sees cursor's real (binary-only) inputs.
+type realFingerprintDiscoverer struct {
+	*fakeModelDiscoverer
+}
+
+func (d *realFingerprintDiscoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+	return modelcatalog.Discoverer{}.CatalogFingerprint(ctx, request)
+}
+
+// executableAgent resolves to a real file, so the production fingerprint can
+// stat it.
+type executableAgent struct {
+	fakeAgent
+	path string
+}
+
+func (a executableAgent) ResolveBinary(context.Context) (string, error) { return a.path, nil }
+
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+}
+
+func TestFailedUpdateAfterCursorSelfUpdateKeepsSavedModelsWithRealFingerprint(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	writeExecutable(t, binary, "#!/bin/sh\n# cursor 1\n")
+	cache := &fakeModelCache{}
+	discoverer := &realFingerprintDiscoverer{fakeModelDiscoverer: successfulModelDiscoverer()}
+	svc := newService([]agentregistry.HarnessAgent{{
+		Harness:  domain.AgentHarness("cursor"),
+		Manifest: adapters.Manifest{ID: "cursor", Name: "Cursor"},
+		Agent:    executableAgent{path: binary},
+	}}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	_, before := storedModelIDs(t, cache)
+
+	// cursor's catalog depends on the executable alone, so its configuration
+	// fingerprint is empty; it must still be recorded as present.
+	writeExecutable(t, binary, "#!/bin/sh\n# cursor 2, a larger self-updated build\n")
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" || !got.Stale {
+		t.Fatalf("catalog = %#v, want the saved models kept and marked stale", got)
+	}
+	ids, after := storedModelIDs(t, cache)
+	if len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the saved models kept", ids)
+	}
+	if after.BinaryVersion == before.BinaryVersion {
+		t.Fatal("self-update did not change the stored fingerprint; the test exercised nothing")
+	}
+}
+
+func TestClaudeCodeNeverReusesModelsAcrossBinaryChanges(t *testing.T) {
+	svc := newService(nil, &fakeModelCache{}, successfulModelDiscoverer())
+	if _, ok := svc.catalogConfigFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"}); ok {
+		t.Fatal("claude-code reads its provider through the binary; a binary-less fingerprint must not be trusted")
+	}
+	configVersion, ok := svc.catalogConfigFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"})
+	cached := ports.AgentModelCatalog{Metadata: map[string]string{catalogConfigFingerprintKey: configVersion}}
+	if onlyBinaryChanged(cached, configVersion, ok) {
+		t.Fatal("claude-code catalog treated as binary-only change")
+	}
+}
+
+func TestPartialDiscoveryRecordsConfigFingerprintForLaterSelfUpdate(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	// The first discovery returns models together with an error (a partial
+	// catalog), so it is saved through the failure path.
+	discoverer.err = errors.New("cursor model discovery: partial output")
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := storedModelIDs(t, cache); len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the partial catalog saved", ids)
+	}
+
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}
+
+// switchingDiscoverer changes the account while a discovery is running, as a
+// sign-in or provider switch can during a model command that takes seconds.
+type switchingDiscoverer struct {
+	*binaryAwareDiscoverer
+	duringDiscover func()
+}
+
+func (d *switchingDiscoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
+	catalog, err := d.binaryAwareDiscoverer.Discover(ctx, request)
+	if d.duringDiscover != nil {
+		d.duringDiscover()
+		d.duringDiscover = nil
+	}
+	return catalog, err
+}
+
+func TestConfigChangeDuringDiscoveryNeverPairsModelsWithTheNewAccount(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &switchingDiscoverer{binaryAwareDiscoverer: &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "opencode-1",
+		configVersion:       "account-a",
+	}}
+	// Account A's models are discovered while the user switches to account B.
+	discoverer.duringDiscover = func() { discoverer.configVersion = "account-b" }
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode", "OpenCode", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "opencode", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rediscovery under account B fails. Account A's models must not be kept:
+	// only the configuration changed, not the binary alone.
+	discoverer.err = errors.New("opencode model discovery: exit status 1")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "opencode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 0 {
+		t.Fatalf("catalog = %#v, want account A's models dropped under account B", got)
+	}
+}
+
+func TestPartialRetryAfterColdFailureRecordsConfigFingerprint(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	// A cold discovery fails outright: the empty fallback is saved without the
+	// configuration fingerprint.
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// A retry with the same inputs returns partial models.
+	discoverer.err = errors.New("cursor model discovery: partial output")
+	discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-one", Label: "Model One"}}
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := storedModelIDs(t, cache); len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the partial catalog saved", ids)
+	}
+
+	// The CLI updates itself and discovery fails: the partial models stay.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}
+
+func selfUpdatedFailingCursor(t *testing.T, failure error) (*Service, *binaryAwareDiscoverer) {
+	t.Helper()
+	svc, _, discoverer := newBinaryAwareService(t)
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = failure
+	discoverer.catalog.Models = nil
+	return svc, discoverer
+}
+
+func TestQuietSelfUpdateFailureStaysQuietOnAutomaticRetries(t *testing.T) {
+	svc, discoverer := selfUpdatedFailingCursor(t, errors.New("cursor model discovery timed out after 20s"))
+	if _, err := svc.RevalidateModels(context.Background(), "cursor", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The retry runs once its backoff has passed. The adopted fingerprint makes
+	// it a same-input failure, which must stay quiet as well.
+	svc.now = func() time.Time { return time.Now().Add(time.Hour) }
+	calls := discoverer.discoverCalls.Load()
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.discoverCalls.Load() != calls+1 {
+		t.Fatal("automatic retry did not run discovery")
+	}
+	if len(got.Models) != 1 || got.Warning != "" || got.RefreshError != "" {
+		t.Fatalf("catalog = %#v, want saved models and no error on the retry", got)
+	}
+}
+
+func TestExplicitRefreshReportsSelfUpdateFailure(t *testing.T) {
+	svc, _ := selfUpdatedFailingCursor(t, errors.New("cursor model discovery timed out after 20s"))
+	if _, err := svc.RevalidateModels(context.Background(), "cursor", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Models(context.Background(), "cursor", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.RefreshError == "" {
+		t.Fatalf("catalog = %#v, want saved models with the refresh error reported", got)
+	}
+}
+
+func TestSelfUpdateSignInFailureStillShown(t *testing.T) {
+	svc, _ := selfUpdatedFailingCursor(t, ports.ErrAgentModelDiscoveryCredentialExpired)
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Warning == "" || got.WarningCode == "" {
+		t.Fatalf("catalog = %#v, want saved models with the sign-in problem shown", got)
+	}
+}

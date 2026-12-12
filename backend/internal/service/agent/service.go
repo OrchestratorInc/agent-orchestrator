@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -981,6 +982,18 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
+	//
+	// configVersion is the same snapshot without the executable, used to tell an
+	// agent CLI self-update apart from a credential or configuration change. It
+	// is read once, before version and before discovery, and that one value is
+	// stored with any models this load saves: reading it after a discovery that
+	// can take seconds would pair models found under one account with another
+	// account's fingerprint if the configuration changed meanwhile. Reading it
+	// before version makes a change between the two reads err safe: the stored
+	// value then belongs to the older configuration and never matches later.
+	// Cache-first reads return before loadModels, so this runs on discovery
+	// paths, and claude-code skips it (see catalogConfigFingerprint).
+	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
@@ -1041,15 +1054,31 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// Provider model IDs are credential-scoped. Reuse a cached catalog only
 		// when it was produced from the same discovery inputs; otherwise a revoked
 		// key or provider switch could leave invalid IDs in the picker.
-		cacheMatchesInputs := hasCached && cached.BinaryVersion == version
+		//
+		// A change to the executable alone (an agent CLI that updated itself)
+		// leaves the credentials and configuration behind the catalog untouched,
+		// so the saved models are still valid. Keep them rather than replacing
+		// the picker with an empty fallback because the new binary's model
+		// command failed (signed out, offline, timed out).
+		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
+		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
 			// previous failure (its warning code) from cached.
 			stale := cached.Catalog
+			// Adopt the current fingerprint so the failure follows the normal
+			// retry budget instead of reading as a fresh input change each time.
+			stale.BinaryVersion = version
 			stale.Stale = true
 			stale.Warning = discoverErr.Error()
 			stale.WarningCode = warningCode
 			stale.RefreshRecommended = true
+			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) {
+				// Saved without text, the failure still counts against the retry
+				// budget (RefreshState "error") but the picker shows no error
+				// beside models that are still valid.
+				stale.Warning = ""
+			}
 			if err := s.saveFailedCatalog(persistCtx, cached, stale, generation, settledFailure); err != nil {
 				stale.Warning = appendCacheWarning(stale.Warning)
 			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
@@ -1066,6 +1095,19 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			if !cacheMatchesInputs {
 				previous.Catalog.LastSuccessAt = nil
 				previous.Catalog.Metadata = catalogMetadata(request)
+			} else {
+				// previous shares cached's map; copy before adding a key.
+				previous.Catalog.Metadata = maps.Clone(previous.Catalog.Metadata)
+				if previous.Catalog.Metadata == nil {
+					previous.Catalog.Metadata = catalogMetadata(request)
+				}
+			}
+			// Partial models always come from the current inputs, so record them
+			// for the binary-only check like a successful discovery, whether or
+			// not the saved catalog they replace already matched (a cold failure
+			// saves an empty fallback without the fingerprint).
+			if hasConfigVersion {
+				previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
 			}
 			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation, settledFailure); err != nil {
 				discovered.Warning = appendCacheWarning(discovered.Warning)
@@ -1112,6 +1154,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered.LastSuccessAt = &now
 	discovered.InputFingerprint = version
 	discovered.Metadata = catalogMetadata(request)
+	if hasConfigVersion {
+		discovered.Metadata[catalogConfigFingerprintKey] = configVersion
+	}
 	discovered.RefreshState = "idle"
 	discovered.RefreshError = ""
 	discovered.RetryAt = nil
@@ -1304,6 +1349,58 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 		}
 	}
 	return err
+}
+
+// catalogConfigFingerprintKey records, in a catalog's metadata, the discovery
+// fingerprint computed without the executable. Comparing it later tells an
+// agent CLI self-update apart from a credential or configuration change.
+const catalogConfigFingerprintKey = "configFingerprint"
+
+// catalogConfigFingerprintVersion prefixes the stored value. Agents whose
+// catalog depends on the executable alone (cursor, agy) have an empty
+// configuration fingerprint; the prefix keeps that distinguishable from a
+// catalog saved before the fingerprint was recorded.
+const catalogConfigFingerprintVersion = "v1:"
+
+// catalogConfigFingerprint fingerprints every discovery input except the
+// executable itself. It reports false for agents whose credential identity is
+// read by running the executable: claude-code's fingerprint includes the
+// provider `claude auth status` reports, which cannot be observed without the
+// binary, so a binary-less fingerprint would miss a provider switch.
+func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
+	if request.AgentID == string(domain.HarnessClaudeCode) {
+		return "", false
+	}
+	request.Binary = ""
+	return catalogConfigFingerprintVersion + s.discoverer.CatalogFingerprint(ctx, request), true
+}
+
+// onlyBinaryChanged reports whether a cached catalog's discovery inputs differ
+// from the current ones solely because the agent executable changed. Catalogs
+// saved before the configuration fingerprint was recorded never qualify; they
+// gain it on their next discovery that returns models. Paths that save no
+// models (the manual fallback, a first-load sign-in placeholder) do not record
+// it, as there is nothing to keep.
+// quietBackgroundFailure reports whether a failed discovery that keeps saved
+// models should be stored without its error text. That applies to transient
+// failures (a timeout, being offline, a non-zero exit) of automatic updates
+// after an agent CLI updated itself: the saved models are still valid, so an
+// error beside them would only alarm. Later automatic retries of a failure
+// stored that way stay quiet too, since adopting the new fingerprint makes
+// them same-input failures. Sign-in failures (a warning code) and settled
+// failures are setup problems the person must see, and an explicit Refresh
+// always reports why it failed.
+func quietBackgroundFailure(mode modelLoadMode, cached decodedCatalog, binaryOnlyChange bool, warningCode string, settled bool) bool {
+	if mode == modelLoadRefresh || warningCode != "" || settled {
+		return false
+	}
+	previouslyQuiet := cached.RefreshState == "error" && cached.RefreshError == ""
+	return binaryOnlyChange || previouslyQuiet
+}
+
+func onlyBinaryChanged(cached ports.AgentModelCatalog, configVersion string, hasConfigVersion bool) bool {
+	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
+	return recorded && hasConfigVersion && stored == configVersion
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {
