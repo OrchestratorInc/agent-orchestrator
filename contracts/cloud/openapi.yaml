@@ -3085,6 +3085,39 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: setSessionPausedAutoResume
+      tags: [Sessions]
+      description: >-
+        Turns on or off whether the work of a session the usage enforcer
+        paused for its plan's usage window or week (pausedReason window_limit
+        or weekly_limit, paused while busy) resumes on its own once the plan
+        admits it again. Off ("Stop auto-resume"), the session stays paused
+        until someone resumes it; on again, it resumes at the next pass. The
+        setting is the session's own: the organization's other paused
+        sessions keep theirs, and a new pause starts with it on. A viewer gets
+        403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that
+        way with work to resume (it was idle, it was resumed, or it is paused
+        for another reason).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionPausedAutoResumeInput"
+      responses:
+        "200":
+          description: The session's auto-resume.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPausedAutoResumeResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -15108,7 +15141,30 @@ components:
             Why the control plane paused the session's sandbox, other than
             for being idle: free_cloud_used while the organization's free
             first hour is used (its work is kept, and it resumes on its own
-            once the organization is entitled). Absent for any other session.
+            once the organization is entitled); window_limit or weekly_limit
+            while the usage enforcer holds it paused because the
+            organization used its plan's usage window or week (its work is
+            kept; see pausedResetsAt and pausedAutoResume). Absent for any
+            other session. A client reads an unknown value as a pause it has
+            no words for.
+        pausedResetsAt:
+          type: string
+          format: date-time
+          description: >-
+            With pausedReason window_limit or weekly_limit, when that window
+            or week resets. Absent otherwise, and from a control plane that
+            does not record it.
+        pausedAutoResume:
+          type: boolean
+          description: >-
+            With pausedReason window_limit or weekly_limit, for a session
+            that was busy when it was paused: whether its work resumes on its
+            own once the plan admits it again (the window or week reset, the
+            plan changed, or the organization runs on usage credits past its
+            limits). True unless someone stopped it for this session
+            (setSessionPausedAutoResume). Absent for a session paused while
+            idle (nothing resumes it on its own), for any other session, and
+            from a control plane without auto-resume.
         startupError:
           $ref: "#/components/schemas/SessionStartupError"
         coderWorkspaceUrl:
@@ -16857,6 +16913,23 @@ components:
           minLength: 1
           maxLength: 100
           description: The session's new title, trimmed.
+    SessionPausedAutoResumeInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    SessionPausedAutoResumeResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, autoResume]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        autoResume:
+          type: boolean
     SessionPinResponse:
       type: object
       additionalProperties: false
@@ -18071,12 +18144,17 @@ components:
               description: 0 for a turn stopped while still queued, before the agent started on it.
             reason:
               type: string
-              enum: [deleted, interface_switch, session_ended, steered]
+              enum: [deleted, interface_switch, session_ended, steered, plan_limit]
               description: >-
                 Why the turn ended, for any end other than a person's Stop of
                 the running turn: deleted, interface_switch and steered end a
                 queued turn before it started, and session_ended ends a
-                running or queued one. deleted: the person took
+                running or queued one. plan_limit: the usage enforcer paused
+                the session while the turn ran, because the organization
+                reached its plan's limit (limit says which, resetsAt when it
+                resets); the work is kept, and when the session resumes (on
+                its own or by hand) the same turn starts again with a new
+                chat.turn_started, so a client shows it running again then. deleted: the person took
                 the queued message back (cancelTurn), so a client drops it from
                 the transcript. interface_switch: a stop-now switch to the
                 terminal ended the queued message, which a client keeps, shown
@@ -18091,6 +18169,20 @@ components:
                 running turn a person stopped (stoppedBy says who) and for
                 events written before reasons existed; a client reads a missing
                 or unknown reason as a plain interruption and keeps the message.
+            limit:
+              type: string
+              description: >-
+                With reason plan_limit, the plan refusal the session was
+                paused for: WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED,
+                WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, PLAN_REQUIRED or
+                FREE_CLOUD_USED. A client reads an unknown value as a plan
+                limit.
+            resetsAt:
+              type: string
+              format: date-time
+              description: >-
+                With reason plan_limit and a usage window or week, when it
+                resets.
             endedBy:
               type: object
               additionalProperties: false

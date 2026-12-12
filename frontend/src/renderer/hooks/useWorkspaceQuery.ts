@@ -739,6 +739,8 @@ export function toCloudWorkspaceSession(
 			runtimeState: session.runtimeState,
 			runtimeError: session.runtimeError,
 			...(session.pausedReason ? { pausedReason: session.pausedReason } : {}),
+			...(session.pausedResetsAt ? { pausedResetsAt: session.pausedResetsAt } : {}),
+			...(typeof session.pausedAutoResume === "boolean" ? { pausedAutoResume: session.pausedAutoResume } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
 			...(session.compute ? { compute: session.compute } : {}),

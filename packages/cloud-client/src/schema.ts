@@ -1435,6 +1435,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns on or off whether the work of a session the usage enforcer paused for its plan's usage window or week (pausedReason window_limit or weekly_limit, paused while busy) resumes on its own once the plan admits it again. Off ("Stop auto-resume"), the session stays paused until someone resumes it; on again, it resumes at the next pass. The setting is the session's own: the organization's other paused sessions keep theirs, and a new pause starts with it on. A viewer gets 403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that way with work to resume (it was idle, it was resumed, or it is paused for another reason). */
+        put: operations["setSessionPausedAutoResume"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account": {
         parameters: {
             query?: never;
@@ -7277,8 +7297,15 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
-            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled). Absent for any other session. */
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled); window_limit or weekly_limit while the usage enforcer holds it paused because the organization used its plan's usage window or week (its work is kept; see pausedResetsAt and pausedAutoResume). Absent for any other session. A client reads an unknown value as a pause it has no words for. */
             pausedReason?: string;
+            /**
+             * Format: date-time
+             * @description With pausedReason window_limit or weekly_limit, when that window or week resets. Absent otherwise, and from a control plane that does not record it.
+             */
+            pausedResetsAt?: string;
+            /** @description With pausedReason window_limit or weekly_limit, for a session that was busy when it was paused: whether its work resumes on its own once the plan admits it again (the window or week reset, the plan changed, or the organization runs on usage credits past its limits). True unless someone stopped it for this session (setSessionPausedAutoResume). Absent for a session paused while idle (nothing resumes it on its own), for any other session, and from a control plane without auto-resume. */
+            pausedAutoResume?: boolean;
             startupError?: components["schemas"]["SessionStartupError"];
             /**
              * Format: uri
@@ -8034,6 +8061,14 @@ export interface components {
             /** @description The session's new title, trimmed. */
             displayName: string;
         };
+        SessionPausedAutoResumeInput: {
+            enabled: boolean;
+        };
+        SessionPausedAutoResumeResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            autoResume: boolean;
+        };
         SessionPinResponse: {
             /** Format: uuid */
             sessionId: string;
@@ -8616,10 +8651,17 @@ export interface components {
                 /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
                 /**
-                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. plan_limit: the usage enforcer paused the session while the turn ran, because the organization reached its plan's limit (limit says which, resetsAt when it resets); the work is kept, and when the session resumes (on its own or by hand) the same turn starts again with a new chat.turn_started, so a client shows it running again then. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
                  * @enum {string}
                  */
-                reason?: "deleted" | "interface_switch" | "session_ended" | "steered";
+                reason?: "deleted" | "interface_switch" | "session_ended" | "steered" | "plan_limit";
+                /** @description With reason plan_limit, the plan refusal the session was paused for: WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, PLAN_REQUIRED or FREE_CLOUD_USED. A client reads an unknown value as a plan limit. */
+                limit?: string;
+                /**
+                 * Format: date-time
+                 * @description With reason plan_limit and a usage window or week, when it resets.
+                 */
+                resetsAt?: string;
                 /** @description With reason session_ended, who ended the session. orchestrator: the orchestrator session sessionId killed this worker (ao kill). user: the person userId deleted the session or its project. automation: the automation automationId ended its run's session (its time limit, or its next run). Absent when nobody is known to have ended it (a system cleanup, or a control plane that does not record enders). A client reads an unknown kind as nobody known. */
                 endedBy?: {
                     /** @enum {string} */
@@ -12652,6 +12694,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setSessionPausedAutoResume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionPausedAutoResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The session's auto-resume. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPausedAutoResumeResponse"];
                 };
             };
             default: components["responses"]["Error"];

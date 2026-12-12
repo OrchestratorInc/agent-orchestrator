@@ -620,6 +620,17 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpResumeSessionResponse>;
+	/**
+	 * Turns on or off whether a session paused for the plan's usage window or
+	 * week resumes its work on its own (409 SESSION_NOT_PLAN_PAUSED when it is
+	 * not paused that way with work to resume).
+	 */
+	setSessionPausedAutoResume(
+		orgId: string,
+		sessionId: string,
+		enabled: boolean,
+		options?: CloudCpRequestOptions,
+	): Promise<{ sessionId: string; autoResume: boolean }>;
 	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Docker-only changed-file summary for a cloud session. */
 	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
@@ -1531,6 +1542,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
+				signal: o?.signal,
+			}),
+		setSessionPausedAutoResume: (orgId, sessionId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/paused-auto-resume`, {
+				body: { enabled },
 				signal: o?.signal,
 			}),
 		requestWorkspaceCheckout: (orgId, sessionId, o) =>
