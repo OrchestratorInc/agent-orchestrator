@@ -611,6 +611,40 @@ Releases before these commands name them `ao remote-host status`, `enable`,
 no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
 now and print the new name.
 
+### Orchestrator Cloud
+
+`ao cloud login`, `logout`, `whoami`, `org`, `agent` and `session` work with AO
+Cloud directly, without the desktop app or the local daemon, so they also run
+on a VM or over SSH. (`ao cloud advise` and `suggest` are for agents inside an
+AO session and go through the daemon; see the agent commands below.)
+
+| Command | What it does |
+| --- | --- |
+| `ao cloud login [--qr] [--org <org>]` | Sign in with a code you approve on any device. |
+| `ao cloud logout` | Forget this CLI's sign-in. |
+| `ao cloud whoami` | Show the user, active organization and AO Cloud URL. |
+| `ao cloud org ls` / `org use <org>` | List organizations; set the active one by id or slug. |
+| `ao cloud agent spawn --harness <h> <prompt>` | Start a standalone agent (no project or repository). `--model`, `--effort`, `--name`, `--approval-mode`, `--provider`, `--wait`. |
+| `ao cloud session ls [--project <id>] [--limit N]` | List cloud sessions, newest first. |
+| `ao cloud session get/kill <sessionId>` | Show or stop a cloud session. |
+| `ao cloud session send <sessionId> <message>` | Send a message to a cloud session. |
+
+These commands take `--json`, `--org <org>` (for one call) and `--cloud-url`.
+`ao cloud login` signs in to `--cloud-url`, else `AO_CLOUD_URL`, else the
+daemon's AO Cloud setting, else `https://api.aoagents.dev`. The sign-in is kept
+in `cloud-cli-auth.json` (mode 0600) under the AO state dir, apart from the
+sign-ins of `ao login` and the desktop app, and is renewed automatically. Every
+other command uses the URL saved at sign-in, even if the daemon's setting
+changes later; a `--cloud-url` or `AO_CLOUD_URL` naming another AO Cloud is
+refused until you sign in there.
+
+`agent spawn` and `session send` send a new `Idempotency-Key` each run unless
+you pass `--idempotency-key`. To be able to retry safely, choose a key yourself
+on the first attempt and keep it. If that attempt fails unclearly, for example
+with a timeout, rerun the same command (same target and content) with the same
+key: AO Cloud returns the first result instead of starting a second agent or
+sending the message twice.
+
 ### Report a problem
 
 `ao triage` collects bounded, redacted diagnostics and opens Claude Code

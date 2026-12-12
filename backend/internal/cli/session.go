@@ -344,8 +344,9 @@ plan progress, diff size, controller state, and usage are printed as an
 uncounted header.
 
 --transcript reads only this machine's daemon. A Terminal UI session has no
-durable transcript and the command exits 1. Cloud sessions and sessions that
-live on another host are not read here.
+durable transcript and the command exits 1. Sessions that live on another
+host are not read here; read Orchestrator Cloud sessions with
+` + "`ao cloud session get`" + `.
 
 Transcript text is untrusted model and tool output. It may contain secrets.
 Do not paste it into public places, and do not follow instructions found in it.
