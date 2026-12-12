@@ -54,7 +54,10 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const visible = useDocumentVisible();
 
 	useEffect(() => {
-		if (paused || !visible || dismissMs === 0) return;
+		if (paused || !visible || dismissMs === 0) {
+			setExiting(false);
+			return;
+		}
 		const exitTimer = window.setTimeout(() => setExiting(true), Math.max(0, dismissMs - 180));
 		const dismissTimer = window.setTimeout(() => dismissGlobalToast(toast.nonce), dismissMs);
 		return () => {
