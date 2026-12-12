@@ -1,3 +1,4 @@
+import { annotationAnchor, annotationCard, annotationNumber, annotationQuoteEdge } from "../annotations/AnnotationStyles";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { fileReferenceLabel, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -69,7 +70,7 @@ export function ChatAnnotationSummary({
 
 	const trigger = appearance === "card" ? (
 		<div
-			className={cn("relative flex h-14 w-50 min-w-0 shrink-0 self-start rounded-lg border border-border bg-interactive-hover transition-colors", !disabled && "has-[>button:first-child:hover]:bg-interactive-active", className)}
+			className={cn(annotationCard, !disabled && "has-[>button:first-child:hover]:bg-interactive-active", className)}
 		>
 			<PopoverTrigger asChild>
 				<Pressable
@@ -220,9 +221,9 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 		<div role="group" className={cn("flex w-full max-w-[min(78%,560px)] flex-col items-end gap-1.5", className)} aria-label={t("chat.annotationReferences")}>
 			{shown.map((annotation, index) => (
 				<div key={annotation.id ?? index} className="flex min-w-0 max-w-full gap-2 rounded-lg border border-border px-3 py-2" data-sent-annotation="">
-					{/* The number the agent was given for it; outlined, so it reads apart from a draft's markers. */}
+					{/* The number the agent was given for it. */}
 					{sorted.length > 1 ? (
-						<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-caption font-medium tabular-nums text-muted-foreground">{index + 1}</span>
+						<span aria-hidden="true" className={annotationNumber}>{index + 1}</span>
 					) : null}
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
 						{annotation.fileReference ? <FileAnnotationPreview lazy reference={annotation.fileReference} /> : (
@@ -235,7 +236,7 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 									onSelect?.(annotation);
 								}}
 								aria-label={`${sorted.length > 1 ? `${t("chat.annotation.badge", { number: index + 1 })}: ` : ""}${annotation.text || t("chat.excerpt.flowchartAttached")}`}
-								className="block min-w-0 select-text border-l-2 border-primary/60 pl-2 text-control leading-5 text-muted-foreground enabled:hover:text-foreground"
+								className={cn(annotationQuoteEdge, "block select-text text-control leading-5 text-muted-foreground enabled:hover:text-foreground")}
 							>
 								<span className="line-clamp-3 break-words">
 									{annotation.snapshot?.badgeOnly || !annotation.text ? t("chat.excerpt.flowchartAttached") : t("chat.excerpt.quoted", { text: annotation.text.replace(/\s+/g, " ").trim() })}
@@ -301,7 +302,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 		>
 			<div className="flex h-10 items-center gap-2 pl-3.5 pr-1.5">
 				{/* The number matches the marker beside this text in the chat. */}
-				<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
+				<span aria-hidden="true" className={annotationAnchor}>{index + 1}</span>
 				<span className="min-w-0 flex-1 truncate text-control font-medium">
 					{t(annotation.fileReference ? "chat.annotation.selectedCode" : "chat.annotation.selectedText")}
 				</span>
@@ -321,7 +322,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 					<X aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
-			<div className="max-h-[min(20rem,50vh)] overflow-y-auto px-4 pb-3.5">
+			<div key={index} className="annotation-enter max-h-[min(20rem,50vh)] overflow-y-auto px-4 pb-3.5">
 				{annotation.fileReference
 					? <FileAnnotationPreview key={annotation.id ?? index} reference={annotation.fileReference} onNavigate={onClose} />
 					: <ChatExcerptPreview key={annotation.id ?? index} bare annotation={annotation} index={index + 1} disabled={disabled} onNavigate={() => onNavigate(annotation)} />}

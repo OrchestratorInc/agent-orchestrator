@@ -58,6 +58,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
+import { annotationNumber, annotationQuoteEdge } from "../annotations/AnnotationStyles";
 import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
@@ -648,10 +649,10 @@ function UserActionBody({ action }: { action: UserAction }) {
 			return <FileFeedbackBody comments={action.comments} />;
 		case "diffSelection":
 			return (
-				<>
+				<div className={annotationQuoteEdge}>
 					<FileRefChip path={action.path} line={action.start} end={action.end} />
 					{action.instruction ? <p className="mt-1.5 whitespace-pre-wrap">{action.instruction}</p> : null}
-				</>
+				</div>
 			);
 		case "gitAction":
 			return (
@@ -685,21 +686,24 @@ function FileRefChip({ path, line, end }: { path: string; line?: number; end?: n
 function FileFeedbackBody({ comments }: { comments: readonly FileFeedback[] }) {
 	const { t } = useTranslation();
 	return (
-		<div className="flex min-w-0 flex-col gap-3">
+		<ol className="flex min-w-0 flex-col gap-3">
 			{comments.map((comment, index) => (
-				<div key={index} className="min-w-0">
-					<FileRefChip path={comment.path} line={comment.line} />
-					{comment.code || comment.quote ? (
-						<p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={comment.code ?? comment.quote}>
-							{comment.code ?? comment.quote}
-						</p>
-					) : comment.wholeFile ? (
-						<p className="mt-1 text-xs text-muted-foreground">{t("chat.automation.entireFile")}</p>
-					) : null}
-					{comment.feedback ? <p className="mt-1.5 whitespace-pre-wrap">{comment.feedback}</p> : null}
-				</div>
+				<li key={index} className="flex min-w-0 gap-2">
+					{comments.length > 1 ? <span aria-hidden="true" className={annotationNumber}>{index + 1}</span> : null}
+					<div className={annotationQuoteEdge}>
+						<FileRefChip path={comment.path} line={comment.line} />
+						{comment.code || comment.quote ? (
+							<p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={comment.code ?? comment.quote}>
+								{comment.code ?? comment.quote}
+							</p>
+						) : comment.wholeFile ? (
+							<p className="mt-1 text-xs text-muted-foreground">{t("chat.automation.entireFile")}</p>
+						) : null}
+						{comment.feedback ? <p className="mt-1.5 whitespace-pre-wrap">{comment.feedback}</p> : null}
+					</div>
+				</li>
 			))}
-		</div>
+		</ol>
 	);
 }
 
@@ -1348,8 +1352,8 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 					{opened ? (
 						<ol className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
 							{batch.comments.map((comment, index) => (
-								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
-									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+								<li key={index} className="annotation-enter flex min-w-0 gap-2.5 px-3 py-2 text-xs">
+									<span aria-hidden="true" className={annotationNumber}>{index + 1}</span>
 									<div className="min-w-0 flex-1">
 										{placeLabel(comment.place) ? <p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p> : null}
 										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>

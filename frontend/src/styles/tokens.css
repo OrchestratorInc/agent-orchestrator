@@ -82,6 +82,12 @@
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #66a4de;
 	--color-brand-logo-foreground: #ffffff;
+	--color-annotation-accent: var(--color-brand-logo);
+	--color-annotation-foreground: var(--color-brand-logo-foreground);
+	--color-annotation-highlight: color-mix(in srgb, var(--color-annotation-accent) 18%, transparent);
+	--color-annotation-draft: color-mix(in srgb, var(--color-annotation-accent) 30%, transparent);
+	--color-annotation-active: color-mix(in srgb, var(--color-annotation-accent) 25%, transparent);
+	--color-annotation-region-fill: color-mix(in srgb, var(--color-annotation-accent) 14%, transparent);
 	/* The accent as small text: a lighter shade of the fill so links and labels
 	 * stay above 4.5:1 on canvas, cards and bubbles. */
 	--color-brand-logo-text: #66a4de;
@@ -295,6 +301,8 @@
 	--radius-lg: var(--radius);
 	/* Buttons, inputs and select triggers. */
 	--radius-control: var(--radius-md);
+	--radius-annotation-toolbar: calc(var(--radius-control) + 4px);
+	--radius-annotation-composer: calc(var(--radius-control) + 8px);
 	--radius-panel: calc(var(--radius) * 1.4);
 	--radius-full: 999px; /* pills, avatars, status dots */
 	--radius-swatch: 2px; /* board lane squares: square-reading, not a dot */
@@ -794,6 +802,12 @@
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #2f6da4;
 	--color-brand-logo-foreground: #ffffff;
+	--color-annotation-accent: var(--color-brand-logo);
+	--color-annotation-foreground: var(--color-brand-logo-foreground);
+	--color-annotation-highlight: color-mix(in srgb, var(--color-annotation-accent) 18%, transparent);
+	--color-annotation-draft: color-mix(in srgb, var(--color-annotation-accent) 30%, transparent);
+	--color-annotation-active: color-mix(in srgb, var(--color-annotation-accent) 25%, transparent);
+	--color-annotation-region-fill: color-mix(in srgb, var(--color-annotation-accent) 14%, transparent);
 	--color-brand-logo-text: #2f6da4;
 	--color-text-markdown-code: var(--color-brand-logo-text);
 	--color-text-markdown-link: var(--color-brand-logo-text);

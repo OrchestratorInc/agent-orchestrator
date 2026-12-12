@@ -1,3 +1,4 @@
+import { annotationPin } from "../annotations/AnnotationStyles";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { annotationDiagramBlock, annotationReferenceRange } from "../../lib/chat-annotation-navigation";
@@ -10,7 +11,7 @@ import {
 	type ChatDraftScope,
 } from "../../lib/chat-drafts";
 import { selectionViewport } from "../../lib/selection-toolbar";
-import { Button } from "../ui/button";
+import { Pressable } from "../ui/pressable";
 
 const HIGHLIGHT = "chat-annotations";
 const BADGE_SIZE = 24;
@@ -168,16 +169,13 @@ export function ChatAnnotationMarkers({
 	return (
 		<div ref={layer} className="pointer-events-none absolute inset-0 z-[1]" data-chat-annotation-markers="">
 			{placed.map((place) => (
-				<Button
+				<Pressable
 					key={place.id}
 					type="button"
-					variant="primary"
-					size="icon-xs"
-					shape="pill"
 					data-chat-annotation-marker=""
 					aria-pressed={place.id === activeId}
 					aria-label={t("chat.annotation.badge", { number: place.number })}
-					className="pointer-events-auto absolute rounded-bl-none text-xs font-medium tabular-nums"
+					className={`${annotationPin} pointer-events-auto absolute size-6 rounded-bl-none aria-pressed:ring-2 aria-pressed:ring-(--color-annotation-accent) aria-pressed:ring-offset-2 focus-visible:outline-2 focus-visible:outline-ring`}
 					style={{ left: place.left, top: place.top }}
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={() => {
@@ -187,7 +185,7 @@ export function ChatAnnotationMarkers({
 					}}
 				>
 					{place.number}
-				</Button>
+				</Pressable>
 			))}
 		</div>
 	);
