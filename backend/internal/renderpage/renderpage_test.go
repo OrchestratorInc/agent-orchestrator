@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInjectLandsAfterTheDoctype(t *testing.T) {
@@ -209,7 +210,12 @@ func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 		{"named text color", `<p style="color: navy">x</p>`, true},
 		{"background only on a part of the page", `<style>h1{color:#111}.card-body,.tag{background:#fee2e2}body .x{background:#fff}</style>`, true},
 		{"its own variable with a theme name", `<style>:root{--muted:#6b7280}p{color:var(--muted)}h1{color:#111}</style>`, true},
+		{"its own variable, space before the colon", `<style>:root{--muted :#555}p{color:var(--muted)}h1{color:#111}</style>`, true},
 		{"no colors at all", `<h1>Title</h1><p>x</p>`, false},
+		{"color only in a comment", `<style>/* color:#111 */</style><!-- color: red --><p>Plain</p>`, false},
+		{"color only in a script", `<p>Plain</p><script>draw({color: palette.primary, background: "x"})</script>`, false},
+		{"background on a compound body selector", `<style>body.dark{background:#111}p{color:#eee}</style><body class="dark"><p>x</p>`, false},
+		{"background on a compound root selector", `<style>html[data-mode=night],:root:not(.x){background:#111}p{color:#eee}</style>`, false},
 		{"styled with the theme", `<style>h1{color:#79b0dc}p{color:var(--muted-foreground)}</style>`, false},
 		{"visualize tokens", `<style>h1{color:#79b0dc}p{color:var(--viz-muted)}</style>`, false},
 		{"color that fixes nothing", `<style>a{color:inherit}b{color:var(--mine)}i{border-color:#111;background-color:#eee}</style>`, false},
@@ -234,5 +240,18 @@ func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 	}
 	if once := Document([]byte(got)); !bytes.Equal(once, []byte(got)) {
 		t.Error("Document changed an already marked page")
+	}
+}
+
+// A page that uses one of its own variables thousands of times is still
+// checked in one pass over its declarations.
+func TestWrittenForWhiteCanvasScansDeclarationsOnce(t *testing.T) {
+	page := "<style>" + strings.Repeat("p{color:var(--foreground)}", 20000) + ":root{--foreground:#111}h1{color:#111}</style>"
+	start := time.Now()
+	if !writtenForWhiteCanvas(page) {
+		t.Fatal("a page that declares the variable it uses should be marked")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("took %v for a %d KB page", took, len(page)/1024)
 	}
 }

@@ -61,11 +61,16 @@ var (
 	// Values that fix no color of the page's own.
 	unfixedColors   = map[string]bool{"var": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true, "currentcolor": true, "transparent": true, "canvastext": true}
 	pageVariableUse = regexp.MustCompile(`(?i)var\(\s*(--[a-z0-9-]+)`)
+	// A name the page declares, with any space CSS allows before the colon.
+	pageVariableDeclaration = regexp.MustCompile(`(?i)(--[a-z0-9-]+)\s*:`)
+	// Text that declares no style: scripts and comments.
+	pageNotStyle = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|/\*.*?\*/|<!--.*?-->`)
 	// The page handles dark itself, or says which scheme it is drawn for.
 	pageColorScheme = regexp.MustCompile(`(?i)color-scheme|light-dark\(`)
-	// A background on the root or body itself (not on something inside it),
+	// A background on the root or body itself, alone or compounded as in
+	// body.dark (not on something inside it, as in body .card),
 	// from a rule, an attribute, or a utility class.
-	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
+	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#:\[][^\s,{}<>+~]*)?\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
 )
 
 // writtenForWhiteCanvas reports whether page was written for a browser's
@@ -74,13 +79,29 @@ var (
 // dark mode. On the theme's dark background such a page's dark text cannot be
 // read. A page that sets no colors at all already follows the theme.
 func writtenForWhiteCanvas(page string) bool {
-	if pageColorScheme.MatchString(page) || pageCanvas.MatchString(page) {
+	// A script may handle dark mode, so it is read for that and nothing else.
+	if pageColorScheme.MatchString(page) {
 		return false
 	}
+	page = pageNotStyle.ReplaceAllString(page, " ")
+	if pageCanvas.MatchString(page) {
+		return false
+	}
+	// A name the page declares itself is its own variable, not the theme's.
+	// Collected once: a page can use a variable many thousands of times.
+	var declared map[string]bool
 	for _, match := range pageVariableUse.FindAllStringSubmatch(page, -1) {
 		name := strings.ToLower(match[1])
-		// A name the page declares itself is its own variable, not the theme's.
-		if themeVariables[name] && !strings.Contains(page, name+":") {
+		if !themeVariables[name] {
+			continue
+		}
+		if declared == nil {
+			declared = map[string]bool{}
+			for _, declaration := range pageVariableDeclaration.FindAllStringSubmatch(page, -1) {
+				declared[strings.ToLower(declaration[1])] = true
+			}
+		}
+		if !declared[name] {
 			return false
 		}
 	}
