@@ -104,6 +104,25 @@ it("opens a long chat on its newest page and the half hour before it, and reads 
 	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
 });
 
+it("reports a failed older page until a retry reads it", async () => {
+	const client = cloud();
+	await open(client);
+	await settle();
+	const serve = client.listChatEvents.getMockImplementation()!;
+	client.listChatEvents.mockImplementation(async (org, session, query) => {
+		if (query.before === 201) throw new Error("offline");
+		return serve(org, session, query);
+	});
+	await act(async () => { await chat.loadOlder(); });
+	expect(chat.olderError).toBe("offline");
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, hasMoreBefore: true });
+
+	client.listChatEvents.mockImplementation(serve);
+	await act(async () => { await chat.loadOlder(); });
+	expect(chat.olderError).toBeUndefined();
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
+});
+
 it("drops streamed events below a page that lacks older history", async () => {
 	await open(cloud());
 	await settle();

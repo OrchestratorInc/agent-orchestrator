@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -586,6 +586,75 @@ describe("steers split a turn", () => {
 		expect(partial[0].turn?.startedAt).toBe(at(10));
 		const full = groupConversationByTurn({ ...page, items: [user("u", 1, "go"), command("ls", 2), ...page.items] });
 		expect(full.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1"]);
+	});
+
+	// An older page joining the turn the person is reading must not change the
+	// rows they see: a key that moved or vanished left Android's list blank.
+	describe("when an older page joins the oldest rows", () => {
+		const load = (value: ConversationSnapshot, pages: ConversationItem[][]) => {
+			let seams = nextPageSeams({ seams: new Set() }, []);
+			return pages.map((items) => {
+				seams = nextPageSeams(seams, items);
+				return groupConversationByTurn({ ...value, items }, items, seams.seams);
+			});
+		};
+		const rows = (groups: ReturnType<typeof groupConversationByTurn>) => groups.map((group) => [group.key, ids(group)]);
+
+		it("keeps the rows below a steer the page brings, and puts the page's rows above them", () => {
+			const value = chat("completed", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), command("cat", 11), reply("r2", 12, "Done")]);
+			const [page, joined] = load(value, [value.items.slice(3), value.items]);
+			expect(rows(page)).toEqual([["turn-t", ["cat", "r2"]]]);
+			expect(rows(joined)).toEqual([["turn-t@u", ["u", "ls"]], ["turn-t@u:steer:s1", ["s1"]], ["turn-t", ["cat", "r2"]]]);
+			// The rows that were there are the same rows; only they end the turn and show its plan.
+			expect(joined[2]).toMatchObject({ turn: page[0].turn, endsTurn: true });
+			expect(joined.map((group) => Boolean(group.plan))).toEqual([false, false, true]);
+			// The page's rows settle at the seam.
+			expect(joined.map((group) => group.endsTurn)).toEqual([false, false, true]);
+			expect(joined[1].turn).toMatchObject({ state: "completed", startedAt: at(10), completedAt: at(11) });
+		});
+
+		it("keeps the reader's rows through page after page of one long turn", () => {
+			const value = chat("running", [user("u", 1, "go"), command("a", 2), command("b", 3), reply("c", 4, "Mid"), command("d", 5), command("e", 6)]);
+			const [first, second, third] = load(value, [value.items.slice(4), value.items.slice(2), value.items]);
+			expect(rows(first)).toEqual([["turn-t", ["d", "e"]]]);
+			expect(rows(second)).toEqual([["turn-t@b", ["b", "c"]], ["turn-t", ["d", "e"]]]);
+			expect(rows(third)).toEqual([["turn-t@u", ["u", "a"]], ["turn-t@b", ["b", "c"]], ["turn-t", ["d", "e"]]]);
+			// Only the newest rows carry the running turn; the rows above settle at their seam.
+			expect(third.map((group) => group.turn?.state)).toEqual(["completed", "completed", "running"]);
+			expect(third[1].turn).toEqual(second[0].turn);
+			expect(third[1].turn).toMatchObject({ startedAt: at(3), completedAt: at(5) });
+		});
+
+		it("keeps each partly loaded turn's rows when queued messages interleaved two turns", () => {
+			const other = (item: ConversationItem): ConversationItem => ({ ...item, turnId: "t2" });
+			const base = chat("completed", [user("ua", 1, "go"), other(user("ub", 2, "next")), command("a1", 3), other(command("b1", 4)), reply("a2", 5, "A"), other(reply("b2", 6, "B"))]);
+			const value = { ...base, turns: [...base.turns, { ...base.turns[0], id: "t2", providerTurnId: "p2" }] };
+			const [page, joined] = load(value, [value.items.slice(2), value.items]);
+			expect(rows(page)).toEqual([["turn-t", ["a1", "a2"]], ["turn-t2", ["b1", "b2"]]]);
+			// Both turns' rows keep their keys and contents; each prompt gets a row of its own above them.
+			expect(rows(joined)).toEqual([["turn-t@ua", ["ua"]], ["turn-t", ["a1", "a2"]], ["turn-t2@ub", ["ub"]], ["turn-t2", ["b1", "b2"]]]);
+		});
+
+		it("keeps a run of items outside any turn keyed by the item it started at", () => {
+			const loose = (id: string, sequence: number): ConversationItem => ({ ...reply(id, sequence, id), turnId: undefined });
+			const value = chat("completed", [loose("x1", 1), loose("x2", 2), loose("x3", 3), user("u", 4, "go")]);
+			const [page, joined] = load(value, [value.items.slice(2), value.items]);
+			expect(rows(page)).toEqual([["loose-3", ["x3"]], ["turn-t", ["u"]]]);
+			expect(rows(joined)).toEqual([["loose-1", ["x1", "x2"]], ["loose-3", ["x3"]], ["turn-t", ["u"]]]);
+		});
+	});
+
+	it("marks where each older page joined, and forgets a seam whose item left", () => {
+		const items = chat("completed", [user("u", 1, "go"), command("ls", 2), command("cat", 3)]).items;
+		const first = nextPageSeams({ seams: new Set() }, items.slice(2));
+		expect([...first.seams]).toEqual([]);
+		// The same items, or newer ones below: nothing changes.
+		expect(nextPageSeams(first, items.slice(2))).toBe(first);
+		const joined = nextPageSeams(first, items.slice(1));
+		expect([...joined.seams]).toEqual(["cat"]);
+		expect([...nextPageSeams(joined, items).seams]).toEqual(["cat", "ls"]);
+		// Another window (a fresh first page, another branch) drops what is gone and adds no seam.
+		expect([...nextPageSeams(joined, [reply("other", 9, "x")]).seams]).toEqual([]);
 	});
 
 	it("gives every part the real turn for its rows, so a command still running is not drawn finished", () => {

@@ -154,6 +154,7 @@ export type MobileConversation = {
 	saved?: boolean;
 	loading: boolean;
 	loadingOlder: boolean;
+	olderError?: string;
 	error?: string;
 	/**
 	 * `error` is a read the machine did not answer, not one it refused: with no
@@ -302,6 +303,7 @@ export function useMobileConversation(
 	const [savedShown, setSavedShown] = useState(false);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
+	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [errorUnreachable, setErrorUnreachableState] = useState(false);
 	// Read outside a render (the saved page landing after a failed first read):
@@ -543,17 +545,20 @@ export function useMobileConversation(
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
 		setLoadingOlder(true);
 		const before = snapshot.oldestSequence;
+		const key = cacheKey;
+		const visit = pendingVisit.current;
+		setOlderFailure(undefined);
 		try {
 			const older = options?.reviewId
 				? await getReviewerConversationPage(cfg, options.reviewId, before)
 				: await getConversationPage(cfg, sessionId, before);
 			if (mounted.current) setPages((old) => olderPageFits(old, older, before) ? [...old, older] : old);
 		} catch (cause) {
-			if (mounted.current) setActionError(conversationActionError(cause));
+			if (mounted.current && cacheKeyRef.current === key && pendingVisit.current === visit) setOlderFailure({ key, at: before, message: conversationActionError(cause) });
 		} finally {
 			if (mounted.current) setLoadingOlder(false);
 		}
-	}, [cfg, options?.reviewId, sessionId, snapshot?.hasMoreBefore, snapshot?.oldestSequence, loadingOlder]);
+	}, [cacheKey, cfg, options?.reviewId, sessionId, snapshot?.hasMoreBefore, snapshot?.oldestSequence, loadingOlder]);
 
 	// What is remembered for this conversation shows as soon as it is known,
 	// and only a different conversation replaces it. Losing the connection
@@ -1144,6 +1149,7 @@ export function useMobileConversation(
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		loading,
 		loadingOlder,
+		olderError: olderFailure?.key === cacheKey && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,
 		error,
 		errorUnreachable,
 		unavailable,
