@@ -1,0 +1,67 @@
+name: Session 435 retention bookkeeping
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/retention-pairs']
+    paths: ['.github/workflows/memory435.yml']
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd ../packages/product-ui && npm ci
+      - run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
+      - name: Compare retention bookkeeping
+        run: |
+          export OUT="$RUNNER_TEMP/metrics"
+          cat >>src/renderer/hooks/prefetchWorkspaceReview.test.ts <<'PROBE'
+          import {setFlagsFromString} from "node:v8";
+          import {runInNewContext} from "node:vm";
+          import {appendFileSync} from "node:fs";
+          import {prefetchedReviews} from "./useSessionWorkspaceFiles";
+          it("retention probe",async()=>{
+           setFlagsFromString("--expose_gc");
+           const gc=runInNewContext("gc");
+           const qc=new QueryClient({defaultOptions:{queries:{gcTime:Infinity}}});
+           const sample=(n:number)=>{
+            qc.clear();postMock.mockClear();getMock.mockClear();gc();gc();
+            const map=prefetchedReviews.get(qc);
+            appendFileSync(process.env.OUT!, "LEAK "+JSON.stringify({side:process.env.SIDE,n,heap:process.memoryUsage().heapUsed/1048576,queries:qc.getQueryCache().getAll().length,keys:map?.size,chars:[...map?.values()??[]].reduce((s,t)=>s+t.token.length,0)})+"\n");
+           };
+           postMock.mockResolvedValue({data:{groups:[],workspaceVersion:"1",sessionId:"s"}});
+           for(let i=0;i<2200;i++){
+            const id=i<200?i%10:i-200;
+            const files=Array.from({length:96},(_,j)=>file("packages/project-"+id+"/src/components/feature-"+j+"/settings/SettingsPanel.tsx"));
+            await prefetchDefaultWorkspaceReviewDiffs(qc,"session-"+id,workspace(files));
+            if([99,199,299,699,1199,2199].includes(i))sample(i+1);
+           }
+           const fresh=new QueryClient();
+           const data=workspace([file("README.md")]);
+           for(let i=0;i<100;i++)await prefetchDefaultWorkspaceReviewDiffs(fresh,"repeat-"+i,data);
+           postMock.mockClear();getMock.mockClear();
+           await prefetchDefaultWorkspaceReviewDiffs(fresh,"repeat-0",data);
+           expect(postMock).not.toHaveBeenCalled();
+           expect(getMock).not.toHaveBeenCalled();
+           fresh.clear();
+          },120000);
+          PROBE
+          f=src/renderer/hooks/useSessionWorkspaceFiles.ts
+          for side in before after after before before after; do
+            if [[ "$side" == before ]]; then git restore --source HEAD~2 -- "$f"; else git restore -- "$f"; fi
+            echo 'export {prefetchedReviews};' >> "$f"
+            SIDE="$side" npx vitest run src/renderer/hooks/prefetchWorkspaceReview.test.ts -t 'retention probe'
+            cat "$OUT"
+            : >"$OUT"
+          done
+          git restore -- src/renderer/hooks
+          npx vitest run src/renderer/hooks/prefetchWorkspaceReview.test.ts src/renderer/hooks/usePRReview src/renderer/components/diffs/WorkspaceReviewPane
