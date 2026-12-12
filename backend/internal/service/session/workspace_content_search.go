@@ -154,20 +154,23 @@ func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, 
 	}
 	noteWorkspaceGitReadOK(root.dir, "grep")
 	var hits []WorkspaceContentHit
-	for _, record := range bytes.Split(stdout.buffer.Bytes(), []byte{'\n'}) {
-		fields := bytes.SplitN(record, []byte{0}, 3)
-		if len(fields) != 3 {
-			continue
+	for data := stdout.buffer.Bytes(); len(data) > 0; {
+		name, rest, pathOK := bytes.Cut(data, []byte{0})
+		number, rest, lineOK := bytes.Cut(rest, []byte{0})
+		text, rest, textOK := bytes.Cut(rest, []byte{'\n'})
+		if !pathOK || !lineOK || !textOK {
+			break
 		}
-		line, err := strconv.Atoi(string(fields[1]))
+		data = rest
+		line, err := strconv.Atoi(string(number))
 		if err != nil {
 			continue
 		}
-		rel := string(fields[0])
+		rel := string(name)
 		if root.prefix != "" {
 			rel = root.prefix + "/" + rel
 		}
-		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: string(fields[2])})
+		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: string(text)})
 	}
 	return hits, nil
 }
