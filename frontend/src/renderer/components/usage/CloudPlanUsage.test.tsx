@@ -120,6 +120,33 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getAllByRole("button", { name: "Upgrade" })).toHaveLength(1);
 	});
 
+	it("offers admins a reset in the header whenever resets are left, behind a confirmation", async () => {
+		mocks.summary = summary({ usage: usage() });
+		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0, manualResetsUsed: 1 }) }));
+		const user = userEvent.setup();
+		renderUsage();
+		await user.click(screen.getByRole("button", { name: "Reset now · 1 left" }));
+		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Reset" }));
+		await waitFor(() => expect(mocks.client.resetBillingUsage).toHaveBeenCalledWith("org-1"));
+	});
+
+	it("has no header reset for members, with no resets left, or with nothing to clear", () => {
+		mocks.canManage = false;
+		mocks.summary = summary({ usage: usage() });
+		const view = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+		view.unmount();
+		mocks.canManage = true;
+		mocks.summary = summary({ usage: usage({ manualResetsUsed: 1 }) });
+		const spent = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+		spent.unmount();
+		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0 }) });
+		renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+	});
+
 	it("says sessions are paused at the weekly limit, offers a reset to admins, and greys the slots", async () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 170 * 60, runningOrchestrators: 0, runningWorkers: 0 }) });
 		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, manualResetsUsed: 1 }) }));
@@ -127,6 +154,8 @@ describe("CloudPlanUsage", () => {
 		renderUsage();
 		const banner = screen.getByRole("alert");
 		expect(within(banner).getByText(/^Weekly limit reached\. Your sessions are paused until .+\.$/)).toBeInTheDocument();
+		// One reset at a time: the banner's, not the header's too.
+		expect(screen.getAllByRole("button", { name: /^Reset now/ })).toHaveLength(1);
 		expect(within(banner).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 		expect(screen.getByText("19 paused · resume after reset")).toBeInTheDocument();
 		await user.click(within(banner).getByRole("button", { name: "Reset now · 1 left" }));
