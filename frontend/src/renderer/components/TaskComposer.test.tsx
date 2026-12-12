@@ -1137,7 +1137,7 @@ describe("TaskComposer", () => {
 
 	it.each([
 		["binary launch failure", "AGENT_BINARY_NOT_FOUND"],
-		["project credential rejection", "AGENT_AUTH_REQUIRED"],
+		["account credential rejection", "AGENT_AUTH_REQUIRED"],
 	] as const)("waits for and caches targeted readiness after a %s", async (_name, errorCode) => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {

@@ -15,6 +15,45 @@ describe("resolveDaemonLaunch", () => {
 		});
 	});
 
+	// A packaged app's appPath is app.asar, a file: spawning there fails ENOTDIR.
+	it("runs AO_DAEMON_COMMAND from the home directory in a packaged macOS app", () => {
+		expect(
+			resolveDaemonLaunch(
+				{ AO_DAEMON_COMMAND: "/tmp/ao daemon" },
+				true,
+				"/Applications/Agent Orchestrator.app/Contents/Resources",
+				"/Applications/Agent Orchestrator.app/Contents/Resources/app.asar",
+				"/Users/alice",
+				"darwin",
+			),
+		).toEqual({
+			command: "/tmp/ao daemon",
+			args: [],
+			cwd: "/Users/alice",
+			shell: true,
+			source: "configured",
+		});
+	});
+
+	it("runs AO_DAEMON_COMMAND from the home directory in a packaged Windows app", () => {
+		expect(
+			resolveDaemonLaunch(
+				{ AO_DAEMON_COMMAND: "C:\\tools\\ao.exe daemon" },
+				true,
+				"C:\\Program Files\\AO\\resources",
+				"C:\\Program Files\\AO\\resources\\app.asar",
+				"C:\\Users\\alice",
+				"win32",
+			),
+		).toEqual({
+			command: "C:\\tools\\ao.exe daemon",
+			args: [],
+			cwd: "C:\\Users\\alice",
+			shell: true,
+			source: "configured",
+		});
+	});
+
 	it("uses the prebuilt daemon binary in non-Windows dev", () => {
 		expect(resolveDaemonLaunch({}, false, "/resources", "/repo/frontend", "/home/user", "darwin")).toEqual({
 			command: "/repo/frontend/daemon/ao",
