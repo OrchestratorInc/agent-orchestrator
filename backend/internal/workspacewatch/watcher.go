@@ -7,6 +7,7 @@ package workspacewatch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 
@@ -58,6 +60,11 @@ func newDirWatchLimiter(watcher *fsnotify.Watcher, limit int) *dirWatchLimiter {
 // was cancelled; every other failure is counted as skipped and does not abort
 // the caller.
 func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
+	return l.addWithPolicy(ctx, dir, false)
+}
+
+// A root watch is required, unlike best-effort descendant and metadata watches.
+func (l *dirWatchLimiter) addWithPolicy(ctx context.Context, dir string, required bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, ok := l.watched[dir]; ok {
@@ -67,6 +74,9 @@ func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
 	}
 	if l.used >= l.limit {
 		l.skipped++
+		if required {
+			return fmt.Errorf("watch budget exhausted")
+		}
 		return nil
 	}
 	if err := l.watcher.Add(dir); err != nil {
@@ -74,6 +84,9 @@ func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
 		l.lastError = err
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if required {
+			return err
 		}
 		return nil
 	}
@@ -113,7 +126,8 @@ func (l *dirWatchLimiter) warn(ctx context.Context, stage string) {
 	slog.WarnContext(ctx, "workspace watch skipped directories", "stage", stage, "skipped", skipped, "watch_limit", limit, "last_error", lastError)
 }
 
-// Watch subscribes to relevant changes below the workspace roots until ctx is cancelled. The
+// Watch subscribes to relevant changes below the workspace roots until ctx is
+// cancelled. Roots lost after startup are reattached independently. The
 // returned channel is intentionally edge-triggered and buffered by one: a burst
 // of editor writes only needs to tell the caller that its Git read model is
 // stale, not reproduce every low-level filesystem operation.
@@ -186,7 +200,51 @@ func watchRoot(ctx context.Context, root string, skip func(rel string) bool) (<-
 	if err != nil {
 		return nil, fmt.Errorf("resolve workspace path: %w", err)
 	}
-	info, err := os.Stat(root)
+	source, err := startRootWatch(ctx, root, skip)
+	if err != nil {
+		return nil, err
+	}
+
+	changes := make(chan struct{}, 1)
+	go func() {
+		defer close(changes)
+		notify := func() {
+			select {
+			case changes <- struct{}{}:
+			default:
+			}
+		}
+		for {
+			for range source {
+				notify()
+			}
+			// Keep the subscription alive while only this root is missing.
+			// In particular, reconnecting the entire workspace midway could
+			// omit a briefly missing secondary worktree.
+			for delay := 125 * time.Millisecond; ; delay = min(delay*2, 2*time.Second) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay):
+				}
+				next, err := startRootWatch(ctx, root, skip)
+				if err == nil {
+					source = next
+					// Refresh even if all writes happened before reattach.
+					notify()
+					break
+				}
+			}
+		}
+	}()
+	return changes, nil
+}
+
+func startRootWatch(ctx context.Context, root string, skip func(rel string) bool) (<-chan struct{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := watchRootIdentity(root)
 	if err != nil {
 		return nil, fmt.Errorf("stat workspace path: %w", err)
 	}
@@ -209,8 +267,22 @@ func watchRoot(ctx context.Context, root string, skip func(rel string) bool) (<-
 	limiter.warn(ctx, "initial")
 
 	changes := make(chan struct{}, 1)
-	go run(ctx, watcher, root, git, limiter, changes)
+	go run(ctx, watcher, root, info, git, limiter, changes)
 	return changes, nil
+}
+
+// On Windows os.Stat can defer loading a file ID until os.SameFile is called.
+// Take a snapshot by handle before the path can resolve to a replacement.
+func watchRootIdentity(root string) (fs.FileInfo, error) {
+	if runtime.GOOS != "windows" {
+		return os.Stat(root)
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Stat()
 }
 
 type gitWorkspace struct {
@@ -300,7 +372,12 @@ func discoverGitWorkspace(ctx context.Context, root string) gitWorkspace {
 }
 
 func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace) error {
-	dirs := map[string]struct{}{root: {}}
+	// Register the root before shallower-looking external Git metadata paths.
+	// A source without its root watch must not report successful attachment.
+	if err := limiter.addWithPolicy(ctx, root, true); err != nil {
+		return fmt.Errorf("watch workspace root: %w", err)
+	}
+	dirs := make(map[string]struct{})
 	if git.available {
 		for _, rel := range git.files {
 			dir := filepath.Dir(filepath.Join(root, rel))
@@ -332,6 +409,7 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 	}); err != nil {
 		return fmt.Errorf("walk workspace directories: %w", err)
 	}
+	delete(dirs, root) // The root already used the first slot.
 	// A repository can list a skipped directory's files.
 	for dir := range dirs {
 		if git.skips(root, dir) {
@@ -354,8 +432,8 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 		}
 		return ordered[i] < ordered[j]
 	})
-	if len(ordered) > maxWatchedDirectories {
-		ordered = ordered[:maxWatchedDirectories]
+	if len(ordered) > limiter.limit-1 {
+		ordered = ordered[:limiter.limit-1]
 	}
 
 	for _, dir := range ordered {
@@ -374,10 +452,18 @@ func directoryDepth(root, dir string) int {
 	return strings.Count(rel, string(filepath.Separator)) + 1
 }
 
-func run(ctx context.Context, watcher *fsnotify.Watcher, root string, git gitWorkspace, limiter *dirWatchLimiter, changes chan struct{}) {
+func run(ctx context.Context, watcher *fsnotify.Watcher, root string, original fs.FileInfo, git gitWorkspace, limiter *dirWatchLimiter, changes chan struct{}) {
 	defer close(changes)
 	defer func() { _ = watcher.Close() }()
 	defer limiter.warn(ctx, "runtime")
+
+	// A platform may report only changes inside the directory, and a
+	// retargeted alias can leave the original kernel watch alive. Check root
+	// identity without rescanning the tree or watching unrelated siblings.
+	const rootCheckInterval = 2 * time.Second
+	rootCheck := time.NewTicker(rootCheckInterval)
+	defer rootCheck.Stop()
+
 	notify := func() {
 		select {
 		case changes <- struct{}{}:
@@ -389,6 +475,12 @@ func run(ctx context.Context, watcher *fsnotify.Watcher, root string, git gitWor
 		select {
 		case <-ctx.Done():
 			return
+		case <-rootCheck.C:
+			current, err := os.Stat(root)
+			if errors.Is(err, fs.ErrNotExist) || (err == nil && (!current.IsDir() || !os.SameFile(original, current))) {
+				notify()
+				return
+			}
 		case _, ok := <-watcher.Errors:
 			if !ok {
 				return
@@ -399,6 +491,13 @@ func run(ctx context.Context, watcher *fsnotify.Watcher, root string, git gitWor
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return
+			}
+			if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
+				name := filepath.Clean(event.Name)
+				if name == root || (runtime.GOOS == "windows" && strings.EqualFold(name, root)) {
+					notify()
+					return
+				}
 			}
 			if handleEvent(ctx, limiter, root, git, event) {
 				notify()
