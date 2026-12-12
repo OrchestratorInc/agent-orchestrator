@@ -6266,6 +6266,7 @@
 	"bots.setup.clone.back": "Zurück",
 	"bots.setup.clone.cloning": "{{name}} wird geklont",
 	"bots.setup.clone.cancel": "Klonen abbrechen",
+	"bots.setup.clone.staysHere": "Das Klonen stoppt, wenn du diese Seite verlässt.",
 	"bots.setup.pickMore": "Wähle eins oder mehrere.",
 	"bots.setup.change": "Ändern",
 	"bots.setup.answers": "Einrichtungsantworten",

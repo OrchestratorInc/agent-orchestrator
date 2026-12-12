@@ -6248,6 +6248,7 @@
 	"bots.setup.clone.back": "返回",
 	"bots.setup.clone.cloning": "正在克隆 {{name}}",
 	"bots.setup.clone.cancel": "取消克隆",
+	"bots.setup.clone.staysHere": "离开此页面后克隆会停止。",
 	"bots.setup.pickMore": "选择一个或多个。",
 	"bots.setup.change": "更改",
 	"bots.setup.answers": "设置回答",

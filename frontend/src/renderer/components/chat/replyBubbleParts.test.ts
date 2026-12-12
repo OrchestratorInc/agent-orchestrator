@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 
 const kinds = (text: string) => replyBubbleParts(text).map((part) => part.kind);
+/** The parts without where each starts, which most cases don't care about. */
+const cut = (text: string) => replyBubbleParts(text).map(({ kind, text: part }) => ({ kind, text: part }));
 
 describe("replyBubbleParts", () => {
 	it("keeps a short reply whole", () => {
-		expect(replyBubbleParts("Done. It works.\n\nNothing else changed.")).toEqual([{ kind: "text", text: "Done. It works.\n\nNothing else changed." }]);
+		expect(cut("Done. It works.\n\nNothing else changed.")).toEqual([{ kind: "text", text: "Done. It works.\n\nNothing else changed." }]);
 	});
 
 	it("gives a table a part of its own, between the text around it", () => {
@@ -15,7 +17,7 @@ describe("replyBubbleParts", () => {
 	});
 
 	it("cuts a table that starts right under a paragraph", () => {
-		const parts = replyBubbleParts("The changes:\n| A | B |\n|---|---|\n| 1 | 2 |");
+		const parts = cut("The changes:\n| A | B |\n|---|---|\n| 1 | 2 |");
 		expect(parts).toEqual([{ kind: "text", text: "The changes:" }, { kind: "table", text: "| A | B |\n|---|---|\n| 1 | 2 |" }]);
 	});
 
@@ -32,7 +34,7 @@ describe("replyBubbleParts", () => {
 
 	it("gives a code block a part of its own, and never cuts inside it", () => {
 		const code = "```md\n| A | B |\n|---|---|\n\n**Not a lead**\n```";
-		expect(replyBubbleParts(`Run this:\n\n${code}`)).toEqual([{ kind: "text", text: "Run this:" }, { kind: "code", text: code }]);
+		expect(cut(`Run this:\n\n${code}`)).toEqual([{ kind: "text", text: "Run this:" }, { kind: "code", text: code }]);
 		expect(shortCodeLines(code)).toEqual([]);
 		expect(shortCodeLines("```text\n/tmp/review.html\n```")).toEqual(["/tmp/review.html"]);
 	});
@@ -43,7 +45,7 @@ describe("replyBubbleParts", () => {
 
 	it("keeps a reply with link definitions whole", () => {
 		const text = "See [the docs][1].\n\n| A | B |\n|---|---|\n\n[1]: https://example.com";
-		expect(replyBubbleParts(text)).toEqual([{ kind: "text", text }]);
+		expect(cut(text)).toEqual([{ kind: "text", text }]);
 	});
 
 	it("joins back to the reply", () => {
@@ -67,5 +69,36 @@ describe("replyBubbleParts", () => {
 		expect(kinds("```bash\n# build first\nnpm run build\n```")).toEqual(["code"]);
 		expect(kinds("```bash\ncurl -s x \\\n  | jq .\n```")).toEqual(["code"]);
 		expect(kinds("```bash\na\nb\nc\nd\ne\n```")).toEqual(["code"]);
+	});
+
+	it("ends a code block at its closing fence, so the line under it is not lost", () => {
+		const text = "```bash\nnpm test\n```\nThen restart the app.";
+		expect(cut(text)).toEqual([{ kind: "command", text: "```bash\nnpm test\n```" }, { kind: "text", text: "Then restart the app." }]);
+		expect(commandLines(replyBubbleParts(text)[0]!.text)).toEqual(["npm test"]);
+	});
+
+	it("starts a code block at a fence straight under a paragraph, and never cuts inside it", () => {
+		const code = "```md\n| A | B |\n|---|---|\n| 1 | 2 |\n```";
+		expect(cut(`Example:\n${code}\nDone.`)).toEqual([{ kind: "text", text: "Example:" }, { kind: "code", text: code }, { kind: "text", text: "Done." }]);
+	});
+
+	it("keeps a code block that never closes whole, in its code box", () => {
+		const text = "Run:\n\n```bash\nnpm ci\nnpm test";
+		expect(cut(text)).toEqual([{ kind: "text", text: "Run:" }, { kind: "code", text: "```bash\nnpm ci\nnpm test" }]);
+		expect(shortCodeLines("```bash\nnpm ci\nnpm test")).toEqual([]);
+	});
+
+	it("keeps each line's indentation in a short code block", () => {
+		expect(shortCodeLines("```yaml\na:\n  b: 1\n```")).toEqual(["a:", "  b: 1"]);
+	});
+
+	it("leaves a code block indented under a list item in its list", () => {
+		expect(kinds("- Run:\n  ```bash\n  npm test\n  ```\n- Then ship")).toEqual(["text"]);
+	});
+
+	it("says where each part starts in the reply", () => {
+		const text = "Intro.\n\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst a = 1;\n```\nEnd.";
+		for (const part of replyBubbleParts(text)) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+		expect(kinds(text)).toEqual(["text", "table", "code", "text"]);
 	});
 });

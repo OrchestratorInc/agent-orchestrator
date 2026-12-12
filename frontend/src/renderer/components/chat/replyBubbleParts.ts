@@ -1,7 +1,8 @@
 /**
  * A long reply in a bubbles chat (a bot's) reads as several small bubbles, not
  * one tall one. This cuts a reply's markdown into the parts to draw, without
- * changing a character of it: joined back with blank lines, the parts are the reply.
+ * changing a character of it: each part is a slice of the reply, and only blank
+ * lines fall between two parts.
  *
  * - A table is a part of its own, drawn as its own box.
  * - A code block is a part of its own, drawn as its own box: a short shell block
@@ -14,12 +15,15 @@
  * under them, and a code block is never cut inside. A reply whose links are defined
  * apart from their text (`[1]: https://…`) stays whole, since a part would lose them.
  */
-export type ReplyBubblePart = { kind: "text" | "table" | "command" | "code"; text: string };
+/** `start` is where the part begins in the reply, so a position inside the part can be read as one in the reply. */
+export type ReplyBubblePart = { kind: "text" | "table" | "command" | "code"; text: string; start: number };
 
 /** A text part past this many characters ends at the next plain paragraph. */
 const LONG_PART = 700;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** A fence at the left edge: it opens a block of its own, even straight under a paragraph. An indented one belongs to the list above it. */
+const TOP_FENCE = /^(`{3,}|~{3,})/;
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const LEAD = /^(#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?)$/;
 /** A list item, a quote, or anything indented: it belongs to the block above it. */
@@ -30,35 +34,42 @@ const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
 
 export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
-	if (LINK_DEFINITION.test(markdown)) return [{ kind: "text", text: markdown }];
+	const whole: ReplyBubblePart[] = [{ kind: "text", text: markdown, start: 0 }];
+	if (LINK_DEFINITION.test(markdown)) return whole;
 	const parts: ReplyBubblePart[] = [];
-	let open: string[] = [];
+	// The text part being gathered, as a span of the reply.
+	let open: { start: number; end: number } | undefined;
 	const close = () => {
-		if (open.length > 0) parts.push({ kind: "text", text: open.join("\n\n") });
-		open = [];
+		if (open) parts.push({ kind: "text", text: markdown.slice(open.start, open.end), start: open.start });
+		open = undefined;
 	};
-	for (const block of topLevelBlocks(markdown)) {
+	const gather = (start: number, end: number) => {
+		open = { start: open?.start ?? start, end };
+	};
+	for (const { start, end } of topLevelBlocks(markdown)) {
+		const block = markdown.slice(start, end);
 		const lines = block.split("\n");
-		if (FENCE.test(lines[0]!)) {
+		if (TOP_FENCE.test(lines[0]!)) {
 			close();
-			parts.push({ kind: commandLines(block).length > 0 ? "command" : "code", text: block });
+			parts.push({ kind: commandLines(block).length > 0 ? "command" : "code", text: block, start });
 			continue;
 		}
 		const tableAt = lines.findIndex((line, index) => !/^\s/.test(line) && line.includes("|") && TABLE_DELIMITER.test(lines[index + 1] ?? "") && (lines[index + 1] ?? "").includes("-"));
 		if (tableAt >= 0) {
+			const tableStart = start + lines.slice(0, tableAt).join("\n").length + (tableAt > 0 ? 1 : 0);
 			// A table can start right under a paragraph's last line; that paragraph stays text.
-			if (tableAt > 0) open.push(lines.slice(0, tableAt).join("\n"));
+			if (tableAt > 0) gather(start, tableStart - 1);
 			close();
-			parts.push({ kind: "table", text: lines.slice(tableAt).join("\n") });
+			parts.push({ kind: "table", text: markdown.slice(tableStart, end), start: tableStart });
 			continue;
 		}
 		const plain = !CONTINUES.test(block);
-		const long = open.join("\n\n").length > LONG_PART;
+		const long = open !== undefined && open.end - open.start > LONG_PART;
 		if (LEAD.test(block.trim()) || (plain && long)) close();
-		open.push(block);
+		gather(start, end);
 	}
 	close();
-	return parts.length > 0 ? parts : [{ kind: "text", text: markdown }];
+	return parts.length > 0 ? parts : whole;
 }
 
 /**
@@ -68,8 +79,7 @@ export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
  */
 export function commandLines(block: string): string[] {
 	const lines = block.split("\n");
-	const open = SHELL_FENCE.exec(lines[0] ?? "");
-	if (!open || lines.length < 3 || lines.at(-1)!.trim() !== open[1]) return [];
+	if (!SHELL_FENCE.test(lines[0] ?? "") || !closesFence(lines)) return [];
 	const commands = lines.slice(1, -1).map((line) => line.trim().replace(/^\$\s+/, ""));
 	const whole = commands.every((line) => line !== "" && !line.startsWith("#") && !line.endsWith("\\") && !line.includes("<<"));
 	return whole && commands.length <= MOST_COMMANDS ? commands : [];
@@ -77,32 +87,65 @@ export function commandLines(block: string): string[] {
 
 /**
  * A code block's lines when they are few and whole, so each can be a card of its
- * own, as a file path is. Empty for longer code, which keeps its code box.
+ * own, as a file path is. Each keeps its indentation, which is part of the code
+ * (YAML, Python). Empty for longer code, and for a block that never closes: both keep the code box.
  */
 export function shortCodeLines(block: string): string[] {
-	const lines = block.split("\n").slice(1, -1);
-	return lines.length <= MOST_COMMANDS && lines.every((line) => line.trim() !== "") ? lines.map((line) => line.trim()) : [];
+	const lines = block.split("\n");
+	if (!closesFence(lines)) return [];
+	const code = lines.slice(1, -1);
+	return code.length > 0 && code.length <= MOST_COMMANDS && code.every((line) => line.trim() !== "") ? code.map((line) => line.trimEnd()) : [];
 }
 
-/** The reply's blocks, cut at blank lines outside code fences. */
-function topLevelBlocks(markdown: string): string[] {
-	const blocks: string[] = [];
-	let current: string[] = [];
-	let fence: string | undefined;
+/** Whether a fence line closes the fence that `open` began. */
+function closes(line: string, open: string): boolean {
+	const mark = FENCE.exec(line)?.[1];
+	return mark !== undefined && mark[0] === open[0] && mark.length >= open.length && line.trim() === mark;
+}
+
+/** Whether a code block's last line closes the fence its first line opens. */
+function closesFence(lines: string[]): boolean {
+	const open = FENCE.exec(lines[0] ?? "")?.[1];
+	return open !== undefined && lines.length >= 3 && closes(lines.at(-1)!, open);
+}
+
+/**
+ * The reply's blocks, as spans of it: cut at blank lines outside code fences, and
+ * before and after a code block at the left edge, so text straight under a
+ * closing fence is a block of its own.
+ */
+function topLevelBlocks(markdown: string): Array<{ start: number; end: number }> {
+	const blocks: Array<{ start: number; end: number }> = [];
+	let current: { start: number; end: number } | undefined;
+	const flush = () => {
+		if (current) blocks.push(current);
+		current = undefined;
+	};
+	let fence: { mark: string; top: boolean } | undefined;
+	let at = 0;
 	for (const line of markdown.split("\n")) {
-		const mark = FENCE.exec(line)?.[1];
+		const start = at;
+		const end = at + line.length;
+		at = end + 1;
 		if (fence) {
-			if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = undefined;
-		} else if (mark) {
-			fence = mark;
+			current = { start: current?.start ?? start, end };
+			if (closes(line, fence.mark)) {
+				if (fence.top) flush();
+				fence = undefined;
+			}
+			continue;
 		}
-		if (!fence && line.trim() === "" && !mark) {
-			if (current.length > 0) blocks.push(current.join("\n"));
-			current = [];
-		} else {
-			current.push(line);
+		const mark = FENCE.exec(line)?.[1];
+		if (mark) {
+			const top = TOP_FENCE.test(line);
+			if (top) flush();
+			fence = { mark, top };
+		} else if (line.trim() === "") {
+			flush();
+			continue;
 		}
+		current = { start: current?.start ?? start, end };
 	}
-	if (current.length > 0) blocks.push(current.join("\n"));
+	flush();
 	return blocks;
 }

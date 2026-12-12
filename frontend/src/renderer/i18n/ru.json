@@ -6590,6 +6590,7 @@
 	"bots.setup.clone.back": "Назад",
 	"bots.setup.clone.cloning": "Клонирование {{name}}",
 	"bots.setup.clone.cancel": "Отменить клонирование",
+	"bots.setup.clone.staysHere": "Клонирование остановится, если вы уйдёте с этой страницы.",
 	"bots.setup.pickMore": "Выберите один или несколько.",
 	"bots.setup.change": "Изменить",
 	"bots.setup.answers": "Ответы настройки",

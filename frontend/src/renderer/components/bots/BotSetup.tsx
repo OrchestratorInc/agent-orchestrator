@@ -712,6 +712,9 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 	const bubble = useContext(BubbleReplies);
 	const clone = usePreparedClone();
 	const [flow, setFlow] = useState<CloneFlow>();
+	// The destination check before the clone, so Cancel and leaving the page stop it too and no clone starts after them.
+	const checking = useRef<AbortController | null>(null);
+	useEffect(() => () => checking.current?.abort(), []);
 
 	const start = () => setFlow({ stage: "link", url: "" });
 
@@ -723,7 +726,10 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 	const cloneInto = async (url: string, name: string, parent: string) => {
 		setFlow({ stage: "cloning", url, name, progress: null });
 		try {
-			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, new AbortController().signal);
+			const controller = new AbortController();
+			checking.current = controller;
+			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+			if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 			if (check.exists) {
 				if (check.canUseExisting) {
 					onCloned(check.path);
@@ -788,14 +794,15 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 		// What is happening, in a few words: no percent and no timer.
 		const label = phase ? t(clonePhaseKeys[phase]) : t("bots.setup.clone.cloning", { name: flow.name });
 		const cancel = (
-			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => clone.cancel()}>
+			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { checking.current?.abort(); clone.cancel(); }}>
 				{t("bots.setup.clone.cancel")}
 			</Button>
 		);
 		body = <CloneLinkRecord url={flow.url} color={bot.color} />;
 		status = (
-			// Beside Cancel the bubble has no row of its own to take its share of, so it is as wide as its words.
-			<div className="flex min-w-0 items-center gap-2 [&_.chat-bubble]:max-w-none" data-setup-cloning="">
+			<div className="flex min-w-0 flex-col gap-1.5" data-setup-cloning="">
+			{/* Beside Cancel the bubble has no row of its own to take its share of, so it is as wide as its words. */}
+			<div className="flex min-w-0 items-center gap-2 [&_.chat-bubble]:max-w-none">
 				{bubble ? (
 					<BotWorkingBubble face={<BotMascot color={bot.color} size="sm" />} label={label} />
 				) : (
@@ -805,6 +812,9 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 					</p>
 				)}
 				{cancel}
+			</div>
+			{/* The clone belongs to this page and ends with it, so say so before someone opens another. */}
+			<p className="text-xs text-muted-foreground">{t("bots.setup.clone.staysHere")}</p>
 			</div>
 		);
 	}

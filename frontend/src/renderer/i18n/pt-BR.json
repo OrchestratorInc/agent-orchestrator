@@ -6460,6 +6460,7 @@
 	"bots.setup.clone.back": "Voltar",
 	"bots.setup.clone.cloning": "Clonando {{name}}",
 	"bots.setup.clone.cancel": "Cancelar clonagem",
+	"bots.setup.clone.staysHere": "A clonagem para se você sair desta página.",
 	"bots.setup.pickMore": "Escolha um ou mais.",
 	"bots.setup.change": "Alterar",
 	"bots.setup.answers": "Respostas da configuração",

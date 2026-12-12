@@ -6266,6 +6266,7 @@
 	"bots.setup.clone.back": "뒤로",
 	"bots.setup.clone.cloning": "{{name}} 클론 중",
 	"bots.setup.clone.cancel": "클론 취소",
+	"bots.setup.clone.staysHere": "이 페이지를 떠나면 클론이 중단됩니다.",
 	"bots.setup.pickMore": "하나 이상 선택하세요.",
 	"bots.setup.change": "변경",
 	"bots.setup.answers": "설정 답변",

@@ -6249,6 +6249,7 @@
 	"bots.setup.clone.back": "Back",
 	"bots.setup.clone.cloning": "Cloning {{name}}",
 	"bots.setup.clone.cancel": "Cancel clone",
+	"bots.setup.clone.staysHere": "Cloning stops if you leave this page.",
 	"bots.setup.pickMore": "Pick one or more.",
 	"bots.setup.change": "Change",
 	"bots.setup.answers": "Setup answers",

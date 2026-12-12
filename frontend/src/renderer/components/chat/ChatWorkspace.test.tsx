@@ -1729,7 +1729,32 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.queryByText(/Worked for/)).toBeNull();
 		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(1);
-		expect(screen.getByText("Two PRs are in review.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
+	});
+
+	it("numbers a split reply's later bubbles from where they start in the message, so a comment quotes them", () => {
+		const turnId = "turn-split";
+		const text = "Here is the plan.\n\n```yaml\na:\n  b: 1\n```\nThen restart the app.";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 2,
+			turns: [{ id: turnId, state: "completed", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z", completedAt: "2026-08-11T10:01:09Z" }],
+			items: [
+				{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Plan?", streaming: false, createdAt: "2026-08-11T10:01:00Z" },
+				{ kind: "message", id: "reply", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text, streaming: false, createdAt: "2026-08-11T10:01:09Z" },
+			],
+		};
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} />
+			</BubbleReplies.Provider>,
+		);
+		const span = (element: Element | null) => text.slice(Number(element?.getAttribute("data-excerpt-start")), Number(element?.getAttribute("data-excerpt-end")));
+		// The text under the code block is a bubble of its own, and reads as its own stretch of the message.
+		expect(span(screen.getByText("Then restart the app.").closest("[data-excerpt-start]"))).toBe("Then restart the app.");
+		// The code's cards quote the whole block, and keep the indentation.
+		expect(span(screen.getByText("a:").closest("[data-excerpt-start]"))).toBe("```yaml\na:\n  b: 1\n```");
+		expect(screen.getByText("  b: 1", { normalizer: (value) => value })).toBeInTheDocument();
 	});
 
 	// A turn that ended before the agent started on it (a Cloud message refused
@@ -1944,7 +1969,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
-		expect(screen.getByText("Starting two workers.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 		// The live edge is the bot's working bubble: no timer and no step.
 		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();

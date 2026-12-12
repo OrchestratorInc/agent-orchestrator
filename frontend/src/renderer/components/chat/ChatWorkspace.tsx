@@ -662,8 +662,6 @@ export interface ChatWorkspaceProps {
 	 * stay available.
 	 */
 	composerLockedPlaceholder?: string;
-	/** The chat box takes an answer that never reaches the agent (a bot's setup), so the agent's state does not lock it. */
-	composerAnswers?: boolean;
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
@@ -1060,7 +1058,6 @@ function ChatWorkspaceContent({
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
-	composerAnswers,
 	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
@@ -2393,7 +2390,7 @@ function ChatWorkspaceContent({
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
 		!terminated && !startupReconnecting && (!resumingAgent || session?.provisionState === "failed");
-	const composerDisabled = !composerAnswers && !queueEdit?.clientMessageId && (
+	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||
 		loadingQuietly ||

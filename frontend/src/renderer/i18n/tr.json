@@ -6872,6 +6872,7 @@
 	"bots.setup.clone.back": "Geri",
 	"bots.setup.clone.cloning": "{{name}} klonlanıyor",
 	"bots.setup.clone.cancel": "Klonlamayı iptal et",
+	"bots.setup.clone.staysHere": "Bu sayfadan ayrılırsanız klonlama durur.",
 	"bots.setup.pickMore": "Bir veya daha fazlasını seçin.",
 	"bots.setup.change": "Değiştir",
 	"bots.setup.answers": "Kurulum yanıtları",

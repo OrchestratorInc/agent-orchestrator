@@ -157,7 +157,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	timelineStartWithOlder,
 	openDocked,
 	hideComposer,
-	claimSend,
 }: {
 	/**
 	 * Keeps only the timeline items this returns, such as a bot's chat hiding
@@ -180,8 +179,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	openDocked?: boolean;
 	/** Leaves the composer out, such as while a bot's setup questions are open. */
 	hideComposer?: boolean;
-	/** Takes what the composer sends instead of the agent, such as a repo link a bot's setup asked for. */
-	claimSend?: (text: string) => void;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -1095,7 +1092,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					</>
 				}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerAnswers={Boolean(claimSend)}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
@@ -1153,10 +1149,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				excerptsEnabled
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences) => {
-					if (claimSend) {
-						claimSend(text);
-						return SENT_OUTSIDE_TRANSCRIPT;
-					}
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.

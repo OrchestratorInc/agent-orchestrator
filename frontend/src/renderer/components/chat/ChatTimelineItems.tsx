@@ -1485,7 +1485,8 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 	return (
 		<div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
 			{plain ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-			<code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={command}>{command}</code>
+			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
+			<code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre font-mono text-xs text-foreground" title={command}>{command}</code>
 			{run ? (
 				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
 					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
@@ -2053,15 +2054,15 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const leadReply = useContext(BubbleLeadReply);
 	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
-	// In a bubbles chat, the parts a long reply is drawn as; unset while it is one bubble.
+	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
+	// Always the same tree, so a reply that splits while it streams keeps the bubbles it already drew.
 	// The artifacts the reply links to, shown as cards under its bubbles.
 	const [artifactLinks, setArtifactLinks] = useState<readonly string[]>([]);
 	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
 	const bubbleParts = useMemo(() => {
 		if (!bubble) return undefined;
-		const parts = replyBubbleParts(visibleText);
-		return parts.length > 1 || parts[0]?.kind !== "text" || artifactLinks.length > 0 ? parts : undefined;
-	}, [bubble, visibleText, artifactLinks]);
+		return replyBubbleParts(visibleText);
+	}, [bubble, visibleText]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
@@ -2102,9 +2103,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 						const cards = lines.length > 0 ? lines : undefined;
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
-						<div key={index} className="group/part flex min-w-0 items-center gap-1">
+						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
+						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
 							{cards ? (
-								<div data-bubble-part={part.kind} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
+								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
+								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
 									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
 								</div>
 							) : (
@@ -2112,7 +2115,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 								data-bubble-part={part.kind}
 								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>
-								<ChatMarkdown text={part.text} streaming={renderingStreaming && index === bubbleParts.length - 1} />
+								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>
 							)}
 							{copyReady ? (
@@ -2128,23 +2131,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 					<ReplyArtifactCards hrefs={artifactLinks} />
 				</div>
 			) : (
-			<div
-				data-chat-message-body=""
-				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
-			>
+			<div data-chat-message-body="">
 				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
 			</div>
 			)}
 			</ArtifactLinkReport.Provider>
-			{bubble && copyReady && !bubbleParts ? (
-				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
-				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-					<div className="size-7 shrink-0">
-						<CopyButton text={message.text} label="Copy message as markdown" compact />
-					</div>
-					<MessageTimestamp createdAt={message.createdAt} />
-				</div>
-			) : null}
 			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (

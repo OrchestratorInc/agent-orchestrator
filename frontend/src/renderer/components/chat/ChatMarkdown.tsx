@@ -300,6 +300,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	inertImages = false,
 	remarkPlugins,
 	rehypePlugins,
+	sourceOffset = 0,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -316,6 +317,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
+	/** Where `text` begins in the message it is a part of, so a comment on it quotes the right stretch of the message. */
+	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const plugins = useMemo(() => {
@@ -323,8 +326,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return remarkPlugins ? [...base, ...remarkPlugins] : base;
 	}, [renderMath, remarkPlugins]);
 	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
-		[rehypePlugins],
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
+		[rehypePlugins, sourceOffset],
 	);
 
 	return (

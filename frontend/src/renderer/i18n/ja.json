@@ -6266,6 +6266,7 @@
 	"bots.setup.clone.back": "戻る",
 	"bots.setup.clone.cloning": "{{name}} をクローン中",
 	"bots.setup.clone.cancel": "クローンをキャンセル",
+	"bots.setup.clone.staysHere": "このページを離れるとクローンは停止します。",
 	"bots.setup.pickMore": "1つ以上選んでください。",
 	"bots.setup.change": "変更",
 	"bots.setup.answers": "セットアップの回答",
