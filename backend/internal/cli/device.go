@@ -317,6 +317,13 @@ func writeDeviceLease(w io.Writer, out sessionDeviceDTO, jsonOutput, howTo bool)
 	return err
 }
 
+func (d deviceSummaryDTO) leaseKey() string {
+	if d.Platform == "android" && d.Name != "" {
+		return "android:" + d.Name
+	}
+	return d.Platform + ":" + d.ID
+}
+
 func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	if jsonOutput {
 		return writeJSON(w, s)
@@ -350,25 +357,16 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 			return err
 		}
 	}
-	// A stopped emulator is listed by its AVD name while its lease still holds
-	// the serial it ran under, so Android leases match by name too.
 	held := map[string]deviceLeaseDTO{}
 	for _, l := range s.Leases {
-		held[l.Device.ID] = l
-		if l.Device.Platform == "android" && l.Device.Name != "" {
-			held["android:"+l.Device.Name] = l
-		}
+		held[l.Device.leaseKey()] = l
 	}
 	for _, d := range s.Devices {
 		state := "off"
 		if d.Booted {
 			state = "booted"
 		}
-		l, ok := held[d.ID]
-		if !ok && d.Platform == "android" {
-			l, ok = held["android:"+d.Name]
-		}
-		if ok {
+		if l, ok := held[d.leaseKey()]; ok {
 			if l.Suspended {
 				state = "asleep"
 			}
