@@ -17,9 +17,11 @@ var _ ports.ChatMessageRollbacker = (*conversation)(nil)
 // way.
 type Rollback struct {
 	// Supported reports whether the server that answered initialize can roll
-	// back. Without it the rollback capability is not advertised.
+	// back. Without it the rollback capability is not advertised. The server
+	// must also offer session/close and session/resume: see reopenSession.
 	Supported func(acpsdk.InitializeResponse) bool
-	// Run discards the turn the target names and everything after it.
+	// Run discards the turn the target names and everything after it. A nil
+	// error means the agent no longer holds those turns.
 	Run func(context.Context, RollbackRequest) error
 }
 
@@ -33,11 +35,29 @@ type RollbackRequest struct {
 }
 
 func (r *Rollback) supported(init acpsdk.InitializeResponse) bool {
-	return r != nil && r.Run != nil && r.Supported != nil && r.Supported(init)
+	caps := init.AgentCapabilities.SessionCapabilities
+	return r != nil && r.Run != nil && r.Supported != nil && r.Supported(init) &&
+		caps.Close != nil && caps.Resume != nil
 }
 
-// RollbackToMessage hands the rollback to the binding. AO's controller holds
-// its dispatch lock and has refused a busy conversation before calling this.
+// sessionParams is how the live session was opened, for reopenSession.
+type sessionParams struct {
+	cwd        string
+	additional []string
+	mcpServers []acpsdk.McpServer
+	meta       map[string]any
+}
+
+// rememberSession records how the live session was opened.
+func (c *conversation) rememberSession(params sessionParams) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.openedWith = &params
+}
+
+// RollbackToMessage hands the rollback to the binding, then reopens the
+// session. AO's controller holds its dispatch lock and has refused a busy
+// conversation before calling this.
 func (c *conversation) RollbackToMessage(ctx context.Context, target ports.ChatRollbackTarget) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
@@ -57,5 +77,53 @@ func (c *conversation) RollbackToMessage(ctx context.Context, target ports.ChatR
 	if sessionID == "" {
 		return errors.New("ACP rollback needs a live session")
 	}
-	return c.rollback.Run(ctx, RollbackRequest{Launch: c.rollbackLaunch, SessionID: sessionID, Target: target})
+	if err := c.rollback.Run(ctx, RollbackRequest{Launch: c.rollbackLaunch, SessionID: sessionID, Target: target}); err != nil {
+		return err
+	}
+	// The agent has forgotten the turns, so the rollback stands whatever
+	// happens next: AO must hide them too, or the timeline would show turns the
+	// agent no longer has.
+	if err := c.reopenSession(ctx, sessionID); err != nil {
+		c.log.Warn("chat: ACP session could not be reopened after rollback; stopping the provider so the next turn reloads it",
+			"providerSession", sessionID, "error", err)
+		c.mu.Lock()
+		c.sessionLost = true
+		c.mu.Unlock()
+		if stopErr := c.stopLostProvider(); stopErr != nil {
+			c.log.Error("chat: stopping the ACP provider after rollback failed", "providerSession", sessionID, "error", stopErr)
+		}
+	}
+	return nil
+}
+
+// reopenSession closes and resumes the session on the same connection.
+//
+// A server whose history was rewound underneath its ACP session can keep
+// bookkeeping for the old history: `agy acp` then never answers the next
+// session/prompt ("IDLE while 1 of the turn's 1 user inputs are still to
+// arrive"). Closing and resuming makes it read the history again. session/load
+// would too, but it replays the transcript as updates, which this live
+// conversation would take for new activity; session/resume replays nothing.
+func (c *conversation) reopenSession(ctx context.Context, sessionID string) error {
+	c.mu.Lock()
+	params := c.openedWith
+	c.mu.Unlock()
+	if params == nil {
+		return errors.New("the session's open parameters are unknown")
+	}
+	reopenCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	if _, err := c.conn.CloseSession(reopenCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err != nil {
+		return errors.Errorf("session/close: %w", err)
+	}
+	if _, err := c.conn.ResumeSession(reopenCtx, acpsdk.ResumeSessionRequest{
+		Meta:                  params.meta,
+		SessionId:             acpsdk.SessionId(sessionID),
+		Cwd:                   params.cwd,
+		AdditionalDirectories: params.additional,
+		McpServers:            params.mcpServers,
+	}); err != nil {
+		return errors.Errorf("session/resume: %w", err)
+	}
+	return nil
 }

@@ -704,6 +704,9 @@ func (d *Driver) openNewSession(
 		McpServers:            mcpServers,
 	})
 	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
+	if err == nil {
+		conv.rememberSession(sessionParams{cwd: launchCfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
+	}
 	if err != nil {
 		return normalizeACPError("ACP session/new", err)
 	}
@@ -913,6 +916,7 @@ func (d *Driver) resumeSession(
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
+	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
 	var configOptions []acpsdk.SessionConfigOption
 	var modes *acpsdk.SessionModeState
 	var historyConversation *refreshableConversation

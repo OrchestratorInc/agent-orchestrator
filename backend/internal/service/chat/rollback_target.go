@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"sort"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -11,9 +12,9 @@ import (
 // rollbackProvider asks the provider to discard turn and everything after it.
 //
 // A provider that names turns by AO's provider turn id gets that id. One that
-// names them by the user message that opened them gets the client message id AO
-// sent with that message as well: the provider turn id is a handle AO made up
-// for one process, which such a provider never saw.
+// names them by the user message that opened them gets what AO sent from that
+// message on: the provider turn id is a handle AO made up for one process, which
+// such a provider never saw.
 func (c *Controller) rollbackProvider(ctx context.Context, turn domain.ConversationTurn) error {
 	if rollbacker, ok := c.conv.(ports.ChatRollbacker); ok {
 		return rollbacker.Rollback(ctx, turn.ProviderTurnID)
@@ -22,28 +23,54 @@ func (c *Controller) rollbackProvider(ctx context.Context, turn domain.Conversat
 	if !ok {
 		return ErrRollbackUnsupported
 	}
-	clientMessageID, err := c.turnClientMessageID(ctx, turn)
+	target, err := c.messageRollbackTarget(ctx, turn)
 	if err != nil {
 		return err
 	}
-	return rollbacker.RollbackToMessage(ctx, ports.ChatRollbackTarget{
-		ProviderTurnID:  turn.ProviderTurnID,
-		ClientMessageID: clientMessageID,
-	})
+	return rollbacker.RollbackToMessage(ctx, target)
 }
 
-// turnClientMessageID is the client message id of the user message that opened
-// turn, or "" when it has none. The first one is the turn's opening message: a
-// steer delivered into a running turn is recorded on the same turn after it.
-func (c *Controller) turnClientMessageID(ctx context.Context, turn domain.ConversationTurn) (string, error) {
+// messageRollbackTarget names turn by the user messages the provider was sent
+// from its opening message on.
+//
+// The messages are the active branch's, without rolled-back turns, so they are
+// what the provider still holds. A message whose turn never reached the
+// provider, such as a queued one, is left out. The first one on turn is its
+// opening message: a steer delivered into a running turn is recorded on the
+// same turn after it.
+func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.ConversationTurn) (ports.ChatRollbackTarget, error) {
+	target := ports.ChatRollbackTarget{ProviderTurnID: turn.ProviderTurnID}
 	messages, err := c.store.ConversationMessages(ctx, turn.ConversationID)
 	if err != nil {
-		return "", errors.Errorf("load messages for rollback of %s: %w", turn.ID, err)
+		return target, errors.Errorf("load messages for rollback of %s: %w", turn.ID, err)
 	}
+	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
+
+	delivered := map[string]bool{turn.ID: turn.ProviderTurnID != ""}
+	started := false
 	for _, message := range messages {
-		if message.TurnID == turn.ID && message.Role == domain.MessageRoleUser && message.ClientMessageID != "" {
-			return message.ClientMessageID, nil
+		if message.Role != domain.MessageRoleUser || message.TurnID == "" {
+			continue
+		}
+		if !started {
+			if message.TurnID != turn.ID {
+				continue
+			}
+			started = true
+			target.ClientMessageID = message.ClientMessageID
+		}
+		reached, known := delivered[message.TurnID]
+		if !known {
+			owner, err := c.store.TurnByID(ctx, message.TurnID)
+			if err != nil {
+				return target, errors.Errorf("load turn %s for rollback of %s: %w", message.TurnID, turn.ID, err)
+			}
+			reached = owner.ProviderTurnID != ""
+			delivered[message.TurnID] = reached
+		}
+		if reached {
+			target.UserMessages = append(target.UserMessages, message.Text)
 		}
 	}
-	return "", nil
+	return target, nil
 }

@@ -4,27 +4,36 @@ package agyacp
 //
 // ACP has no method that discards history, and `agy acp` adds none: every name
 // tried (session/rewind, session/rollback, session/truncate, _antigravity/...)
-// answers "Method not found". The agy CLI's own /rewind, and the chat-only
-// rewind added in 1.5.19, run on the language server `agy acp` starts inside
-// the same process, the one that owns the conversation. That server listens on
-// a random localhost port and speaks Connect, so it takes plain JSON over HTTP:
+// answers "Method not found". The agy CLI's own /rewind and chat-only rewind run
+// on the language server `agy acp` starts inside the same process, the one that
+// owns the conversation. That server listens on a random localhost port and
+// speaks Connect, so it takes plain JSON over HTTP:
 //
 //	GetCascadeTrajectory {cascadeId}                  the conversation's steps
-//	RevertToCascadeStep  {cascadeId, stepIndex,       drops stepIndex and every
-//	                      conversationOnly: true}     later step, files untouched
+//	RevertToCascadeStep  {cascadeId, stepIndex,       keeps steps 0..stepIndex,
+//	                      conversationOnly: true}     drops the rest; files untouched
 //
 // The cascade id is the ACP session id. The port is not reported over ACP, only
 // in agy's log, so AO points that log at a file of its own (--log-file) and reads
 // the port back from the last "listening ... for HTTP" line.
 //
-// The step to drop is the turn's user-input step, found by the client message id
-// AO sends as the ACP prompt's messageId. Nothing is guessed: a turn whose
-// message agy did not record under that id is refused, and the trajectory is read
-// again afterwards so a revert that kept the turn is reported rather than hidden.
+// Verified against agy 1.5.29 with a signed-in account:
+//   - RevertToCascadeStep keeps stepIndex itself, so dropping a turn reverts to
+//     the step before its user input; -1 empties the conversation.
+//   - A user-input step records the prompt's text (userInput.items[].text, and
+//     userResponse joining them) but no id AO sent: not the ACP messageId, nor
+//     anything else of AO's. So the turn is found by position: AO's user
+//     messages from the turn on are lined up with the last user-input steps,
+//     and every one of them must contain the text AO sent. Position tells
+//     repeated identical messages apart; the text check refuses a history that
+//     does not line up rather than guessing.
+//   - After the revert `agy acp` never answers the next session/prompt until the
+//     session is closed and resumed, which the ACP driver does next.
 //
-// This is agy's internal API, not a published one. Every failure here is a
-// refusal the user sees, and the conversation itself is never touched unless the
-// target step was found.
+// The trajectory is read again afterwards, so a revert that kept the turn or
+// took more is reported rather than hidden. This is agy's internal API, not a
+// published one: every failure before the revert is a refusal the user sees,
+// with the conversation untouched.
 
 import (
 	"bufio"
@@ -47,9 +56,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// minimumRollbackVersion is the first agy whose `agy acp` AO rolls back: 1.5.19
-// added the chat-only rewind this uses, and AO verified the endpoints on 1.5.23.
-const minimumRollbackVersion = "1.5.19"
+// minimumRollbackVersion is the oldest agy whose rewind AO has verified end to
+// end. The step a revert keeps decides which turns go, so an unverified version
+// could take one turn too many; it gets no rollback rather than a guess.
+const minimumRollbackVersion = "1.5.29"
 
 const (
 	languageServerService = "exa.language_server_pb.LanguageServerService"
@@ -128,8 +138,8 @@ func (r *rewinder) rollback() *acpdriver.Rollback {
 }
 
 func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error {
-	if req.Target.ClientMessageID == "" {
-		return refuse("this turn has no message id agy can find it by, so it cannot be rolled back")
+	if len(req.Target.UserMessages) == 0 {
+		return refuse("this turn has no message agy can find it by, so it cannot be rolled back")
 	}
 	logPath := rollbackLogPath(req.Launch)
 	if logPath == "" {
@@ -145,14 +155,14 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error
 	if err != nil {
 		return err
 	}
-	index, ok := userInputStep(steps, req.Target.ClientMessageID)
+	target, ok := turnStep(steps, req.Target.UserMessages)
 	if !ok {
-		return refuse("agy has no record of this message, so the turn cannot be rolled back")
+		return refuse("agy's history does not line up with this chat, so the turn cannot be found to roll back")
 	}
 	var reverted json.RawMessage
 	if err := r.call(ctx, base, "RevertToCascadeStep", map[string]any{
 		"cascadeId":        req.SessionID,
-		"stepIndex":        index,
+		"stepIndex":        target - 1,
 		"conversationOnly": true,
 	}, &reverted); err != nil {
 		return err
@@ -162,8 +172,9 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error
 	if err != nil {
 		return errors.Errorf("agy rolled back, but its conversation could not be read again to confirm: %w", err)
 	}
-	if _, kept := userInputStep(after, req.Target.ClientMessageID); kept {
-		return errors.Errorf("agy reverted to step %d but still remembers this turn; the timeline was left unchanged", index)
+	if len(after) != target {
+		return errors.Errorf("agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
+			"the timeline was left unchanged", len(after), len(steps), target-1, target)
 	}
 	return nil
 }
@@ -172,8 +183,27 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) error
 type trajectoryStep struct {
 	Type      string `json:"type"`
 	UserInput *struct {
-		ClientMessageID string `json:"clientMessageId"`
+		Items []struct {
+			Text string `json:"text"`
+		} `json:"items"`
+		UserResponse string `json:"userResponse"`
 	} `json:"userInput"`
+}
+
+// text is what the user sent in the step: userResponse, which joins the
+// prompt's text blocks, or the blocks themselves.
+func (s trajectoryStep) text() string {
+	if s.UserInput == nil {
+		return ""
+	}
+	if s.UserInput.UserResponse != "" {
+		return s.UserInput.UserResponse
+	}
+	var joined strings.Builder
+	for _, item := range s.UserInput.Items {
+		joined.WriteString(item.Text)
+	}
+	return joined.String()
 }
 
 func (r *rewinder) steps(ctx context.Context, base, cascadeID string) ([]trajectoryStep, error) {
@@ -188,15 +218,36 @@ func (r *rewinder) steps(ctx context.Context, base, cascadeID string) ([]traject
 	return resp.Trajectory.Steps, nil
 }
 
-// userInputStep is the index of the user-input step agy recorded for the ACP
-// prompt sent with clientMessageID.
-func userInputStep(steps []trajectoryStep, clientMessageID string) (int, bool) {
+// turnStep is the index of the user-input step that opened the turn whose user
+// messages, from its opening one on, are sent: those messages must be the last
+// len(sent) user inputs agy holds, in order, each containing the text AO sent.
+// A message with no text (an image alone) matches any step in its position.
+func turnStep(steps []trajectoryStep, sent []string) (int, bool) {
+	var inputs []int
 	for i, step := range steps {
-		if step.Type == userInputStepType && step.UserInput != nil && step.UserInput.ClientMessageID == clientMessageID {
-			return i, true
+		if step.Type == userInputStepType {
+			inputs = append(inputs, i)
 		}
 	}
-	return 0, false
+	if len(sent) == 0 || len(inputs) < len(sent) {
+		return 0, false
+	}
+	inputs = inputs[len(inputs)-len(sent):]
+	for i, text := range sent {
+		want := normalizeText(text)
+		if want == "" {
+			continue
+		}
+		if !strings.Contains(normalizeText(steps[inputs[i]].text()), want) {
+			return 0, false
+		}
+	}
+	return inputs[0], true
+}
+
+// normalizeText collapses whitespace, which AO and agy need not keep alike.
+func normalizeText(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // connectError is the Connect protocol's error body.
