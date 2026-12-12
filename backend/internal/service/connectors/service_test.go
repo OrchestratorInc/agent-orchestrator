@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -351,5 +352,85 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 	}
 	if got := importKey("My__Docs  Server"); got != "my-docs-server" {
 		t.Fatalf("a key made from a name = %q", got)
+	}
+}
+
+func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	off := false
+	inputs := []Input{
+		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
+		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
+		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
+		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp", Auth: AuthOAuth},
+		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
+	}
+	for _, in := range inputs {
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.CloudExport(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]CloudConnector{}
+	for _, one := range got {
+		byKey[one.Key] = one
+	}
+	if len(got) != 4 || byKey["paused"].Key != "" {
+		t.Fatalf("export = %+v", got)
+	}
+	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
+		t.Fatalf("docs = %+v", docs)
+	}
+	if files := byKey["files"]; files.Env["TOKEN"] != "e1" || len(files.Args) != 2 {
+		t.Fatalf("files = %+v", files)
+	}
+	if scoped := byKey["scoped"]; !scoped.ProjectScoped || scoped.Env != nil || scoped.Args != nil {
+		t.Fatalf("scoped = %+v", scoped)
+	}
+	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil {
+		t.Fatalf("linear = %+v", linear)
+	}
+}
+
+func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *testing.T) {
+	ctx := context.Background()
+	var refused atomic.Bool
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(5 * time.Minute)
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: soon}
+	svc.mu.Unlock()
+	refused.Store(true)
+	got, err := svc.CloudExport(ctx)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer old" {
+		t.Fatalf("export with renewal down = %+v, %v", got, err)
+	}
+	if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "old" {
+		t.Fatalf("local token after failed renewal = %+v, %v", token, err)
+	}
+	refused.Store(false)
+	got, err = svc.CloudExport(ctx)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer renewed" || !got[0].ExpiresAt.After(soon) {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+	if again, _ := svc.snapshot(created.ID); again.OAuth.AccessToken != "renewed" {
+		t.Fatalf("saved token = %+v", again.OAuth)
 	}
 }

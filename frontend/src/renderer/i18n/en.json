@@ -7298,5 +7298,16 @@
 	"cloudSignInLink.error.network": "Orchestrator couldn't reach the sign-in service. Check your connection and try again.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator couldn't read its saved sign-in just now. Nothing was changed. Try again in a moment.",
 	"cloudSignInLink.error.other": "Orchestrator couldn't finish signing in. Try again.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Cloud sessions",
+	"settings.connectors.cloud.use": "Use in Cloud sessions",
+	"settings.connectors.cloud.useBody": "Sends these connectors with their sign-ins and values to Orchestrator Cloud for the sessions you start. People you share a session with can use their tools but never see the values.",
+	"settings.connectors.cloud.unavailable.local_command": "Not in Cloud: runs a program from this computer; only npx packages run in Cloud",
+	"settings.connectors.cloud.unavailable.local_address": "Not in Cloud: its address is on this computer or network",
+	"settings.connectors.cloud.unavailable.project_scoped": "Not in Cloud: limited to one local project",
+	"settings.connectors.cloud.unavailable.signin_missing": "Not in Cloud: sign in first",
+	"settings.connectors.cloud.unavailable.signin_expired": "Not in Cloud: the sign-in expired; AO renews it while it is open",
+	"chat.connectors.cloudOwner": "Connectors of the person who started this session",
+	"chat.connectors.cloudInUse": "In use",
+	"chat.connectors.cloudUnavailable": "Not in Cloud"
 }

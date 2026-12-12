@@ -38,6 +38,7 @@ type ConnectorService interface {
 	SignOut(ctx context.Context, ref string) (connectors.Connector, error)
 	CallbackURL() string
 	SessionConnectors(ctx context.Context, sessionID string) ([]connectors.SessionConnector, error)
+	CloudExport(ctx context.Context) ([]connectors.CloudConnector, error)
 	ImportCandidates(ctx context.Context) ([]connectors.ImportCandidate, error)
 	Import(ctx context.Context, ids []string, values map[string]map[string]string) ([]connectors.Connector, error)
 	ServeProxy(w http.ResponseWriter, r *http.Request, sessionID, key string)
@@ -68,6 +69,7 @@ func (c *ConnectorsController) Register(r chi.Router) {
 	r.Post("/connectors/{connectorId}/connect/finish", c.finishConnect)
 	r.Post("/connectors/{connectorId}/disconnect", c.disconnect)
 	r.Get("/sessions/{sessionId}/connectors", c.forSession)
+	r.Get("/desktop/connectors/cloud", c.cloudExport)
 	r.Post("/connectors/proposals", c.propose)
 	r.Get("/connectors/proposals/{proposalId}", c.proposal)
 	r.Post("/connectors/proposals/{proposalId}/approve", c.approveProposal)
@@ -111,6 +113,31 @@ func (c *ConnectorsController) forSession(w http.ResponseWriter, r *http.Request
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionConnectorsResponse{Connectors: out})
+}
+
+func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r, http.MethodGet, "/api/v1/desktop/connectors/cloud") {
+		return
+	}
+	all, err := c.Svc.CloudExport(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := make([]CloudConnectorExport, 0, len(all))
+	for _, one := range all {
+		entry := CloudConnectorExport{
+			Key: one.Key, Name: one.Name, Transport: string(one.Transport), URL: one.URL, Headers: one.Headers,
+			Command: one.Command, Args: one.Args, Env: one.Env, ProjectScoped: one.ProjectScoped, SignInMissing: one.SignInMissing,
+		}
+		if !one.ExpiresAt.IsZero() {
+			expires := one.ExpiresAt.UTC()
+			entry.ExpiresAt = &expires
+		}
+		out = append(out, entry)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	envelope.WriteJSON(w, http.StatusOK, CloudConnectorsExportResponse{Connectors: out})
 }
 
 func (c *ConnectorsController) propose(w http.ResponseWriter, r *http.Request) {

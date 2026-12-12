@@ -7556,5 +7556,16 @@
 	"cloudSignInLink.error.network": "O Orchestrator não conseguiu acessar o serviço de login. Verifique sua conexão e tente novamente.",
 	"cloudSignInLink.error.storeUnreadable": "O Orchestrator não conseguiu ler o login salvo agora. Nada foi alterado. Tente novamente em instantes.",
 	"cloudSignInLink.error.other": "O Orchestrator não conseguiu concluir o login. Tente novamente.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Sessões na nuvem",
+	"settings.connectors.cloud.use": "Usar em sessões na nuvem",
+	"settings.connectors.cloud.useBody": "Envia estes conectores, com seus logins e valores, ao Orchestrator Cloud para as sessões que você inicia. Quem compartilha uma sessão com você pode usar as ferramentas, mas nunca vê os valores.",
+	"settings.connectors.cloud.unavailable.local_command": "Fora da nuvem: executa um programa deste computador; na nuvem só rodam pacotes npx",
+	"settings.connectors.cloud.unavailable.local_address": "Fora da nuvem: o endereço está neste computador ou na rede local",
+	"settings.connectors.cloud.unavailable.project_scoped": "Fora da nuvem: limitado a um projeto local",
+	"settings.connectors.cloud.unavailable.signin_missing": "Fora da nuvem: faça login primeiro",
+	"settings.connectors.cloud.unavailable.signin_expired": "Fora da nuvem: o login expirou; o AO o renova enquanto está aberto",
+	"chat.connectors.cloudOwner": "Conectores de quem iniciou esta sessão",
+	"chat.connectors.cloudInUse": "Em uso",
+	"chat.connectors.cloudUnavailable": "Fora da nuvem"
 }

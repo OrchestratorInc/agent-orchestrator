@@ -7318,5 +7318,16 @@
 	"cloudSignInLink.error.network": "Orchestrator がサインインサービスに接続できませんでした。接続を確認してもう一度お試しください。",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator は保存済みのサインイン情報を今は読み込めませんでした。何も変更されていません。しばらくしてからもう一度お試しください。",
 	"cloudSignInLink.error.other": "Orchestrator はサインインを完了できませんでした。もう一度お試しください。",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "クラウドセッション",
+	"settings.connectors.cloud.use": "クラウドセッションで使う",
+	"settings.connectors.cloud.useBody": "これらのコネクタをサインイン情報と値とともに Orchestrator Cloud に送り、あなたが開始するセッションで使います。セッションを共有した相手はツールを使えますが、値を見ることはできません。",
+	"settings.connectors.cloud.unavailable.local_command": "クラウドでは使えません: このコンピュータのプログラムを実行します。クラウドで動くのは npx パッケージだけです",
+	"settings.connectors.cloud.unavailable.local_address": "クラウドでは使えません: アドレスがこのコンピュータまたはローカルネットワーク上にあります",
+	"settings.connectors.cloud.unavailable.project_scoped": "クラウドでは使えません: 1 つのローカルプロジェクトに限定されています",
+	"settings.connectors.cloud.unavailable.signin_missing": "クラウドでは使えません: 先にサインインしてください",
+	"settings.connectors.cloud.unavailable.signin_expired": "クラウドでは使えません: サインインの期限が切れました。AO が開いている間に更新されます",
+	"chat.connectors.cloudOwner": "このセッションを開始した人のコネクタ",
+	"chat.connectors.cloudInUse": "使用中",
+	"chat.connectors.cloudUnavailable": "クラウド外"
 }
