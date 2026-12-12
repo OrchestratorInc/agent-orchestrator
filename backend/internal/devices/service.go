@@ -1304,7 +1304,17 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	var roomErr error
 	var devices []ports.DeviceInfo
 	var listGen uint64
-	if availability(in.Local, platform).Available {
+	hasNamedWithoutPlatform := req.DeviceID != "" && req.Platform == ""
+	shouldList := availability(in.Local, platform).Available
+	if !shouldList && hasNamedWithoutPlatform {
+		for _, a := range in.Local {
+			if a.Available {
+				shouldList = true
+				break
+			}
+		}
+	}
+	if shouldList {
 		s.mu.Lock()
 		listGen = s.bootGen
 		s.mu.Unlock()
@@ -1317,6 +1327,10 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.forgetStoppedLocked(devices, listGen)
 		s.forgetRebootedLocked(devices, listGen)
 		if candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id); err == nil {
+			if hasNamedWithoutPlatform && candidate.Platform != "" {
+				platform = candidate.Platform
+				in.Requested = candidate.Platform
+			}
 			candidateSlot := slot{session: id, platform: candidate.Platform}
 			_, roomErr = s.planRoomLocked(candidateSlot, candidate, s.leasePtrLocked(candidateSlot), devices)
 			if apiErr := (*apierr.Error)(nil); errors.As(roomErr, &apiErr) {

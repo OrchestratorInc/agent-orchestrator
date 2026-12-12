@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -377,4 +379,79 @@ func TestANameBothHeldDevicesShareNeedsAPlatform(t *testing.T) {
 	if got := len(svc.Leases("s-1")); got != 2 {
 		t.Fatalf("leases = %d, want both still held", got)
 	}
+}
+
+func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
+	iosOnlyWorkspace := t.TempDir()
+	if err := os.Mkdir(filepath.Join(iosOnlyWorkspace, "App.xcodeproj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessions := func(context.Context, domain.SessionID) (SessionInfo, error) {
+		return SessionInfo{WorkspacePath: iosOnlyWorkspace}, nil
+	}
+	androidOnlyProvider := func() *fakeProvider {
+		return &fakeProvider{
+			platforms: []ports.DevicePlatformAvailability{
+				{Platform: ports.DevicePlatformIOS, Available: false, Reason: "Xcode is missing."},
+				{Platform: ports.DevicePlatformAndroid, Available: true},
+			},
+			devices: []ports.DeviceInfo{
+				{ID: "pixel", Name: "pixel", Platform: ports.DevicePlatformAndroid},
+			},
+		}
+	}
+
+	t.Run("unnamed_request_keeps_project_preference_rejection", func(t *testing.T) {
+		p := androidOnlyProvider()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Open(context.Background(), "s-1", OpenRequest{}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
+			t.Fatalf("unnamed open = %v, want NO_DEVICE_AVAILABLE", err)
+		}
+	})
+
+	t.Run("named_device_with_explicit_platform_succeeds", func(t *testing.T) {
+		p := androidOnlyProvider()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel", Platform: ports.DevicePlatformAndroid})
+		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
+			t.Fatalf("opened %+v, want android pixel", got.Device)
+		}
+	})
+
+	t.Run("named_device_on_project_platform_succeeds", func(t *testing.T) {
+		p := dualFleet()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+		if got.Device.ID != "A" || got.Device.Platform != ports.DevicePlatformIOS {
+			t.Fatalf("opened %+v, want ios A", got.Device)
+		}
+	})
+
+	t.Run("named_device_on_available_other_platform_without_flag", func(t *testing.T) {
+		p := androidOnlyProvider()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixel"})
+		if err != nil {
+			t.Fatalf("open named android device without platform flag failed: %v (apiCode=%s)", err, apiCode(err))
+		}
+		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
+			t.Fatalf("opened %+v, want android pixel", got.Device)
+		}
+	})
 }
