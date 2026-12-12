@@ -510,10 +510,12 @@ export const AgentZap: AppIcon = forwardRef<SVGSVGElement, AppIconProps>(({ abso
 			aria-hidden={rest["aria-label"] ? undefined : true}
 			style={{ aspectRatio: `${AGENT_ZAP_WIDTH} / 21.6`, ...style }}
 			{...rest}
-			className={cn("icon", "icon-agent-zap", className)}
+			className={cn("icon", className)}
 		>
 			<mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="24">
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<rect x="0" y="0" width="40" height="24" fill="white" />
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<path d={BOLT} transform={bolt} fill="black" stroke="black" strokeWidth={stroke * 3} />
 			</mask>
 			{/* Lucide's bot. Its own fill="none" keeps it an outline when the icon is filled. */}

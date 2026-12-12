@@ -223,7 +223,7 @@ export function ReviewerPicker({
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
 				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
 			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
+			<OptionMenuContent align="end" steady className="w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
 				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>

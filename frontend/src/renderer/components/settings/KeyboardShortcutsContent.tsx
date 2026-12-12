@@ -419,7 +419,7 @@ export function KeyboardShortcutsContent({
 							<Button type="button" variant="quiet" size="default" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-icon-md" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
 						</div>
 						<span className="text-xs text-settings-muted" aria-live="polite">{t("shortcut.resultCount", { count: filteredShortcuts.length })}</span>
-						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
+						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "harness-list-scrollbar")}>
 						{filteredShortcuts.length > 0 ? <>
 				{SHORTCUT_CATEGORIES.map((category) => {
 					const shortcuts = filteredShortcuts.filter((shortcut) => shortcut.category === category);
@@ -433,7 +433,7 @@ export function KeyboardShortcutsContent({
 								const isRecording = recording?.id === shortcut.id;
 								const isExpanded = expanded === shortcut.id;
 								const label = shortcutLabel(shortcut.id, t);
-								return <div className={cn("shortcut-item", isRecording && "is-recording")} key={shortcut.id}>
+								return <div key={shortcut.id}>
 									<div className={cn(HARNESS_CARD_ROW_CLASS, "flex-wrap gap-x-4 gap-y-2")}>
 										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm leading-5 text-settings-label [overflow-wrap:anywhere]"><span>{label}</span>{modified ? <span className="shortcut-modified">{t("shortcut.modified")}</span> : null}{savingId === shortcut.id ? <span className="text-control text-muted-foreground" role="status">{t("shortcut.saving")}</span> : null}</div>
 										<div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">

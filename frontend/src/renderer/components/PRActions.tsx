@@ -28,6 +28,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 
 type PRMergeMethod = "squash" | "merge" | "rebase";
 type PRStateAction = "close" | "reopen" | "ready" | "draft";
@@ -561,9 +562,9 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 		<>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<button
+					<Pressable
 						aria-label={t("pr.tab.state.menu", { number: pr.number, state: label })}
-						className={cn(pill, "transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60")}
+						className={cn("text-center", pill, "transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60")}
 						data-testid="pr-state"
 						disabled={change.isPending}
 						type="button"
@@ -571,7 +572,7 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 						{change.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <Icon aria-hidden="true" className="size-icon-sm" />}
 						{label}
 						<ChevronDown aria-hidden="true" className="size-icon-xs" />
-					</button>
+					</Pressable>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="start" className="min-w-44">
 					{actions.map(({ key, label: actionLabel, icon: ActionIcon, destructive }) => (

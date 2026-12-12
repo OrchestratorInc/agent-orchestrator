@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { endpointHost, endpointSaved } from "./harness/CustomEndpointMethod";
 import { HarnessLoginPanel } from "./harness/HarnessLoginPanel";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness/harness-ui";
+import { Pressable } from "../ui/pressable";
 
 const providerNames = agentAccountProviderNames;
 
@@ -535,7 +536,7 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 		<span className="min-w-0">
 			{age ? `${age} · ${problem.text}` : problem.text}
-			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><button type="button" className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
+			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
 		</span>
 	</p>;
 }

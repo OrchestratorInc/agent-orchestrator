@@ -1,0 +1,189 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"jsPlugins": [
+		"@shadcn/lint",
+		"./oxlint-plugin-ao/index.mjs"
+	],
+	"categories": {
+		"correctness": "off"
+	},
+	"ignorePatterns": [
+		"**/*.test.ts",
+		"**/*.test.tsx",
+		"**/routeTree.gen.ts"
+	],
+	"settings": {
+		"shadcn": {
+			"componentImports": [
+				"(^|/)ui/[a-z-]+$"
+			],
+			"ignoreImports": [
+				"(^|/)ui/pressable$"
+			],
+			"note": "See DESIGN.md for the design rules and approved exceptions."
+		}
+	},
+	"rules": {
+		"ao/no-hover-motion": "error",
+		"ao/no-decorative-gradient": "error",
+		"ao/motion-tokens": "error",
+		"ao/no-uppercase-labels": "error",
+		"ao/no-raw-button": "error",
+		"ao/no-unscoped-has": "error",
+		"ao/require-suppression-reason": "error",
+		"no-restricted-imports": [
+			"error",
+			{
+				"paths": [
+					{
+						"name": "lucide-react",
+						"message": "Import icons from @/components/app-icons, which owns the icon set (ICONS.md). Add a missing icon there."
+					},
+					{
+						"name": "@mynaui/icons-react",
+						"message": "Import icons from @/components/app-icons, which owns the icon set (ICONS.md). Add a missing icon there."
+					}
+				],
+				"patterns": [
+					{
+						"group": [
+							"**/ui/*",
+							"./ui/*",
+							"@/components/ui/*"
+						],
+						"importNames": [
+							"buttonVariants",
+							"badgeVariants",
+							"toggleVariants"
+						],
+						"message": "Render the components/ui export instead of borrowing its class recipe: <Button asChild>, <Badge>, <Toggle>."
+					}
+				]
+			}
+		],
+		"shadcn/no-raw-colors": "error",
+		"shadcn/no-unknown-classes": [
+			"error",
+			{
+				"allow": [
+					"ao-markdown",
+					"center-panel-shell--fullscreen",
+					"chat-diff-removed-bar",
+					"diff-code",
+					"markdown-body",
+					"markdown-code",
+					"nightly-warning",
+					"session-tab-scroll-region",
+					"session-topbar-session-chrome",
+					"shortcut-alternative",
+					"shortcut-empty",
+					"shortcut-error",
+					"shortcut-fixed",
+					"shortcut-keys",
+					"shortcut-list-column",
+					"shortcut-manage-actions",
+					"shortcut-manage-binding",
+					"shortcut-management",
+					"shortcut-modified",
+					"shortcut-or",
+					"shortcut-recorder",
+					"shortcut-recording-help",
+					"shortcut-row-error",
+					"shortcut-toolbar",
+					"shortcut-unassigned",
+					"shortcuts-settings",
+					"terminal-xterm-host",
+					"textLayer",
+					"welcome-prompt-suggestion"
+				]
+			}
+		],
+		"shadcn/no-arbitrary-values": "warn",
+		"shadcn/no-restyle": [
+			"warn",
+			{
+				"allow": [
+					"layout"
+				]
+			}
+		],
+		"shadcn/no-inline-styles": "warn",
+		"shadcn/require-static-classes": "warn"
+	},
+	"overrides": [
+		{
+			"files": [
+				"src/renderer/components/ui/**"
+			],
+			"rules": {
+				"shadcn/no-restyle": "off",
+				"shadcn/no-arbitrary-values": "off",
+				"shadcn/require-static-classes": "off",
+				"ao/no-raw-button": "off",
+				"no-restricted-imports": "off"
+			}
+		},
+		{
+			"files": [
+				"src/renderer/components/app-icons.tsx",
+				"src/renderer/components/icons/**"
+			],
+			"rules": {
+				"no-restricted-imports": "off"
+			}
+		},
+		{
+			"files": [
+				"src/renderer/components/onboarding/OnboardingSchematic.tsx",
+				"src/renderer/components/onboarding/OnboardingPreviews.tsx",
+				"src/renderer/components/onboarding/OnboardingPhone.tsx"
+			],
+			"rules": {
+				"ao/no-raw-button": "off",
+				"ao/no-uppercase-labels": "off",
+				"ao/motion-tokens": "off",
+				"ao/no-decorative-gradient": "off"
+			}
+		},
+		{
+			"files": [
+				"src/renderer/components/ArtifactFindScope.tsx",
+				"src/renderer/components/FindBar.tsx",
+				"src/renderer/components/InspectorInfoRow.tsx",
+				"src/renderer/components/PRActions.tsx",
+				"src/renderer/components/PRCardDetails.tsx",
+				"src/renderer/components/PRCommentComposer.tsx",
+				"src/renderer/components/PRComments.tsx",
+				"src/renderer/components/PRDescriptionBody.tsx",
+				"src/renderer/components/PRDescriptionImage.tsx",
+				"src/renderer/components/PRImageGallery.tsx",
+				"src/renderer/components/PRPills.tsx",
+				"src/renderer/components/PRStack.tsx",
+				"src/renderer/components/chat/StagedAttachmentItems.tsx",
+				"src/renderer/components/diffs/DiffThreadCard.tsx",
+				"src/renderer/components/review/ReviewComments.tsx",
+				"src/renderer/components/usage/CloudUsageLimits.tsx",
+				"src/renderer/components/usage/UsageLimits.tsx",
+				"src/renderer/components/usage/UsagePrices.tsx",
+				"src/renderer/components/usage/UsageSpend.tsx",
+				"src/renderer/components/usage/UsageView.tsx",
+				"src/renderer/hooks/useChatFind.tsx"
+			],
+			"rules": {
+				"no-restricted-imports": "off"
+			}
+		},
+		{
+			"files": [
+				"src/renderer/components/BrowserPanel.tsx",
+				"src/renderer/components/CloudLocalSignInDialog.tsx",
+				"src/renderer/components/CreateProjectFlow.tsx",
+				"src/renderer/components/ImageDiffView.tsx",
+				"src/renderer/components/TerminalPane.tsx"
+			],
+			"rules": {
+				"ao/no-uppercase-labels": "off"
+			}
+		}
+	]
+}

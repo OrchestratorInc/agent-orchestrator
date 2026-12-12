@@ -1242,7 +1242,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const annotationIdle = annotationState.count === 0 && !annotationState.hasDraft;
 	const annotationToolbar = (
 		<div className="browser-panel__toolbar browser-panel__toolbar--annotation">
-			<div className="browser-panel__annotation-actions browser-panel__annotation-actions--leading">
+			<div className="browser-panel__annotation-actions">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1348,8 +1348,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		<div
 			className={cn(
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-				poppedOut && "browser-panel--popped-out",
-				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
 			data-browser-native-page={active && navState.url ? "live" : "empty"}

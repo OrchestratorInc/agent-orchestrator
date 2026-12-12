@@ -1687,10 +1687,10 @@ export const ComposerEditor = forwardRef<
 				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
 					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
 					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
-						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
+						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-none"}>
 							<FadingPlaceholder text={placeholder} />
 						</span>
-						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
+						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-none" : "opacity-0 blur-[2px]"}>
 							{t("chat.dictation.placeholder")}
 						</span>
 					</span>

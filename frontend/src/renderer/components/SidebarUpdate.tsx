@@ -7,7 +7,7 @@ import { requestUpdateDownload } from "../hooks/useUpdateStatus";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { buttonVariants } from "./ui/button";
+import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -184,13 +184,12 @@ function UpdateActionLabel({
 	variant: "primary" | "secondary";
 }) {
 	return (
-		<span
-			aria-hidden="true"
-			className={cn(buttonVariants({ variant, size: "xs" }), "pointer-events-none px-2 [&_svg]:size-icon-sm")}
-		>
-			{icon}
-			{label}
-		</span>
+		<Button asChild className="pointer-events-none" size="xs" variant={variant}>
+			<span aria-hidden="true">
+				{icon}
+				{label}
+			</span>
+		</Button>
 	);
 }
 
@@ -249,7 +248,7 @@ export function SidebarUpdateRow({
 		const version = displayVersion(action.version);
 		title = t("shell.updateReady");
 		// The one thing to do next, said in words: it restarts the app.
-		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" />} label={t("shell.updateRestart")} variant="primary" />;
+		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" className="size-icon-sm" />} label={t("shell.updateRestart")} variant="primary" />;
 		press = {
 			label: version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate"),
 			onClick: onRequestInstall,
@@ -260,7 +259,7 @@ export function SidebarUpdateRow({
 		const retryLabel = t("shell.updateRetry");
 		glyph = (
 			<UpdateActionLabel
-				icon={<RotateCcw aria-hidden="true" className="text-destructive" />}
+				icon={<RotateCcw aria-hidden="true" className="size-icon-sm text-destructive" />}
 				label={retryLabel}
 				variant="secondary"
 			/>
