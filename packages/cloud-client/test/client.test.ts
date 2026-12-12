@@ -25,8 +25,8 @@ describe("CloudClient", () => {
   it("creates orchestrators and changes their identity, repositories and chat", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
-    await client.createOrchestrator("org/1", { name: "Nova", color: "violet" }, { idempotencyKey: "key-1" });
-    await client.updateProjectBot("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
+    await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
     await client.listProjectRepositories("org/1", "project/1");
     await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
     await client.removeProjectRepository("org/1", "project/1", "api/v2");
@@ -34,7 +34,7 @@ describe("CloudClient", () => {
     const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
     expect(calls).toEqual([
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
-      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/bot"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
       ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
       ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],

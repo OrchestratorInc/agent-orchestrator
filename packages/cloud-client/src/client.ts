@@ -24,7 +24,7 @@ import type {
   EnsureChatOrchestratorResult,
   ProjectRepositoryChange,
   ProjectRepositoryList,
-  UpdateProjectBotInput,
+  SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
   CurrentAccount,
@@ -248,8 +248,8 @@ export class CloudClient {
   }
 
   /** Changes the name, look, objective or setup state of the project's orchestrator. */
-  updateProjectBot(orgId: string, projectId: string, input: UpdateProjectBotInput, options: RequestOptions = {}): Promise<{ project: Project }> {
-    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/bot`), {
+  setOrchestratorIdentity(orgId: string, projectId: string, input: SetOrchestratorIdentityInput, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/identity`), {
       method: "PATCH", body: input, signal: options.signal,
     });
   }

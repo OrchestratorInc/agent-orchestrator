@@ -1131,7 +1131,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (bot). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. name, color and objective set the identity; config may not carry bot (nor source, layout, repos or the legacy coder.extraRepos), so there is one source for it and the project starts with no repository (422 validation_error otherwise). */
+        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (identity). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. name, color and objective set the identity; config may not carry identity (nor source, layout, repos or the legacy coder.extraRepos), so there is one source for it and the project starts with no repository (422 validation_error otherwise). orchestratorId keeps the permanent id of an orchestrator that already has one, such as a local orchestrator moving to Cloud; without it the orchestrator gets a new one. */
         post: operations["createOrchestrator"];
         delete?: never;
         options?: never;
@@ -1139,7 +1139,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/bot": {
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/identity": {
         parameters: {
             query?: never;
             header?: never;
@@ -1155,8 +1155,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Change how Orchestrator V2 shows the project's orchestrator: its name, look, objective and whether its first-open setup is done. Omitted or null fields are kept; an empty name goes back to the project's name. The objective is added to the orchestrator's instructions, so only the owner of a private orchestrator or an organization owner or admin may change it (403 admin_required). A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. Not offered for a standalone agent (404). */
-        patch: operations["updateProjectBot"];
+        /** @description Change how Orchestrator V2 shows the project's orchestrator: its name, look, objective and whether its first-open setup is done. Omitted or null fields are kept; an empty name goes back to the project's name. The objective is added to the orchestrator's instructions, so only the owner of a private orchestrator or an organization owner or admin may change it (403 admin_required). A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. Fields this version does not know, stored in config.identity by a newer client, are kept. A stored config that cannot be read refuses the change with 409 project_config_unreadable and is left as it is. An edit is a use in Orchestrator V2, so the orchestrator gets its permanent orchestratorId if it has none. Not offered for a standalone agent (404). */
+        patch: operations["setOrchestratorIdentity"];
         trace?: never;
     };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
@@ -5461,7 +5461,7 @@ export interface components {
             source?: string;
             layout?: components["schemas"]["ProjectLayout"];
             defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
-            bot?: components["schemas"]["ProjectBotConfig"];
+            identity?: components["schemas"]["OrchestratorIdentity"];
         } & {
             [key: string]: unknown;
         };
@@ -5936,6 +5936,8 @@ export interface components {
             config?: components["schemas"]["ProjectSettingsConfigPatch"];
         };
         CreateStandaloneProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             displayName: string;
             config?: components["schemas"]["ProjectConfig"];
         };
@@ -5955,8 +5957,14 @@ export interface components {
             /** @description False for an additional repository that could not be cloned. */
             present: boolean;
         };
-        /** @description How Orchestrator V2 shows the project's orchestrator. name is the project's displayName until one is set (nameSet); color is a palette token, optionally ".character". */
-        ProjectBotIdentity: {
+        /**
+         * Format: uuid
+         * @description An orchestrator's permanent id: set the first time the project is used in Orchestrator V2 (ensure-chat, an identity edit, or an orchestrator made in V2) and never changed after. It is the same id a local orchestrator has, kept when the orchestrator moves to Cloud. Unique in the organization; another project's id is refused with 409 orchestrator_id_taken.
+         */
+        OrchestratorId: string;
+        /** @description Who the project's orchestrator is in Orchestrator V2. name is the project's displayName until one is set (nameSet); color is a look token, "colour" or "colour.character". */
+        OrchestratorIdentityView: {
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             name: string;
             color: string;
             objective?: string;
@@ -5964,21 +5972,25 @@ export interface components {
             setUp: boolean;
             nameSet: boolean;
         };
-        /** @description The stored part of ProjectBotIdentity. Written with PATCH .../bot, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. */
-        ProjectBotConfig: {
+        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB. */
+        OrchestratorIdentity: {
             name?: string;
             color?: string;
             objective?: string;
             setUp?: boolean;
+        } & {
+            [key: string]: unknown;
         };
         CreateOrchestratorInput: {
             name: string;
             color: string;
             objective?: string;
-            /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying bot, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
+            /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
         };
-        UpdateProjectBotInput: {
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed before they are checked. */
+        SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
             objective?: string | null;
@@ -6042,7 +6054,7 @@ export interface components {
             standaloneAgent?: boolean;
             /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
             privateOrchestrator?: boolean;
-            bot?: components["schemas"]["ProjectBotIdentity"];
+            identity?: components["schemas"]["OrchestratorIdentityView"];
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -6052,6 +6064,8 @@ export interface components {
             updatedAt: string;
         };
         CreateProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             displayName: string;
             /** Format: uri */
             repositoryUrl: string;
@@ -6312,6 +6326,8 @@ export interface components {
             page: components["schemas"]["PageInfo"];
         };
         CreateGitHubProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             githubRepositoryId: string;
             displayName?: string;
             config?: {
@@ -12066,7 +12082,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    updateProjectBot: {
+    setOrchestratorIdentity: {
         parameters: {
             query?: never;
             header?: never;
@@ -12078,7 +12094,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateProjectBotInput"];
+                "application/json": components["schemas"]["SetOrchestratorIdentityInput"];
             };
         };
         responses: {
