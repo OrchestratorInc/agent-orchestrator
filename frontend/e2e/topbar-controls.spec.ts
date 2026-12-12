@@ -11,11 +11,10 @@ for (const mode of ["light", "dark"]) {
 			localStorage.setItem("ao.theme", theme);
 		}, mode);
 		await page.goto("/#/projects/ao-demo/sessions/demo-working");
-		await expect(page.locator(".workspace-topbar-actions").first()).toBeVisible({ timeout: 20_000 });
-		await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, mode);
-		const actions = page.locator(".center-panel-shell--floating-topbar .workspace-topbar-actions");
-		const button = actions.locator("button.group\\/button:not(:disabled)").first();
-		await expect(button).toBeVisible();
+		const actions = page.locator(".center-panel-shell--floating-topbar").getByTestId("session-topbar-host").locator(".workspace-topbar-actions");
+		const button = actions.getByRole("button", { name: /^Open orchestrator/ });
+		await expect(button).toBeVisible({ timeout: 20_000 });
+		await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
 		if (mode === "light") {
 			const foreground = await button.evaluate((element) => {
 				const reference = document.createElement("span");
@@ -31,19 +30,17 @@ for (const mode of ["light", "dark"]) {
 		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
 		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
 		await button.hover();
-		const expectedHover = await button.evaluate((element) => {
-			const reference = document.createElement("span");
-			reference.style.backgroundColor = "var(--color-interactive-hover)";
-			element.append(reference);
-			const color = getComputedStyle(reference).backgroundColor;
-			reference.remove();
-			return color;
-		});
-		// The theme was switched just above and the fill can lag that switch, so a
-		// slow runner can still read the old theme's tint on the first look.
-		await expect
-			.poll(() => button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor))
-			.toBe(expectedHover);
+		await expect(async () => {
+			const { actual, expected } = await button.evaluate((element) => {
+				const reference = document.createElement("span");
+				reference.style.backgroundColor = "var(--color-interactive-hover)";
+				element.append(reference);
+				const expected = getComputedStyle(reference).backgroundColor;
+				reference.remove();
+				return { actual: getComputedStyle(element, "::before").backgroundColor, expected };
+			});
+			expect(actual).toBe(expected);
+		}).toPass({ timeout: 5_000 });
 		await expect(actions.getByRole("button", { name: "Open in Cursor", exact: true })).toHaveCount(0);
 		await button.evaluate((element) => {
 			const clone = element.cloneNode(true) as HTMLButtonElement;
