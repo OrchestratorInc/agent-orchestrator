@@ -464,4 +464,83 @@ describe("step rows and their threads", () => {
 		expect(chips).toEqual(["a/index.ts", "b/index.ts", "app.ts"]);
 	});
 
+	it("renders web search query and source URLs from rawOutput.action when content is absent", () => {
+		const output = JSON.stringify({
+			action: {
+				type: "search",
+				query: "Go slices",
+				sources: [{ url: "https://go.dev/blog/slices-intro" }, { url: "https://pkg.go.dev/slices" }],
+			},
+		});
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "Web search:",
+					detail: {
+						providerToolName: "WebSearch",
+						toolKind: "fetch",
+						input: { backend: true, variant: "WebSearch" },
+						output,
+					},
+				})}
+			/>,
+		);
+		const toggle = container.querySelector("button[aria-expanded]") as HTMLButtonElement | null;
+		expect(toggle).not.toBeNull();
+		expect(toggle!.textContent).toContain("Go slices");
+		fireEvent.click(toggle!);
+		expect(container.textContent).toContain("https://go.dev/blog/slices-intro");
+		expect(container.textContent).toContain("https://pkg.go.dev/slices");
+	});
+
+	it("does not render raw fetch output or repeat sources already represented by a result", () => {
+		const output = JSON.stringify({
+			action: {
+				type: "search",
+				query: "Go slices",
+				sources: [{ url: "https://go.dev/blog/slices-intro" }],
+			},
+		});
+		const { container, unmount } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "Web search:",
+					detail: {
+						providerToolName: "WebSearch",
+						toolKind: "fetch",
+						input: { query: "Go slices" },
+						output,
+						result: { answer: "Found the documentation." },
+					},
+				})}
+			/>,
+		);
+		const toggle = container.querySelector("button[aria-expanded]") as HTMLButtonElement | null;
+		expect(toggle).not.toBeNull();
+		fireEvent.click(toggle!);
+		expect(container.textContent).toContain("Result");
+		expect(container.textContent).not.toContain("https://go.dev/blog/slices-intro");
+		expect(container.textContent).not.toContain('"action"');
+		unmount();
+
+		const plainOutput = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "Web search:",
+					detail: {
+						providerToolName: "WebSearch",
+						toolKind: "fetch",
+						input: { query: "Go slices" },
+						output: "plain text that should not be shown",
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(plainOutput.container.querySelector("button[aria-expanded]")!);
+		expect(plainOutput.container.textContent).not.toContain("plain text that should not be shown");
+		expect(plainOutput.container.textContent).not.toContain("Output");
+	});
 });

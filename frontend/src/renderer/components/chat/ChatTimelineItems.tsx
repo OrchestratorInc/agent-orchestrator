@@ -181,7 +181,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
+import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, webSearchActionFromOutput, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -3913,12 +3913,28 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+function toolBodyContent(detail: ConversationActivity["detail"] | undefined): unknown {
+	if (present(detail?.content)) return detail?.content;
+	if (
+		present(detail?.result) ||
+		detail?.outputTruncated ||
+		typeof detail?.output !== "string" ||
+		!detail.output.trim() ||
+		(detail.toolKind !== "fetch" && detail.providerToolName !== "WebSearch" && detail.providerToolName !== "web_search")
+	) {
+		return undefined;
+	}
+	const ws = webSearchActionFromOutput(detail.output);
+	if (ws && ws.urls.length > 0) return ws.urls.join("\n");
+	return undefined;
+}
+
 function mcpToolHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	return Boolean(
 		present(mcpToolArguments(activity)) ||
 		present(detail?.result) ||
-		present(detail?.content) ||
+		present(toolBodyContent(detail)) ||
 		detail?.error ||
 		detail?.progress,
 	);
@@ -3928,6 +3944,7 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
+	const content = toolBodyContent(detail);
 	const read = toolFileRead(activity);
 	if (read) {
 		return (
@@ -3947,7 +3964,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			{present(detail?.result) ? (
 				<JsonPayload label="Result" value={detail?.result} />
 			) : null}
-			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
+			{present(content) ? <ToolContent value={content} /> : null}
 			{detail?.progress ? (
 				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
 					<ChatBoxHeader

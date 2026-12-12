@@ -606,6 +606,73 @@ describe("activityToolStep", () => {
 			extraCount: 3,
 			icon: "search",
 		});
+
+		// Grok ACP WebSearch without input.query reads query from detail.query or rawOutput.action.
+		const grokOutput = JSON.stringify({ action: { type: "search", query: "Go slices", sources: [{ url: "https://go.dev/blog/slices-intro" }] } });
+		const grokStep = activityToolStep(commandActivity({
+			summary: "Web search:",
+			detail: { providerToolName: "WebSearch", toolKind: "fetch", input: { backend: true, variant: "WebSearch" }, output: grokOutput },
+		}))!;
+		expect(text(grokStep, "done")).toBe("Searched the web for Go slices");
+		expect(text(grokStep, "live")).toBe("Searching the web for Go slices");
+		expect(grokStep.icon).toBe("web");
+
+		for (const type of ["open_page", "find_in_page"]) {
+			const page = activityToolStep(commandActivity({
+				summary: "Run browser_step",
+				detail: {
+					toolKind: "fetch",
+					input: {},
+					output: JSON.stringify({ action: { type, url: "https://go.dev/blog" } }),
+				},
+			}))!;
+			expect(text(page, "done")).toBe("Fetched go.dev");
+		}
+
+		const untypedAction = activityToolStep(commandActivity({
+			summary: "Run browser_step",
+			detail: {
+				toolKind: "fetch",
+				input: {},
+				output: JSON.stringify({ action: { url: "https://app.test" } }),
+			},
+		}))!;
+		expect(text(untypedAction, "done")).toBe("Used browser step");
+
+		const unrelatedSearch = activityToolStep(commandActivity({
+			summary: "Run browser_step",
+			detail: {
+				toolKind: "other",
+				input: {},
+				output: JSON.stringify({ action: { type: "search", query: "not a web search" } }),
+			},
+		}))!;
+		expect(text(unrelatedSearch, "done")).toBe("Used browser step");
+
+		const truncated = activityToolStep(commandActivity({
+			summary: "Web search:",
+			detail: {
+				providerToolName: "WebSearch",
+				toolKind: "fetch",
+				input: { backend: true, variant: "WebSearch" },
+				output: grokOutput,
+				outputTruncated: true,
+			},
+		}))!;
+		expect(text(truncated, "done")).toBe("Searched the web");
+
+		for (const detail of [
+			{ providerToolName: "WebSearch", toolKind: "fetch" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ providerToolName: "web_search", toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+		]) {
+			const step = activityToolStep(commandActivity({ summary: "Web search:", detail }))!;
+			expect(text(step, "done")).toBe("Searched the web for Go slices");
+			expect(step.icon).toBe("web");
+		}
+
+		// File search remains unaffected.
+		expect(text(activityToolStep(toolActivity("Grep", "search", { pattern: "Go slices" }))!, "done")).toBe("Searched for Go slices");
 	});
 
 	it("names reads, searches and fetches like the commands that do the same", () => {
