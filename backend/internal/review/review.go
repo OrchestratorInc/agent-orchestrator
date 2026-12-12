@@ -1270,8 +1270,12 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 			continue
 		}
 		if !busy {
-			if err := e.recordChatReviewerStopped(ctx, review); err != nil {
-				recoveryErrors = append(recoveryErrors, errors.Errorf("record idle reviewer %s: %w", review.ID, err))
+			stopper, ok := e.launcher.(idleChatStopper)
+			if !ok || (review.ControllerGeneration == "" && review.ReviewerHandleID == "") {
+				continue
+			}
+			if err := e.stopIdleChatReviewer(ctx, stopper, review, 0); err != nil {
+				recoveryErrors = append(recoveryErrors, errors.Errorf("stop idle reviewer %s: %w", review.ID, err))
 			}
 			continue
 		}
@@ -1283,18 +1287,6 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 		}
 	}
 	return errors.Join(recoveryErrors...)
-}
-
-// recordChatReviewerStopped clears what marks an idle chat reviewer as
-// running. Its conversation ids stay, so it can resume.
-func (e *Engine) recordChatReviewerStopped(ctx stdctx.Context, review domain.Review) error {
-	if review.ControllerGeneration == "" && review.ReviewerHandleID == "" {
-		return nil
-	}
-	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
-		return err
-	}
-	return e.store.ClearReviewerHandleByHarness(ctx, review.SessionID, review.Harness)
 }
 
 // ResumeChatReviewer restarts a stopped chat reviewer on its saved conversation.
@@ -1352,7 +1344,10 @@ func (e *Engine) stopIdleChatReviewer(ctx stdctx.Context, stopper idleChatStoppe
 	if err != nil || !stopped {
 		return err
 	}
-	return e.recordChatReviewerStopped(ctx, review)
+	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+		return err
+	}
+	return e.store.ClearReviewerHandleByHarness(ctx, review.SessionID, review.Harness)
 }
 
 func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domain.Review) error {
