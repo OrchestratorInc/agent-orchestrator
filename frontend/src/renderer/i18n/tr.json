@@ -7281,6 +7281,10 @@
 	"files.openInDefaultApp": "Varsayılan uygulamada aç",
 	"files.defaultApp.executableRevealed": "{{name}} içinde gösterildi — çalıştırılabilir dosyalar otomatik olarak açılmaz.",
 	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı",
+	"settings.models.unverifiedEfforts": "Doğrulanmadı — sağlayıcı düzeyleri bildirmedi",
+	"settings.models.unverifiedTag": "doğrulanmadı",
+	"settings.models.customEffortPlaceholder": "Özel düzey…",
+	"common.apply": "Uygula",
 	"cloudSignInLink.title": "Oturum açmayı tamamla",
 	"cloudSignInLink.description": "Oturum açtıktan sonra Orchestrator açılmadıysa tarayıcınız oturum açmayı uygulamaya geri veremedi. Burada tamamlayabilirsiniz:",
 	"cloudSignInLink.stepFindPage": "Tarayıcınızda \"You're signed in\" yazan sayfaya gidin.",
@@ -7298,5 +7302,6 @@
 	"cloudSignInLink.error.network": "Orchestrator oturum açma hizmetine ulaşamadı. Bağlantınızı kontrol edip yeniden deneyin.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator kayıtlı oturum açma bilgisini şu anda okuyamadı. Hiçbir şey değiştirilmedi. Birazdan tekrar deneyin.",
 	"cloudSignInLink.error.other": "Orchestrator oturum açmayı tamamlayamadı. Yeniden deneyin.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Uygula"
 }

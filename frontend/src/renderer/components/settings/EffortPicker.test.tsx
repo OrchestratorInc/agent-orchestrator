@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
-import { EffortPicker } from "./EffortPicker";
+import { CUSTOM_EFFORT_MAX_LENGTH, EffortPicker, normalizeCustomEffort } from "./EffortPicker";
 
 describe("EffortPicker", () => {
 	it("shows concrete effort names without default labels", async () => {
@@ -72,6 +72,29 @@ describe("EffortPicker", () => {
 		} finally {
 			await appI18n.changeLanguage("en");
 		}
+	});
+
+	it("normalizes a typed effort to the level that is sent", () => {
+		expect(normalizeCustomEffort(" High ")).toBe("high");
+		expect(normalizeCustomEffort("Extra High")).toBe("xhigh");
+		expect(normalizeCustomEffort("default")).toBeUndefined();
+		expect(normalizeCustomEffort("   ")).toBeUndefined();
+		expect(normalizeCustomEffort("x".repeat(CUSTOM_EFFORT_MAX_LENGTH + 1))).toBeUndefined();
+	});
+
+	it.each(["__proto__", "constructor"])("preserves %s as a custom effort string", (value) => {
+		expect(normalizeCustomEffort(value)).toBe(value);
+	});
+
+	it("applies a typed effort and closes the menu", async () => {
+		const change = vi.fn();
+		render(<EffortPicker value="" choices={[{ value: "low" }, { value: "high" }]} unverified onChange={change} />);
+		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort…" }));
+		await userEvent.type(screen.getByLabelText("Custom effort…"), "High");
+		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+		expect(change).toHaveBeenCalledWith("high");
+		expect(screen.queryByLabelText("Custom effort…")).not.toBeInTheDocument();
 	});
 
 	it("ignores a prose default description instead of showing it as the label", () => {

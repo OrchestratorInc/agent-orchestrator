@@ -7301,6 +7301,10 @@
 	"files.openInDefaultApp": "デフォルトのアプリで開く",
 	"files.defaultApp.executableRevealed": "{{name}} で表示しました — 実行可能ファイルは自動的に開きません。",
 	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした",
+	"settings.models.unverifiedEfforts": "未検証 — プロバイダーからレベルが報告されていません",
+	"settings.models.unverifiedTag": "未検証",
+	"settings.models.customEffortPlaceholder": "カスタム推論レベル…",
+	"common.apply": "適用",
 	"cloudSignInLink.title": "サインインを完了",
 	"cloudSignInLink.description": "サインイン後に Orchestrator が開かなかった場合、ブラウザーがサインインをアプリに戻せませんでした。ここで完了できます。",
 	"cloudSignInLink.stepFindPage": "ブラウザーで「You're signed in」と表示されたページを開きます。",
@@ -7318,5 +7322,6 @@
 	"cloudSignInLink.error.network": "Orchestrator がサインインサービスに接続できませんでした。接続を確認してもう一度お試しください。",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator は保存済みのサインイン情報を今は読み込めませんでした。何も変更されていません。しばらくしてからもう一度お試しください。",
 	"cloudSignInLink.error.other": "Orchestrator はサインインを完了できませんでした。もう一度お試しください。",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "適用"
 }

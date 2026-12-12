@@ -7539,6 +7539,10 @@
 	"files.openInDefaultApp": "Abrir en la app predeterminada",
 	"files.defaultApp.executableRevealed": "Mostrado en {{name}} — los archivos ejecutables no se abren automáticamente.",
 	"files.defaultApp.openFailed": "No se pudo abrir el archivo en la app predeterminada",
+	"settings.models.unverifiedEfforts": "Sin verificar — el proveedor no informó niveles de esfuerzo",
+	"settings.models.unverifiedTag": "sin verificar",
+	"settings.models.customEffortPlaceholder": "Esfuerzo personalizado…",
+	"common.apply": "Aplicar",
 	"cloudSignInLink.title": "Termina de iniciar sesión",
 	"cloudSignInLink.description": "Si Orchestrator no se abrió después de iniciar sesión, tu navegador no pudo devolver el inicio de sesión. Puedes terminarlo aquí:",
 	"cloudSignInLink.stepFindPage": "En el navegador, ve a la página que dice \"You're signed in\".",
@@ -7556,5 +7560,6 @@
 	"cloudSignInLink.error.network": "Orchestrator no pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e inténtalo de nuevo.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator no pudo leer el inicio de sesión guardado en este momento. No se cambió nada. Inténtalo de nuevo en un momento.",
 	"cloudSignInLink.error.other": "Orchestrator no pudo terminar el inicio de sesión. Inténtalo de nuevo.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Aplicar"
 }

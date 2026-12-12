@@ -210,8 +210,11 @@ export function AgentModelField({
 		// Cloud runs the worker's own CLI, so this computer's version limits do not apply.
 		...(!followCatalogDefaults ? { isDefault: false, defaultEffort: undefined, requiresVersion: undefined, unavailableReason: undefined } : {}),
 	}));
+	const effortModels = [...models];
 	if (supportedEfforts && isConcreteModelID(model) && !models.some((item) => item.id === model)) {
-		models.push({ id: model, label: model, efforts: [...supportedEfforts] });
+		const supportedModel = { id: model, label: model, efforts: [...supportedEfforts] };
+		models.push(supportedModel);
+		effortModels.push(supportedModel);
 	} else if (followCatalogDefaults && catalog) {
 		// A pinned model the account's list lacks stays a row, noted, rather than
 		// a bare id with nothing to re-pick (#5679). The saved pin stays too until
@@ -260,6 +263,9 @@ export function AgentModelField({
 				aria-label={label}
 				value={model}
 				models={models}
+				effortModels={effortModels}
+				catalogLoaded={catalog !== undefined}
+				catalogSource={catalog?.source}
 				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}

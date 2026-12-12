@@ -72,6 +72,8 @@ export type TaskComposerModelCatalog = {
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	retryAt?: string | null;
 	selectionMode: "catalog" | "text" | "mode";
+	/** Where the catalog came from; "configured" marks a gateway that may omit efforts. */
+	source?: string;
 };
 
 export type TaskComposerModelControl = {

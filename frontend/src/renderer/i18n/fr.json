@@ -7539,6 +7539,10 @@
 	"files.openInDefaultApp": "Ouvrir dans l'app par défaut",
 	"files.defaultApp.executableRevealed": "Affiché dans {{name}} — les fichiers exécutables ne s'ouvrent pas automatiquement.",
 	"files.defaultApp.openFailed": "Impossible d'ouvrir le fichier dans l'app par défaut",
+	"settings.models.unverifiedEfforts": "Non vérifié — le fournisseur n’a pas signalé de niveaux",
+	"settings.models.unverifiedTag": "non vérifié",
+	"settings.models.customEffortPlaceholder": "Effort personnalisé…",
+	"common.apply": "Appliquer",
 	"cloudSignInLink.title": "Terminer la connexion",
 	"cloudSignInLink.description": "Si Orchestrator ne s'est pas ouvert après votre connexion, votre navigateur n'a pas pu lui transmettre la connexion. Vous pouvez la terminer ici :",
 	"cloudSignInLink.stepFindPage": "Dans votre navigateur, allez sur la page qui indique « You're signed in ».",
@@ -7556,5 +7560,6 @@
 	"cloudSignInLink.error.network": "Orchestrator n'a pas pu joindre le service de connexion. Vérifiez votre connexion et réessayez.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator n'a pas pu lire la connexion enregistrée pour le moment. Rien n'a été modifié. Réessayez dans un instant.",
 	"cloudSignInLink.error.other": "Orchestrator n'a pas pu terminer la connexion. Réessayez.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Appliquer"
 }

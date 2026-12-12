@@ -948,6 +948,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				refreshState: localCatalog.refreshState,
 				retryAt: localCatalog.retryAt,
 				selectionMode: localCatalog.selectionMode,
+				source: localCatalog.source,
 			}
 		: undefined;
 	// No catalog default is a cloud task's: Default sends no model, so the
@@ -1102,6 +1103,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		effort,
 		onEffortChange: setEffort,
 		onEffortReset: setEffort,
+		catalogLoaded: !cloudEffortsUnknown && modelCatalog !== undefined,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
+		agentId: selectedAgent,
 	});
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
@@ -1828,6 +1832,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		},
 		showEffort,
 		chatModels,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
 		approvalModes: usesChatPermissions ? chatPermissionModes ?? [] : undefined,
 		turnSettings,
 		chooseTurnSettings,

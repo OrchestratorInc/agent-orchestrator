@@ -7301,6 +7301,10 @@
 	"files.openInDefaultApp": "기본 앱에서 열기",
 	"files.defaultApp.executableRevealed": "{{name}}에 표시됨 — 실행 파일은 자동으로 열리지 않습니다.",
 	"files.defaultApp.openFailed": "기본 앱에서 파일을 열 수 없습니다",
+	"settings.models.unverifiedEfforts": "미확인 — 공급자가 추론 수준을 보고하지 않음",
+	"settings.models.unverifiedTag": "미확인",
+	"settings.models.customEffortPlaceholder": "사용자 지정 수준…",
+	"common.apply": "적용",
 	"cloudSignInLink.title": "로그인 완료",
 	"cloudSignInLink.description": "로그인한 뒤 Orchestrator가 열리지 않았다면 브라우저가 로그인을 앱으로 넘기지 못한 것입니다. 여기에서 완료할 수 있습니다.",
 	"cloudSignInLink.stepFindPage": "브라우저에서 \"You're signed in\"이라고 표시된 페이지로 이동하세요.",
@@ -7318,5 +7322,6 @@
 	"cloudSignInLink.error.network": "Orchestrator가 로그인 서비스에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator가 지금은 저장된 로그인 정보를 읽을 수 없습니다. 변경된 내용은 없습니다. 잠시 후 다시 시도하세요.",
 	"cloudSignInLink.error.other": "Orchestrator가 로그인을 완료하지 못했습니다. 다시 시도하세요.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "적용"
 }

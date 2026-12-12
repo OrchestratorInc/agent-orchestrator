@@ -7539,6 +7539,10 @@
 	"files.openInDefaultApp": "Abrir no app padrão",
 	"files.defaultApp.executableRevealed": "Mostrado no {{name}} — arquivos executáveis não são abertos automaticamente.",
 	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão",
+	"settings.models.unverifiedEfforts": "Não verificado — o provedor não informou níveis",
+	"settings.models.unverifiedTag": "não verificado",
+	"settings.models.customEffortPlaceholder": "Esforço personalizado…",
+	"common.apply": "Aplicar",
 	"cloudSignInLink.title": "Concluir login",
 	"cloudSignInLink.description": "Se o Orchestrator não abriu depois que você fez login, o navegador não conseguiu devolver o login. Você pode concluí-lo aqui:",
 	"cloudSignInLink.stepFindPage": "No navegador, vá para a página que diz \"You're signed in\".",
@@ -7556,5 +7560,6 @@
 	"cloudSignInLink.error.network": "O Orchestrator não conseguiu acessar o serviço de login. Verifique sua conexão e tente novamente.",
 	"cloudSignInLink.error.storeUnreadable": "O Orchestrator não conseguiu ler o login salvo agora. Nada foi alterado. Tente novamente em instantes.",
 	"cloudSignInLink.error.other": "O Orchestrator não conseguiu concluir o login. Tente novamente.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Aplicar"
 }

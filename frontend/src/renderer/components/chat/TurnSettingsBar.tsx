@@ -33,7 +33,7 @@ import {
 } from "../ui/option-menu";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
-import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel } from "../settings/EffortPicker";
+import { allowsUnverifiedEffortFallback, effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
 import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -135,6 +135,7 @@ export function TurnSettingsBar({
 	error,
 	disabled,
 	autoSelectEffortOnOpen = false,
+	catalogSource,
 	agentSwitch,
 	beforePicker,
 	afterPicker,
@@ -185,6 +186,8 @@ export function TurnSettingsBar({
 	 * always selects one regardless.
 	 */
 	autoSelectEffortOnOpen?: boolean;
+	/** Catalog provenance; configured gateways may omit model effort capabilities. */
+	catalogSource?: string;
 	error?: string;
 	disabled?: boolean;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
@@ -235,8 +238,11 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const availableEfforts = (selected ?? fallback)?.efforts ?? [];
-	const efforts = availableEfforts.filter((effort) => effort.toLowerCase() !== "default");
+	const offerEffortFallback = allowsUnverifiedEffortFallback(harness, !modelsLoading, Boolean(selected ?? fallback), catalogSource === "configured");
+	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
+		(selected ?? fallback)?.efforts,
+		offerEffortFallback,
+	);
 	const selectedEffort =
 		settings.reasoningEffort && settings.reasoningEffort !== "default"
 			? settings.reasoningEffort
@@ -292,7 +298,7 @@ export function TurnSettingsBar({
 		`${harness}:${settings.model ?? fallback?.id}`,
 		// Only for a model this agent lists: just after a switch the settings can still be
 		// the previous agent's, and saving an effort would carry its model onto the new one.
-		nativeModelMenu && nativeEffortUnset && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
+		nativeModelMenu && nativeEffortUnset && !unverifiedEfforts && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
 		(value) => onChange?.({ ...settings, reasoningEffort: value }),
 		{ disabled: optionDisabled || !onChange, applyOnMount: autoSelectEffortOnOpen },
 	);
@@ -405,6 +411,7 @@ export function TurnSettingsBar({
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
+			unverifiedEfforts,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
 			...ultracodeControls,
 			...nativeFastControls,
@@ -506,7 +513,8 @@ export function TurnSettingsBar({
 							groupLabel={modelGroupLabel}
 							efforts={efforts}
 							defaultEffort={(selected ?? fallback)?.defaultEffort}
-							availability={(selected ?? fallback)?.efforts === undefined ? "unknown" : efforts.length ? "supported" : "unsupported"}
+							availability={efforts.length ? "supported" : (selected ?? fallback)?.efforts !== undefined ? "unsupported" : "unknown"}
+							unverified={unverifiedEfforts}
 							reroute={reroute}
 							rerouted={rerouted}
 							chosenLabel={chosenLabel}
@@ -785,6 +793,7 @@ function ModelEffortPicker({
 	efforts,
 	defaultEffort,
 	availability,
+	unverified = false,
 	reroute,
 	rerouted,
 	chosenLabel,
@@ -803,6 +812,7 @@ function ModelEffortPicker({
 	efforts: string[];
 	defaultEffort?: string;
 	availability: "supported" | "unsupported" | "unknown";
+	unverified?: boolean;
 	reroute?: ModelReroute;
 	rerouted?: string;
 	chosenLabel: string;
@@ -879,6 +889,7 @@ function ModelEffortPicker({
 								value={savedEffort}
 								choices={effortChoices}
 								availability={availability}
+								unverified={unverified}
 								defaultEffort={defaultEffort}
 								compact
 								onChange={(value) => change({ ...settings, reasoningEffort: value || undefined })}

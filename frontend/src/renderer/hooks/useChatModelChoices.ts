@@ -30,13 +30,20 @@ export function useChatModelChoices(
 	const providerModelOption = options?.find(
 		(option) => option.type === "select" && (option.category === "model" || option.id === "model"),
 	);
+	const selectedControllerModel = currentModel
+		? controllerModels.find((model) => model.id === currentModel)
+		: controllerModels.find((model) => model.default);
+	const needCatalogSource = runsOnDevice && !providerModelOption && selectedControllerModel !== undefined && selectedControllerModel.efforts === undefined;
 	// A worker's CLI can run another model than this computer's for the same alias,
 	// so a cloud chat's own list is never named or filtered through this computer's catalog.
 	const ownList = !runsOnDevice && controllerModels.length > 0;
 	// Other agents show their saved catalog until the live list arrives, then the
 	// live list, which reflects this account's entitlements, replaces it.
 	const showSavedCatalog = (isClaude && !ownList) || (!liveModelsLoaded && !providerModelOption);
-	const savedCatalog = useQuery({ ...agentModelsQueryOptions(harness ?? "", "", hostId), enabled: Boolean(harness) && showSavedCatalog }).data;
+	const savedCatalog = useQuery({
+		...agentModelsQueryOptions(harness ?? "", "", hostId),
+		enabled: Boolean(harness) && (showSavedCatalog || needCatalogSource),
+	}).data;
 	const catalogModels = useMemo(() => {
 		// A catalog response may omit models (an older daemon or a mock); treat that
 		// like an empty catalog rather than reading through it.
@@ -95,5 +102,5 @@ export function useChatModelChoices(
 			? { ...option, choices: option.choices.filter((choice) => offered.has(choice.value)).map(markUnavailable) }
 			: option);
 	}, [options, offeredProviderModels, providerModelOption, unavailableReasons]);
-	return { models, configOptions };
+	return { models, configOptions, catalogSource: runsOnDevice ? savedCatalog?.source : undefined };
 }

@@ -14,6 +14,7 @@ export type LaunchSettings = {
 	projectId: string;
 	hostId?: string;
 	models: ChatModel[];
+	catalogSource?: string;
 	settings: TurnSettings;
 	configOptions?: ChatConfigOption[];
 	showApprovalMode?: boolean;
@@ -65,12 +66,13 @@ const ignorePending = () => undefined;
 
 // The new chat page's settings bar, held still while the task starts. The
 // session's own bar replaces it, in the same place, once its agent is ready.
-export function LaunchSettingsBar({ harness, projectId, hostId, models, settings, configOptions, showApprovalMode, unsetModelLabel, approvalModes, ultracode }: LaunchSettings) {
+export function LaunchSettingsBar({ harness, projectId, hostId, models, catalogSource, settings, configOptions, showApprovalMode, unsetModelLabel, approvalModes, ultracode }: LaunchSettings) {
 	const providerMode = Boolean(configOptions?.length);
 	return (
 		<div className="contents [&_button:disabled]:cursor-default [&_button:disabled]:opacity-100">
 			<TurnSettingsBar
 				models={models}
+				catalogSource={catalogSource}
 				settings={settings}
 				harness={harness}
 				onChange={providerMode ? undefined : ignoreChange}
