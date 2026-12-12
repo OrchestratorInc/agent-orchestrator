@@ -41,17 +41,18 @@ const CODE_SPAN = /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n|\n {0,3}(?:`{3,}[^`\n]*|~{3,
 const COMMENT = /<!--[\s\S]*?(?:-->|(?![\s\S]))/g;
 // A backslash before ASCII punctuation (CommonMark): `\<details\>` names the tag and opens nothing.
 const ESCAPE = /\\[!-/:-@[-`{-~]/g;
+const ATTRIBUTES = /(?:"[^"<]*"|'[^'<]*'|[^'"<>])*/.source;
 // HTML code: an opener, then the first closing tag of its name, found by the reader below.
-const HTML_CODE_OPEN = /<(pre|code)(?![\w-])(?:"[^"<]*"|'[^'<]*'|[^'"<>])*>/gi;
+const HTML_CODE_OPEN = new RegExp(String.raw`<(pre|code)(?![\w-])${ATTRIBUTES}>`, "gi");
 const HTML_CODE_CLOSE = { pre: /<\/pre\s*>/gi, code: /<\/code\s*>/gi };
 // No part of a tag holds `<`, so a tag that never closes is given up at the next `<`, not the end of the body.
-const DETAILS = /<details(?![\w-])[^<>]*>|<\/details\s*>/gi;
-const SUMMARY = /^\s*<summary(?![\w-])[^<>]*>([\s\S]*?)<\/summary\s*>/i;
+const DETAILS = new RegExp(String.raw`<details(?![\w-])${ATTRIBUTES}>|</details\s*>`, "gi");
+const SUMMARY = new RegExp(String.raw`^\s*<summary(?![\w-])${ATTRIBUTES}>([\s\S]*?)</summary\s*>`, "i");
 
 // GitHub's comment allowlist, plus the `<picture>`/`<source>` wrappers it unwraps.
 const TAGS = "a|abbr|b|bdo|blockquote|br|caption|center|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|g-emoji|h[1-6]|hr|i|img|input|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr";
 // One allowlisted tag: closing slash, name, attributes. A quoted value may hold `>`.
-const TAG = new RegExp(String.raw`<(\/?)(${TAGS})(?![\w-])((?:"[^"<]*"|'[^'<]*'|[^'"<>])*)>`, "gi");
+const TAG = new RegExp(String.raw`<(\/?)(${TAGS})(?![\w-])(${ATTRIBUTES})>`, "gi");
 const BLOCK_TAGS = new Set(["p", "div", "dl", "dd", "dt", "blockquote", "table", "thead", "tbody", "tfoot", "tr", "section", "figure", "figcaption", "center", "caption"]);
 const PAIRED_TAGS = /^(?:a|b|strong|i|em|h[1-6])$/;
 // Deeper nesting than this reads as text: it keeps each closing tag's work bounded.
