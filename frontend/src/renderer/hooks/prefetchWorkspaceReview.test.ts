@@ -223,6 +223,43 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock.mock.calls.map((call) => call[1]?.body.paths.length)).toEqual([24, 6]);
 	});
 
+	it.each([true, false])("finishes a shared read but stops obsolete batches after an edit (empty %s)", async (empty) => {
+		const queryClient = new QueryClient();
+		const sessionId = "review-edit";
+		const files = Array.from({ length: 30 }, (_, index) => file(`src/file-${index}.ts`));
+		let release!: () => void;
+		postMock.mockImplementationOnce(() => new Promise((resolve) => {
+			release = () => resolve({ data: { sessionId, workspaceVersion: "workspace-1", groups: [] } });
+		}));
+		const pending = prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
+		await vi.waitFor(() => expect(release).toBeDefined());
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(empty ? [] : [file("README.md")], { workspaceVersion: "workspace-2" }));
+		release();
+		await pending;
+		const queries = queryClient.getQueryCache().findAll({ queryKey: ["session-workspace-diffs", sessionId] });
+		expect(queries.map((query) => query.queryKey.at(-1))).toEqual(empty ? ["workspace-1"] : ["workspace-1", "workspace-2"]);
+		expect(queries.every((query) => query.state.status === "success")).toBe(true);
+	});
+
+	it("drops invalidated old batches while retaining an open review", async () => {
+		const queryClient = new QueryClient();
+		const sessionId = "review-open";
+		const files = [file("README.md"), ...Array.from({ length: 24 }, (_, index) => file(`src/file-${index}.ts`))];
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
+		const queryKey = ["session-workspace-diffs", sessionId];
+		const [open, unused] = queryClient.getQueryCache().findAll({ queryKey });
+		const observer = new QueryObserver(queryClient, { queryKey: open.queryKey, enabled: false });
+		const unsubscribe = observer.subscribe(() => {});
+		await queryClient.invalidateQueries({ refetchType: "none" });
+		const updated = [file("README.md", { fileFingerprint: "new" }), ...files.slice(1)];
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(updated, { workspaceVersion: "workspace-2" }));
+		const revisions = queryClient.getQueryCache().findAll({ queryKey: ["files-review-end-of-file", sessionId] });
+		expect(revisions.map((query) => query.queryKey.at(-2))).toEqual(["new"]);
+		expect(queryClient.getQueryData(open.queryKey)).toBe(open.state.data);
+		expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
+		unsubscribe();
+	});
+
 	it("lets a review pane that opens meanwhile join the end-of-file read instead of sending its own", async () => {
 		const sessionId = "sess-prefetch-join";
 		const sides: Array<() => void> = [];
