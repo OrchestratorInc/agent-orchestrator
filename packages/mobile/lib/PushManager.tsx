@@ -17,7 +17,11 @@ import { getInstallId } from "./installId";
 import { launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
 import { findHost } from "./hosts";
 import { notificationTarget } from "./notificationView";
+import { subscribeNotificationPreferences } from "./notificationPreferences";
 import { announcePairedDevice, configurePushHandler, ensureAndroidChannel, ensureApprovalCategory, onManualPushRegistration, registerForPush, retryPendingUnpairs } from "./push";
+import { retryWhile } from "./pushRetry";
+import { isPassingPushFailure } from "./pushStatus";
+import type { ServerConfig } from "./config";
 import { useApp } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
@@ -29,6 +33,13 @@ import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry
 
 /** How long a Deny from the notification waits for its machine or organization. */
 const DENY_WAIT_MS = 2 * 60_000;
+/** How long notification settings rest before machines are told. */
+const PREFERENCES_SETTLE_MS = 500;
+
+/** The same paired machine, even if its address or password changed since. */
+function sameMachine(a: ServerConfig, b: ServerConfig): boolean {
+	return a.hostId ? a.hostId === b.hostId : a.host === b.host && a.httpPort === b.httpPort;
+}
 
 // Set the foreground presentation policy before any notification can arrive.
 configurePushHandler();
@@ -131,6 +142,37 @@ export function PushManager(): null {
 
 	// Route notification taps: warm via the response listener, cold start via
 	// getLastNotificationResponseAsync (the listener alone misses the launch tap).
+	// A change in the phone's notification settings reaches every connected
+	// machine at once (one that is not connected learns on its next connect).
+	// Switches flipped in quick succession go out as one registration. A machine
+	// that could not take it is asked again while it stays connected, until it
+	// does or a newer change replaces it.
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let run = { cancelled: false };
+		const off = subscribeNotificationPreferences(() => {
+			clearTimeout(timer);
+			run.cancelled = true;
+			timer = setTimeout(() => {
+				const current = { cancelled: false };
+				run = current;
+				for (const config of connectedRef.current) {
+					const stillConnected = () => connectedRef.current.find((other) => sameMachine(other, config));
+					void retryWhile(
+						() => registerForPush(stillConnected() ?? config, { ask: false }),
+						isPassingPushFailure,
+						{ cancelled: () => current.cancelled || !stillConnected() },
+					).catch((e) => console.warn("[push] registration failed", e));
+				}
+			}, PREFERENCES_SETTLE_MS);
+		});
+		return () => {
+			clearTimeout(timer);
+			run.cancelled = true;
+			off();
+		};
+	}, []);
+
 	useEffect(() => {
 		if (!navState?.key) return; // wait until navigation is ready to accept routes
 

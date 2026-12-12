@@ -120,6 +120,36 @@ export type PushRegisterResult =
 	| { ok: false; reason: PushRegisterFailure; status?: number };
 
 /**
+ * What Settings shows for Notifications. Notifications are on by default, so
+ * while on, the row opens what they cover; while off, it is the switch that
+ * turns them on (or, permission blocked, says how), and one just switched
+ * stays up until the change lands. Still being checked, or impossible here (no
+ * device, nothing paired), it is hidden. Signed in to Orchestrator Cloud, the
+ * phone hears from Cloud whatever its machines do: with permission the row
+ * opens what Cloud and the machines send, even while no machine has the phone
+ * registered (one unreachable, or none paired), and without it the row is
+ * the switch.
+ */
+export function notificationsRowKind({ toggle, pending, cloud, status }: {
+	toggle: Pick<PushToggle, "value" | "disabled">;
+	/** The position just picked, while it is applied. */
+	pending: boolean | null;
+	/** Signed in to Orchestrator Cloud. */
+	cloud: boolean;
+	status: Pick<PushStatus, "supported" | "granted"> | null;
+}): "hidden" | "link" | "toggle" {
+	if (pending !== null) return "toggle";
+	if (cloud && status?.supported) return status.granted ? "link" : "toggle";
+	if (toggle.disabled) return "hidden";
+	return toggle.value ? "link" : "toggle";
+}
+
+/** A failure that may pass on its own, so the same registration is worth trying again. */
+export function isPassingPushFailure(result: PushRegisterResult): boolean {
+	return !result.ok && (result.reason === "server-unreachable" || result.reason === "server-error" || result.reason === "server-rate-limited");
+}
+
+/**
  * Maps a failed register call to a reason. `status` is the HTTP status the
  * daemon answered with, or undefined when the request never got an answer
  * (DNS failure, connection refused, timeout).

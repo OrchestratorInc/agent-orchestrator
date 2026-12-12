@@ -1395,7 +1395,14 @@ export async function refreshAgentModels(cfg: ServerConfig, agent: string, proje
 // its dispatcher can deliver OS push notifications. Keyed daemon-side by install ID.
 export async function registerPushDevice(
 	cfg: ServerConfig,
-	device: { token: string; platform?: string; deviceName?: string; hostName?: string },
+	device: {
+		token: string;
+		platform?: string;
+		deviceName?: string;
+		hostName?: string;
+		/** What this phone wants pushed from the machine; an older daemon ignores it. */
+		notifications?: { enabled: boolean; mutedKinds: string[] };
+	},
 ): Promise<void> {
 	const installId = await getInstallId();
 	await req(cfg, `${API}/push/devices`, {

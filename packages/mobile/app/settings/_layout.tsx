@@ -20,6 +20,7 @@ export default function SettingsLayout() {
 		<Stack screenOptions={{ ...stackScreenOptions(t), ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} screenLayout={pillScreenLayout}>
 			<Stack.Screen name="index" options={{ title: "Settings" }} />
 			<Stack.Screen name="theme" options={{ title: "Theme" }} />
+			<Stack.Screen name="notifications" options={{ title: "Notifications" }} />
 			{/* A machine's page renames itself to the machine once it loads. */}
 			<Stack.Screen name="machine/[id]/index" options={{ title: "Machine" }} />
 			<Stack.Screen name="machine/[id]/edit" options={{ title: "Edit machine" }} />

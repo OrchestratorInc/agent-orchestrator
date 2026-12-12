@@ -93,6 +93,11 @@ test('packages/shared reaches the frontend and mobile, with all vitest files', (
   assert.equal(pick.vitest, 'all');
 });
 
+test('the apps\' notification kinds reach the daemon\'s parity test', () => {
+  assert.ok(pickLanes(pr(['packages/shared/notifications/kinds.ts'])).lanes.includes('go'));
+  assert.ok(!pickLanes(pr(['packages/shared/theme/palette.ts'])).lanes.includes('go'));
+});
+
 test('the desktop harness marks and the daemon harness list reach the mobile parity test', () => {
   assert.ok(pickLanes(pr(['frontend/src/renderer/assets/agents/codex.svg'])).lanes.includes('mobile'));
   assert.ok(pickLanes(pr(['frontend/src/renderer/components/AgentAvatar.tsx'])).lanes.includes('mobile'));

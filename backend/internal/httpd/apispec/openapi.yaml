@@ -33374,6 +33374,25 @@ components:
       required:
       - device
       type: object
+    PushDeviceNotifications:
+      properties:
+        enabled:
+          description: 'False when the phone has muted this machine: none of its notifications
+            are pushed.'
+          type: boolean
+        mutedKinds:
+          description: Notification kinds the phone does not want pushed, such as
+            pr_merged or other. Unknown kinds are ignored. At most 32, each at most
+            64 characters.
+          items:
+            maxLength: 64
+            minLength: 1
+            type: string
+          maxItems: 32
+          type: array
+      required:
+      - enabled
+      type: object
     PushDeviceResponse:
       properties:
         createdAt:
@@ -33499,6 +33518,13 @@ components:
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        notifications:
+          $ref: '#/components/schemas/PushDeviceNotifications'
+          description: 'Which of this daemon''s notifications the phone wants pushed,
+            from the phone''s own settings. Omitted: the choice the phone last sent
+            stands (every notification for a phone that never sent one). The choice
+            is kept with the installId: a registration without one is matched only
+            by its token, so after the token rotates it starts again from every notification.'
         platform:
           description: Device platform.
           enum:

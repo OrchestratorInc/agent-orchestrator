@@ -52,6 +52,11 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// The kinds of notification, on the Notifications page.
+	chat: symbols.chat,
+	review: symbols.fileSearch,
+	edit: symbols.rename,
+	checkmark: symbols.checkmark,
 	// An artifact's share link: publishing it, who can open it, and a page's files.
 	share: symbols.share,
 	notPublished: symbols.globe,

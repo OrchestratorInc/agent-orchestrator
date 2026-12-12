@@ -866,3 +866,25 @@ func TestDispatchHeldBackForDesktopEmitsNoTelemetry(t *testing.T) {
 		t.Fatalf("sent = %v, events = %+v; want neither for a held-back push", sender.sent, sink.events)
 	}
 }
+
+// Each phone is pushed only what it chose in its own settings.
+func TestDispatchSkipsWhatThePhoneMuted(t *testing.T) {
+	now := time.Now().UTC()
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
+		{InstallID: "all", Token: "ExponentPushToken[all]", CreatedAt: now, LastSeenAt: now},
+		{InstallID: "kind", Token: "ExponentPushToken[kind]", CreatedAt: now, LastSeenAt: now,
+			Notifications: &mobilebridge.PushNotifications{MutedKinds: []string{domain.NotificationKindPRMerged}}},
+		{InstallID: "machine", Token: "ExponentPushToken[machine]", CreatedAt: now, LastSeenAt: now,
+			Notifications: &mobilebridge.PushNotifications{Off: true}},
+	}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	d := NewDispatcher(nil, store, sender, "h_machine_a", slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Type: domain.NotificationPRMerged, Title: "hi"})
+
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].To != "ExponentPushToken[all]" {
+		t.Fatalf("messages = %+v, want only the phone that wants pr_merged", sender.gotMsgs)
+	}
+}

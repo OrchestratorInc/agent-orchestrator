@@ -850,3 +850,40 @@ func TestUnpairRemovesTheRowWhileUnregisterKeepsIt(t *testing.T) {
 		}
 	})
 }
+
+func TestUpsertKeepsThePhonesNotificationChoiceUntilItSendsANewOne(t *testing.T) {
+	path := PushDevicesPath(t.TempDir())
+	reg, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := &PushNotifications{MutedKinds: []string{"pr_merged"}}
+	if err := reg.Upsert(PushDevice{InstallID: "phone", Token: "ExpoPushToken[a]", Notifications: chosen}); err != nil {
+		t.Fatal(err)
+	}
+	// A tokenless identity announce says nothing about notifications.
+	if err := reg.Upsert(PushDevice{InstallID: "phone"}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := reloaded.List()[0]
+	if dev.Wants("pr_merged") || !dev.Wants("needs_input") {
+		t.Fatalf("notifications = %+v, want pr_merged muted", dev.Notifications)
+	}
+	// A new choice replaces it: this machine muted.
+	if err := reg.Upsert(PushDevice{InstallID: "phone", Notifications: &PushNotifications{Off: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if reg.List()[0].Wants("needs_input") {
+		t.Fatal("a muted machine still pushes")
+	}
+}
+
+func TestPushDeviceWantsEverythingWithoutAChoice(t *testing.T) {
+	if !(PushDevice{}).Wants("other") {
+		t.Fatal("a phone that never chose wants nothing")
+	}
+}
