@@ -396,7 +396,7 @@ function WorkerRowContents({
 						</View>
 					) : (
 						<View style={styles.titleLine}>
-							<Text style={[styles.title, styles.shrink]} numberOfLines={1}>
+							<Text style={[styles.title, styles.titleFill]} numberOfLines={1}>
 								{row.title}
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
@@ -563,6 +563,10 @@ const makeStyles = (t: Theme) =>
 		machineChipWhole: { flexShrink: 0 },
 		project: { flexShrink: 1, minWidth: 0 },
 		shrink: { flexShrink: 1 },
+		// The title takes the line's width less the time, measured to it: shrinking
+		// from its full width alone could leave a long title whole and push the time
+		// past the edge.
+		titleFill: { flex: 1, minWidth: 0 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
 		accessTag: { backgroundColor: t.bgElevated, width: 20, paddingHorizontal: 0, justifyContent: "center" },
