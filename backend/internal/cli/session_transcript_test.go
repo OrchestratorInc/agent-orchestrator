@@ -507,6 +507,12 @@ func TestSanitizeText(t *testing.T) {
 	if got := sanitizeText("a\x1b"); got != "a" {
 		t.Fatalf("trailing escape survived: %q", got)
 	}
+	if got := sanitizeText("a\x1b[3"); got != "a" {
+		t.Errorf("trailing CSI prefix survived: %q", got)
+	}
+	if got := sanitizeText("a\x1b[1;\x1b[32mb\x1b[0m"); got != "ab" {
+		t.Errorf("interrupted CSI = %q, want ab", got)
+	}
 	links := "before \x1b]8;;https://example.com/one\x1b\\IMPORTANT\x1b]8;;\x1b\\ between " +
 		"\x1b]8;;https://example.com/two\x1b\\SECOND\x1b]8;;\x1b\\ after"
 	if got := sanitizeText(links); got != "before IMPORTANT between SECOND after" {
