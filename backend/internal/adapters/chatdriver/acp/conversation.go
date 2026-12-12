@@ -743,6 +743,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if busy {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
 	}
+	if err := c.unsettledRollback(); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}

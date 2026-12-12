@@ -273,3 +273,34 @@ func TestReattachedLiveHostRemembersSessionParametersForRollback(t *testing.T) {
 		t.Fatalf("remembered cwd = %q, want %q", params.cwd, workspace)
 	}
 }
+
+func TestUnsettledRollbackRefusesPrompts(t *testing.T) {
+	agent := &fakeAgent{}
+	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) (RollbackResult, error) {
+		return RollbackResult{}, nil
+	})
+	conv := opened.(*conversation)
+	unsettled := errors.New("an earlier rollback is unconfirmed")
+	var asked string
+	conv.rollback.Unsettled = func(_ LaunchConfig, sessionID string) error {
+		asked = sessionID
+		return unsettled
+	}
+
+	_, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next"})
+	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("SendTurn err = %v, want unconfirmed rollback", err)
+	}
+	var refusal interface{ ChatRefusal() bool }
+	if !errors.As(err, &refusal) {
+		t.Fatalf("SendTurn err = %v, want a refusal", err)
+	}
+	if asked == "" {
+		t.Fatal("binding was not given the session id")
+	}
+
+	unsettled = nil
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next"}); err != nil {
+		t.Fatalf("SendTurn after settling: %v", err)
+	}
+}

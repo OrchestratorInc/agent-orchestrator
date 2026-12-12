@@ -21,8 +21,14 @@ type Rollback struct {
 	// must also offer session/close and session/resume: see reopenSession.
 	Supported func(acpsdk.InitializeResponse) bool
 	// Run discards the turn the target names and everything after it. A nil
-	// error means the agent no longer holds those turns.
+	// error means the agent no longer holds those turns. An error wrapping
+	// ports.ErrChatRollbackUnconfirmed means they may be gone: Run must then
+	// settle it when the same target is rolled back again.
 	Run func(context.Context, RollbackRequest) (RollbackResult, error)
+	// Unsettled, when set, returns an error while a rollback Run reported
+	// unconfirmed is still unsettled for the launch, so no prompt is sent into
+	// a history of unknown length. It must hold across processes.
+	Unsettled func(launch LaunchConfig, sessionID string) error
 }
 
 // RollbackResult is what a rollback left behind.
@@ -60,6 +66,20 @@ func (c *conversation) rememberSession(params sessionParams) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.openedWith = &params
+}
+
+// unsettledRollback refuses a prompt while a rollback is unconfirmed.
+func (c *conversation) unsettledRollback() error {
+	if c.rollback == nil || c.rollback.Unsettled == nil {
+		return nil
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if err := c.rollback.Unsettled(c.rollbackLaunch, sessionID); err != nil {
+		return &providerRefusal{err: errors.Errorf("%w: %w", ports.ErrChatRollbackUnconfirmed, err)}
+	}
+	return nil
 }
 
 // RollbackToMessage hands the rollback to the binding, then reopens the

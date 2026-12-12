@@ -66,6 +66,12 @@ var (
 	// the session then reads as exited and resuming reloads the provider's
 	// saved transcript in a fresh process.
 	ErrChatProviderSessionLost = errors.New("chat provider no longer holds the conversation's session")
+	// ErrChatRollbackUnconfirmed means the provider was asked to discard history
+	// and may have, but whether it did could not be read back. AO keeps its rows,
+	// and the driver refuses new prompts until a rollback of the same turn settles
+	// it: rolling back anything else, or sending, against a history of unknown
+	// length could drop or keep the wrong turns.
+	ErrChatRollbackUnconfirmed = errors.New("the agent may have discarded this turn, but that could not be confirmed")
 	// ErrChatNoActiveTurn means an interrupt found nothing to cancel — either AO
 	// has no turn in flight, or the provider no longer considers the named turn
 	// active. A driver must translate its provider's refusal into this rather than

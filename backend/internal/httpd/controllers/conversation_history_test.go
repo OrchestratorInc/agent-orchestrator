@@ -551,6 +551,10 @@ func TestConversationHistoryRefusalsAreTypedNeverInternalErrors(t *testing.T) {
 		// resume guidance rather than "the conversation is fine".
 		{"refusal for a lost provider session", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
 			fmt.Errorf("%w: Session not found", ports.ErrChatProviderSessionLost)), http.StatusConflict, "CHAT_PROVIDER_SESSION_LOST"},
+		{"unconfirmed rollback", fmt.Errorf("roll back: %w", ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
+		// A prompt refused while a rollback is unsettled needs the way out.
+		{"refusal for an unsettled rollback", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
+			ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
 		{"no controller", chatsvc.ErrNoController, http.StatusConflict, "CHAT_CONTROLLER_NOT_READY"},
 		{"stopped before queue append", chatsvc.ErrNotProvisioning, http.StatusConflict, "CHAT_CONTROLLER_NOT_READY"},
 		{"tui session", chatsvc.ErrNotChatMode, http.StatusConflict, "SESSION_MODE_MISMATCH"},

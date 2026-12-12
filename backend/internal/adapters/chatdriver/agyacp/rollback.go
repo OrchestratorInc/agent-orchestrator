@@ -33,7 +33,9 @@ package agyacp
 //     session is closed and resumed, which the ACP driver does next.
 //
 // The trajectory is read again afterwards, so a revert that kept the turn or
-// took more is reported rather than hidden. This is agy's internal API, not a
+// took more is reported rather than hidden. A revert is journalled before it is
+// sent; one whose outcome cannot be read back is reported unconfirmed, blocks
+// prompts, and is settled by rolling the same turn back again. This is agy's internal API, not a
 // published one: every failure before the revert is a refusal the user sees,
 // with the conversation untouched.
 
@@ -48,6 +50,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +59,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // minimumRollbackVersion is the oldest agy whose rewind AO has verified end to
@@ -69,7 +73,9 @@ const (
 	// rollbackLogName is agy's log for one AO session, beside the session's
 	// persistent host files. One host, so one agy process, runs per session.
 	rollbackLogName = "agy-acp.log"
-	rollbackTimeout = 30 * time.Second
+	// pendingRewindName is the journal of a revert not yet seen to land.
+	pendingRewindName = "agy-rollback-pending.json"
+	rollbackTimeout   = 30 * time.Second
 	// maxLogScan bounds how much of agy's log is read for the port line.
 	maxLogScan = 8 << 20
 )
@@ -129,22 +135,110 @@ type rewinder struct {
 	client *http.Client
 	// host is the language server's host; agy listens on localhost only.
 	host string
+	// confirmTries and confirmWait bound the reads that confirm a revert.
+	confirmTries int
+	confirmWait  time.Duration
 }
 
 func newRewinder() *rewinder {
-	return &rewinder{client: &http.Client{Timeout: rollbackTimeout}, host: "127.0.0.1"}
+	return &rewinder{
+		client: &http.Client{Timeout: rollbackTimeout}, host: "127.0.0.1",
+		confirmTries: 3, confirmWait: 500 * time.Millisecond,
+	}
 }
 
 func (r *rewinder) rollback() *acpdriver.Rollback {
-	return &acpdriver.Rollback{Supported: rollbackSupported, Run: r.run}
+	return &acpdriver.Rollback{Supported: rollbackSupported, Run: r.run, Unsettled: unsettledRewind}
+}
+
+// pendingRewind is a revert AO sent and has not yet seen land or not land. It
+// is written before the revert, so a revert whose outcome could not be read
+// back, even by a process that has since restarted, is settled by reading agy's
+// history again instead of being repeated: a repeat would line AO's messages up
+// with a history that already lost them and drop an earlier turn.
+type pendingRewind struct {
+	CascadeID string `json:"cascadeId"`
+	// Before and Keep are agy's step counts before the revert and after it.
+	Before int `json:"before"`
+	Keep   int `json:"keep"`
+	// Messages and MaybeUndelivered are the target the revert was for.
+	Messages         []string `json:"messages"`
+	MaybeUndelivered []bool   `json:"maybeUndelivered,omitempty"`
+}
+
+func (p pendingRewind) sameTarget(target ports.ChatRollbackTarget) bool {
+	return slices.Equal(p.Messages, target.UserMessages) &&
+		slices.Equal(p.MaybeUndelivered, target.MaybeUndelivered)
+}
+
+// pendingRewindPath is the journal of an unconfirmed revert, beside agy's log.
+// Unlike the log it outlives the agy process: agy keeps its history on disk.
+func pendingRewindPath(cfg acpdriver.LaunchConfig) string {
+	if cfg.DataDir == "" || cfg.SessionID == "" {
+		return ""
+	}
+	return filepath.Join(cfg.DataDir, "chat-hosts", string(cfg.SessionID), pendingRewindName)
+}
+
+func readPendingRewind(path string) (*pendingRewind, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var pending pendingRewind
+	if err := json.Unmarshal(raw, &pending); err != nil {
+		return nil, errors.Errorf("decode unconfirmed agy rollback: %w", err)
+	}
+	return &pending, nil
+}
+
+func writePendingRewind(path string, pending pendingRewind) error {
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func clearPendingRewind(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// unsettledRewind refuses prompts while a revert's outcome is unknown.
+func unsettledRewind(cfg acpdriver.LaunchConfig, sessionID string) error {
+	path := pendingRewindPath(cfg)
+	if path == "" {
+		return nil
+	}
+	pending, err := readPendingRewind(path)
+	if err != nil {
+		return err
+	}
+	if pending != nil && pending.CascadeID == sessionID {
+		return errors.New("roll back the same turn again to finish the earlier rollback before sending")
+	}
+	return nil
 }
 
 func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
 	if len(req.Target.UserMessages) == 0 {
 		return acpdriver.RollbackResult{}, refuse("this turn has no message agy can find it by, so it cannot be rolled back")
 	}
-	logPath := rollbackLogPath(req.Launch)
-	if logPath == "" {
+	logPath, journal := rollbackLogPath(req.Launch), pendingRewindPath(req.Launch)
+	if logPath == "" || journal == "" {
 		return acpdriver.RollbackResult{}, refuse("agy's conversation server is unknown for this session")
 	}
 	port, err := languageServerPort(logPath)
@@ -157,6 +251,17 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 	if err != nil {
 		return acpdriver.RollbackResult{}, err
 	}
+	pending, err := readPendingRewind(journal)
+	if err != nil {
+		return acpdriver.RollbackResult{}, err
+	}
+	if pending != nil && pending.CascadeID == req.SessionID {
+		if done, result, err := settlePending(*pending, len(steps), req.Target, journal); done {
+			return result, err
+		}
+	}
+	// A record for another provider conversation, or none, is overwritten below.
+
 	target, ok := turnStep(steps, req.Target.UserMessages, req.Target.MaybeUndelivered)
 	if !ok {
 		return acpdriver.RollbackResult{}, refuse("agy's history does not line up with this chat, so the turn cannot be found to roll back")
@@ -166,25 +271,86 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 		// holds nothing to drop.
 		return acpdriver.RollbackResult{}, nil
 	}
+	if err := writePendingRewind(journal, pendingRewind{
+		CascadeID: req.SessionID, Before: len(steps), Keep: target,
+		Messages: req.Target.UserMessages, MaybeUndelivered: req.Target.MaybeUndelivered,
+	}); err != nil {
+		return acpdriver.RollbackResult{}, refuse("AO could not record the rollback before asking agy: %v", err)
+	}
 	var reverted json.RawMessage
-	if err := r.call(ctx, base, "RevertToCascadeStep", map[string]any{
+	revertErr := r.call(ctx, base, "RevertToCascadeStep", map[string]any{
 		"cascadeId":        req.SessionID,
 		"stepIndex":        target - 1,
 		"conversationOnly": true,
-	}, &reverted); err != nil {
-		return acpdriver.RollbackResult{}, err
-	}
+	}, &reverted)
 
-	after, err := r.steps(ctx, base, req.SessionID)
-	if err != nil {
-		return acpdriver.RollbackResult{}, errors.Errorf("agy rolled back, but its conversation could not be read again to confirm: %w", err)
+	// Even a failed call may have reverted, so what agy holds now decides.
+	after, readErr := r.confirm(ctx, base, req.SessionID)
+	if readErr != nil {
+		return acpdriver.RollbackResult{}, errors.Errorf("%w: agy's conversation could not be read back: %w", ports.ErrChatRollbackUnconfirmed, readErr)
 	}
-	if len(after) != target {
+	if err := clearPendingRewind(journal); err != nil {
+		return acpdriver.RollbackResult{}, errors.Errorf("%w: clear the rollback record: %w", ports.ErrChatRollbackUnconfirmed, err)
+	}
+	switch {
+	case after == target:
+		// The first turn's prompt carried AO's standing instructions.
+		return acpdriver.RollbackResult{Emptied: target == 0}, nil
+	case after == len(steps) && revertErr != nil:
+		return acpdriver.RollbackResult{}, revertErr
+	default:
 		return acpdriver.RollbackResult{}, errors.Errorf("agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
-			"the timeline was left unchanged", len(after), len(steps), target-1, target)
+			"the timeline was left unchanged", after, len(steps), target-1, target)
 	}
-	// The first turn's prompt carried AO's standing instructions.
-	return acpdriver.RollbackResult{Emptied: target == 0}, nil
+}
+
+// settlePending settles a revert whose outcome was not read back, from the step
+// count agy holds now. done is false when the revert never landed, so the
+// rollback asked for now proceeds as usual.
+func settlePending(pending pendingRewind, held int, target ports.ChatRollbackTarget, journal string) (done bool, result acpdriver.RollbackResult, err error) {
+	switch {
+	case held == pending.Before:
+		// The revert never landed.
+		if err := clearPendingRewind(journal); err != nil {
+			return true, result, errors.Errorf("clear the unconfirmed rollback record: %w", err)
+		}
+		return false, result, nil
+	case held == pending.Keep && pending.sameTarget(target):
+		// It landed: finish it without reverting again.
+		if err := clearPendingRewind(journal); err != nil {
+			return true, result, errors.Errorf("%w: clear the rollback record: %w", ports.ErrChatRollbackUnconfirmed, err)
+		}
+		return true, acpdriver.RollbackResult{Emptied: pending.Keep == 0}, nil
+	case held == pending.Keep:
+		return true, result, refuse("an earlier rollback went through in agy but not in this chat; roll that turn back again to finish it first")
+	default:
+		// agy holds neither count, so neither AO's rows nor the record describe
+		// it; another revert would be a guess. The record is dropped so the
+		// session is not blocked for good.
+		_ = clearPendingRewind(journal)
+		return true, result, errors.Errorf("agy holds %d steps, neither the %d before an earlier unconfirmed rollback nor the %d after it; "+
+			"the timeline was left unchanged", held, pending.Before, pending.Keep)
+	}
+}
+
+// confirm reads agy's step count after a revert, retrying a failed read.
+func (r *rewinder) confirm(ctx context.Context, base, cascadeID string) (int, error) {
+	var lastErr error
+	for try := 0; try < max(r.confirmTries, 1); try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return 0, errors.Join(lastErr, ctx.Err())
+			case <-time.After(r.confirmWait):
+			}
+		}
+		steps, err := r.steps(context.WithoutCancel(ctx), base, cascadeID)
+		if err == nil {
+			return len(steps), nil
+		}
+		lastErr = err
+	}
+	return 0, lastErr
 }
 
 // trajectoryStep is the part of one agy step rollback reads.
