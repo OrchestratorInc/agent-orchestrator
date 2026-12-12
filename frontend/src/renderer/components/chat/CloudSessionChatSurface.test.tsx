@@ -842,7 +842,6 @@ describe("CloudSessionChatSurface", () => {
 			const prompts = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
 			expect(prompts.map((item) => item.editAvailable)).toEqual([true, true]);
 
-			// A control plane without re-running (or a viewer) offers no Edit, as before.
 			const before = toSnapshot(session, events, "me");
 			expect(before.capabilities).toEqual([]);
 			expect(before.activeBranchId).toBeUndefined();
