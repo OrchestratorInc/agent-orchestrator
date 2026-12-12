@@ -773,10 +773,12 @@ and outputs through it without claiming, acknowledging, waking, or interrupting
 delivery.
 
 If `--agent` / `--harness` is omitted, `ao spawn` uses the resolved project's
-`worker.agent` config. Before spawning, the CLI performs one targeted launch
-ensure. It fails early for unsupported or definitely missing harnesses and
-warns-but-continues for unauthorized or unknown observations; daemon session
-creation repeats launch validation and native launch remains authoritative.
+role config: `worker.agent` for workers, `orchestrator.agent` for orchestrators,
+and the configured reviewer harness for reviewers. Before spawning, the CLI
+performs one targeted launch-readiness check. It fails early for unsupported or
+definitely missing harnesses and warns-but-continues for unauthorized or unknown
+observations; daemon session creation repeats launch validation and native launch
+remains authoritative.
 `--skip-agent-check` suppresses only the CLI warnings and early check, never the
 daemon validation.
 

@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
@@ -64,6 +65,7 @@ type spawnRequest struct {
 	Prompt              string `json:"prompt,omitempty"`
 	Model               string `json:"model,omitempty"`
 	Effort              string `json:"effort,omitempty"`
+	EffortOverride      *bool  `json:"effortOverride,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
 	AccountID           string `json:"accountId,omitempty"`
 	RequestedOutput     string `json:"requestedOutput,omitempty"`
@@ -111,6 +113,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
 			}
+			if opts.review && opts.kind != "" && opts.kind != "worker" {
+				return usageError{fmt.Errorf("--review sessions must be workers; --kind orchestrator is not supported with --review")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -143,7 +148,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			if opts.standalone {
-				if opts.kind == "orchestrator" {
+				if opts.kind != "" && opts.kind != "worker" {
 					return usageError{fmt.Errorf("standalone sessions must be workers")}
 				}
 				if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.baseBranch) != "" || strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
@@ -153,6 +158,15 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return usageError{fmt.Errorf("--agent is required with --standalone")}
 				}
 				opts.kind = "worker"
+			}
+			if opts.kind == "" {
+				opts.kind = "worker"
+			}
+			if opts.output != "" && opts.output != "artifact" {
+				return usageError{fmt.Errorf(`--output must be "artifact"`)}
+			}
+			if opts.output != "" && opts.kind != "worker" {
+				return usageError{fmt.Errorf("--output is supported for worker sessions only")}
 			}
 
 			tp := strings.TrimSpace(opts.trackerProvider)
@@ -174,8 +188,72 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			role := opts.kind
+			if opts.review && opts.kind == "worker" {
+				role = "reviewer"
+			}
+			// The bot worker path keeps its own harness handling (checkBotSpawn
+			// validates the explicit agent); reviewer routing, model/effort
+			// inheritance and approval-mode pinning only apply to normal
+			// project spawns.
+			var reviewer *reviewerConfig
+			reviewerHarnessMatches := false
+			approvalMode := strings.TrimSpace(opts.permission)
+			inheritedEffort := false
 			if !botWorker {
-				opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
+				opts.harness = resolveSpawnHarness(opts.harness, role, project)
+				if role == "reviewer" && project.Config != nil && len(project.Config.Reviewers) > 0 {
+					reviewer = &project.Config.Reviewers[0]
+				}
+				if reviewer != nil {
+					pinned := strings.TrimSpace(reviewer.Harness)
+					// An empty pinned harness in the config must NOT match every harness
+					// the caller passes; it means "whatever the resolver chose", which is
+					// opts.harness after resolveSpawnHarness ran. Only treat it as a match
+					// when the resolver already resolved the reviewer's own harness from the
+					// config (i.e. no explicit --agent was passed that overrides the reviewer).
+					if pinned == "" {
+						// Empty config harness: match only when the caller did not force a
+						// different agent (the resolved harness came from the reviewer config).
+						explicit := strings.TrimSpace(opts.harness) // already resolved
+						reviewerHarnessMatches = explicit == "" || explicit == resolveSpawnHarness("", "reviewer", project)
+					} else {
+						reviewerHarnessMatches = pinned == opts.harness
+					}
+				}
+				// Only inherit reviewer model when role is reviewer and no explicit model
+				if role == "reviewer" && reviewerHarnessMatches && opts.model == "" &&
+					reviewer != nil && reviewer.AgentConfig != nil {
+					opts.model = reviewer.AgentConfig.Model
+				}
+				// Only inherit reviewer effort when the model was inherited from the
+				// reviewer too (or equals the reviewer's model). Reviewer effort is
+				// tuned for the reviewer's model; attaching it to a caller-picked model
+				// would fail the daemon's strict catalog check.
+				reviewerModel := ""
+				if reviewer != nil && reviewer.AgentConfig != nil {
+					reviewerModel = reviewer.AgentConfig.Model
+				}
+				modelMatchesReviewer := opts.model == "" || opts.model == reviewerModel
+				if role == "reviewer" && reviewerHarnessMatches && opts.effort == "" && modelMatchesReviewer &&
+					reviewer != nil && reviewer.AgentConfig != nil {
+					opts.effort = reviewer.AgentConfig.Effort
+					inheritedEffort = opts.effort != ""
+				}
+				// A review spawn can run on a different agent than the worker. The
+				// daemon merges the worker role's permissions into any worker-kind
+				// session, so inherit the reviewer's own permission policy when it
+				// has one and the harness matches the reviewer config, and otherwise
+				// pin a non-escalating mode rather than let a worker's
+				// bypass-permissions reach a rerouted reviewer agent.
+				if role == "reviewer" && approvalMode == "" {
+					switch {
+					case reviewerHarnessMatches && reviewer != nil && reviewer.AgentConfig != nil && strings.TrimSpace(reviewer.AgentConfig.Permissions) != "":
+						approvalMode = strings.TrimSpace(reviewer.AgentConfig.Permissions)
+					case reviewerRunsOnDifferentAgent(project, opts.harness):
+						approvalMode = string(domain.PermissionModeDefault)
+					}
+				}
 			}
 
 			if isScratchProject(project) {
@@ -207,6 +285,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
+			var effortOverride *bool
+			if inheritedEffort {
+				override := false
+				effortOverride = &override
+			} else if strings.TrimSpace(opts.effort) != "" {
+				override := true
+				effortOverride = &override
+			}
 			req := spawnRequest{
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
@@ -220,7 +306,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Prompt:              opts.prompt,
 				Model:               strings.TrimSpace(opts.model),
 				Effort:              strings.TrimSpace(opts.effort),
-				ApprovalMode:        strings.TrimSpace(opts.permission),
+				EffortOverride:      effortOverride,
+				ApprovalMode:        approvalMode,
 				AccountID:           strings.TrimSpace(opts.account),
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
@@ -306,7 +393,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: inside a bot's session a worker always gets every one of the bot's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; reviewer spawns default to project reviewer; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
@@ -498,11 +585,24 @@ func resolveSpawnHarness(explicit, kind string, project projectDetails) string {
 		return harness
 	}
 	if project.Config != nil {
-		if kind == "orchestrator" {
+		switch kind {
+		case "orchestrator":
 			if harness := strings.TrimSpace(project.Config.Orchestrator.Agent); harness != "" {
 				return harness
 			}
-		} else {
+		case "reviewer":
+			if len(project.Config.Reviewers) > 0 {
+				if harness := strings.TrimSpace(project.Config.Reviewers[0].Harness); harness != "" {
+					return harness
+				}
+			}
+			// Mirror the daemon's reviewer rule: inherit only the unattended-safe
+			// reviewer set from the worker, and otherwise fall back to the default
+			// reviewer rather than the daemon's most-preferred (possibly
+			// interactive) agent. An empty worker resolves to the fallback too.
+			cfg := domain.ProjectConfig{}
+			return string(cfg.ResolveReviewerHarness(domain.AgentHarness(strings.TrimSpace(project.Config.Worker.Agent))))
+		default:
 			if harness := strings.TrimSpace(project.Config.Worker.Agent); harness != "" {
 				return harness
 			}
@@ -511,6 +611,28 @@ func resolveSpawnHarness(explicit, kind string, project projectDetails) string {
 	// The project names no agent for this role. The daemon gives the project
 	// its most preferred agent for every empty role and spawns on it.
 	return ""
+}
+
+// reviewerRunsOnDifferentAgent reports whether a review session launches on a
+// harness other than the project's configured worker. When it does, the daemon
+// would otherwise merge the worker role's permissions into the worker-kind
+// review session.
+//
+// When worker.agent is empty (no pin), the daemon selects its preferred agent
+// for the worker. We cannot know that choice at CLI time, so treat an empty
+// worker as "different": the safe fallback is to pin the non-escalating default
+// rather than risk inheriting an unrelated agent's bypass-permissions.
+func reviewerRunsOnDifferentAgent(project projectDetails, harness string) bool {
+	if project.Config == nil {
+		return false
+	}
+	worker := strings.TrimSpace(project.Config.Worker.Agent)
+	if worker == "" {
+		// No configured worker agent: reviewer harness is unknown relative to
+		// whatever the daemon will choose, so default to the safe side.
+		return strings.TrimSpace(harness) != ""
+	}
+	return strings.TrimSpace(harness) != "" && worker != strings.TrimSpace(harness)
 }
 
 func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra.Command, agentID string) error {
