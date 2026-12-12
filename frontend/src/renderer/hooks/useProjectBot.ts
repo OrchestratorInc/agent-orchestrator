@@ -85,7 +85,7 @@ function useProjectWrite<TInput>(target: OrchestratorTarget, projectId: string, 
 export function useSetProjectBot(projectId: string, target: OrchestratorTarget = {}) {
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
 	return useProjectWrite(target, projectId, async (body: components["schemas"]["SetProjectBotInput"]) => {
-		if (target.cloudOrgId) return client.updateProjectBot(target.cloudOrgId, projectId, body);
+		if (target.cloudOrgId) return client.setOrchestratorIdentity(target.cloudOrgId, projectId, body);
 		const { data, error } = await clientForSessionHost(target.hostId).PATCH("/api/v1/projects/{id}/bot", { params: { path: { id: projectId } }, body });
 		if (error) throw error;
 		return data;

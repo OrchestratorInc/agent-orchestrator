@@ -68,7 +68,7 @@ describe("cloud orchestrators", () => {
 		const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ project: { id: "p" }, repositories: [], state: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.test", getToken: async () => "token", fetchImpl: fetchMock as unknown as typeof fetch });
 		await client.createOrchestrator("org-1", { name: "Nova", color: "violet" });
-		await client.updateProjectBot("org-1", "p1", { objective: "Ship" });
+		await client.setOrchestratorIdentity("org-1", "p1", { objective: "Ship" });
 		await client.listProjectRepositories("org-1", "p1");
 		await client.addProjectRepository("org-1", "p1", "42");
 		await client.removeProjectRepository("org-1", "p1", "api");
@@ -76,7 +76,7 @@ describe("cloud orchestrators", () => {
 		const calls = fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${new URL(String(url)).pathname}`);
 		expect(calls).toEqual([
 			"POST /api/cloud/v1/orgs/org-1/orchestrators",
-			"PATCH /api/cloud/v1/orgs/org-1/projects/p1/bot",
+			"PATCH /api/cloud/v1/orgs/org-1/projects/p1/identity",
 			"GET /api/cloud/v1/orgs/org-1/projects/p1/repos",
 			"POST /api/cloud/v1/orgs/org-1/projects/p1/repos",
 			"DELETE /api/cloud/v1/orgs/org-1/projects/p1/repos/api",

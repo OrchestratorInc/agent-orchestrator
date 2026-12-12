@@ -619,7 +619,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectBotIdentity as CloudProjectBotIdentitySchema, UpdateProjectBotInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -739,15 +739,15 @@ export interface CloudCpProject {
 	 * How Orchestrator V2 shows the project's orchestrator. Absent for a
 	 * standalone agent and from control planes without orchestrators.
 	 */
-	bot?: CloudProjectBotIdentitySchema;
+	identity?: CloudOrchestratorIdentitySchema;
 	createdAt: string;
 	updatedAt: string;
 }
 
 /** Orchestrator V2's view of a cloud project's orchestrator (offering.features lists "orchestrators"). */
-export type CloudCpProjectBotIdentity = CloudProjectBotIdentitySchema;
-/** PATCH /orgs/{orgId}/projects/{projectId}/bot: omitted and null fields are kept. */
-export type CloudCpUpdateProjectBotRequest = UpdateProjectBotInput;
+export type CloudCpOrchestratorIdentity = CloudOrchestratorIdentitySchema;
+/** PATCH /orgs/{orgId}/projects/{projectId}/identity: omitted and null fields are kept. */
+export type CloudCpSetOrchestratorIdentityRequest = SetOrchestratorIdentityInput;
 /** POST /orgs/{orgId}/orchestrators (requires an Idempotency-Key header). */
 export type CloudCpCreateOrchestratorRequest = Omit<CreateOrchestratorInput, "config"> & { config?: Record<string, unknown> };
 /** One repository of a project, its main one first (GET .../repos). */
