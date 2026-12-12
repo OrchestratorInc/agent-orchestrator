@@ -135,6 +135,7 @@ export function TurnSettingsBar({
 	error,
 	disabled,
 	autoSelectEffortOnOpen = false,
+	catalogSource,
 	agentSwitch,
 	beforePicker,
 	afterPicker,
@@ -185,6 +186,8 @@ export function TurnSettingsBar({
 	 * always selects one regardless.
 	 */
 	autoSelectEffortOnOpen?: boolean;
+	/** Catalog provenance; configured gateways may omit model effort capabilities. */
+	catalogSource?: string;
 	error?: string;
 	disabled?: boolean;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
@@ -235,7 +238,7 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const offerEffortFallback = allowsUnverifiedEffortFallback(harness, !modelsLoading, Boolean(selected ?? fallback), false);
+	const offerEffortFallback = allowsUnverifiedEffortFallback(harness, !modelsLoading, Boolean(selected ?? fallback), catalogSource === "configured");
 	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
 		(selected ?? fallback)?.efforts,
 		offerEffortFallback,

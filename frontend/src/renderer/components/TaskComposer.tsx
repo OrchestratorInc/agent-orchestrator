@@ -1104,7 +1104,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		onEffortChange: setEffort,
 		onEffortReset: setEffort,
 		catalogLoaded: !cloudEffortsUnknown && modelCatalog !== undefined,
-		catalogSource: modelCatalog?.source,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
 		agentId: selectedAgent,
 	});
 	const effortOptions = isCloudProject && !selectedModelOrMode
@@ -1832,6 +1832,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		},
 		showEffort,
 		chatModels,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
 		approvalModes: usesChatPermissions ? chatPermissionModes ?? [] : undefined,
 		turnSettings,
 		chooseTurnSettings,
