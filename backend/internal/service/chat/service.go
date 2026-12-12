@@ -72,6 +72,7 @@ type Service struct {
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
+	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
@@ -281,6 +282,10 @@ type Options struct {
 	// without the agent claiming them. It must not block. Nil leaves them to
 	// branch attribution and the agent's own claim.
 	PRCreated func(domain.SessionID, []string)
+	// TurnsDispatched is told the client message ids of the messages a session
+	// just handed to its agent, for delivery latency telemetry. It must not
+	// block. Nil skips it.
+	TurnsDispatched func(domain.SessionID, []string)
 	// ReconcileOutputType updates a session's output type at once after a
 	// render is kept as an artifact. Nil leaves it to the artifact observer.
 	ReconcileOutputType func(context.Context, domain.SessionID) error
@@ -320,6 +325,7 @@ func New(opts Options) *Service {
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
 		prCreated:              opts.PRCreated,
+		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
 		onEffortChanged:        opts.OnEffortChanged,
@@ -1330,6 +1336,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	controller.turnsDispatched = s.turnsDispatched
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {

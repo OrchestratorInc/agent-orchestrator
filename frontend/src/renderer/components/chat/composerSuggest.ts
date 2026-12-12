@@ -12,7 +12,9 @@
  */
 
 import type { ComposerMention } from "../../lib/cloud-mentions";
+import type { ArtifactKind } from "../../types/workspace";
 import type { ChatSkill } from "../../types/conversation";
+import type { ComposerFeature, ComposerFeatureId } from "./composerFeatures";
 
 /** What kind of thing the caret is currently completing. */
 export type TriggerKind = "skill" | "file";
@@ -145,7 +147,31 @@ export interface Suggestion {
 	mention?: ComposerMention;
 	/** A session or pull request: picking it makes its chip instead of inserting `value`. */
 	reference?: ComposerReference;
+	/**
+	 * Opens this level of the menu in place: a group, a plugin's skills or a
+	 * folder. A folder still inserts `value` on Enter; the others only open.
+	 */
+	opens?: MenuLevel;
+	/** The level's first row, which goes back to this level. */
+	back?: MenuLevel;
+	/** An Orchestrator feature: picking it inserts this chip. */
+	feature?: ComposerFeature;
+	/** An artifact, by its picker key: picking it attaches the file. */
+	artifact?: string;
+	/** What the row shows before its name, when its kind alone does not say. */
+	icon?: SuggestionIcon;
 }
+
+/** Where the `/` or `@` menu is: [] is its top level, then each opened level's id. */
+export type MenuLevel = readonly string[];
+
+export type SuggestionIcon =
+	| { kind: "feature"; id: ComposerFeatureId }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "skill" }
+	| { kind: "compact" }
+	| { kind: "agent"; provider: string }
+	| { kind: "artifact"; artifact: { kind: ArtifactKind; path: string } };
 
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
@@ -175,6 +201,8 @@ export interface ComposerReferenceSource {
 	changedPaths?: ReadonlySet<string>;
 	sessions: readonly ComposerSessionCandidate[];
 	pullRequests: readonly ComposerPullRequestCandidate[];
+	/** This session's own agent, for the `/model` row's logo. */
+	provider?: string;
 }
 
 /**
@@ -241,7 +269,7 @@ function titleFromSlug(slug: string): string {
  * name is read as a title, without the `skill:` prefix or a plugin namespace
  * (shown quietly when it matters), so every agent's menu reads alike.
  */
-function skillLabel(skill: ChatSkill): string {
+export function skillLabel(skill: ChatSkill): string {
 	if (skill.displayName && skill.displayName !== skill.name) return skillCommandName(skill.displayName) ?? skill.displayName;
 	const bare = skillCommandName(skill.name) ?? skill.name;
 	// A malformed name such as `plugin:` has nothing after its namespace; show it whole.
@@ -252,7 +280,7 @@ function skillLabel(skill: ChatSkill): string {
  * The namespace in front of a skill's name (`plugin:skill`), if it has one. Shown
  * quietly only when two listed skills would otherwise read the same.
  */
-function skillNamespace(name: string): string | undefined {
+export function skillNamespace(name: string): string | undefined {
 	const id = skillCommandName(name) ?? name;
 	const colon = id.lastIndexOf(":");
 	return colon > 0 ? id.slice(0, colon) : undefined;
@@ -308,7 +336,7 @@ export function rankSkills(skills: readonly ChatSkill[], query: string): Suggest
 	return scored.slice(0, MAX_SUGGESTIONS).map((entry) => entry.suggestion);
 }
 
-function skillDetail(skill: ChatSkill): string | undefined {
+export function skillDetail(skill: ChatSkill): string | undefined {
 	const description = summary(skill.description);
 	const hint = firstLine(skill.inputHint);
 	if (description && hint) return `${description} · ${hint}`;

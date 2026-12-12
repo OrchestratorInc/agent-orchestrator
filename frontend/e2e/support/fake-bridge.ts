@@ -167,7 +167,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
-					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: {
@@ -297,6 +296,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					claimWebDownload: async () => null,
 					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -457,6 +457,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onOpenSession: unsubscribe,
 				},
 				appState: {
+					firstRunLaunch: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -569,6 +570,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+					onSignInState: unsubscribe,
+					completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+					setSignInLinkPromptOpen: () => undefined,
 				},
 				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
 				systemLoad: {
@@ -1268,7 +1272,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
-					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: { writeText: async () => undefined, readText: async () => "", writeImage: async () => undefined },
@@ -1394,6 +1397,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					claimWebDownload: async () => null,
 					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -1551,7 +1555,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1654,6 +1658,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+					onSignInState: unsubscribe,
+					completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+					setSignInLinkPromptOpen: () => undefined,
 				},
 				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
 				systemLoad: {

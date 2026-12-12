@@ -201,7 +201,7 @@ func newSetupCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.yes, "yes", false, "Allow setup to replace agents already saved on a registered project")
 	f.BoolVar(&opts.check, "check", false, "Report what is set up and what is missing; write nothing and start nothing")
 	f.BoolVar(&opts.dryRun, "dry-run", false, "Show what setup would do; write nothing")
-	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	// Registering Orchestrator with other agents (skill + MCP) is a later
 	// phase and will arrive as --integrate-agents / --remove-integrations,
 	// run as an "integrations" step between first-run and start.

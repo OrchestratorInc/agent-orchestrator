@@ -3,7 +3,6 @@ package local
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -96,7 +96,7 @@ func (p *Provider) pressByGesture(ctx context.Context, device ports.DeviceInfo, 
 		_ = res.Body.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("device touch socket: %w", err)
+		return errors.Errorf("device touch socket: %w", err)
 	}
 	defer conn.CloseNow() //nolint:errcheck // best-effort teardown
 	for _, step := range steps {
@@ -108,7 +108,7 @@ func (p *Provider) pressByGesture(ctx context.Context, device ports.DeviceInfo, 
 			}
 		}
 		if err := conn.Write(ctx, websocket.MessageBinary, encodeGestureStep(step)); err != nil {
-			return fmt.Errorf("device touch socket: %w", err)
+			return errors.Errorf("device touch socket: %w", err)
 		}
 	}
 	return conn.Close(websocket.StatusNormalClosure, "")

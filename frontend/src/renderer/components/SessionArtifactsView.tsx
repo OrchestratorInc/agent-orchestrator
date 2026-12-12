@@ -815,7 +815,8 @@ export function SessionArtifactsView({
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
 			(artifact.kind === "html" && (cloud || (artifact.rawUrl && (artifact.inlineUrl || remote))))
-			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl)),
+			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl))
+			|| (!cloud && fileMediaKind(artifact.path) === "video" && Boolean(artifact.rawUrl)),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts, cloud, remote]);
 	const uiKey = sessionUiKey(session.id, hostId);

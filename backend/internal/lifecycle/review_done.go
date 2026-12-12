@@ -338,7 +338,8 @@ func (m *Manager) chatReviewRelay(ctx context.Context, rec domain.SessionRecord,
 // other keys. A queued Chat relay is an attempt, not delivery. Its stable id
 // lets another observation or a restart settle it without a second paste.
 // Only turns that never started retry within the attempt cap.
-func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int) (sendOnceOutcome, error) {
+func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, rec domain.SessionRecord, prURL, key, sig, msg string, maxAttempts int, fb feedbackFacts) (sendOnceOutcome, error) {
+	id := rec.ID
 	m.react.mu.Lock()
 	attempts, seen := m.react.attempts[key], m.react.seen[key]
 	m.react.mu.Unlock()
@@ -360,9 +361,17 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 	if seen == sig || (maxAttempts > 0 && attempts >= maxAttempts) {
 		return sendOnceAccounted, nil
 	}
-	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, reviewFeedbackClientID(key, sig, attempts)), id, msg)
+	clientID := reviewFeedbackClientID(key, sig, attempts)
+	handedOff := m.handOffFeedback(rec, clientID, fb)
+	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, clientID), id, msg)
 	if outcome != sessionguard.Sent {
+		m.feedbackNotSent(key, sig, clientID, outcome, fb)
 		return sendOnceSuppressed, sendErr
+	}
+	// Sent with an error means the write was attempted but Chat may not have
+	// accepted it, so it is not reported as delivered.
+	if handedOff && sendErr == nil {
+		m.feedbackDelivered(ctx, rec, key, sig, fb)
 	}
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
 	head := m.prHead(ctx, prURL)

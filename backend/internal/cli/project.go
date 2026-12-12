@@ -237,7 +237,7 @@ func newProjectListCommand(ctx *commandContext) *cobra.Command {
 			return writeProjectList(cmd, res.Projects)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output projects as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -267,7 +267,7 @@ func newProjectGetCommand(ctx *commandContext) *cobra.Command {
 			return writeProjectDetails(cmd, res)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output project as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -313,7 +313,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), "projects", req, &res); err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "registered project %s at %s\n", res.Project.ID, res.Project.Path); err != nil {
+			if err := ctx.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("registered project %s at %s", res.Project.ID, res.Project.Path)); err != nil {
 				return err
 			}
 			// "auto" in the reply means local Git metadata names no default
@@ -334,7 +334,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Default orchestrator session agent (default: the most preferred installed agent)")
 	f.StringVar(&opts.defaultBranch, "default-branch", "", "Base branch for new worktrees; needed when the repository has no remote")
 	f.BoolVar(&opts.asWorkspace, "as-workspace", false, "Register a parent folder as a workspace project (root-as-repo plus direct child repos)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
@@ -402,7 +402,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
-	f.BoolVar(&opts.json, "json", false, "Output the updated project as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -553,6 +553,9 @@ func newProjectRemoveCommand(ctx *commandContext) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
+			if opts.json && !opts.yes {
+				return usageError{errors.New("usage: --json needs --yes")}
+			}
 			if !opts.yes {
 				confirmed, err := confirmProjectRemoval(cmd, id)
 				if err != nil {
@@ -582,7 +585,7 @@ func newProjectRemoveCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output removal result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
