@@ -1178,9 +1178,11 @@ const AGENT_STATE_ORDER: Record<AgentRowState, number> = { ready: 0, signin: 1, 
  */
 function useToolAgents() {
 	const readiness = useAgentReadinessQuery();
+	const authPlans = useAgentAuthPlans();
 	return useMemo(() => {
+		const planActions = new Map(authPlans.data?.map((plan) => [plan.agentId, plan.action]));
 		const rows = (readiness.data?.agents ?? [])
-			.map((agent) => ({ agent, state: agentRowState(agent) }))
+			.map((agent) => ({ agent, state: agentRowState(agent, planActions.get(agent.id)) }))
 			.sort((a, b) =>
 				AGENT_STATE_ORDER[a.state] - AGENT_STATE_ORDER[b.state] ||
 				(DEFAULT_AGENT_PRIORITY_RANK.get(a.agent.id) ?? 99) - (DEFAULT_AGENT_PRIORITY_RANK.get(b.agent.id) ?? 99) ||
@@ -1195,7 +1197,7 @@ function useToolAgents() {
 		const pickerAgents = (anyReady ? agents.filter((row) => row.state === "ready") : agents)
 			.map(({ agent }) => ({ id: agent.id, label: agent.label, dimmed: !anyReady }));
 		return { agents, more, anyReady, pickerAgents, selectedId: anyReady ? pickerAgents[0]?.id : undefined };
-	}, [readiness.data]);
+	}, [readiness.data, authPlans.data]);
 }
 
 function ToolsStep({ onNext, onSkip, login }: {
@@ -1310,8 +1312,10 @@ function ToolsStep({ onNext, onSkip, login }: {
 	// `attempt`: the one the verify was started for, so a newer one is left alone.
 	const settleSignIn = (agentId: string, notReady: "cancelled" | "failed", attempt?: number) => {
 		if (!onboardingActionWatched("agent_sign_in", agentId)) return;
+		// Read afresh (not from this render), by the same rule as the rows and Settings.
+		const action = authPlans.data?.find((plan) => plan.agentId === agentId)?.action;
 		const ready = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents
-			.some((agent) => agent.id === agentId && agent.effectiveReadiness === "ready");
+			.some((agent) => agent.id === agentId && agentRowState(agent, action) === "ready");
 		if (ready) finishOnboardingAction("agent_sign_in", "succeeded", { target: agentId, attempt });
 		else finishOnboardingAction("agent_sign_in", notReady, { target: agentId, attempt, reason: notReady === "failed" ? "not_signed_in" : undefined });
 	};

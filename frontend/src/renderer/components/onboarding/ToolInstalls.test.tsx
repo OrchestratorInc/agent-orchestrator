@@ -288,8 +288,8 @@ describe("InstallProblem", () => {
 });
 
 describe("agentRowState", () => {
-	const agent = (installation: string, auth: string, freshness = "fresh", readiness = "not_ready") => ({
-		id: "gemini",
+	const agent = (installation: string, auth: string, freshness = "fresh", readiness = "not_ready", id = "gemini") => ({
+		id,
 		label: "Gemini CLI",
 		effectiveReadiness: readiness,
 		installation: { state: installation },
@@ -311,6 +311,13 @@ describe("agentRowState", () => {
 	it("reads ready and not installed as they are", () => {
 		expect(agentRowState(agent("installed", "authorized", "fresh", "ready"))).toBe("ready");
 		expect(agentRowState(agent("not_installed", "unknown"))).toBe("missing");
+	});
+
+	it("reads signed in by the same rule as Settings > Harness", () => {
+		// Gemini's probe stops at "configured", which the daemon derives to unknown readiness.
+		expect(agentRowState(agent("installed", "configured", "fresh", "unknown"), "setup")).toBe("ready");
+		// A login harness AO can verify still needs signing in on stored credentials alone.
+		expect(agentRowState(agent("installed", "configured", "fresh", "unknown", "codex"), "login")).toBe("signin");
 	});
 });
 

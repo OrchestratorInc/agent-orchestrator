@@ -343,7 +343,6 @@ func TestWindowsWingetAgentOperationsStayNoninteractive(t *testing.T) {
 		target Target
 		id     string
 	}{
-		{TargetOpencode, "SST.opencode"},
 		{TargetCopilot, "GitHub.Copilot"},
 	}
 	for _, tt := range tests {

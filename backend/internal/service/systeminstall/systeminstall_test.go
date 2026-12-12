@@ -292,8 +292,8 @@ func TestPlanFor(t *testing.T) {
 			wantCommand: []string{"npm", "install", "-g", "@github/copilot"},
 		},
 		{
-			name: "opencode windows uses winget", target: TargetOpencode, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "SST.opencode", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
+			name: "opencode windows uses npm", target: TargetOpencode, goos: "windows", found: []string{"npm", "winget"},
+			wantCommand: []string{"npm", "install", "-g", "opencode-ai@latest"},
 		},
 		{
 			name: "opencode darwin remote script is manual", target: TargetOpencode, goos: "darwin", found: []string{"curl", "bash"},
