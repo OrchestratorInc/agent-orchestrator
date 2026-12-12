@@ -11,7 +11,8 @@ import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excer
  * Raw HTML is escaped, not rendered. Agent output is only as trustworthy as the
  *     files it just read, so `rehype-raw` runs only where a caller passes it with a
  *     sanitizer (GitHub review bodies); otherwise markdown-only is
- *     the whole sanitization story and there is no schema to get wrong, with two
+ *     the whole sanitization story (a bare `<br>` becomes a markdown line break
+ *     via `remark-html-breaks`, never raw HTML) and there is no schema to get wrong, with two
  *     exceptions: ```mermaid fences render as diagrams through `MermaidBlock`,
  *     whose SVG passes through mermaid's strict mode plus DOMPurify with
  *     active-content tags forbidden; and formulas render through `MathFormula`,
@@ -57,6 +58,7 @@ import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISL
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
 import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
@@ -118,8 +120,12 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 	);
 });
 
-/** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
-const PLUGINS = [remarkGfm, remarkSessionLinks];
+/**
+ * GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks — plus
+ * literal `<br>` tags as line breaks, the one HTML tag agents rely on (inside
+ * table cells). It becomes a markdown break node, not raw HTML.
+ */
+const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
