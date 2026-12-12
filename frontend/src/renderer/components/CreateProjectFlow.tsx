@@ -2736,7 +2736,8 @@ function repositoryWebUrl(remote: string): string | null {
 	try {
 		const parsed = new URL(value);
 		const path = parsed.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
-		return parsed.hostname && path ? `https://${parsed.hostname}/${path}` : null;
+		const origin = parsed.protocol === "http:" || parsed.protocol === "https:" ? `${parsed.protocol}//${parsed.host}` : `https://${parsed.hostname}`;
+		return parsed.hostname && path ? `${origin}/${path}` : null;
 	} catch {
 		return null;
 	}

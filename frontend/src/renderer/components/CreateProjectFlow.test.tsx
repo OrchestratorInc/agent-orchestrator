@@ -1184,6 +1184,37 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByTestId("agent-sheet")).toHaveAttribute("data-path", "/repo/workspace");
 	});
 
+	it("links each repository branch to its remote's web scheme, host and port", async () => {
+		const user = userEvent.setup();
+		const repos = [
+			{ name: "widgets", branch: "dev", remote: "http://git.example.lan:3500/acme/widgets.git" },
+			{ name: "gadgets", branch: "feature", remote: "https://deploy:secret@git.example.com:8443/acme/gadgets.git" },
+			{ name: "api", branch: "main", remote: "git@git.example.com:acme/api.git" },
+		];
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
+		bridgeMocks.scanImportFolder.mockResolvedValue({
+			path: "/repo/workspace",
+			repos: repos.map((repo) => ({ ...repo, path: `/repo/workspace/${repo.name}`, relativePath: repo.name, hasRemote: true, isRepo: true, hasCommit: true, status: "ok", needsGitInit: false })),
+		});
+		apiMocks.POST.mockResolvedValueOnce({
+			data: {
+				...projectValidation("/repo/workspace", {
+					nextStep: "prepare_git",
+					root: { isRepo: false, hasCommit: false, hasOrigin: false, needsGitInit: true, requiredActions: [] },
+					childRepos: repos.map((repo) => ({ repoPath: `/repo/workspace/${repo.name}`, isRepo: true, hasCommit: true, hasOrigin: true, isEmptyFolder: false, needsGitInit: false, requiredActions: [], blockingErrors: [] })),
+				}),
+				importKind: "workspace",
+			},
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a workspace");
+
+		expect(await screen.findByRole("link", { name: "dev" })).toHaveAttribute("href", "http://git.example.lan:3500/acme/widgets");
+		expect(screen.getByRole("link", { name: "feature" })).toHaveAttribute("href", "https://git.example.com:8443/acme/gadgets");
+		expect(screen.getByRole("link", { name: "main" })).toHaveAttribute("href", "https://git.example.com/acme/api");
+	});
+
 	it("blocks workspace import when a child repository has no remote", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
