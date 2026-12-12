@@ -526,11 +526,12 @@ type fakeLauncher struct {
 	// idleStops are the chat reviewers StopIdleChat was asked to stop.
 	idleStops    []string
 	keepIdleChat bool
+	idleStopErr  error
 }
 
 func (f *fakeLauncher) StopIdleChat(_ context.Context, reviewID string, _ time.Duration) (bool, error) {
 	f.idleStops = append(f.idleStops, reviewID)
-	return !f.keepIdleChat, nil
+	return !f.keepIdleChat, f.idleStopErr
 }
 
 func (f *fakeLauncher) ReportsActivity(domain.ReviewerHarness) bool { return f.reportsActivity }
@@ -765,6 +766,27 @@ func TestRecoverChatReviewersRestoresOnlyWorkingReviewers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecoverChatReviewersRetainsTrackingUntilShutdownSucceeds(t *testing.T) {
+	ctx := context.Background()
+	worker := liveWorker()
+	store, review := chatReviewerStore(t, worker, false)
+	want := errors.New("host unreachable")
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, idleStopErr: want}
+	engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if err := engine.RecoverChatReviewers(ctx); !errors.Is(err, want) {
+		t.Fatalf("recovery error = %v, want %v", err, want)
+	}
+	got, _, err := store.GetReviewByID(ctx, review.ID)
+	if err != nil || got.ControllerGeneration != review.ControllerGeneration || got.ReviewerHandleID != review.ReviewerHandleID {
+		t.Fatalf("lost reviewer tracking after failed shutdown: %+v, %v", got, err)
+	}
+	launcher.idleStopErr = nil
+	if err := engine.StopIdleChatReviewers(ctx, "", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	assertChatReviewerStopped(t, store, review.ID)
 }
 
 func TestStoppedChatReviewerResumesItsConversationOnNextTrigger(t *testing.T) {

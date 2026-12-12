@@ -793,6 +793,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.runtimeReaper.BindReviewers(reviewSvc.ReviewerObserver())
 	chatSvc.SetReviewWakeCallback(reviewSvc.ResumeChatReviewer)
 	chatSvc.SetHibernatedCallback(func(ctx context.Context, id domain.SessionID) {
+		if !settingsSvc.ChatHibernationEnabled() {
+			return
+		}
 		if err := reviewSvc.StopIdleChatReviewers(ctx, id, chatsvc.IdleReviewGrace); err != nil {
 			log.Warn("stopping a hibernated worker's reviewer Chats failed", "session", id, "err", err)
 		}
