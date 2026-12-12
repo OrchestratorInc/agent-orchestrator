@@ -738,3 +738,45 @@ func requirePendingTurn(t *testing.T, err error, want ports.ChatRollbackTarget) 
 		t.Fatalf("pending target = %+v, want %+v", pending.Target, want)
 	}
 }
+
+// A log a launch could not clear may name an earlier agy process that still
+// serves the conversation, so rollback is refused rather than reverting there.
+func TestRollbackRefusesALogTheLaunchCouldNotClear(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	path := rollbackLogPath(req.Launch)
+	// What a launch that could not remove the log leaves.
+	if err := os.WriteFile(path+staleLogSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 0 || len(server.steps) != 6 {
+		t.Fatalf("reverts = %v, steps = %d: a stale log reached agy", server.reverts, len(server.steps))
+	}
+}
+
+func TestPrepareRollbackLogMarksALogItCannotClear(t *testing.T) {
+	path := rollbackLogPath(acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "session-1"})
+	// A non-empty directory where the log goes cannot be removed.
+	if err := os.MkdirAll(filepath.Join(path, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareRollbackLog(path); err == nil {
+		t.Fatal("prepareRollbackLog cleared a log it could not remove")
+	}
+	if !rollbackLogStale(path) {
+		t.Fatal("a log the launch could not clear is not marked stale")
+	}
+
+	// A later launch that clears it clears the mark too.
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareRollbackLog(path); err != nil {
+		t.Fatal(err)
+	}
+	if rollbackLogStale(path) {
+		t.Fatal("a cleared log is still marked stale")
+	}
+}

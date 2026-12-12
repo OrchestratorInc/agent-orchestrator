@@ -75,6 +75,9 @@ const (
 	// rollbackLogName is agy's log for one AO session, beside the session's
 	// persistent host files. One host, so one agy process, runs per session.
 	rollbackLogName = "agy-acp.log"
+	// staleLogSuffix names the marker of a log a launch could not clear, which
+	// may name an earlier agy process's port.
+	staleLogSuffix = ".stale"
 	// pendingRewindName is the journal of a revert not yet seen to land.
 	pendingRewindName = "agy-rollback-pending.json"
 	rollbackTimeout   = 30 * time.Second
@@ -112,17 +115,42 @@ func rollbackLogPath(cfg acpdriver.LaunchConfig) string {
 // prepareRollbackLog clears the previous process's log, so the port read back
 // later is the new process's, and makes sure its directory exists. Launch runs
 // only when a new process starts, never on reconnect to a live one.
+//
+// A log it cannot clear may name an earlier agy process that still runs and
+// serves the same conversation, so it is marked stale and rollback refused
+// until a launch clears it: a revert there would change a process that does not
+// handle the prompts. The marker is a file, since a later daemon may roll back.
 func prepareRollbackLog(path string) error {
 	if path == "" {
 		return nil
 	}
+	if err := clearRollbackLog(path); err != nil {
+		if markErr := os.WriteFile(path+staleLogSuffix, nil, 0o600); markErr != nil {
+			return errors.Join(err, errors.Errorf("mark agy log stale: %w", markErr))
+		}
+		return err
+	}
+	return nil
+}
+
+func clearRollbackLog(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return errors.Errorf("create agy log directory: %w", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("clear previous agy log: %w", err)
 	}
+	if err := os.Remove(path + staleLogSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Errorf("clear agy log stale marker: %w", err)
+	}
 	return nil
+}
+
+// rollbackLogStale reports whether the log at path may predate the running agy
+// process: a launch could not clear it, or could not tell.
+func rollbackLogStale(path string) bool {
+	_, err := os.Stat(path + staleLogSuffix)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // rollbackSupported reports whether the server that answered initialize has the
@@ -302,6 +330,9 @@ func (r *rewinder) rewind(ctx context.Context, req acpdriver.RollbackRequest) (a
 	logPath, journal := rollbackLogPath(req.Launch), pendingRewindPath(req.Launch)
 	if logPath == "" || journal == "" {
 		return acpdriver.RollbackResult{}, refuse("agy's conversation server is unknown for this session")
+	}
+	if rollbackLogStale(logPath) {
+		return acpdriver.RollbackResult{}, refuse("agy's log could not be cleared when this session's agy started, so it may name another agy process. Restart the session to roll back")
 	}
 	port, err := languageServerPort(logPath)
 	if err != nil {
