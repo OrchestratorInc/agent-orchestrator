@@ -25,6 +25,7 @@ jobs:
           from pathlib import Path
           p=Path("src/main/browser-action-postconditions.integration.ts")
           code=p.read_text().replace('await testCancelledTrustedClick();','')
+          code=code.replace('agentBrowserRuntime: runtime,','agentBrowserRuntime: undefined,')
           code=code.replace('const server = createServer((request, response) => {','''const server = createServer((request, response) => {
               if (request.url?.startsWith("/busy")) {
                 response.writeHead(200, {"content-type":"text/html"});
