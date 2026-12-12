@@ -69,10 +69,13 @@ type FolderStep =
  * connection, and adding a folder from this computer. `onRepo` takes each
  * repository a folder becomes (its URL); `element` is the folder's card
  * (asking for access, or reviewing an upload) while one is on its way.
+ * `progress` names a folder being looked at or uploaded; with `progressInRow`
+ * the caller draws it (on the folder's own row) and `element` leaves it out.
  */
-export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo }: {
+export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, progressInRow = false }: {
 	cloudOrgId?: string;
 	enabled: boolean;
+	progressInRow?: boolean;
 	/** The bot's repos (and ones picked but not saved), by URL. */
 	existing: readonly string[];
 	onRepo: (url: string) => Promise<unknown> | unknown;
@@ -157,15 +160,18 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo }: {
 		else await resolve(path, info);
 	};
 
+	const progress = step?.kind === "checking" || step?.kind === "uploading"
+		? {
+			path: step.path,
+			folder: folderLabel(step.path),
+			text: t(step.kind === "checking" ? "projectBots.cloudRepos.checking" : "projectBots.cloudRepos.uploading", { folder: folderLabel(step.path) }),
+		}
+		: undefined;
 	let element: ReactNode = null;
-	if (step?.kind === "checking" || step?.kind === "uploading") {
-		element = (
+	if (progress) {
+		element = progressInRow ? null : (
 			<div className={SETUP_CARD_CLASS} role="status">
-				<p className="px-1 text-sm text-muted-foreground">
-					{step.kind === "checking"
-						? t("projectBots.cloudRepos.checking", { folder: folderLabel(step.path) })
-						: t("projectBots.cloudRepos.uploading", { folder: folderLabel(step.path) })}
-				</p>
+				<p className="px-1 text-sm text-muted-foreground">{progress.text}</p>
 			</div>
 		);
 	} else if (step?.kind === "notGranted") {
@@ -234,6 +240,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo }: {
 		connect: () => void github.connect(),
 		openFolder: () => void openFolder(),
 		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
+		progress,
 		element: element || errorElement ? <div className="flex flex-col gap-2">{element}{errorElement}</div> : null,
 	};
 }
