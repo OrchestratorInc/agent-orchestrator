@@ -163,11 +163,8 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				states := turnStateByText(t, s)
 				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
 			})
-			// Typed messages waiting together go as one turn, so the last one
-			// travels with next valid instead of waiting behind it.
-			if state := turnStateByText(t, snapshot)["last valid"]; state == domain.TurnStateQueued {
-				t.Fatalf("last valid = %s, want it delivered with next valid", state)
-			}
+			// Typed messages waiting together go as one turn: the provider input
+			// checked below carries last valid with next valid.
 			for _, turn := range snapshot.Turns {
 				if turn.ID == stale.ID && !strings.Contains(turn.ErrorMessage, "chat excerpt") {
 					t.Fatalf("failure reason = %q", turn.ErrorMessage)
