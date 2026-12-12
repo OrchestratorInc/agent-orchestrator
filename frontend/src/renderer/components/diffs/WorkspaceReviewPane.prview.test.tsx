@@ -208,15 +208,34 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		expect(scrollToMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: "line", lineNumber: 13 }));
 	});
 
-	it("replies in place, keeping the draft, and closes once posted", async () => {
-		show();
+	it("keeps an in-flight reply disabled across filtering, then allows a failed reply to be retried", async () => {
+		const view = show();
 		const card = within(await screen.findByTestId("line-additions-13"));
 		await userEvent.click(card.getByRole("button", { name: /^Show comment from sample-reviewer-a/ }));
 		await userEvent.click(card.getByRole("button", { name: "Reply" }));
 		await userEvent.type(card.getByRole("textbox"), "On it");
+		const first = Promise.withResolvers<{ error: Error }>();
+		postMock.mockImplementationOnce(() => first.promise);
 		await userEvent.click(card.getByRole("button", { name: "Reply" }));
-		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([expect.objectContaining({ body: { prUrl: PR_URL, body: "On it", threadId: "NEW" } })]));
-		await waitFor(() => expect(card.queryByRole("textbox")).toBeNull());
+		const submitted = expect.objectContaining({ body: { prUrl: PR_URL, body: "On it", threadId: "NEW" } });
+		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted]));
+
+		view.again({ filter: "notes.txt" });
+		expect(screen.queryByTestId("line-additions-13")).toBeNull();
+		view.again({ filter: "" });
+		const reopened = within(await screen.findByTestId("line-additions-13"));
+		const reply = reopened.getByRole("button", { name: "Reply" });
+		expect(reopened.getByRole("textbox")).toHaveValue("On it");
+		expect(reply).toBeDisabled();
+		await userEvent.click(reply);
+		expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted]);
+
+		first.resolve({ error: new Error("Post failed") });
+		await waitFor(() => expect(reply).toBeEnabled());
+		expect(reopened.getByRole("textbox")).toHaveValue("On it");
+		await userEvent.click(reply);
+		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted, submitted]));
+		await waitFor(() => expect(reopened.queryByRole("textbox")).toBeNull());
 	});
 
 	it("resolves in place, folding the card to a resolved row and dropping the count", async () => {
