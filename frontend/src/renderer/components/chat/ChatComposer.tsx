@@ -1356,7 +1356,8 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
-	useComposerDraftSignal(draftSessionId, hasDraft);
+	// A remote session's queue lives on its own host's daemon, not this one.
+	useComposerDraftSignal(remoteHost ? undefined : draftSessionId, hasDraft);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	const acceptedMutationWaiting = Boolean(
 		composerMutation.accepted &&
