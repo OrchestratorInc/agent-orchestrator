@@ -76,6 +76,7 @@ import { ApprovalModeMenuItems, ApprovalModeMenuRow } from "./approvals/Approval
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
+import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -1028,6 +1029,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const runtimeState = useBrowserRuntimeState();
 	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
 	// not a disconnect yet; alarming then would flash the alert on every relink.
+	const sessionHostId = session?.hostId;
+	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
+	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -1389,6 +1393,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			>
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{lentTo ? (
+								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+									{t("browser.lentTo", { name: lentTo })}
+								</span>
+							) : null}
 							{runtimeDisconnected ? (
 								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
 									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
