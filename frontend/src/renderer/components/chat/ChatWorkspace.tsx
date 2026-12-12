@@ -553,7 +553,7 @@ export interface ChatWorkspaceProps {
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
 	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
+	 * A boat or Freestyle cloud orchestrator being created, before its session exists:
 	 * drawn as that session's in-place start (prompt suggestions and the queue
 	 * placeholder) so the handoff to it changes nothing on screen.
 	 */
@@ -2330,7 +2330,7 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
+	// A boat or Freestyle Chat session starting or waking stays on its conversation:
 	// the composer shimmers and its messages wait in the control plane's turn
 	// queue until the worker connects (cloudChatStartingInPlace).
 	const cloudStarting = cloudChatStartingInPlace(session);
@@ -2811,7 +2811,7 @@ function ChatWorkspaceContent({
 											}
 									}
 									openingStartedAt={openingStartedAt}
-									// A Freestyle Chat session started from this device: the row under its
+									// A boat or Freestyle Chat session started from this device: the row under its
 									// brief says the session is still starting until its worker connects.
 									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.startingSession") : undefined}
 									// A Cloud turn no agent has taken yet: the session is starting until its

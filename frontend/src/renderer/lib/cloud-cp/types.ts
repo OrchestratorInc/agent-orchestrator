@@ -56,7 +56,8 @@ export type CloudCpBillingMode = "self_serve" | "contract" | "off";
 
 /**
  * Which product an organization is on, derived from its allowed providers:
- * coder only is "b2b", freestyle only is "b2c", both is "both", none is "none".
+ * coder only is "b2b", the Cloud VM only (boat, or freestyle) is "b2c", both is
+ * "both", none is "none".
  */
 export type CloudCpOfferingKind = "b2b" | "b2c" | "both" | "none";
 
@@ -662,7 +663,7 @@ export interface CloudCpVerifyCustomModelResponse {
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
- * "freestyle", the default and the same as absent, or "coder".
+ * "freestyle", the default and the same as absent (the Cloud VM: boat), or "coder".
  */
 export type CloudCpOrchestratorSandboxProvider = NonNullable<ProjectConfig["orchestratorSandboxProvider"]>;
 export type CloudCpProjectReviewer = ProjectReviewer;

@@ -1089,6 +1089,7 @@
 	"createProject.sandboxProvider.nodeops": "NodeOps",
 	"createProject.sandboxProvider.coder": "开发工作区 (Coder)",
 	"createProject.sandboxProvider.freestyle": "Orchestrator VM",
+	"createProject.sandboxProvider.boat": "Orchestrator VM",
 	"createProject.sandboxProvider.ecs": "ECS",
 	"createProject.sandboxProvider.daytona": "Daytona",
 	"createProject.addWorkspace": "添加工作区文件夹",
