@@ -48,7 +48,7 @@ Once signed in, say: "Say 'sign out of Orchestrator' any time and I'll run `ao l
 
 ## 3. Find machines
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao hosts; ao project ls --host cloud --json 2>/dev/null | python3 -c 'import json,sys; p=json.load(sys.stdin)["projects"]; print("cloud projects:", len(p), ", ".join(x.get("name") or x["id"] for x in p))'; }; f
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao hosts; ao project ls --host cloud --json 2>/dev/null | python3 -c 'import json,sys; p=json.load(sys.stdin)["projects"]; print("cloud projects:", len(p), json.dumps([x.get("name") or x["id"] for x in p], ensure_ascii=False))'; }; f
 ```
 For each machine that is online, in parallel: `ao project ls --host <NAME> --json` and `ao session ls --host <NAME> --json`.
 
