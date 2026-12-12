@@ -15,7 +15,11 @@ import type { ChatDraftExcerptReference } from "./chat-drafts";
 const render: typeof rtlRender = ((ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
 	rtlRender(ui, { wrapper: TooltipProvider, ...options })) as typeof rtlRender;
 
-vi.mock("./mermaid-diagram", () => ({ isRenderableDiagram: () => true, renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>") }));
+vi.mock("./mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
+	isRenderableDiagram: () => true,
+	renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>"),
+}));
 afterEach(cleanup);
 
 function select(body: HTMLElement, first: string, last: string = first) {
