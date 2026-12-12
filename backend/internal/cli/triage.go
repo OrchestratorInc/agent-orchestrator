@@ -3,7 +3,9 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,7 +79,11 @@ func newTriageCommand(c *commandContext) *cobra.Command {
 			// returns here for finishTriage to ask for approval.
 			selected := ""
 			if !noLaunch {
-				if selected, err = c.selectTriageAgent(cmd, agent); err != nil {
+				selected, err = c.selectTriageAgent(cmd, agent)
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				if err != nil {
 					return err
 				}
 			}
