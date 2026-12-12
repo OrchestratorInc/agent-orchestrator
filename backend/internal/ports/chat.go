@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -1142,6 +1143,8 @@ const (
 type chatProviderFailure struct {
 	message string
 	cause   error
+	// pcs is where the adapter built the failure, for crash reports.
+	pcs []uintptr
 }
 
 // NewChatProviderFailure preserves provider prose as opaque display text. An
@@ -1162,11 +1165,14 @@ func NewChatProviderFailure(title, detail string, cause error) error {
 	if detail != "" {
 		title += "\n\n" + detail
 	}
-	return &chatProviderFailure{message: title, cause: cause}
+	pcs := make([]uintptr, 64)
+	pcs = pcs[:runtime.Callers(2, pcs)]
+	return &chatProviderFailure{message: title, cause: cause, pcs: pcs}
 }
 
-func (f *chatProviderFailure) Error() string { return f.message }
-func (f *chatProviderFailure) Unwrap() error { return f.cause }
+func (f *chatProviderFailure) Error() string         { return f.message }
+func (f *chatProviderFailure) Unwrap() error         { return f.cause }
+func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(nil), f.pcs...) }
 
 // ChatEvent is one normalized observation from the provider.
 //
