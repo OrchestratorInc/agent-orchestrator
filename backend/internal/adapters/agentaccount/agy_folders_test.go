@@ -250,3 +250,30 @@ func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
 		t.Fatal("agy's computer login is listed without agy installed")
 	}
 }
+
+// TestAgyFolderRejectedSignInNeedsSigningInAgain: a saved folder whose file
+// sign-in agy rejects is signed out, not merely missing its limits.
+func TestAgyFolderRejectedSignInNeedsSigningInAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the CLI")
+	}
+	home := t.TempDir()
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"b@example.com"}`)
+	bin := filepath.Join(t.TempDir(), "agy")
+	write(t, bin, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+echo "authentication required: run 'agy' to log in" >&2
+exit 1
+`)
+	if err := os.Chmod(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+	probe := a.ReadAccount(context.Background(), home)
+	if probe.IdentityErr != nil || probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Identity.Email != "b@example.com" {
+		t.Fatalf("identity = %+v, %v, want signed out with its email kept", probe.Identity, probe.IdentityErr)
+	}
+	if !errors.Is(probe.LimitsErr, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("limits err = %v, want signed out", probe.LimitsErr)
+	}
+}
