@@ -6,8 +6,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // Plugin is the OpenCode 2 TUI agent adapter.
@@ -412,6 +416,59 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 	return info, ok, nil
 }
 
+// AuthConfigFingerprint tracks the environment and local config without starting OpenCode.
+func AuthConfigFingerprint() string {
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		config = filepath.Join(user, ".config")
+	}
+	paths := []string{os.Getenv("OPENCODE_CONFIG")}
+	for _, dir := range []string{filepath.Join(config, "opencode"), os.Getenv("OPENCODE_CONFIG_DIR")} {
+		if dir != "" {
+			for _, name := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
+				paths = append(paths, filepath.Join(dir, name))
+			}
+		}
+	}
+	return authFingerprint(os.Environ(), paths)
+}
+
+// AuthStoreFingerprint tracks the isolated database and WAL without opening or migrating them.
+func AuthStoreFingerprint() string {
+	home, err := opencode.V2DataHome()
+	if err != nil {
+		return ""
+	}
+	db := filepath.Join(home, "opencode", "opencode.db")
+	return authFingerprint(nil, []string{db, db + "-wal", filepath.Join(home, "opencode", "auth.json")})
+}
+
+func authFingerprint(env, paths []string) string {
+	h := sha256.New()
+	for _, entry := range env {
+		h.Write([]byte(entry))
+		h.Write([]byte{0})
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return ""
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%d:%d\x00", path, info.Size(), info.ModTime().UnixNano())
+	}
+	return string(h.Sum(nil))
+}
+
 // AuthStatus reports authenticated integrations, including environment connections.
 // Keep this probe private so readiness never starts/replaces a shared service.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
@@ -426,26 +483,36 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
-	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	cmd.Env = append(providerkeys.EnvList(os.Environ(), ports.AuthEnvironmentOverrides(ctx)), "XDG_DATA_HOME="+dataHome)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return ports.AgentAuthStatusUnknown, ctx.Err()
+	if probeCtx.Err() != nil {
+		return ports.AgentAuthStatusUnknown, probeCtx.Err()
 	}
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, nil
+		return ports.AgentAuthStatusUnknown, errors.Errorf("opencode-v2: auth list failed: %w", err)
 	}
 	var integrations []struct {
-		Connections []json.RawMessage `json:"connections"`
+		Connections []map[string]json.RawMessage `json:"connections"`
 	}
-	if err := json.Unmarshal(out, &integrations); err != nil {
-		return ports.AgentAuthStatusUnknown, nil
+	if err := json.Unmarshal(out, &integrations); err != nil || integrations == nil {
+		return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: invalid auth list")
 	}
+	connected := false
 	for _, integration := range integrations {
-		if len(integration.Connections) > 0 {
-			ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "auth", "list"))
-			return ports.AgentAuthStatusAuthorized, nil
+		if integration.Connections == nil {
+			return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: missing connections")
 		}
+		for _, connection := range integration.Connections {
+			if len(connection) == 0 {
+				return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: invalid connection")
+			}
+			connected = true
+		}
+	}
+	if connected {
+		ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "auth", "list"))
+		return ports.AgentAuthStatusAuthorized, nil
 	}
 	return ports.AgentAuthStatusUnknown, nil
 }

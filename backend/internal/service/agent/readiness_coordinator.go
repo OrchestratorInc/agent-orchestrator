@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -36,9 +37,11 @@ const (
 	// The Docker Agent auth check runs `docker-agent doctor`, then asks the
 	// provider to list models with the key; each has its own bound.
 	dockerAgentAuthCheckTimeout = 30 * time.Second
-	opencodeV2MigrationTimeout  = 30 * time.Minute
-	defaultAuthCheckTimeout     = 10 * time.Second
-	defaultReadinessWorkers     = 4
+	// Limit reuse when a plugin changes its connections outside the local store.
+	opencodeV2DisplayAuthTTL   = time.Hour
+	opencodeV2MigrationTimeout = 30 * time.Minute
+	defaultAuthCheckTimeout    = 10 * time.Second
+	defaultReadinessWorkers    = 4
 )
 
 var defaultReadinessRetryDelays = []time.Duration{15 * time.Second, time.Minute, 5 * time.Minute}
@@ -78,6 +81,8 @@ type readinessEntry struct {
 	checking        readinessInvalidation
 	installVersion  uint64
 	authVersion     uint64
+	authConfig      string
+	authStore       string
 	failures        int
 	nextRetryAt     time.Time
 	retryGeneration uint64
@@ -257,7 +262,7 @@ func (c *readinessCoordinator) FindInstalled(ctx context.Context, purpose domain
 	for _, id := range ids {
 		go func(id string) {
 			defer wg.Done()
-			snapshot, ensureErr := c.ensureOne(waitCtx, id, purpose, readinessInvalidateInstallation, true)
+			snapshot, ensureErr := c.ensureOne(waitCtx, id, purpose, readinessInvalidateInstallation, true, false)
 			if ensureErr != nil {
 				unconfirmed.Store(true)
 				return
@@ -346,7 +351,8 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 				results <- result{index: index, err: ctx.Err()}
 				return
 			}
-			item, err := c.ensureOne(ctx, id, purpose, requested, presenceOnly)
+			passive := len(agentIDs) == 0 && purpose == domain.AgentReadinessPurposeDisplay
+			item, err := c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
 			results <- result{index: index, item: item, err: err}
 		}(index, id)
 	}
@@ -361,9 +367,14 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 	return out, nil
 }
 
-func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation, presenceOnly bool) (domain.AgentReadinessSnapshot, error) {
+func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation, presenceOnly, passive bool) (domain.AgentReadinessSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.AgentReadinessSnapshot{}, err
+	}
+	trackAuth := id == string(domain.HarnessOpenCodeV2) && requested&readinessInvalidateAuthentication != 0
+	var config, store string
+	if trackAuth {
+		config, store = opencodev2.AuthConfigFingerprint(), opencodev2.AuthStoreFingerprint()
 	}
 	c.mu.Lock()
 	entry := c.entries[id]
@@ -371,7 +382,20 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
 	}
+	checkingAuth := entry.checking&readinessInvalidateAuthentication != 0
+	if trackAuth && (entry.authConfig != config || (!checkingAuth && entry.authStore != store)) {
+		entry.authConfig, entry.authStore = config, store
+		if checkingAuth || entry.snapshot.Authentication.AttemptedAt != nil {
+			entry.invalidate(readinessInvalidateAuthentication)
+		}
+	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
+	auth := entry.snapshot.Authentication
+	if passive && config != "" && store != "" && entry.invalidated == 0 && auth.CheckedAt != nil &&
+		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
+		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
+		needed &^= readinessInvalidateAuthentication
+	}
 	if needed == 0 {
 		snapshot := c.snapshotLocked(entry, purpose)
 		c.mu.Unlock()
@@ -406,7 +430,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 			installMissed := remaining&readinessInvalidateInstallation != 0 && (joinedChecks&readinessInvalidateInstallation == 0 || joinedInstallVersion < wantedInstallVersion)
 			authMissed := remaining&readinessInvalidateAuthentication != 0 && (joinedChecks&readinessInvalidateAuthentication == 0 || joinedAuthVersion < wantedAuthVersion)
 			if installMissed || authMissed {
-				return c.ensureOne(ctx, id, purpose, requested, presenceOnly)
+				return c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
 			}
 			return snapshot, nil
 		case <-ctx.Done():
@@ -432,7 +456,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		select {
 		case <-call.done:
-			return c.ensureOne(ctx, id, purpose, requested, false)
+			return c.ensureOne(ctx, id, purpose, requested, false, passive)
 		case <-ctx.Done():
 			return domain.AgentReadinessSnapshot{}, ctx.Err()
 		}
@@ -486,10 +510,12 @@ func isReadinessFailureCode(code string) bool {
 
 func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadinessPurpose, needed readinessInvalidation, presenceOnly, includeAuthentication bool, call *readinessCall, started time.Time) {
 	item, ok := c.freshAgent(id)
+	openCodeV2 := id == string(domain.HarnessOpenCodeV2)
 	install := domain.AgentInstallationObservation{}
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
+	var authStore string
 	previousInstallState := domain.AgentInstallationUnknown
 	if needed&readinessInvalidateInstallation != 0 {
 		c.mu.Lock()
@@ -518,6 +544,10 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
+					if openCodeV2 {
+						// The standalone CLI can update its own database during the check.
+						authStore = opencodev2.AuthStoreFingerprint()
+					}
 				}
 			case domain.AgentInstallationNotInstalled:
 				auth = skippedAuthentication(c.now())
@@ -543,14 +573,19 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 	if installFailed {
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
+	} else if openCodeV2 && entry.authVersion != call.authVersion {
+		authFailed = false
 	} else if auth.ReasonCode != "" {
-		if authFailed {
+		if openCodeV2 && authStore != "" {
+			entry.authStore = authStore
+		}
+		if authFailed && !openCodeV2 {
 			preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 		} else {
 			recovered = entry.snapshot.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 				(auth.State == domain.AgentAuthenticationAuthorized || auth.State == domain.AgentAuthenticationConfigured)
 			entry.snapshot.Authentication = auth
-			if entry.authVersion == call.authVersion {
+			if !authFailed && entry.authVersion == call.authVersion {
 				entry.invalidated &^= readinessInvalidateAuthentication
 			}
 		}
@@ -568,7 +603,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		} else {
 			failureCode = entry.snapshot.Authentication.ReasonCode
 		}
-		go c.scheduleRetry(id, generation, delay)
+		if !authFailed || !openCodeV2 || entry.failures <= len(c.retryDelays) {
+			go c.scheduleRetry(id, generation, delay)
+		}
 	} else {
 		entry.failures = 0
 		entry.nextRetryAt = time.Time{}
@@ -727,6 +764,9 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		observation.Account = account.Sanitized()
 		return observation, false
 	default:
+		if item.Harness == domain.HarnessOpenCodeV2 && status == ports.AgentAuthStatusUnknown {
+			return successfulAuthentication(attempted, domain.AgentAuthenticationUnknown, domain.AgentReadinessReasonAuthNoConnections, "OpenCode 2 reported no connections."), false
+		}
 		return failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckInconclusive, "Authentication check was inconclusive."), true
 	}
 }
@@ -738,6 +778,10 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	if entry == nil {
 		return
 	}
+	entry.invalidate(invalidation)
+}
+
+func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 	entry.invalidated |= invalidation
 	if invalidation&readinessInvalidateInstallation != 0 {
 		entry.installVersion++
@@ -745,6 +789,9 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	}
 	if invalidation&readinessInvalidateAuthentication != 0 {
 		entry.authVersion++
+		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) {
+			entry.snapshot.Authentication = domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet."}
+		}
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}
 	entry.nextRetryAt = time.Time{}
