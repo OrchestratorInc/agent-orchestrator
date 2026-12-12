@@ -372,7 +372,7 @@ function AgentProse({ text, muted, className }: { text: string; muted?: boolean;
 	return <ChatMarkdown text={text} muted={muted} safeOrigin remarkPlugins={references} className={className} />;
 }
 
-function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpdate; initiallyOpen?: boolean }) {
+function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const session = useWorkerSession(update.sessionId, update.projectId);
 	const index = useContext(WorkerUpdateIndexContext);
@@ -383,6 +383,73 @@ function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpda
 	// An older message names its sender only by session id; the session supplies its project and title.
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
+	const details = (
+		<>
+			{artifacts.map((path) => (
+				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
+					<ChatFileIcon path={path} className="shrink-0" />
+					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
+					<span className="min-w-0 truncate" title={path}>
+						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+					</span>
+				</p>
+			))}
+			{open ? (
+				<div className="mb-2 ml-6 mt-1 min-w-0">
+					<AgentProse text={detail} muted className="whitespace-pre-wrap text-xs leading-relaxed" />
+				</div>
+			) : null}
+		</>
+	);
+	// Under a reports line, a row reads like a subagent's: the sender's mark where the
+	// thread's arm lands, its name and state on one line, the headline under them.
+	if (threaded) {
+		const time = formatTime(update.createdAt);
+		return (
+			<div className="min-w-0 text-xs" data-testid="worker-update">
+				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">
+					<span aria-hidden="true" className="flex shrink-0">
+						{session?.provider
+							? <AgentAvatar provider={session.provider} decorative className="size-4" />
+							: <Bot className="size-icon-sm" />}
+					</span>
+					<span className="flex min-w-0 flex-1 flex-col">
+						<span className="flex min-w-0 items-baseline gap-2">
+							{/* Over the row's toggle, so the sender still opens its session. */}
+							{href ? (
+								<SessionLabelLink
+									href={href}
+									className="relative z-10 min-w-0 font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline"
+								>
+									{name}
+								</SessionLabelLink>
+							) : (
+								<span className="min-w-0 font-medium text-foreground">{name}</span>
+							)}
+							{state ? (
+								<span className={cn("shrink-0 text-caption", attention ? "font-medium text-status-needs-you" : "text-passive")}>{state.label}</span>
+							) : null}
+						</span>
+						<span className="block min-w-0 truncate text-caption transition-colors group-hover:text-foreground">{headline}</span>
+					</span>
+					{/* The toggle is the time and chevron, stretched over the whole row. */}
+					<Pressable
+						aria-expanded={open}
+						aria-label={[state?.label, headline, time].filter(Boolean).join(" ")}
+						onClick={() => setOpen((current) => !current)}
+						className="flex shrink-0 items-center gap-2 after:absolute after:inset-0 after:content-[''] focus-visible:after:rounded-md focus-visible:after:bg-interactive-hover"
+					>
+						<span className="text-caption tabular-nums text-passive">{time}</span>
+						<ChevronRight
+							aria-hidden="true"
+							className={cn("size-icon-xs shrink-0 text-passive transition-transform group-hover:text-muted-foreground motion-reduce:transition-none", open && "rotate-90")}
+						/>
+					</Pressable>
+				</div>
+				{details}
+			</div>
+		);
+	}
 	return (
 		<div className="min-w-0 text-xs" data-testid="worker-update">
 			<div className="group -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-interactive-hover">
@@ -414,20 +481,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpda
 					/>
 				</Pressable>
 			</div>
-			{artifacts.map((path) => (
-				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<ChatFileIcon path={path} className="shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
-					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
-					</span>
-				</p>
-			))}
-			{open ? (
-				<div className="mb-2 ml-6 mt-1 min-w-0">
-					<AgentProse text={detail} muted className="whitespace-pre-wrap text-xs leading-relaxed" />
-				</div>
-			) : null}
+			{details}
 		</div>
 	);
 }
@@ -451,8 +505,9 @@ export function WorkerUpdateRows({ updates, initiallyOpen }: { updates: readonly
 /**
  * Reports AO delivered together, as one line that opens to their rows: a batch
  * that reached the orchestrator on its own, one a worker's steer carried, or
- * those a human message carried that still need the user. It leads with the
- * first senders' agents, in black and white. A
+ * those a human message carried that still need the user. It is drawn like a
+ * subagent team: the first senders' marks overlapping, the count, then the rows
+ * threaded from those marks. A
  * report whose worker still waits on the user (stuck counts too) keeps its count
  * on the closed line; a newer update from that worker clears it.
  */
@@ -466,27 +521,39 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 	const needsYou = updates.filter((update) => needsYouNow(index, update)).length;
 	// One logo per sender, however many reports it sent.
 	const senders = [...new Map(updates.map((update) => [update.sessionId ?? update.key, update])).values()];
+	const stacked = senders.slice(0, 3);
 	return (
-		<div className="min-w-0 text-control" data-testid="worker-reports">
+		<div className="flex min-w-0 flex-col" data-testid="worker-reports">
 			<Pressable
 				aria-expanded={open}
 				onClick={() => onOpenChange(!open)}
+				// The thread under an opened line starts at its first mark (18px wide).
+				data-thread-parent={open ? "" : undefined}
 				// As tall as the hover actions that float under a message, so opened rows start below them.
-				className="-mx-1.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+				className="group/run inline-flex h-7 max-w-full select-none items-center gap-2 self-start focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				<span aria-hidden="true" className="flex shrink-0 items-center">
-					{senders.slice(0, 3).map((update, position) => (
-						<ReportLogo key={update.key} update={update} first={position === 0} />
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+					{stacked.map((update, position) => (
+						<ReportLogo key={update.key} update={update} covered={position < stacked.length - 1} />
 					))}
-					{senders.length > 3 ? <span className="ml-1 leading-none text-muted-foreground">...</span> : null}
 				</span>
-				<span className="truncate">{t("chat.reports.count", { count: updates.length })}</span>
-				{needsYou > 0 ? (
-					<span className="shrink-0 font-medium text-status-needs-you">· {t("chat.reports.needsYou", { count: needsYou })}</span>
-				) : null}
-				<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<span className="flex min-w-0 items-baseline gap-2 text-xs">
+					<span className="truncate font-medium text-foreground">{t("chat.reports.count", { count: updates.length })}</span>
+					{needsYou > 0 ? (
+						<span className="shrink-0 font-medium text-status-needs-you">{t("chat.reports.needsYou", { count: needsYou })}</span>
+					) : null}
+				</span>
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
-			{open ? <WorkerUpdateRows updates={updates} /> : null}
+			{open ? (
+				<ul className="subagent-thread mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
+					{updates.map((update) => (
+						<li key={update.key} className="min-w-0">
+							<WorkerUpdateRow update={update} threaded />
+						</li>
+					))}
+				</ul>
+			) : null}
 		</div>
 	);
 }
@@ -642,12 +709,19 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 	);
 }
 
-/** One sender's agent on a reports line: its logo in black and white, stacked over the one before. */
-function ReportLogo({ update, first }: { update: WorkerUpdate; first: boolean }) {
+/**
+ * One sender's agent on a reports line: its mark, cut back short of the one over it
+ * (as a subagent team's are), so two senders read as two marks.
+ */
+function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
 	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
 	return (
-		<span data-report-logo="" className={cn("grid size-[22px] shrink-0 place-items-center rounded-full border-2 border-background bg-muted", !first && "-ml-1.5")}>
-			{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm grayscale" /> : <Bot className="size-icon-sm text-muted-foreground" />}
+		<span
+			data-report-logo=""
+			// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
+			className={cn("flex shrink-0", covered && "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]")}
+		>
+			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-lg text-muted-foreground" />}
 		</span>
 	);
 }
