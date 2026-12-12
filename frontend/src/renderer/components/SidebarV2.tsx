@@ -44,7 +44,6 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	GitPullRequest,
 	Folder,
 	FolderOpen,
 	FolderPlus,
@@ -426,7 +425,7 @@ function sidebarMinWidth(): number {
 }
 
 /** The sidebar width the footer's bottom row needs to show every control: its
- *  buttons grow with Threads, Pull requests and Devices, and the footer clips
+ *  buttons grow with Threads and Devices, and the footer clips
  *  what does not fit. 0 when the row is not on screen. */
 function footerStripFit(): number {
 	const strip = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-nav-strip]")).find(
@@ -594,7 +593,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -623,7 +621,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -634,7 +631,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -644,7 +640,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1413,15 +1409,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={isCollapsed ? t("pullRequests.title") : undefined}
-						/>
-					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
@@ -1632,10 +1619,9 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 
 			{/* Footer: update rows on top, then the sidebar's one row of buttons:
-			    Search, Automations, Artifacts, Threads, Projects, the Sessions ⋯
-			    menu, and the app menu (account, Settings, Usage, Mobile). No
-			    divider. Bottom spacing stays inside the footer so there is no
-			    empty strip beneath it. */}
+			    the app menu (account, Settings, Usage), then Automations,
+			    Artifacts, Threads, Mobile and Settings. No divider. Bottom spacing
+			    stays inside the footer so there is no empty strip beneath it. */}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1688,19 +1674,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
-							onOpenPullRequests={selection.goPullRequests}
-							pullRequestsActive={selection.isPullRequests}
-projects={workspaceError ? null : (
-								<ProjectsNavMenu
-									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
-									avatars={projectAvatars}
-									compact
-									onOpenProject={openProjectFromMenu}
-									onOpenRemoteProject={onOpenRemoteProject}
-									projects={projectWorkspaces}
-									remoteProjects={remoteProjects}
-								/>
-							)}
+							onOpenSettings={() => selection.goGlobalSettings()}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
 							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
@@ -2848,12 +2822,13 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{/* New project leads; projects without a listed orchestrator follow. */}
+				{/* New project leads; projects without a listed orchestrator follow.
+				    Its + is the onboarding highlight's add-project target. */}
 				<DropdownMenu>
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} data-ao-target="add-project" size="none" type="button" variant="quiet">
 									<Plus aria-hidden="true" />
 								</Button>
 							</DropdownMenuTrigger>
@@ -3635,7 +3610,6 @@ function SidebarStripButton({
 }
 
 function SidebarNavStrip({
-	onSearch,
 	automationsActive,
 	onOpenAutomations,
 	artifactsActive,
@@ -3643,14 +3617,10 @@ function SidebarNavStrip({
 	threadsActive,
 	threadsUnread,
 	onOpenThreads,
-	pullRequestsActive,
-	onOpenPullRequests,
-	projects,
+	onOpenSettings,
 	devices,
 	leading,
 }: {
-	/** Absent while the command palette is off. */
-	onSearch?: () => void;
 	automationsActive: boolean;
 	onOpenAutomations: () => void;
 	artifactsActive: boolean;
@@ -3659,11 +3629,8 @@ function SidebarNavStrip({
 	threadsUnread: number;
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
-	pullRequestsActive: boolean;
-	onOpenPullRequests: () => void;
-	/** The Projects menu, absent while the projects failed to load. */
-	projects: ReactNode;
-	/** The Devices menu (paired phones, pairing, Stay Awake), just before Projects. */
+	onOpenSettings: () => void;
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before Settings. */
 	devices?: ReactNode;
 	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
@@ -3673,18 +3640,6 @@ function SidebarNavStrip({
 		<div className={FOOTER_BOTTOM_ROW_CLASS} data-sidebar-nav-strip="">
 			{leading}
 			<span className="flex-1" />
-			{onSearch ? (
-				<SidebarStripButton
-					data-telemetry-id="sidebar.search"
-					label={t("shell.search")}
-					// Open after this click, not inside it: mounting the palette while the
-					// tooltip layer tears down from the same pointer sequence dismissed it.
-					onClick={() => queueMicrotask(onSearch)}
-					shortcut="command-palette"
-				>
-					<Search aria-hidden="true" />
-				</SidebarStripButton>
-			) : null}
 			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
 				<CalendarClock aria-hidden="true" />
 			</SidebarStripButton>
@@ -3701,11 +3656,10 @@ function SidebarNavStrip({
 					<MessagesSquare aria-hidden="true" />
 				</SidebarStripButton>
 			) : null}
-			<SidebarStripButton active={pullRequestsActive} label={t("pullRequests.title")} onClick={onOpenPullRequests}>
-				<GitPullRequest aria-hidden="true" />
-			</SidebarStripButton>
 			{devices}
-			{projects}
+			<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={onOpenSettings} shortcut="open-settings">
+				<Settings aria-hidden="true" />
+			</SidebarStripButton>
 		</div>
 	);
 }
@@ -3811,10 +3765,7 @@ function ProjectsNavMenu({
 	active,
 	onOpenProject,
 	onOpenRemoteProject,
-	compact = false,
 }: {
-	/** An icon in the nav strip rather than a full row (the icon rail). */
-	compact?: boolean;
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	avatars: ReadonlyMap<string, string>;
@@ -3832,39 +3783,15 @@ function ProjectsNavMenu({
 		<>
 		{opening ? <ProjectOrchestratorOpener key={opening.nonce} workspace={opening.workspace} /> : null}
 		<DropdownMenu>
-			{compact ? (
-				// Tooltip outside the menu trigger, as on the strip's ⋯ button, so the
-				// trigger's own handlers reach the button.
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-current={active ? "page" : undefined}
-								aria-label={t("shell.projects")}
-								className="[&_svg]:size-icon-md"
-								data-active={active ? "true" : undefined}
-								data-ao-target="add-project"
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<LayoutGrid aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent side="top">{t("shell.projects")}</TooltipContent>
-				</Tooltip>
-			) : (
-				<DropdownMenuTrigger asChild>
-					<SidebarTopNavRow
-						active={active}
-						icon={<LayoutGrid aria-hidden="true" />}
-						label={t("shell.projects")}
-						trailing={count > 0 ? String(count) : undefined}
-					/>
-				</DropdownMenuTrigger>
-			)}
-			<DropdownMenuContent align="start" side={compact ? "top" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
+			<DropdownMenuTrigger asChild>
+				<SidebarTopNavRow
+					active={active}
+					icon={<LayoutGrid aria-hidden="true" />}
+					label={t("shell.projects")}
+					trailing={count > 0 ? String(count) : undefined}
+				/>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="start" side="right" className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
 				{projects.map((workspace) => (
 					<ProjectsNavMenuItem
 						key={workspace.id}

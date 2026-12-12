@@ -1,3 +1,4 @@
+import { parsePatchFiles } from "@pierre/diffs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as codeSelection from "./useCodeSelection";
 import { subscribeChatComposerReferences } from "../../lib/chat-context-bus";
@@ -37,7 +38,7 @@ vi.mock("../../lib/host-clients", async (importOriginal) => ({
 // keeps three lines of trailing context (the file may continue).
 vi.mock("@pierre/diffs", () => ({
 	hydratePartialDiff: (_mode: string, fileDiff: object) => ({ ...fileDiff, isPartial: false }),
-	parsePatchFiles: (patch: string) => patch ? [{ files: [{
+	parsePatchFiles: vi.fn((patch: string) => patch ? [{ files: [{
 		name: patch.includes("package-lock.json") ? "package-lock.json" : patch.includes("README.md") ? "README.md" : "src/App.tsx",
 		type: "change",
 		isPartial: true,
@@ -54,7 +55,7 @@ vi.mock("@pierre/diffs", () => ({
 				? [{ type: "context", lines: 3 }, { type: "change", additions: 1, deletions: 0 }]
 				: [{ type: "change", additions: 1, deletions: 0 }, { type: "context", lines: 3 }],
 		}],
-	}] }] : [],
+	}] }] : []),
 }));
 
 vi.mock("@pierre/diffs/react", () => ({
@@ -570,6 +571,30 @@ describe("WorkspaceReviewPane", () => {
 		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("checkbox", { name: "Mark src/App.tsx as viewed" })).toBeInTheDocument());
 		expect(postMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps an oversized multi-repository page parsed across renders", async () => {
+		const groups = Array.from({ length: 5 }, (_, i) => ({
+			repository: `repo-${i}`,
+			patch: `diff --git a/src/App.tsx b/src/App.tsx\n${"x".repeat(1_700_000)}`,
+			truncated: false,
+			includedPaths: ["src/App.tsx"],
+			deferred: [],
+		}));
+		const data = workspace(groups.map(({ repository }) => ({ path: `${repository}/src/App.tsx`, status: "modified", additions: 1, deletions: 1, size: 20, binary: false })));
+		postMock.mockResolvedValue({ data: { sessionId: "sess-1", workspaceVersion: "large-page", groups } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (split: boolean) => (
+			<QueryClientProvider client={client}><TooltipProvider>
+				<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={split} />
+			</TooltipProvider></QueryClientProvider>
+		);
+		const view = render(pane(false));
+		await waitFor(() => expect(screen.getAllByTestId("review-patch")).toHaveLength(5));
+		vi.mocked(parsePatchFiles).mockClear();
+		view.rerender(pane(true));
+		expect(screen.getAllByTestId("review-patch")).toHaveLength(5);
+		expect(parsePatchFiles).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])("renders a same-sized edit with an unchanged version (pane already open: %s)", async (alreadyOpen) => {

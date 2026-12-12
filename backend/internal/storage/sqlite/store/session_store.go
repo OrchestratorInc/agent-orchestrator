@@ -1271,21 +1271,18 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
-// ListPreviewSessions returns live workers with only ID, Kind, WorkspacePath,
-// PreviewURL and PreviewRevision set. The preview poller calls it 4 times a
-// second, so it skips the columns ListAllSessions decodes.
-func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+// ListPreviewSessions avoids allocating full session records four times a second.
+func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
 	if err != nil {
 		return nil, errors.Errorf("list preview sessions: %w", err)
 	}
-	out := make([]domain.SessionRecord, 0, len(rows))
-	for _, r := range rows {
-		rec := domain.SessionRecord{ID: r.ID, Kind: domain.KindWorker}
-		rec.Metadata.WorkspacePath = r.WorkspacePath
-		rec.Metadata.PreviewURL = r.PreviewURL
-		rec.Metadata.PreviewRevision = r.PreviewRevision
-		out = append(out, rec)
+	out := make([]domain.PreviewSession, len(rows))
+	for i, r := range rows {
+		out[i] = domain.PreviewSession{
+			ID: r.ID, Kind: domain.KindWorker, WorkspacePath: r.WorkspacePath,
+			PreviewURL: r.PreviewURL, PreviewRevision: r.PreviewRevision,
+		}
 	}
 	return out, nil
 }

@@ -314,7 +314,7 @@ import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/
 import { createLifecycleLog, linuxProcessContext, markRunStarted, observeUnhandledRejections, type LifecycleRecord } from "./main/lifecycle-log";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
-import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
+import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunLaunchSync, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
 import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/external-open";
 import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, PRIVACY_GUIDE_HEIGHT, PrivacyGuide, type PrivacyGuideApp, type PrivacyPane } from "./main/privacy-guide";
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
@@ -4716,6 +4716,20 @@ ipcMain.handle("appState:setMigration", async (_event, migration: MigrationState
 	if (!runFile) return;
 	await updateMigration({ stateDir: path.dirname(runFile), migration, now: () => new Date() });
 });
+// Read at module load, before this launch writes the marker or starts the
+// daemon (which creates ao.db). Preload asks for it synchronously so a first
+// run's first frame is the onboarding, not the startup screen.
+let firstRunLaunch = (() => {
+	const runFile = runFilePath();
+	try {
+		return runFile ? readFirstRunLaunchSync(path.dirname(runFile), desktopDataDir) : false;
+	} catch {
+		return false;
+	}
+})();
+ipcMain.on("appState:firstRunLaunch", (event) => {
+	event.returnValue = firstRunLaunch;
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -4728,6 +4742,7 @@ ipcMain.handle("appState:claimFirstRunExperimentExposure", async (): Promise<boo
 	return runFile ? claimFirstRunExperimentExposure(path.dirname(runFile)) : false;
 });
 ipcMain.handle("appState:markFirstRunProjectPromptSeen", async () => {
+	firstRunLaunch = false;
 	const runFile = runFilePath();
 	if (!runFile) return;
 	await markFirstRunProjectPromptSeen(path.dirname(runFile));

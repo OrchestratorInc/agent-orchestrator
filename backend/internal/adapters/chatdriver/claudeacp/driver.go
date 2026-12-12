@@ -597,6 +597,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	} else {
 		// Starting a subagent asks no more than Claude's own Agent tool does.
 		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
+			options["extraArgs"] = chrome
+		}
 	}
 	if len(env) > 0 {
 		options["env"] = env
