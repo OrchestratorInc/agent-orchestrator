@@ -3956,6 +3956,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/public/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The paid plans this deployment sells, with their prices and limits, for a client that is not signed in yet, so it can show the plans before anyone signs in. Needs no sign-in and says nothing about any person or organization: which plan an organization is on, and whether it can start a free trial, is its billing summary once signed in, so no plan here carries trialDays. enabled is false, and plans empty, when the deployment sells no plans. Clients may cache the answer for five minutes. */
+        get: operations["getPublicPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/billing/credits": {
         parameters: {
             query?: never;
@@ -4612,6 +4629,8 @@ export interface components {
             limits?: components["schemas"]["PlanLimits"];
             /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
             trialDays?: number;
+            /** @description Usage credits the plan grants each month it is paid for, monthly or yearly (a yearly plan grants them every month). Absent when the plan includes none, or the deployment does not meter usage credits, and from older control planes. */
+            includedCredits?: number;
             yearly?: components["schemas"]["PlanOfferPrice"];
         };
         /** @description Another price the same plan is sold at, with the same limits: the
@@ -4642,6 +4661,13 @@ export interface components {
             minutesTotal: number;
             /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
             tryCloud?: boolean;
+        };
+        /** @description The deployment's paid plans, as a client that is not signed in sees them. */
+        PublicPlans: {
+            /** @description The deployment sells plans through self-serve billing. */
+            enabled: boolean;
+            /** @description The plans, cheapest first; empty when enabled is false. None carries trialDays. */
+            plans: components["schemas"]["PlanOffer"][];
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -6644,7 +6670,7 @@ export interface components {
             sandboxProviderConnectionId?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
-            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
+            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. With agentAccountId the chain skips the orchestrator's connection and the custom default. */
             model?: string;
             /**
              * Format: uuid
@@ -6656,6 +6682,15 @@ export interface components {
              * @enum {string}
              */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Interface the worker starts in (ao spawn --mode). chat needs a harness listed in chatHarnesses; naming chat for any other harness is refused with 409 SESSION_MODE_UNSUPPORTED. Optional: omitted, the worker resolves its interface from the default interface its orchestrator was created with, as defaultInterfaceMode does on a session create, so a chat default on a harness not listed in chatHarnesses starts the worker in tui without an error. No capability advertises this field to a worker: a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when its caller asked for an interface, and reports that error rather than retrying without the field. */
+            interfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /**
+             * Format: uuid
+             * @description One of the orchestrator's creator's accounts that the worker's harness runs on (ao spawn --account); omitted, the creator's default account for the harness. Naming an account picks the harness's own login: the worker inherits neither the orchestrator's custom model connection nor the creator's custom default for the harness (setCustomModelHarnessDefault), and model falls back to the project's worker model, then the orchestrator's current model on the same harness, then the harness default. Sent with modelConnectionId it is refused with 400 invalid_request. An account that is not the creator's, is another harness's or is not signed in is refused with 422 AGENT_ACCOUNT_UNUSABLE; a control plane without agent accounts refuses the field with 400 invalid_request. No capability advertises this field to a worker (CurrentAccount.agentAccounts is read under user auth): a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when its caller named an account.
+             */
+            agentAccountId?: string;
+            /** @description true starts the worker to review a pull request rather than work on it (ao spawn --review): automatic CI and review-comment fixing and AO's automatic review start off. Omitted or false keeps the project's defaults. No capability advertises this field to a worker: a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when true. */
+            review?: boolean;
         };
         ChatMessageInput: {
             /** @description The message. It may be empty only when attachmentIds names at least one file. */
@@ -17280,6 +17315,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's plans. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPlans"];
                 };
             };
             default: components["responses"]["Error"];
