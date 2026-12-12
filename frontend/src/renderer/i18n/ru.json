@@ -2613,6 +2613,7 @@
 	"settings.harness.thisComputer": "Этот компьютер",
 	"settings.harness.runsOn": "Где запускается",
 	"settings.harness.remoteBrowserAuthNote": "Для входа через браузер может потребоваться браузер на хосте или перенаправление порта обратного вызова.",
+	"settings.harness.shellEnvFallback": "Orchestrator не удалось прочитать окружение вашей оболочки входа. Агенты, доступные только через PATH этой оболочки, могут отображаться как неустановленные.",
 	"settings.harness.availableWith": "Доступно через {{method}}",
 	"settings.harness.authFailed": "Ошибка аутентификации.",
 	"settings.harness.authClosing": "Закрытие терминала аутентификации…",

@@ -3828,6 +3828,7 @@
 	"settings.harness.thisComputer": "Cet ordinateur",
 	"settings.harness.runsOn": "S'exécute sur",
 	"settings.harness.remoteBrowserAuthNote": "La connexion dans le navigateur peut nécessiter un navigateur sur l’hôte ou la redirection du port de rappel.",
+	"settings.harness.shellEnvFallback": "Orchestrator n’a pas pu lire l’environnement de votre shell de connexion. Les agents uniquement accessibles via le PATH de votre shell peuvent apparaître comme non installés.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Mettre à jour",
 	"settings.harness.updateAll": "Tout mettre à jour",

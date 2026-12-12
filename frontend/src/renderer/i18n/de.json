@@ -3742,6 +3742,7 @@
 	"settings.harness.thisComputer": "Dieser Computer",
 	"settings.harness.runsOn": "Läuft auf",
 	"settings.harness.remoteBrowserAuthNote": "Für die Anmeldung im Browser ist möglicherweise ein Browser auf dem Host oder eine Weiterleitung des Callback-Ports erforderlich.",
+	"settings.harness.shellEnvFallback": "Orchestrator konnte die Umgebung deiner Login-Shell nicht lesen. Agents, die nur über den PATH deiner Shell verfügbar sind, werden möglicherweise als nicht installiert angezeigt.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Aktualisieren",
 	"settings.harness.updateAll": "Alle aktualisieren",

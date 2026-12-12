@@ -2552,6 +2552,7 @@
 	"settings.harness.thisComputer": "This computer",
 	"settings.harness.runsOn": "Runs on",
 	"settings.harness.remoteBrowserAuthNote": "Browser sign-in may require a browser on the host or callback-port forwarding.",
+	"settings.harness.shellEnvFallback": "Orchestrator could not read your login shell environment. Agents available only on your shell’s PATH may appear as not installed.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.authFailed": "Authentication failed.",
 	"settings.harness.authClosing": "Closing authentication terminal…",

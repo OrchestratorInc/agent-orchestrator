@@ -3828,6 +3828,7 @@
 	"settings.harness.thisComputer": "Este equipo",
 	"settings.harness.runsOn": "Se ejecuta en",
 	"settings.harness.remoteBrowserAuthNote": "Es posible que el inicio de sesión en el navegador requiera un navegador en el host o el reenvío del puerto de retorno.",
+	"settings.harness.shellEnvFallback": "Orchestrator no pudo leer el entorno de tu shell de inicio de sesión. Los agentes que solo están disponibles en el PATH de tu shell pueden aparecer como no instalados.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Actualizar",
 	"settings.harness.updateAll": "Actualizar todos",

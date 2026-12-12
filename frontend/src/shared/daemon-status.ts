@@ -35,4 +35,5 @@ export type DaemonStatus = {
 	// The daemon also serves [::1] at its port (its probes' ipv6Loopback), so a
 	// *.localhost name, which Chromium resolves to ::1 first, reaches it.
 	ipv6Loopback?: boolean;
+	shellEnvFallback?: boolean;
 };
