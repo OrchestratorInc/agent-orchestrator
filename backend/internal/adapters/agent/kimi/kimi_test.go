@@ -1027,6 +1027,77 @@ key = "oauth/stale"
 	}
 }
 
+func TestShareCredentialsIgnoresProviderHeaderInMultilineString(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	sourceConfig := func(providerType string) string {
+		return `default_model = "kimi-code/kimi-for-coding"
+
+[providers."custom"]
+type = "openai"
+base_url = "https://example.test"
+
+[providers."custom".env]
+CONFIG = '''
+[providers."managed:kimi-code"]
+value = "keep"
+'''
+
+[providers."managed:kimi-code"]
+type = "` + providerType + `"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/kimi-code"
+`
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(sourceConfig("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(sourceConfig("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(sourceConfig("anthropic")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	managed, _ := providers["managed:kimi-code"].(map[string]any)
+	if got := managed["type"]; got != "anthropic" {
+		t.Fatalf("provider type = %v, want anthropic:\n%s", got, data)
+	}
+	custom, _ := providers["custom"].(map[string]any)
+	env, _ := custom["env"].(map[string]any)
+	if got, _ := env["CONFIG"].(string); !strings.Contains(got, `[providers."managed:kimi-code"]`) {
+		t.Fatalf("multiline string was corrupted:\n%s", data)
+	}
+}
+
 func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *testing.T) {
 	workspace := t.TempDir()
 	userHome := t.TempDir()
