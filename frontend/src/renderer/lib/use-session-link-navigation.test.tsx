@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { noteSettingsNavigation } from "./app-links";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
@@ -213,6 +214,102 @@ describe("useSessionLinkNavigation", () => {
 			act(() => { result.current("ao://settings/general#nowhere"); });
 			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 			expect(notices()).toEqual([expect.stringContaining("Couldn't find \"nowhere\"")]);
+		});
+
+		it("stays invalidated if Settings is closed and reopened to the same section between polls", async () => {
+			vi.useFakeTimers();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current("ao://settings/general#nowhere"); });
+			act(() => {
+				useUiStore.getState().closeSettings();
+				useUiStore.getState().openGlobalSettings("general");
+			});
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(notices()).toEqual([]);
+		});
+
+		const mountSettingsBody = (section: string) => {
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsSection = section;
+			body.getClientRects = () => [{ width: 100, height: 100 }] as unknown as DOMRectList;
+			document.body.appendChild(body);
+			return body;
+		};
+
+		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/general#demo-missing-heading"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("never highlights or focuses a matching heading on another Settings section after switching", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("shortcuts");
+			const heading = document.createElement("h2");
+			heading.textContent = "Appearance";
+			heading.scrollIntoView = vi.fn();
+			body.appendChild(heading);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(heading.scrollIntoView).not.toHaveBeenCalled();
+				expect(document.activeElement).not.toBe(heading);
+				expect(document.querySelector("[data-ao-link-highlight]")).toBeNull();
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("stays invalidated if the user leaves before the first poll and later returns", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#demo-missing-heading"); });
+				noteSettingsNavigation();
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("preserves the retry window while the requested Settings section is still loading", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+				body.dataset.settingsSection = "shortcuts";
+				const heading = document.createElement("h2");
+				heading.textContent = "Appearance";
+				heading.scrollIntoView = vi.fn();
+				body.appendChild(heading);
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				expect(heading.scrollIntoView).toHaveBeenCalledTimes(1);
+				expect(document.activeElement).toBe(heading);
+				expect(notices()).toEqual([]);
+			} finally {
+				document.querySelectorAll("[data-ao-link-highlight]").forEach((el) => el.remove());
+				body.remove();
+			}
 		});
 	});
 });

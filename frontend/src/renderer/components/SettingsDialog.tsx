@@ -44,6 +44,7 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
+import { noteSettingsNavigation } from "../lib/app-links";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
@@ -323,14 +324,19 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
+		const run = () => {
+			if (id !== activeProjectSection) noteSettingsNavigation();
+			navigate();
+		};
 		if (projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
-			setPendingProjectSection({ navigate });
+			setPendingProjectSection({ navigate: run });
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
-			navigate();
+			run();
 		}
 	};
 	const selectGlobalSection = (id: GlobalSettingsSection) => {
+		if (id !== activeSection) noteSettingsNavigation();
 		globalHistory.visit(id);
 		setFocusAgentId(undefined);
 	};
@@ -358,13 +364,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		back: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.previous !== undefined) selectProjectSection(projectHistory.previous, projectHistory.back);
-			else if (!isProjectSettings && globalHistory.previous !== undefined) { globalHistory.back(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.previous !== undefined) { noteSettingsNavigation(); globalHistory.back(); setFocusAgentId(undefined); }
 			else closeSettingsDialog();
 		},
 		forward: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.next !== undefined) selectProjectSection(projectHistory.next, projectHistory.forward);
-			else if (!isProjectSettings) { globalHistory.forward(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
 	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
@@ -387,6 +393,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		showSaveStatus,
 		projectSaveState,
 		activeProjectSection,
+		activeSection: isProjectSettings ? activeProjectSection : activeSection,
 		remoteHostId,
 		close: closeSettingsDialog,
 		title: activeLabel,
@@ -668,7 +675,11 @@ export function SettingsPane() {
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
+					<div
+						className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6"
+						data-settings-section={entry.activeSection}
+						data-telemetry-surface={entry.telemetrySurface}
+					>
 						{entry.body()}
 					</div>
 				</div>
@@ -810,7 +821,11 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 							<DialogDescription className="sr-only">{t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 						</DialogHeader>
-						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
+						<div
+							aria-busy={!layer.isBodyReady}
+							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
+							data-settings-section={layer.activeSection}
+						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>
