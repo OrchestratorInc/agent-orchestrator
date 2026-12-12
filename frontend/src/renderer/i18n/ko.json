@@ -7322,5 +7322,6 @@
 	"cloudSignInLink.error.network": "Orchestrator가 로그인 서비스에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator가 지금은 저장된 로그인 정보를 읽을 수 없습니다. 변경된 내용은 없습니다. 잠시 후 다시 시도하세요.",
 	"cloudSignInLink.error.other": "Orchestrator가 로그인을 완료하지 못했습니다. 다시 시도하세요.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "적용"
 }

@@ -7322,5 +7322,6 @@
 	"cloudSignInLink.error.network": "Orchestrator konnte den Anmeldedienst nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die gespeicherte Anmeldung gerade nicht lesen. Es wurde nichts geändert. Versuche es gleich noch einmal.",
 	"cloudSignInLink.error.other": "Orchestrator konnte die Anmeldung nicht abschließen. Versuche es erneut.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Übernehmen"
 }

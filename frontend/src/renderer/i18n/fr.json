@@ -7560,5 +7560,6 @@
 	"cloudSignInLink.error.network": "Orchestrator n'a pas pu joindre le service de connexion. Vérifiez votre connexion et réessayez.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator n'a pas pu lire la connexion enregistrée pour le moment. Rien n'a été modifié. Réessayez dans un instant.",
 	"cloudSignInLink.error.other": "Orchestrator n'a pas pu terminer la connexion. Réessayez.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Appliquer"
 }

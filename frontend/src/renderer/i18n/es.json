@@ -7560,5 +7560,6 @@
 	"cloudSignInLink.error.network": "Orchestrator no pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e inténtalo de nuevo.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator no pudo leer el inicio de sesión guardado en este momento. No se cambió nada. Inténtalo de nuevo en un momento.",
 	"cloudSignInLink.error.other": "Orchestrator no pudo terminar el inicio de sesión. Inténtalo de nuevo.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Aplicar"
 }

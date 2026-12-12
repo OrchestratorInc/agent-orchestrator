@@ -7790,5 +7790,6 @@
 	"cloudSignInLink.error.network": "Orchestrator не смог связаться со службой входа. Проверьте подключение и повторите попытку.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не может прочитать сохранённый вход. Ничего не изменено. Попробуйте ещё раз через минуту.",
 	"cloudSignInLink.error.other": "Orchestrator не смог завершить вход. Повторите попытку.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Применить"
 }

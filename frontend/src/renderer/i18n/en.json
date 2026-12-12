@@ -7302,5 +7302,6 @@
 	"cloudSignInLink.error.network": "Orchestrator couldn't reach the sign-in service. Check your connection and try again.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator couldn't read its saved sign-in just now. Nothing was changed. Try again in a moment.",
 	"cloudSignInLink.error.other": "Orchestrator couldn't finish signing in. Try again.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Apply"
 }

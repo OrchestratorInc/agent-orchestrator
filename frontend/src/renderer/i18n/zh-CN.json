@@ -7304,5 +7304,6 @@
 	"cloudSignInLink.error.network": "Orchestrator 无法连接登录服务。请检查网络连接后重试。",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator 暂时无法读取已保存的登录信息。未做任何更改。请稍后再试。",
 	"cloudSignInLink.error.other": "Orchestrator 未能完成登录。请重试。",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "应用"
 }

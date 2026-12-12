@@ -7302,5 +7302,6 @@
 	"cloudSignInLink.error.network": "Orchestrator oturum açma hizmetine ulaşamadı. Bağlantınızı kontrol edip yeniden deneyin.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator kayıtlı oturum açma bilgisini şu anda okuyamadı. Hiçbir şey değiştirilmedi. Birazdan tekrar deneyin.",
 	"cloudSignInLink.error.other": "Orchestrator oturum açmayı tamamlayamadı. Yeniden deneyin.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Uygula"
 }

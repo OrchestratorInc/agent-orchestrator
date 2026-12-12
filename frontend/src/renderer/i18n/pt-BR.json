@@ -7560,5 +7560,6 @@
 	"cloudSignInLink.error.network": "O Orchestrator não conseguiu acessar o serviço de login. Verifique sua conexão e tente novamente.",
 	"cloudSignInLink.error.storeUnreadable": "O Orchestrator não conseguiu ler o login salvo agora. Nada foi alterado. Tente novamente em instantes.",
 	"cloudSignInLink.error.other": "O Orchestrator não conseguiu concluir o login. Tente novamente.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"common.apply": "Aplicar"
 }
