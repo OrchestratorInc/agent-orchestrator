@@ -157,6 +157,7 @@ func TestTriageDuplicateEvidence(t *testing.T) {
 func TestTriagePreflightFakeGH(t *testing.T) {
 	for _, tc := range []struct{ name, auth, labels, wantAuth, wantLabel, filing string }{
 		{"present", "exit 0", `printf '[{"name":"needs-triage"}]'`, "ok", "present", "available"},
+		{"expired inactive account", `case " $* " in *" --active "*) exit 0;; *) exit 1;; esac`, "printf '[]'", "ok", "absent", "available"},
 		{"stderr beside JSON", "exit 0", `echo warning >&2; printf '[{"name":"needs-triage"}]'`, "ok", "present", "available"},
 		{"absent label", "exit 0", "printf '[]'", "ok", "absent", "available"},
 		{"failed auth", "echo raw-auth-secret; exit 1", "printf '[]'", "failed", "absent", "unavailable"},

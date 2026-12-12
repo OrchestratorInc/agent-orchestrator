@@ -47,7 +47,7 @@ func (c *commandContext) triagePreflight(ctx context.Context) triageGitHub {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err := triageGH(ctx, path, "auth", "status", "--hostname", "github.com")
+		_, err := triageGH(ctx, path, "auth", "status", "--hostname", "github.com", "--active")
 		if errors.Is(err, context.DeadlineExceeded) {
 			g.Auth = "unknown (timed out)"
 		} else if err == nil {
