@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -624,4 +626,9 @@ func containsPair(argv []string, flag, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := pinDefaultMode([]string{"claude", "--settings", "{"})
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/claudecode")
 }

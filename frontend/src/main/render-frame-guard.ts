@@ -1,5 +1,33 @@
 import { isAgentPageUrl } from "../shared/agent-page-url";
 
+const TRACKED_ARTIFACT_FRAME_PREFIXES = ["ao-artifact-frame-", "ao-cloud-frame-"];
+
+function isTrackedArtifactFrameName(name: string | undefined): name is string {
+	return typeof name === "string" && TRACKED_ARTIFACT_FRAME_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+export function createCloudArtifactFrameRegistry() {
+	const pinnedByTreeNodeId = new Map<number, string>();
+	const claimedNames = new Set<string>();
+	return {
+		pin(frameTreeNodeId: number, name: string | undefined): string | undefined {
+			const existing = pinnedByTreeNodeId.get(frameTreeNodeId);
+			if (existing) return existing;
+			if (!isTrackedArtifactFrameName(name) || claimedNames.has(name)) return undefined;
+			pinnedByTreeNodeId.set(frameTreeNodeId, name);
+			claimedNames.add(name);
+			return name;
+		},
+		resolve(frameTreeNodeId: number): string | undefined {
+			return pinnedByTreeNodeId.get(frameTreeNodeId);
+		},
+		clear(): void {
+			pinnedByTreeNodeId.clear();
+			claimedNames.clear();
+		},
+	};
+}
+
 /** The access prefix of a cloud artifact file URL, or undefined for any other URL. */
 export function cloudArtifactPrefix(url: URL): string | undefined {
 	return /^(.*\/api\/cloud\/v1\/artifact-files\/[^/]+\/)/.exec(url.pathname)?.[1];

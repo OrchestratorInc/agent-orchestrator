@@ -872,6 +872,18 @@ func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, p
 	return rows > 0, nil
 }
 
+// SetSessionOwner records the outside bot that owns a session; empty values
+// clear it. It returns ok=false when the session id does not exist.
+func (s *Store) SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionOwner(ctx, gen.SetSessionOwnerParams{ID: id, OwnerID: ownerID, OwnerName: ownerName, UpdatedAt: updatedAt})
+	if err != nil {
+		return false, errors.Errorf("set owner for session %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
 // policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
@@ -1259,21 +1271,18 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
-// ListPreviewSessions returns live workers with only ID, Kind, WorkspacePath,
-// PreviewURL and PreviewRevision set. The preview poller calls it 4 times a
-// second, so it skips the columns ListAllSessions decodes.
-func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+// ListPreviewSessions avoids allocating full session records four times a second.
+func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
 	if err != nil {
 		return nil, errors.Errorf("list preview sessions: %w", err)
 	}
-	out := make([]domain.SessionRecord, 0, len(rows))
-	for _, r := range rows {
-		rec := domain.SessionRecord{ID: r.ID, Kind: domain.KindWorker}
-		rec.Metadata.WorkspacePath = r.WorkspacePath
-		rec.Metadata.PreviewURL = r.PreviewURL
-		rec.Metadata.PreviewRevision = r.PreviewRevision
-		out = append(out, rec)
+	out := make([]domain.PreviewSession, len(rows))
+	for i, r := range rows {
+		out[i] = domain.PreviewSession{
+			ID: r.ID, Kind: domain.KindWorker, WorkspacePath: r.WorkspacePath,
+			PreviewURL: r.PreviewURL, PreviewRevision: r.PreviewRevision,
+		}
 	}
 	return out, nil
 }
@@ -1356,6 +1365,8 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		BotID:                     idValue(row.BotID),
 		BotRepoID:                 idValue(row.BotRepoID),
 		ParentSessionID:           idValue(row.ParentSessionID),
+		OwnerID:                   row.OwnerID,
+		OwnerName:                 row.OwnerName,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
