@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { isSplitPaneShortcut, type AppShortcutId } from "../../shared/shortcuts";
 import { shortcutLabelKeys } from "../i18n/key-maps";
-import type { MessageKey } from "../i18n";
+import { enMessages, type MessageKey } from "../i18n";
 import type { GlobalSettingsSection } from "../stores/ui-store";
 import { filterCommands, type CommandItem } from "./command-palette";
 import { APP_LOCALES, type AppLocale } from "../i18n/locales";
@@ -263,6 +263,8 @@ export function buildSettingsCommands(t: TFunction, visibility: SettingsVisibili
 	return SETTINGS_ENTRIES.filter((entry) => entryVisible(entry, visibility)).map((entry) => {
 		const isPage = entry.id === sectionLeadId(entry.section);
 		const title = t(entry.label);
+		const englishTitle = enMessages[entry.label];
+		const keywords = title === englishTitle ? entry.keywords : [...entry.keywords, englishTitle];
 		const prefs = visibility.prefs;
 		const toggle = prefs && entry.id in TOGGLES ? TOGGLES[entry.id as ToggleId] : undefined;
 		const on = Boolean(prefs?.toggles[entry.id as ToggleId]);
@@ -275,8 +277,8 @@ export function buildSettingsCommands(t: TFunction, visibility: SettingsVisibili
 			subtitle: isPage ? undefined : pageLabel(entry.section),
 			// A list's option names find the list ("nord" → Color theme ›), not each option.
 			keywords: isPage
-				? [...entry.keywords, ...(SECTION_KEYWORDS[entry.section] ?? [])]
-				: choices ? [...entry.keywords, ...choices.options(t).map((option) => option.label)] : entry.keywords,
+				? [...keywords, ...(SECTION_KEYWORDS[entry.section] ?? [])]
+				: choices ? [...keywords, ...choices.options(t).map((option) => option.label)] : keywords,
 			searchOnly: true,
 			...(toggle ? { toggled: on, keepOpen: true } : {}),
 			...(choice && prefs ? { state: choice.options(t).find((option) => option.value === choice.current(prefs))?.label } : {}),

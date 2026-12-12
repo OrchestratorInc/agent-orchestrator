@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { appI18n } from "../i18n";
+import { appI18n, createAppI18n, enMessages } from "../i18n";
+import ja from "../i18n/ja.json";
 import { useUiStore } from "../stores/ui-store";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
@@ -204,6 +205,17 @@ describe("palette registry", () => {
 
 		it("finds a row by a synonym and lands on it, on its page", () => {
 			expect(searchSettings(t, "dark mode", [general], regular)[0]).toEqual({ id: "setting:theme", section: "general", title: "Theme", focus: "Theme" });
+		});
+
+		it("finds and targets the localized row by either its English or displayed title", () => {
+			const jaT = createAppI18n("ja", { en: enMessages, ja }).getFixedT("ja");
+			const pages = [{ ...general, label: jaT("settings.general") }];
+			const title = "チャットの送信キー";
+			for (const query of ["Chat send key", title]) {
+				expect(searchSettings(jaT, query, pages, regular)[0]).toEqual({
+					id: "setting:chat-send-key", section: "general", title, focus: title,
+				});
+			}
 		});
 
 		it("searches only the pages the rail shows and the rows those pages show", () => {
