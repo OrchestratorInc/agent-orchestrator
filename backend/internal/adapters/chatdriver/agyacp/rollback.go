@@ -378,17 +378,28 @@ func (r *rewinder) rewind(ctx context.Context, req acpdriver.RollbackRequest) (a
 		// which the failed first prompt spent.
 		return acpdriver.RollbackResult{Emptied: countInputs(steps) == 0}, nil
 	}
-	return r.revert(ctx, base, journal, steps, target, req)
+	return r.revert(ctx, base, journal, steps, target, req, nil)
 }
 
 // revert drops agy's steps from target on, and decides the outcome from what
 // agy holds afterwards: even a failed call may have reverted.
-func (r *rewinder) revert(ctx context.Context, base, journal string, steps []trajectoryStep, target int, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
+//
+// recovering is the record of an earlier revert that left agy apart from AO, or
+// nil. agy's history is then already not AO's, so it is never the baseline: the
+// record keeps the earlier one's, stays diverged, and blocks prompts until agy
+// is seen to hold exactly the steps before the turn. A revert that changes
+// nothing leaves agy as apart as before.
+func (r *rewinder) revert(ctx context.Context, base, journal string, steps []trajectoryStep, target int, req acpdriver.RollbackRequest, recovering *pendingRewind) (acpdriver.RollbackResult, error) {
 	record := pendingRewind{
 		CascadeID: req.SessionID, Before: len(steps), Keep: target,
 		Messages: req.Target.UserMessages, MaybeUndelivered: req.Target.MaybeUndelivered,
 		ProviderTurnID: req.Target.ProviderTurnID, ClientMessageID: req.Target.ClientMessageID,
 		Inputs: inputTexts(steps), InputSteps: inputIndexes(steps),
+	}
+	settled := record
+	if recovering != nil {
+		record.Before, record.Inputs, record.InputSteps = recovering.Before, recovering.Inputs, recovering.InputSteps
+		record.Diverged = true
 	}
 	if err := writePendingRewind(journal, record); err != nil {
 		return acpdriver.RollbackResult{}, refuse("AO could not record the rollback before asking agy: %v", err)
@@ -408,7 +419,19 @@ func (r *rewinder) revert(ctx context.Context, base, journal string, steps []tra
 	case len(after) == target:
 		// The record stays until AO's rows follow. The first turn's prompt
 		// carried AO's standing instructions.
+		if recovering != nil {
+			// agy is back in line with AO's turns before this one; from here the
+			// record is an ordinary one AO's write clears.
+			if err := writePendingRewind(journal, settled); err != nil {
+				return acpdriver.RollbackResult{}, errors.Errorf("%w: update the rollback record: %w", ports.ErrChatRollbackDiverged, err)
+			}
+		}
 		return acpdriver.RollbackResult{Emptied: target == 0}, nil
+	case recovering != nil:
+		// The record, still diverged, keeps prompts blocked.
+		return acpdriver.RollbackResult{}, errors.Errorf("%w: agy holds %d steps after reverting to step %d, not the %d before this turn, "+
+			"so its history is still apart from this chat's. Roll back to an earlier turn to bring them back in line", ports.ErrChatRollbackDiverged,
+			len(after), target-1, target)
 	case len(after) == len(steps):
 		// Nothing changed, so agy's history still matches AO's.
 		if err := clearPendingRewind(journal); err != nil {
@@ -476,7 +499,7 @@ func (r *rewinder) reconcile(ctx context.Context, base, journal string, pending 
 		}
 		return acpdriver.RollbackResult{Emptied: at == 0}, nil
 	default:
-		return r.revert(ctx, base, journal, steps, inputIndexes(steps)[at], req)
+		return r.revert(ctx, base, journal, steps, inputIndexes(steps)[at], req, &pending)
 	}
 }
 

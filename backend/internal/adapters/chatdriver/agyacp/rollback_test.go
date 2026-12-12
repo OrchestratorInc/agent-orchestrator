@@ -797,3 +797,35 @@ func TestRollbackOfAFailedFirstPromptAgyNeverRecordedEmptiesTheConversation(t *t
 		t.Fatalf("result = %#v, reverts = %v; want an emptied conversation and no revert", result, server.reverts)
 	}
 }
+
+// A revert meant to bring a diverged history back in line that changes nothing
+// leaves agy as apart as before: prompts stay blocked rather than going to a
+// history that still lacks the turn's reply.
+func TestRecoveryRevertThatChangesNothingKeepsPromptsBlocked(t *testing.T) {
+	// agy keeps CHERRY's input, but not its reply.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), skew: -1}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("err = %v, want diverged", err)
+	}
+
+	// The recovery revert keeps every step it found.
+	server.mu.Lock()
+	server.skew = -1
+	server.mu.Unlock()
+	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("retry err = %v, want still diverged", err)
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("unsettled = %v, want prompts still blocked", err)
+	}
+
+	// A recovery that lands brings them back in line, then AO's write releases them.
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("second retry: %v", err)
+	}
+	if len(server.steps) != 4 {
+		t.Fatalf("steps = %d, want CHERRY dropped leaving 4", len(server.steps))
+	}
+	requireRecordedReleases(t, req)
+}
