@@ -854,6 +854,7 @@ type fakeAgent struct {
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
+	blockInitialize   chan struct{} // when set, holds initialize until it closes
 	blockResume       bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
@@ -1062,7 +1063,11 @@ func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeReques
 	initErr := a.initErr
 	caps := a.capabilities
 	agentInfo := a.agentInfo
+	block := a.blockInitialize
 	a.mu.Unlock()
+	if block != nil {
+		<-block
+	}
 	if initErr != nil {
 		return acpsdk.InitializeResponse{}, initErr
 	}
@@ -2589,6 +2594,63 @@ func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) 
 	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping ErrChatHistoryLoadFailed", err)
 	}
+}
+
+// When the handshake deadline cuts initialize short, Resume reports the
+// deadline so a wake can be tried again; Start keeps reporting the driver as
+// incompatible, as before.
+func TestACPDriverInitializeCutShortByItsDeadline(t *testing.T) {
+	newDriver := func(agent *fakeAgent) *Driver {
+		driver := New(Config{
+			Harness:      domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		return driver
+	}
+	hung := func(t *testing.T) *fakeAgent {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		return &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}, blockInitialize: release}
+	}
+
+	t.Run("resume", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		_, err := newDriver(hung(t)).Resume(ctx, ports.ChatResumeConfig{
+			ProviderConversationID: "provider-session-1",
+			WorkspacePath:          t.TempDir(),
+		})
+		if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+		}
+		if errors.Is(err, ports.ErrChatDriverIncompatible) {
+			t.Fatalf("Resume error = %v, AO's own deadline must not read as an incompatible driver", err)
+		}
+	})
+
+	t.Run("start", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		_, err := newDriver(hung(t)).Start(ctx, ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+		if !errors.Is(err, ports.ErrChatDriverIncompatible) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Start error = %v, want the unchanged ErrChatDriverIncompatible", err)
+		}
+	})
+
+	t.Run("agent answered at the deadline", func(t *testing.T) {
+		var cut initializeCutShortError
+		err := initializeError(context.DeadlineExceeded, acpsdk.NewInvalidParams(map[string]any{"reason": "bad protocol"}))
+		if errors.As(err, &cut) || !errors.Is(err, ports.ErrChatDriverIncompatible) {
+			t.Fatalf("initializeError = %v, an agent's own answer must keep its meaning", err)
+		}
+		err = initializeError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+		if !errors.As(err, &cut) || !errors.Is(err, ports.ErrChatDriverIncompatible) {
+			t.Fatalf("initializeError = %v, want a cut-short initialize that still reads as before", err)
+		}
+	})
 }
 
 // When the resume's own deadline cuts session/load short, the SDK answers with

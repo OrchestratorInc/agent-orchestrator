@@ -816,6 +816,13 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	if err != nil {
+		var cut initializeCutShortError
+		if errors.As(err, &cut) {
+			// AO's handshake deadline ended initialize before the agent answered:
+			// the resume ran out of time, so report the deadline, not a driver
+			// that does not speak the protocol.
+			return nil, errors.Errorf("%w: ACP initialize: %w: %w", ports.ErrChatResumeFailed, cut.contextErr, cut.err)
+		}
 		return nil, err
 	}
 	if live != nil {
@@ -1073,6 +1080,30 @@ func (d *Driver) connect(
 	return reopen("initialize_retry")
 }
 
+// initializeCutShortError is an initialize that AO's own handshake deadline
+// ended before the agent answered: the SDK reports that as a synthetic -32603.
+// It reads exactly like the failure Start has always returned; Resume reports
+// the deadline instead, so a wake that ran out of time can be tried again.
+type initializeCutShortError struct {
+	failure    error
+	contextErr error
+	err        error
+}
+
+func (e initializeCutShortError) Error() string { return e.failure.Error() }
+func (e initializeCutShortError) Unwrap() error { return e.failure }
+
+// initializeError classifies a failed initialize from the state of its context
+// when the request returned. An error the agent sent back is its answer even if
+// the deadline passed as it arrived.
+func initializeError(contextErr, err error) error {
+	failure := markAgentAnswered(errors.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return initializeCutShortError{failure: failure, contextErr: contextErr, err: err}
+	}
+	return failure
+}
+
 // errHostNeverStarted is a reattached persistent host that holds no session.
 var errHostNeverStarted = errors.New("persistent ACP host never finished starting")
 
@@ -1230,12 +1261,13 @@ func (d *Driver) initialize(
 			PlanCapabilities: &acpsdk.PlanCapabilities{},
 		},
 	})
+	contextErr := initCtx.Err()
 	if err != nil {
 		conv.discard()
 		if isACPAuthRequired(err) {
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
 		}
-		return nil, acpsdk.InitializeResponse{}, nil, markAgentAnswered(errors.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+		return nil, acpsdk.InitializeResponse{}, nil, initializeError(contextErr, err)
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
