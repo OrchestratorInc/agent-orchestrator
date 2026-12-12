@@ -674,7 +674,7 @@ function FormField({
 								>
 									{index < 9 ? index + 1 : ""}
 								</span>
-								<span className="min-w-0 flex-1">
+								<span className="min-w-0 flex-1 wrap-anywhere">
 									<span className="block text-xs font-medium leading-5 text-foreground">{option.label}</span>
 									{option.description ? (
 										<span className="block text-caption leading-relaxed text-muted-foreground">
