@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -5667,19 +5668,20 @@ type AccessTokenIDParam struct {
 
 // ApprovalPendingResponse is an agent action waiting for the user's approval.
 type ApprovalPendingResponse struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind" enum:"browser-action,credential-use" description:"What is asking: a browser action, or the first use of a saved login."`
-	SessionID string    `json:"sessionId"`
-	Site      string    `json:"site" description:"Origin (scheme, host, and non-default port) the action happens on; Always allow is remembered for it."`
-	URL       string    `json:"url,omitempty"`
-	PageTitle string    `json:"pageTitle,omitempty"`
-	Action    string    `json:"action" description:"What will happen, e.g. Click \"Place order\" on shop.example."`
-	Category  string    `json:"category" description:"payment, message, publish, delete, security, account, submit, or credential."`
-	Reason    string    `json:"reason" description:"Why it was flagged."`
-	Element   string    `json:"element,omitempty" description:"The target element's role and label."`
-	Image     string    `json:"image,omitempty" description:"Base64 PNG of the element in its page."`
-	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt" description:"When the request is denied if nobody answers."`
+	Worker    *approval.WorkerSpawn `json:"worker,omitempty"`
+	ID        string                `json:"id"`
+	Kind      string                `json:"kind" enum:"browser-action,credential-use,worker-spawn" description:"The operation awaiting approval."`
+	SessionID string                `json:"sessionId"`
+	Site      string                `json:"site" description:"Origin (scheme, host, and non-default port) the action happens on; Always allow is remembered for it."`
+	URL       string                `json:"url,omitempty"`
+	PageTitle string                `json:"pageTitle,omitempty"`
+	Action    string                `json:"action" description:"What will happen, e.g. Click \"Place order\" on shop.example."`
+	Category  string                `json:"category" description:"payment, message, publish, delete, security, account, submit, or credential."`
+	Reason    string                `json:"reason" description:"Why it was flagged."`
+	Element   string                `json:"element,omitempty" description:"The target element's role and label."`
+	Image     string                `json:"image,omitempty" description:"Base64 PNG of the element in its page."`
+	CreatedAt time.Time             `json:"createdAt"`
+	ExpiresAt time.Time             `json:"expiresAt" description:"When the request is denied if nobody answers."`
 }
 
 // ApprovalListResponse lists pending approval requests, oldest first.

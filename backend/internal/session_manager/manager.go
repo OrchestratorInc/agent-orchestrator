@@ -3070,6 +3070,11 @@ func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, 
 	return resolved, nil
 }
 
+// WorkerAgentConfig resolves the project's worker settings for a launch harness.
+func WorkerAgentConfig(harness domain.AgentHarness, cfg domain.ProjectConfig) ports.AgentConfig {
+	return effectiveAgentConfig(harness, domain.KindWorker, cfg)
+}
+
 // effectiveAgentConfig merges the role override's agent config over the
 // project's base agent config; set override fields win.
 //

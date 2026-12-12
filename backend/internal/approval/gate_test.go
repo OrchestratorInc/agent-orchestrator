@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -50,6 +51,32 @@ func requestAsync(g *Gate, req Request) <-chan Outcome {
 		out <- outcome
 	}()
 	return out
+}
+
+func TestWorkerApprovalRefusesPersistentAndExpiredDecisions(t *testing.T) {
+	g := newTestGate(t)
+	start := time.Now()
+	var elapsed atomic.Int64
+	g.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := make(chan Outcome, 1)
+	go func() {
+		result, _ := g.Request(ctx, Request{Kind: KindWorkerSpawn, Category: KindWorkerSpawn, Action: "Start worker", Timeout: time.Minute})
+		out <- result
+	}()
+	pending := waitPending(t, g)
+	if err := g.Decide(pending.ID, DecisionAllowSite); !errors.Is(err, ErrSiteRuleNotAllowed) {
+		t.Fatalf("persistent decision: %v", err)
+	}
+	elapsed.Store(int64(time.Minute))
+	if err := g.Decide(pending.ID, DecisionAllowOnce); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("expired decision: %v", err)
+	}
+	cancel()
+	if result := <-out; result.Decision != DecisionCancelled {
+		t.Fatalf("outcome = %+v", result)
+	}
 }
 
 func TestGateAllowOnce(t *testing.T) {

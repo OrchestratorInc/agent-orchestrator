@@ -22,6 +22,18 @@ const request: PendingApproval = {
 describe("ApprovalPrompt", () => {
 	afterEach(() => vi.useRealTimers());
 
+	it("shows the proposed worker and offers a single-use decision", () => {
+		const onDecide = vi.fn();
+		const worker = { parentSessionId: "ao-7", projectId: "notes", harness: "codex", permissions: "auto", mode: "chat", prompt: "Run the unit tests" };
+		render(<ApprovalPrompt request={{ id: request.id, sessionId: worker.parentSessionId, createdAt: request.createdAt, expiresAt: request.expiresAt,
+			kind: "worker-spawn", site: "", reason: "", category: "worker-spawn", action: "Start one worker in notes", worker }} onDecide={onDecide} />);
+		expect(screen.getByText(worker.prompt)).toBeVisible();
+		expect(screen.getByText(worker.projectId)).toBeVisible();
+		expect(screen.queryByRole("button", { name: /always allow|more approval options/i })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /allow once/i }));
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith("allow-once");
+	});
+
 	it("says what will happen, where, and why, with the element", () => {
 		render(<ApprovalPrompt request={request} onDecide={vi.fn()} />);
 		expect(screen.getByRole("alertdialog", { name: "Agent action waiting for approval" })).toBeInTheDocument();

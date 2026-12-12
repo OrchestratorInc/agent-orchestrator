@@ -6701,6 +6701,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/propose-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request one approved worker spawn from an Auto chat in the same project */
+        post: operations["proposeWorkerSpawn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -7918,10 +7935,10 @@ export interface components {
             /** @description Base64 PNG of the element in its page. */
             image?: string;
             /**
-             * @description What is asking: a browser action, or the first use of a saved login.
+             * @description The operation awaiting approval.
              * @enum {string}
              */
-            kind: "browser-action" | "credential-use";
+            kind: "browser-action" | "credential-use" | "worker-spawn";
             pageTitle?: string;
             /** @description Why it was flagged. */
             reason: string;
@@ -7929,6 +7946,7 @@ export interface components {
             /** @description Origin (scheme, host, and non-default port) the action happens on; Always allow is remembered for it. */
             site: string;
             url?: string;
+            worker?: components["schemas"]["WorkerSpawn"];
         };
         ApprovalPolicyRequest: {
             /** @enum {string} */
@@ -13545,6 +13563,35 @@ export interface components {
             kind: "user" | "session" | "token" | "device";
             /** @description The token name. */
             name?: string;
+        };
+        WorkerSpawn: {
+            baseBranch?: string;
+            branch?: string;
+            displayName?: string;
+            effort?: string;
+            harness: string;
+            mode: string;
+            model?: string;
+            parentSessionId: string;
+            permissions: string;
+            projectId: string;
+            prompt: string;
+        };
+        WorkerSpawnProposal: {
+            async: boolean;
+            baseBranch?: string;
+            branch?: string;
+            clientRequestId?: string;
+            displayName?: string;
+            displayNameExplicit?: boolean;
+            effort?: string;
+            harness?: string;
+            kind?: string;
+            mode?: string;
+            model?: string;
+            parentSessionId: string;
+            projectId: string;
+            prompt: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -39650,6 +39697,66 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    proposeWorkerSpawn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerSpawnProposal"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,3 +1,4 @@
+import { WorkerSpawnDetails } from "./WorkerSpawnDetails";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
@@ -126,7 +127,8 @@ export function ApprovalPrompt({
 				<span className="min-w-0 truncate">
 					{/* A saved login's category repeats its label; show it once. */}
 					{label}
-					{request.kind === "credential-use" ? null : <> · {category}</>} · {request.site || request.url}
+					{request.kind === "credential-use" ? null : <> · {category}</>}
+					{(request.site || request.url) && <> · {request.site || request.url}</>}
 					{sessionLabel ? <> · {sessionLabel}</> : null}
 				</span>
 				<span className="ml-auto shrink-0 tabular-nums text-passive" data-testid="approval-countdown">
@@ -137,6 +139,7 @@ export function ApprovalPrompt({
 			<p className="break-words text-sm font-medium leading-snug text-foreground" data-testid="approval-action">
 				{request.action}
 			</p>
+			<WorkerSpawnDetails worker={request.worker} />
 			<p id={`approval-reason-${request.id}`} className="break-words text-sm leading-snug text-muted-foreground">
 				{request.reason}
 			</p>

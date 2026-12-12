@@ -63,7 +63,7 @@ export function ApprovalAllowButton({
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
-	const modes = request.kind !== "credential-use";
+	const modes = request.kind !== "credential-use" && request.kind !== "worker-spawn";
 	const host = request.site ? siteHost(request.site) : "";
 
 	const state = useSessionApprovalMode(request.sessionId, request.hostId, modes);

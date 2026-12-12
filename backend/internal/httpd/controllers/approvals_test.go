@@ -4,18 +4,133 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 )
+
+type workerApprovalSettings struct{ controllers.SettingsService }
+
+func (workerApprovalSettings) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{DefaultSessionMode: domain.SessionModeChat}, nil
+}
+
+type workerApprovalChat struct {
+	*fakeConversationService
+	plan atomic.Bool
+}
+
+func (c *workerApprovalChat) Snapshot(context.Context, domain.SessionID) (chatsvc.Snapshot, error) {
+	snap := c.snapshot
+	snap.Conversation.Settings.PlanMode = c.plan.Load()
+	return snap, nil
+}
+
+func TestAutoWorkerRequiresOneHumanDecision(t *testing.T) {
+	for _, decision := range []string{"allow-once", "deny", "changed", "cancel"} {
+		t.Run(decision, func(t *testing.T) {
+			gate, err := approval.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := access.LoadRegistry(filepath.Join(t.TempDir(), "tokens.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, token, err := registry.Create("fixture", access.Grant{Level: access.LevelManage}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessions := newFakeSessionService()
+			parent := sessions.sessions["ao-1"]
+			parent.Mode, parent.Harness = domain.SessionModeChat, domain.HarnessCodex
+			sessions.sessions[parent.ID] = parent
+			chat := &workerApprovalChat{fakeConversationService: &fakeConversationService{snapshot: chatsvc.Snapshot{
+				Controller: ports.ChatControllerBusy,
+				SessionID:  parent.ID, Harness: parent.Harness, Conversation: domain.ConversationRecord{ID: "conv", SessionID: parent.ID, ProjectID: parent.ProjectID, Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}},
+			}}}
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{
+				Sessions: sessions, Conversations: chat, Projects: previewProjectManager{}, Settings: workerApprovalSettings{}, Approvals: gate, Access: registry,
+			}, httpd.ControlDeps{}))
+			defer srv.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/sessions/propose-worker", strings.NewReader(`{"prompt":"run the unit tests","projectId":"ao","parentSessionId":"ao-1","harness":"codex"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-AO-Caller-Session", "ao-1")
+			req.Header.Set("Content-Type", "application/json")
+			result := make(chan int, 1)
+			go func() {
+				reply, err := srv.Client().Do(req)
+				if err != nil {
+					result <- 0
+					return
+				}
+				_ = reply.Body.Close()
+				result <- reply.StatusCode
+			}()
+			pending := onlyPending(t, srv)
+			target := srv.URL + "/api/v1/approvals/" + pending["id"].(string) + "/decision"
+			proposal := pending["worker"].(map[string]any)
+			if sessions.lastSpawn.ProjectID != "" || proposal["prompt"] != "run the unit tests" || proposal["parentSessionId"] != "ao-1" || proposal["permissions"] != "auto" {
+				t.Fatalf("unexpected pending worker: %v", proposal)
+			}
+			for _, headers := range []map[string]string{{"X-AO-Caller-Session": "ao-1"}, {"Authorization": "Bearer " + token}} {
+				reply := post(t, target, `{"decision":"allow-once"}`, headers)
+				reply.Body.Close()
+				if reply.StatusCode != http.StatusForbidden {
+					t.Fatalf("agent decision status %d", reply.StatusCode)
+				}
+			}
+			if decision == "cancel" {
+				cancel()
+			} else {
+				choice := decision
+				if choice == "changed" {
+					chat.plan.Store(true)
+					choice = "allow-once"
+				}
+				reply := post(t, target, `{"decision":"`+choice+`"}`, nil)
+				reply.Body.Close()
+				if reply.StatusCode != http.StatusOK {
+					t.Fatalf("app decision status %d", reply.StatusCode)
+				}
+			}
+			status := <-result
+			srv.CloseClientConnections()
+			srv.Close()
+			if decision == "allow-once" {
+				if status != http.StatusCreated || sessions.lastSpawn.Kind != domain.KindWorker || sessions.lastSpawn.ParentSessionID != parent.ID || sessions.lastSpawn.ProjectID != parent.ProjectID || sessions.lastSpawn.Prompt != "run the unit tests" {
+					t.Fatalf("status %d, spawn %+v", status, sessions.lastSpawn)
+				}
+			} else if (status != 0 && status != http.StatusForbidden) || sessions.lastSpawn.ProjectID != "" {
+				t.Fatalf("status %d, unexpected spawn %+v", status, sessions.lastSpawn)
+			}
+			if err := gate.Decide(pending["id"].(string), approval.DecisionAllowOnce); !errors.Is(err, approval.ErrNotPending) {
+				t.Fatalf("replayed decision: %v", err)
+			}
+		})
+	}
+}
 
 func approvalServer(t *testing.T) (*httptest.Server, *approval.Gate) {
 	t.Helper()
