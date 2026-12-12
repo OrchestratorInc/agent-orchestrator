@@ -7,7 +7,7 @@
  * lost, and the turn id that reaches the daemon is the one that was clicked.
  */
 
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -238,6 +238,35 @@ describe("ChatWorkspace rollback", () => {
 		rerender(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(onRollback).not.toHaveBeenCalled();
+	});
+
+	// A rollback still in flight when the agent stops offering rollback may fail
+	// later; that failure must not reopen a confirmation nobody asked for again.
+	it("keeps a confirmation closed when its rollback fails after rollback was withdrawn", async () => {
+		let fail: (error: Error) => void = () => {};
+		const onRollback = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+		const snapshot = idleSnapshot();
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Roll back" }));
+		expect(onRollback).toHaveBeenCalledTimes(1);
+
+		rerender(<ChatWorkspace snapshot={snapshot} />);
+		await act(async () => { fail(new Error("refused")); });
+		rerender(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("reopens the confirmation when its rollback fails while rollback is still offered", async () => {
+		let fail: (error: Error) => void = () => {};
+		const onRollback = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+		render(<ChatWorkspace snapshot={idleSnapshot()} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Roll back" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await act(async () => { fail(new Error("refused")); });
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
 	it("surfaces a refusal inside the confirmation rather than closing on it", async () => {
