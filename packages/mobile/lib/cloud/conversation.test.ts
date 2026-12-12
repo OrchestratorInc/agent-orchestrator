@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { groupConversationByTurn } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, runningCloudTurnId } from "./conversation";
+import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -53,10 +53,41 @@ describe("cloud conversation projection", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
-	it("shows a just-sent turn as running before a worker claims it", () => {
+	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
-		const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]);
-		expect(runningCloudTurnId(snapshot)).toBe("t1");
+		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];
+		const waiting = cloudConversationSnapshot(session(), sent);
+		expect(waiting.turns.map((turn) => turn.state)).toEqual(["queued"]);
+		expect(runningCloudTurnId(waiting)).toBeUndefined();
+		// ClaimWorkerTurn appends chat.turn_started in the claim's transaction.
+		const taken = cloudConversationSnapshot(session(), [...sent, event("chat.turn_started", { turnId: "t1" })]);
+		expect(runningCloudTurnId(taken)).toBe("t1");
+	});
+
+	it("never runs a saved message on a session that is not connected", () => {
+		// The phone's report (30 Nov): a sandbox parked after its wake failed. Its
+		// saved message read as running, so Stop cancelled, and deleted, it.
+		const parked = session({
+			runtimeConnected: false, desiredState: "running", observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "workspace_create_failed", message: "AO couldn't create this session's workspace. Try again shortly.", at: "2026-11-29T20:20:00Z" },
+		});
+		// A session the phone cannot place: no sandbox state, no worker.
+		const unknown = session({ runtimeConnected: false, observedState: undefined, desiredState: undefined });
+		// A worker that checked in, then failed to start the agent.
+		const agentFailed = session({
+			runtimeConnected: true, desiredState: "running", observedState: "running",
+			startupError: { code: "agent_start_failed", message: "Claude Code didn't start.", at: "2026-11-29T20:20:00Z" },
+		});
+		for (const held of [parked, unknown, agentFailed]) {
+			sequence = 0;
+			const snapshot = cloudConversationSnapshot(held, [event("chat.user_message", { turnId: "t1", text: "There?" })]);
+			expect(snapshot.turns.map((turn) => turn.state)).toEqual(["queued"]);
+			expect(runningCloudTurnId(snapshot)).toBeUndefined();
+			// Not ready for work either: nothing is taking its messages.
+			expect(snapshot.controller.state).toBe("connecting");
+		}
+		sequence = 0;
+		expect(cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]).controller.state).toBe("ready");
 	});
 
 	it("tracks approvals until they are decided, and cancels them with their turn", () => {
@@ -200,6 +231,44 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items).toEqual([expect.objectContaining({ origin: "automation", text: "CI failed on main", senderLabel: "Orchestrator" })]);
 	});
 
+	it("carries the pull request event of Cloud feedback steered into the running turn", () => {
+		sequence = 0;
+		const automation = { kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app" } };
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Cloud's own wording", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.turn_steered", { turnId: "t1", text: "mine", authorUserId: "u1", automation }),
+		]);
+		const steers = snapshot.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer");
+		expect(steers[0]).toMatchObject({ detail: { origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: { kind: "mergeConflict", pr: { number: 8717 } } } });
+		expect(steers[1]).toMatchObject({ detail: { origin: "human" } });
+		expect(steers[1]!.kind === "activity" && steers[1]!.detail?.pullRequestEvent).toBeFalsy();
+	});
+
+	it("reads the pull request event an automation message reports, and only from automation", () => {
+		sequence = 0;
+		const automation = {
+			kind: "review_comment",
+			pullRequest: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs", repository: "acme/app" },
+			comment: { author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3, url: "https://github.com/acme/app/pull/8717#discussion_r1" },
+		};
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "An unresolved review comment is on acme/app#8717.", displayText: "An unresolved review comment is on acme/app#8717.", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.user_message", { turnId: "t2", text: "pasted", authorUserId: "u1", automation }),
+		]);
+		expect(snapshot.items[0]).toMatchObject({
+			origin: "automation", senderLabel: "GitHub",
+			pullRequestEvent: {
+				kind: "reviewComments",
+				pr: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs" },
+				comments: [{ author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3 }],
+			},
+		});
+		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
+		expect(snapshot.items[1]).not.toHaveProperty("pullRequestEvent");
+	});
+
 	it("folds setup step events into one row", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session(), [
@@ -282,5 +351,27 @@ describe("the model a cloud session runs", () => {
 		expect(cloudSessionModel({ ...base, model: "opus" })).toBe("opus");
 		expect(cloudSessionModel({ ...base, model: " " })).toBeUndefined();
 		expect(cloudSessionModel(base)).toBeUndefined();
+	});
+});
+
+describe("prompt authors in a shared session", () => {
+	it("names a prompt someone else sent, never the reader's own", () => {
+		expect(promptAuthorName({ authorUserId: "ann", authorName: " Ann " }, "me")).toBe("Ann");
+		expect(promptAuthorName({ authorUserId: "me", authorName: "Me" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "Ann" }, undefined)).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ text: "hi" }, "me")).toBeUndefined();
+	});
+
+	it("puts the name on the prompt's message", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Theirs", authorUserId: "ann", authorName: "Ann" }),
+			event("chat.turn_completed", { turnId: "t1" }),
+			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me" }),
+		];
+		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
+		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
+		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
 	});
 });

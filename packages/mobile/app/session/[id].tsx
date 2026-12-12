@@ -6,6 +6,7 @@ import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { hostRouteMatches } from "../../lib/hostRoute";
+import { forgetSessionPageOpening, noteSessionPageOpening } from "../../lib/launchFrame";
 import { rememberLastProject } from "../../lib/lastProject";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { lookUpSession } from "../../lib/session/sessionLookup";
@@ -18,6 +19,7 @@ import {
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
 import { HostScope, useApp } from "../../lib/store";
+import { useSessionSurface } from "../../lib/telemetry/useSessionSurface";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
 import { Button, EmptyState } from "../../lib/ui";
@@ -30,10 +32,18 @@ import { Button, EmptyState } from "../../lib/ui";
  * `sessionRouteView`, and when the route asks is `sessionLookupDue`.
  */
 export default function MobileSessionRoute() {
-	const { id, hostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	const { id, hostId, orgId } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string }>();
+	// A page a link or a notification opens before the app's first frame is
+	// under the launch, though its chat mounts only after that frame (see
+	// launchFrame). Noted on the first render, which is before that frame.
+	const sessionId = String(id ?? "");
+	useState(() => noteSessionPageOpening(sessionId));
+	useEffect(() => () => forgetSessionPageOpening(sessionId), [sessionId]);
+	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.
-	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} />;
+	// A session shared from another organization names it (`orgId`).
+	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} orgId={typeof orgId === "string" && orgId ? orgId : undefined} />;
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent /></HostScope> : <SessionRouteContent />;
 }
 
@@ -132,6 +142,7 @@ function SessionRouteContent() {
 	const shownProjectId = view.kind === "screen" ? view.session.projectId : undefined;
 	const rememberedProjectId = shownProjectId && projects.some((project) => project.id === shownProjectId) ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
+	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
 
 	switch (view.kind) {
 		case "screen":

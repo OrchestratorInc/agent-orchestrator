@@ -1,12 +1,11 @@
+// @vitest-environment node
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
-// Stable carries three bare Errors from main fixes (#9370, #7623, #9265) without
-// the main-only AoError migrations that keep main under its own baseline.
-const BASELINE = 920;
+const BASELINE = 917;
 
 /** Source files the ratchet counts: app code, not tests or their doubles. */
 function isCountedFile(file: string): boolean {

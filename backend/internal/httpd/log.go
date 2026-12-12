@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -15,6 +16,24 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
+
+// routineRequestMaxDuration bounds what counts as a routine read: a slow one is
+// worth a line at info even when it succeeded.
+const routineRequestMaxDuration = 500 * time.Millisecond
+
+// LevelTrace is below debug: the daemon logs it only with AO_LOG_LEVEL=trace.
+const LevelTrace = slog.LevelDebug - 4
+
+// routineRequest reports a fast, successful read: logged at trace. Writes,
+// errors and slow requests stay at info.
+func routineRequest(method string, status int, took time.Duration) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	default:
+		return false
+	}
+	return status < http.StatusBadRequest && took < routineRequestMaxDuration
+}
 
 // requestLogger emits one structured access-log line per request via the
 // daemon's slog logger. Chi's built-in middleware.Logger writes to stdout
@@ -36,6 +55,13 @@ func requestLogger(log *slog.Logger, sink ports.EventSink) func(http.Handler) ht
 
 type captureHTTPErrorFunc func(context.Context, error, map[string]string, string, telemetrymeta.SafeRoute, telemetrymeta.FailureSite)
 
+func logPath(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/hooks/") {
+		return "/hooks/{hookKey}"
+	}
+	return r.URL.Path
+}
+
 func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTTPError captureHTTPErrorFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +72,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 				attrs := []any{
 					"id", middleware.GetReqID(r.Context()),
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", logPath(r),
 					"status", ww.Status(),
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
@@ -56,7 +82,15 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 				if captured.Err != nil && ww.Status() >= http.StatusInternalServerError {
 					attrs = append(attrs, "error", captured.Err)
 				}
-				log.Info("http request", attrs...)
+				if routineRequest(r.Method, ww.Status(), time.Since(start)) {
+					// Polls from the desktop app (status, workspace, settings) arrive
+					// every few seconds; a line for each was most of what the daemon
+					// logged at rest, and the app copies every line. Trace keeps them
+					// on demand (AO_LOG_LEVEL=trace).
+					log.Log(r.Context(), LevelTrace, "http request", attrs...)
+				} else {
+					log.Info("http request", attrs...)
+				}
 				if status := ww.Status(); status >= http.StatusBadRequest && status < http.StatusInternalServerError {
 					captureFaultCode(r, status, captured, captureHTTPError)
 				}
@@ -178,6 +212,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 							"error_type": errorType,
 							"error_code": errorCode,
 							"area":       sentryobs.Area(capErr, errorCode),
+							"request_id": daemonRequestIDTag(r),
 						}, sentryFingerprint, route, captured.FailureSite)
 					}
 				}
@@ -221,6 +256,7 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
+		"request_id": daemonRequestIDTag(r),
 	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }
 
@@ -230,3 +266,13 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 type statusError string
 
 func (e statusError) Error() string { return string(e) }
+
+// daemonRequestIDTag returns the request id only when the daemon minted it.
+// chi keeps a client's X-Request-Id as the request id, and that value must
+// not link captures, however daemon-like it looks.
+func daemonRequestIDTag(r *http.Request) string {
+	if r.Header.Get(middleware.RequestIDHeader) != "" {
+		return ""
+	}
+	return sentryobs.RequestIDTag(middleware.GetReqID(r.Context()))
+}

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { AGY_OAUTH_CLIENT_ID } from "../../../shared/cloud/agy-sign-in";
 import {
+	agyLoopbackRedirect,
 	claudeLoopbackRedirect,
+	startAgyLogin,
 	CODEX_LOOPBACK_REDIRECT,
 	exchangeClaudeCode,
 	finishCodexBrowserLogin,
@@ -18,6 +21,7 @@ import {
 } from "./agentLogin";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const { TimeoutError } = await import("../request");
 
 describe("Claude Code sign-in", () => {
 	const deps = { randomBytes: (count: number) => new Uint8Array(count).fill(250), sha256Base64: async () => "ab+/cd==" };
@@ -124,6 +128,20 @@ describe("Codex (ChatGPT) device sign-in", () => {
 		}
 	});
 
+	// A poll that times out (a stalled request on a weak link) is "not approved
+	// yet", not the end of the sign-in.
+	it("polls again after a poll that timed out", async () => {
+		const answers: Array<() => Promise<Response>> = [
+			async () => { throw new TimeoutError(); },
+			async () => json({}, 403),
+			async () => json({ authorization_code: "auth", code_verifier: "v" }),
+		];
+		const fetch = vi.fn(() => answers.shift()!());
+		const sleep = vi.fn(async () => {});
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).resolves.toEqual({ authorizationCode: "auth", codeVerifier: "v" });
+		expect(fetch).toHaveBeenCalledTimes(3);
+	});
+
 	it("stops on a hard failure", async () => {
 		const fetch = vi.fn(async () => json({}, 500));
 		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} })).rejects.toThrow(/500/);
@@ -179,5 +197,23 @@ describe("one-tap browser sign-in", () => {
 		expect(() => parseLoopbackCallback("/auth/callback?code=abc&state=other", "s1")).toThrow(/verified/);
 		expect(() => parseLoopbackCallback("/callback?error=access_denied&state=s1", "s1")).toThrow(/cancelled/);
 		expect(() => parseLoopbackCallback("/callback?state=s1", "s1")).toThrow(/did not return a code/);
+	});
+});
+
+// The desktop's own agy sign-in (packages/shared/cloud/agy-sign-in.ts), on the
+// phone's loopback. The control plane finishes it (client.exchangeAgyGoogleSignIn).
+describe("agy (Google) browser sign-in", () => {
+	const deps = { randomBytes: (count: number) => new Uint8Array(count).fill(250), sha256Base64: async () => "ab+/cd==" };
+
+	it("asks Google for agy's scopes, offline, on a 127.0.0.1 loopback", async () => {
+		const login = await startAgyLogin(deps, agyLoopbackRedirect(51234));
+		const url = new URL(login.authorizeUrl);
+		expect(`${url.origin}${url.pathname}`).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+		expect(Object.fromEntries(url.searchParams)).toMatchObject({
+			client_id: AGY_OAUTH_CLIENT_ID, response_type: "code", redirect_uri: "http://127.0.0.1:51234/oauth-callback",
+			code_challenge: "ab-_cd", code_challenge_method: "S256", access_type: "offline", prompt: "consent", state: login.state,
+		});
+		expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining(["https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/aicode", "openid"]));
+		expect(login.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
 	});
 });

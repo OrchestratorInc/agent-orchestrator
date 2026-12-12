@@ -5643,8 +5643,11 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ category: "update", reason: "stage", detail: "kind:invalid-signature" }));
     module.reportUpdateFailure(new Error("unexpected staging failure"), "install");
     expect(sink).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "kind:other" }));
+    module.reportUpdateFailure(Object.assign(new Error("updater request failed"), { statusCode: 403 }), "check");
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ category: "update", reason: "check", detail: "code:403:http_error" }));
     // The deadline error rethrown after a timed-out check is a timeout.
     module.reportUpdateFailure(new Error("Update check timed out. The update service did not respond in time. Try again."), "check");
-    expect(sink).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenCalledTimes(3);
   } finally { resetMainErrorCaptureForTests(); }
 });

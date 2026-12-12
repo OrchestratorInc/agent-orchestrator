@@ -53,7 +53,7 @@ flowchart LR
 The only persistent session state is:
 
 - Claude and Codex TUI hook facts: the current parent turn and native subagent IDs are retained per runtime launch so activity stays active while a background subagent works. Codex also retains a successful spawn tool call until its delayed child-start hook supplies the native ID.
-- `activity_state` — What the agent last reported (`active`, `idle`, `waiting_input`, `blocked`, `exited`). In Chat, `waiting_input` means an approval, input request, or reauthentication is pending. TUI hooks can use it for an empty prompt; `blocked` means a pending permission decision. Automation must never inject input into a blocked session.
+- `activity_state` — What the agent last reported (`active`, `idle`, `waiting_input`, `blocked`, `exited`). In Chat, `waiting_input` means an approval, input request, or reauthentication is pending. TUI hooks can use it for an empty prompt, and the activity observer sets it on a stale `active` terminal without an activity detector, whose TUI animates for the whole turn, once its screen stays unchanged with no command running; `blocked` means a pending permission decision. Automation must never inject input into a blocked session.
 - `hibernated_at` — A Chat provider host was deliberately stopped after a settled idle turn; its native conversation can be resumed on new work.
 - `is_terminated` — Whether the session should be treated as over
 - `session_mode` plus its runtime/provider handle and generation — The currently committed controller epoch
@@ -459,9 +459,9 @@ prompt generate a title and task slug together
 through the selected agent's background-task driver. The call starts with
 provisioning and has a twenty-second deadline, but neither setup nor the agent
 waits for it: the worktree is created at `worktrees/<project-id>/<session-id>` on
-the temporary branch `ao/<session-id>/root` and keeps that folder for its whole
+the temporary branch `orchestrator/<session-id>/root` and keeps that folder for its whole
 life. After launch, a background step renames only the branch to
-`ao/<slug>/root` (numeric suffix when the namespace is occupied) in every
+`orchestrator/<slug>/root` (numeric suffix when the namespace is occupied) in every
 repository of the task and records it on the session and its repository rows
 together, only after a start that succeeded. The session also keeps the
 temporary branch it replaced: a full-row write from an older read never puts it

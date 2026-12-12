@@ -3,6 +3,7 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1441,6 +1443,22 @@ func TestLaunchSettingsShareOneSettingsFlagWithTheNudgeGuard(t *testing.T) {
 	}
 }
 
+// Each compaction window choice reaches Claude Code as its token count.
+func TestLaunchSettingsCarryEachAutoCompactWindow(t *testing.T) {
+	p := &Plugin{resolvedBinary: "claude"}
+	for window, tokens := range map[string]string{"200k": "200000", "500k": "500000", "1m": "1000000"} {
+		cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+			Config: ports.AgentConfig{Launch: domain.AgentLaunchOptions{AutoCompactWindow: window}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(cmd, " "), `"autoCompactWindow":`+tokens) {
+			t.Fatalf("%s: launch %#v, want autoCompactWindow %s", window, cmd, tokens)
+		}
+	}
+}
+
 // PreLaunch marks the dialog seen in the global config only for a launch in
 // AO's default mode whose user settings would make Claude offer it, and never
 // touches the user's settings or permission mode.
@@ -1703,4 +1721,17 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("workspace not trusted in the daemon config: %v", root)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(path, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := SaveLocalOAuthToken(path, []byte("token"))
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("path error lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/claudecode")
 }

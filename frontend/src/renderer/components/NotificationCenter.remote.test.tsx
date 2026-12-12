@@ -61,6 +61,8 @@ const query = (item: NotificationDTO) => ({
 	isLoading: false,
 });
 
+// Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
+vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}) }));
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: (_status: NotificationListStatus) => query(local),
@@ -97,7 +99,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
 }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, isLoading: false, markAllRead: vi.fn() }),
+	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, unreadCount: 0, isLoading: false, markAllRead: vi.fn() }),
 }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: (hostId: string) => mocks.clientForHost(hostId) }));

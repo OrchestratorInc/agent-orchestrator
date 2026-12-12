@@ -77,6 +77,8 @@
 			"./plugins/withCircleDashedCheck",
 			"./plugins/withHarnessMenuIcons",
 			"./plugins/withAndroidDialogTheme",
+			"./plugins/withAndroidKeepNewIntent",
+			"./plugins/withAndroidHttp2Ping",
 			"./plugins/withIosSoftScrollEdge",
 			[
 				"expo-navigation-bar",

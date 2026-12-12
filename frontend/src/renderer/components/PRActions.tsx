@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpFromLine, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowDownUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { prStackQueryKey, usePRStack } from "../hooks/usePRStack";
@@ -8,13 +8,14 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { clientForSessionHost } from "../lib/host-clients";
-import { prMergeQueueDetail, prMergeQueueEntry, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry } from "../lib/pr-display";
+import { prBrowserUrl, prMergeQueueDetail, prMergeQueueEntry, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry, type PRMergeRoute } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand, type StackBlockReason } from "../lib/pr-stack";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
 import type { SessionGitActionKind } from "../stores/session-git-action-store";
 import type { BranchGitStep } from "./SessionBranchSummary";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ProductExternalLink } from "./ProductExternalLink";
 import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
 import {
@@ -40,9 +41,15 @@ export function resetPRMergeMethods() {
 	chosenMethod.clear();
 }
 
+/** The merge method last picked for the PR's repository, squash until one is. */
+export function prMergeMethod(pr: Pick<SessionPRSummary, "repo" | "url">): PRMergeMethod {
+	return chosenMethod.get(pr.repo || pr.url) ?? "squash";
+}
+
 const gitIcon: Record<SessionGitActionKind, LucideIcon> = {
 	commitPush: ArrowUpFromLine,
 	push: ArrowUpFromLine,
+	syncRemote: ArrowDownUp,
 	commit: GitCommitHorizontal,
 	updateBase: RefreshCw,
 	resolveConflicts: GitMerge,
@@ -79,6 +86,55 @@ export function CloudPRGitStepButton({ git }: { git: BranchGitStep }) {
 	);
 }
 
+/**
+ * What a Cloud PR card shows in place of Merge when AO can't merge it as the
+ * person: "Merge on GitHub" when AO can't write to the repository as them
+ * (its GitHub App isn't installed there, or the session's owner hasn't
+ * connected GitHub; the control plane doesn't say which), or "Waiting for a
+ * maintainer to merge" when they don't have write access. Either way the PR
+ * opens on GitHub; its next status read shows the merge.
+ */
+export function PRMergeOutsideAO({ pr, route }: { pr: SessionPRSummary; route: Exclude<PRMergeRoute, "ao"> }) {
+	const { t } = useTranslation();
+	const repository = pr.repo || prBrowserUrl(pr);
+	if (route === "github") {
+		return (
+			<Button asChild className="gap-1 px-2" size="sm" variant="secondary">
+				<ProductExternalLink
+					ariaLabel={t("pr.merge.onGitHubFor", { number: pr.number })}
+					href={prBrowserUrl(pr)}
+					title={t("pr.merge.githubOnly", { repository })}
+				>
+					<GitMerge aria-hidden="true" className="size-icon-sm" />
+					{t("pr.merge.onGitHub")}
+					<ArrowUpRight aria-hidden="true" className="size-icon-xs" />
+				</ProductExternalLink>
+			</Button>
+		);
+	}
+	// As compact as Merge, so the status beside it keeps its width; why the
+	// person can't merge it is PRMaintainerMergeNotice, under the status.
+	return (
+		<Button asChild className="gap-1 px-2" data-testid="pr-merge-maintainer-open" size="sm" variant="secondary">
+			<ProductExternalLink ariaLabel={t("inspector.openPR", { number: pr.number })} href={prBrowserUrl(pr)} title={t("pr.merge.noWriteAccess", { repository })}>
+				{t("pr.merge.openOnGitHub")}
+				<ArrowUpRight aria-hidden="true" className="size-icon-xs" />
+			</ProductExternalLink>
+		</Button>
+	);
+}
+
+/** Under an open PR's merge status: a maintainer has to merge it, since the person has no write access. */
+export function PRMaintainerMergeNotice({ pr }: { pr: SessionPRSummary }) {
+	const { t } = useTranslation();
+	return (
+		// pl-4 lines it up with the merge status's own text above it.
+		<p className="mt-1 pl-4 text-xs leading-normal text-muted-foreground" data-testid="pr-merge-maintainer" title={t("pr.merge.noWriteAccess", { repository: pr.repo || prBrowserUrl(pr) })}>
+			{t("pr.merge.waitingForMaintainer")}
+		</p>
+	);
+}
+
 /** Refreshes what the inspector shows of the PR after a write to the provider. */
 function useRefreshPR(sessionId: string, hostId?: string) {
 	const queryClient = useQueryClient();
@@ -89,23 +145,32 @@ function useRefreshPR(sessionId: string, hostId?: string) {
 }
 
 /**
+ * What the inspector shows of a PR, written from a confirmed provider answer
+ * before the next sync, and the refetch that reconciles the rest.
+ */
+function usePRSummaryCache(pr: SessionPRSummary, sessionId: string, hostId?: string) {
+	const queryClient = useQueryClient();
+	const refresh = useRefreshPR(sessionId, hostId);
+	const update = (change: Partial<SessionPRSummary>) => {
+		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
+			sessionScmSummaryQueryKey(sessionId, hostId),
+			(current) => current ? { ...current, prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, ...change } : cached) } : current,
+		);
+	};
+	const showState = (state: SessionPRSummary["state"], changedAt: string) => update({ state, stateChangedAt: changedAt, updatedAt: changedAt });
+	/** Shows the PR's confirmed place in its merge queue, or that it left, before the next sync. */
+	const showQueue = (entry: PRMergeQueueEntry | undefined) => update({ mergeQueueRequired: true, mergeQueue: entry });
+	return { refresh, showQueue, showState };
+}
+
+/**
  * Changes a PR's state on the provider. The UI shows the confirmed state at once;
  * the refetch reconciles the rest (the workspace refetch alone can take several
  * seconds) without holding the control.
  */
-function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void) {
+export function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const refresh = useRefreshPR(sessionId, hostId);
-	const showState = (state: SessionPRSummary["state"], changedAt: string) => {
-		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
-			sessionScmSummaryQueryKey(sessionId, hostId),
-			(current) => current ? {
-				...current,
-				prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, state, stateChangedAt: changedAt, updatedAt: changedAt } : cached),
-			} : current,
-		);
-	};
+	const { refresh, showQueue, showState } = usePRSummaryCache(pr, sessionId, hostId);
 	const change = useMutation({
 		mutationFn: async (action: PRStateAction) => {
 			if (usePreviewData) return undefined;
@@ -122,17 +187,91 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 			void refresh();
 		},
 	});
-	/** Shows the PR's confirmed place in its merge queue, or that it left, before the next sync. */
-	const showQueue = (entry: PRMergeQueueEntry | undefined) => {
-		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
-			sessionScmSummaryQueryKey(sessionId, hostId),
-			(current) => current ? {
-				...current,
-				prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, mergeQueueRequired: true, mergeQueue: entry } : cached),
-			} : current,
-		);
-	};
 	return { change, refresh, showQueue, showState };
+}
+
+/**
+ * Merges a PR pinned to the head the person saw, or joins its base branch's
+ * merge queue. `admin` merges at once as `gh pr merge --admin` does: the
+ * daemon skips its readiness guard and the queue, and the provider refuses
+ * unless this account may bypass the branch's protection.
+ */
+export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: string, onMerged?: () => void) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const { refresh, showQueue, showState } = usePRSummaryCache(pr, sessionId, hostId);
+	return useMutation({
+		mutationFn: async ({ method, admin = false }: { method: PRMergeMethod; admin?: boolean }) => {
+			if (usePreviewData) return undefined;
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
+				params: { path: { id: String(pr.number) } },
+				// The PR view merges a PR nothing checks; the daemon confirms it first.
+				body: { prUrl: pr.url, expectedHeadSha: pr.headSha, method, allowNoChecks: true, ...(admin ? { admin: true } : {}) },
+			});
+			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
+			return data;
+		},
+		onSuccess: async (result) => {
+			onMerged?.();
+			// The card turns merged at once; the next sync confirms it.
+			if (result?.state === "merged") {
+				showState(result.state, result.stateChangedAt);
+				void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+				return;
+			}
+			// The base branch has a merge queue: the PR joined it and stays open.
+			if (result?.queue) showQueue(result.queue);
+			await refresh();
+		},
+	});
+}
+
+/**
+ * Whether the signed-in account may merge the PR past its branch's rules, as
+ * an admin merge does. Asked once per PR and kept for ten minutes; it reads as
+ * false until it answers, and when it can't.
+ */
+export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean): boolean {
+	const asked = enabled && Boolean(pr.url);
+	const access = useQuery({
+		queryKey: ["pr-merge-access", hostId ?? "", pr.url],
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/prs/{id}/merge-access", {
+				params: { path: { id: String(pr.number) }, query: { prUrl: pr.url } },
+			});
+			if (error || !data) throw apiErrorException(error, "merge access");
+			return data;
+		},
+		enabled: asked,
+		staleTime: 10 * 60_000,
+		retry: false,
+	});
+	// A cached answer from when the question applied says nothing now: a PR that
+	// has since hit a conflict, or can merge normally, never offers bypass.
+	return asked && access.data?.canMergeAsAdmin === true;
+}
+
+/** Removes a PR from its base branch's merge queue. */
+export function usePRDequeue(pr: SessionPRSummary, sessionId: string, hostId?: string) {
+	const { t } = useTranslation();
+	const { refresh, showQueue } = usePRSummaryCache(pr, sessionId, hostId);
+	return useMutation({
+		mutationFn: async () => {
+			if (usePreviewData) return undefined;
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/dequeue", {
+				params: { path: { id: String(pr.number) } },
+				body: { prUrl: pr.url },
+			});
+			if (error) throw apiErrorException(error, t("pr.queue.removeFailed", { number: pr.number }));
+			return data;
+		},
+		onSuccess: async () => {
+			showQueue(undefined);
+			await refresh();
+		},
+		// It may have merged or left the queue meanwhile; show what's true now.
+		onError: () => { void refresh(); },
+	});
 }
 
 /**
@@ -161,7 +300,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const [method, setMethod] = useState<PRMergeMethod>(() => chosenMethod.get(repoKey) ?? "squash");
 	const [confirmClose, setConfirmClose] = useState(false);
 	const [confirmStack, setConfirmStack] = useState(false);
-	const { change, refresh, showQueue, showState } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
+	const { change, refresh, showState } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
 	const queued = prMergeQueueEntry(pr);
 	// The base branch merges through a queue: merging means joining it.
 	const viaQueue = pr.mergeQueueRequired === true;
@@ -169,46 +308,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const stack = stackQuery.data?.stack;
 	const landing = stackLayersToLand(stack, pr.number);
 
-	const merge = useMutation({
-		mutationFn: async () => {
-			if (usePreviewData) return undefined;
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
-				params: { path: { id: String(pr.number) } },
-				// The PR view merges a PR nothing checks; the daemon confirms it first.
-				body: { prUrl: pr.url, expectedHeadSha: pr.headSha, method, allowNoChecks: true },
-			});
-			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
-			return data;
-		},
-		onSuccess: async (result) => {
-			// The card turns merged at once; the next sync confirms it.
-			if (result?.state === "merged") {
-				showState(result.state, result.stateChangedAt);
-				void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-				return;
-			}
-			// The base branch has a merge queue: the PR joined it and stays open.
-			if (result?.queue) showQueue(result.queue);
-			await refresh();
-		},
-	});
-	const dequeue = useMutation({
-		mutationFn: async () => {
-			if (usePreviewData) return undefined;
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/dequeue", {
-				params: { path: { id: String(pr.number) } },
-				body: { prUrl: pr.url },
-			});
-			if (error) throw apiErrorException(error, t("pr.queue.removeFailed", { number: pr.number }));
-			return data;
-		},
-		onSuccess: async () => {
-			showQueue(undefined);
-			await refresh();
-		},
-		// It may have merged or left the queue meanwhile; show what's true now.
-		onError: () => { void refresh(); },
-	});
+	const merge = usePRMerge(pr, sessionId, hostId);
+	const dequeue = usePRDequeue(pr, sessionId, hostId);
 	const mergeStack = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return undefined;
@@ -237,7 +338,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	// doesn't hold it up: the daemon re-checks before merging.
 	const mergeAllowed = canMerge && !lowerBlock && !stackQuery.isLoading;
 	const severalLayers = landing && landing.length > 1 ? landing : undefined;
-	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate();
+	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate({ method });
 	const merging = merge.isPending || mergeStack.isPending;
 	const mergeNotice = mergeStack.data?.status === "enqueued" ? t("pr.stack.queued") : mergeStack.data?.status === "pending" ? t("pr.stack.pending") : null;
 	const methodLabel = t(`pr.merge.method.${method}`);
@@ -282,6 +383,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",
+						// The menu half stays live while this half is blocked, so the pair keeps one
+						// solid surface: only this half's words fade, never its face, edge or bevel.
+						"disabled:opacity-100 disabled:[box-shadow:var(--shadow-control-inset)]",
 						// The raised button draws its face, edge, hover and press from
 						// --button-color, so the merge green sets that, not just the fill.
 						primary.tone === "go" ? "[--button-color:var(--color-success)] text-on-foreground" : "",
@@ -294,8 +398,10 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
-					{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
-					<span className="truncate">{primary.label}</span>
+					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
+						{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
+						<span className="truncate">{primary.label}</span>
+					</span>
 				</Button>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
@@ -304,7 +410,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 							className={cn(
 								"rounded-l-none border-l px-1",
 								"w-control-md px-0",
-								primary.tone === "go" ? "[--button-color:var(--color-success)] border-l-on-foreground/25 text-on-foreground" : "border-border",
+								primary.tone === "go" ? "[--button-color:var(--color-success)] border-l-on-foreground/25 text-on-foreground" : "border-l-border",
 							)}
 							disabled={busy || Boolean(git?.pending)}
 							size="sm"
@@ -317,7 +423,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					<DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]">
 						{gitMenu.length > 0 ? (
 							<>
-								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.actions.branch")}</DropdownMenuLabel>
+								<DropdownMenuLabel className="text-caption font-medium text-muted-foreground">{t("pr.actions.branch")}</DropdownMenuLabel>
 								{gitMenu.map((step) => {
 									const Icon = gitIcon[step.kind];
 									return <DropdownMenuItem key={step.kind} onSelect={() => git?.run(step.kind)}><Icon aria-hidden="true" />{step.label}</DropdownMenuItem>;
@@ -334,10 +440,10 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 									</DropdownMenuItem>
 								) : viaQueue && pr.state === "open" ? (
 									// The queue's own settings pick how its entries merge.
-									<DropdownMenuLabel className="text-micro font-normal text-muted-foreground">{t("pr.queue.methodNote")}</DropdownMenuLabel>
+									<DropdownMenuLabel className="text-caption font-normal text-muted-foreground">{t("pr.queue.methodNote")}</DropdownMenuLabel>
 								) : (
 									<>
-										<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
+										<DropdownMenuLabel className="text-caption font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
 										<DropdownMenuRadioGroup onValueChange={choose} value={method}>
 											{MERGE_METHODS.map((value) => (
 												<DropdownMenuRadioItem key={value} value={value}>{t(`pr.merge.method.${value}`)}</DropdownMenuRadioItem>
@@ -493,7 +599,7 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 }
 
 /** Why Merge is greyed out, as one plain line. */
-const blockedSentence = {
+export const blockedSentence = {
 	draft: "pr.actions.blockedDraft",
 	conflict: "pr.actions.blockedConflict",
 	checks: "pr.actions.blockedChecks",

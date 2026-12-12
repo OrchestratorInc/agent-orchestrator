@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
@@ -33,6 +34,13 @@ type DeviceStore interface {
 type Sender interface {
 	Send(ctx context.Context, messages []Message) ([]Ticket, error)
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
+}
+
+// Attention reports whether the person is at a desktop app connected to this
+// daemon that shows a notification of the given kind
+// (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
+type Attention interface {
+	Showing(kind string) bool
 }
 
 // androidChannelID is the single high-importance channel the client registers so
@@ -75,6 +83,10 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// attention, when set, holds back a push while the person is at a desktop
+	// that already shows them the notification.
+	attention Attention
+
 	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
 	// out pushes for a held-out install. Nil sends and holds out nothing.
 	telemetry *notifytelemetry.Recorder
@@ -89,6 +101,13 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
+}
+
+// WithAttention makes the dispatcher skip a push while a desktop the person is
+// using shows it. It returns d so it can be chained onto NewDispatcher.
+func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
+	d.attention = a
+	return d
 }
 
 // SetTelemetry sets the ao.notifications.sent recorder. Call before Run.
@@ -127,6 +146,14 @@ func (d *Dispatcher) Run(ctx context.Context) {
 func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord) {
 	// Without a host ID the phone cannot safely route a session-scoped push.
 	if d.hostID == "" {
+		return
+	}
+	// The person is at a desktop that shows this notification already; a phone
+	// buzzing beside them would only repeat it. One the desktop does not show
+	// (its notifications are off, or this kind or machine is muted there) still
+	// reaches the phone, which keeps its own settings.
+	if d.attention != nil && d.attention.Showing(rec.Type.Kind()) {
+		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
 		return
 	}
 	devices := d.devices.List()
@@ -311,7 +338,7 @@ func messageFor(rec domain.NotificationRecord, token, hostID, hostName string) M
 	if runes := []rune(label); len(runes) > 40 {
 		label = string(runes[:40]) + "…"
 	}
-	return Message{
+	msg := Message{
 		To:        token,
 		Title:     fmt.Sprintf("%s · %s", label, rec.Title),
 		Body:      rec.Body,
@@ -327,4 +354,15 @@ func messageFor(rec domain.NotificationRecord, token, hostID, hostName string) M
 			"notificationId": rec.ID,
 		},
 	}
+	if rec.Type == domain.NotificationBrowserApproval {
+		if id := approvalnotify.ApprovalID(rec.SourceKey); id != "" {
+			msg.Data["approvalId"] = id
+			msg.CategoryID = browserApprovalCategory
+		}
+	}
+	return msg
 }
+
+// browserApprovalCategory is the phone's notification category for an
+// approval: Deny acts from the notification, Allow opens the app.
+const browserApprovalCategory = "browser_approval"

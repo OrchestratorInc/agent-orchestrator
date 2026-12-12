@@ -18,7 +18,7 @@ func TestHoldoutIsOffForEveryTypeByDefault(t *testing.T) {
 	for _, typ := range []domain.NotificationType{
 		domain.NotificationNeedsInput, domain.NotificationReadyToMerge, domain.NotificationPRMerged,
 		domain.NotificationPRClosedUnmerged, domain.NotificationReviewCompleted,
-		domain.NotificationReviewChangesRequested,
+		domain.NotificationReviewChangesRequested, domain.NotificationBrowserApproval,
 	} {
 		if r.HeldOut(typ) {
 			t.Fatalf("%s is held out by default", typ)

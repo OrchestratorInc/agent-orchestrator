@@ -600,16 +600,16 @@ func TestResolveChatAgentConfigValidatesClaudeEffort(t *testing.T) {
 	}
 }
 
-// TestResolveAgentConfigValidatesPiEffort covers effort resolution for the Pi
-// and Prime Agent harnesses: a level the model advertises starts, no effort
+// TestResolveAgentConfigValidatesPiEffort covers effort resolution for the Pi,
+// Prime Agent, and OMP harnesses: a level the model advertises starts, no effort
 // needs no catalog, an explicitly requested unsupported level is rejected, and an
 // inherited level that is unsupported or has no resolvable model is cleared
 // rather than failing the launch.
 func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
-	// Pi and Prime Agent advertise per-model thinking levels as efforts and
+	// Pi, Prime Agent, and OMP advertise per-model thinking levels as efforts and
 	// consume them at launch via `--thinking`, so a level the model offers must
 	// select and start, while a level it does not offer is still rejected.
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 			{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: []string{"minimal", "low", "medium", "high", "xhigh"}},
 		}}}}
@@ -666,7 +666,7 @@ func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
 
 	// With no model or catalog default, a terminal leaves inherited effort to
 	// the CLI's default model, as it did before catalog validation.
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 			{ID: "openai/gpt-6.1-sol", Efforts: []string{"low", "high"}},
 		}}}}
@@ -681,7 +681,7 @@ func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
 }
 
 func TestResolveTUIAgentConfigResetsPiEffortOnModelChangeWithoutCatalog(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		t.Run(string(harness), func(t *testing.T) {
 			m := &Manager{}
 			project := domain.ProjectConfig{Worker: domain.RoleOverride{
@@ -773,7 +773,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, pi, prime-agent, and open-interpreter") {
+		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
@@ -963,6 +963,92 @@ func TestResolveHermesAgentConfigPassesReasoningThrough(t *testing.T) {
 	}
 	if resolved.Model != "MiniMax-M2" || resolved.Effort != "high" {
 		t.Fatalf("resolved = %#v, want model MiniMax-M2 effort high", resolved)
+	}
+}
+
+func TestResolveKiroEffortChecksKiroLevels(t *testing.T) {
+	// Kiro's catalog lists no levels and Kiro only warns about an unknown one,
+	// so the manager checks the level without consulting the catalog.
+	m := &Manager{logger: slog.New(slog.DiscardHandler), modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}
+	resolve := func(requested ports.AgentConfig, override bool, project domain.ProjectConfig) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessKiro,
+			RequestedMode: domain.SessionModeTUI, AgentConfig: requested, EffortOverride: override,
+		}, project)
+	}
+
+	// none is listed for the GPT-5.6 models on kiro.dev/docs/models/effort.
+	for _, level := range []string{"none", "low", "medium", "high", "xhigh", "max"} {
+		resolved, err := resolve(ports.AgentConfig{Model: "claude-sonnet-4.5", Effort: level}, true, domain.ProjectConfig{})
+		if err != nil || resolved.Effort != level || resolved.Model != "claude-sonnet-4.5" {
+			t.Fatalf("explicit %q = %#v, %v; want it kept", level, resolved, err)
+		}
+	}
+	if resolved, err := resolve(ports.AgentConfig{Effort: " High "}, true, domain.ProjectConfig{}); err != nil || resolved.Effort != "high" {
+		t.Fatalf("explicit High = %#v, %v; want normalized high", resolved, err)
+	}
+
+	for _, override := range []bool{true, false} {
+		_, err := resolve(ports.AgentConfig{Effort: "hihg"}, override, domain.ProjectConfig{})
+		if !errors.Is(err, ports.ErrUnsupportedEffort) {
+			t.Fatalf("explicit hihg (override=%v) error = %v, want ErrUnsupportedEffort", override, err)
+		}
+		if !strings.Contains(err.Error(), "none, low, medium, high, xhigh, max") {
+			t.Fatalf("explicit hihg error = %v, want the Kiro levels", err)
+		}
+	}
+
+	// A project-wide level meant for another agent is dropped, not fatal.
+	resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "minimal"}})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("inherited minimal = %#v, %v; want dropped", resolved, err)
+	}
+	resolved, err = resolve(ports.AgentConfig{}, false, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "max"}}})
+	if err != nil || resolved.Effort != "max" {
+		t.Fatalf("inherited max = %#v, %v; want max", resolved, err)
+	}
+	resolved, err = resolve(ports.AgentConfig{}, false, domain.ProjectConfig{})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("no effort = %#v, %v; want the model default", resolved, err)
+	}
+}
+
+func TestResolveKiroEffortOnCLIWithoutEffortFlag(t *testing.T) {
+	// Kiro CLI added `chat --effort` in 2.6. On an older CLI a project-wide
+	// level must not break every Kiro launch, while a requested one fails.
+	probes := 0
+	m := &Manager{logger: slog.New(slog.DiscardHandler), kiroEffortProbe: func(context.Context) (bool, bool, string) {
+		probes++
+		return false, true, "2.5.0"
+	}}
+	resolve := func(requested ports.AgentConfig, override bool, project domain.ProjectConfig) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessKiro,
+			RequestedMode: domain.SessionModeTUI, AgentConfig: requested, EffortOverride: override,
+		}, project)
+	}
+
+	_, err := resolve(ports.AgentConfig{Effort: "low"}, true, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) || !strings.Contains(err.Error(), "Kiro CLI 2.5.0 has no --effort; it needs 2.6.0 or newer") {
+		t.Fatalf("explicit low on 2.5.0 error = %v, want the minimum version", err)
+	}
+	resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("inherited high on 2.5.0 = %#v, %v; want dropped", resolved, err)
+	}
+	probes = 0
+	if resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{}); err != nil || resolved.Effort != "" || probes != 0 {
+		t.Fatalf("no effort = %#v, %v, %d probes; want no version check", resolved, err, probes)
+	}
+
+	// An unreadable version leaves the level to the CLI.
+	m.kiroEffortProbe = func(context.Context) (bool, bool, string) { return false, false, "" }
+	if resolved, err := resolve(ports.AgentConfig{Effort: "high"}, true, domain.ProjectConfig{}); err != nil || resolved.Effort != "high" {
+		t.Fatalf("unknown version = %#v, %v; want high passed on", resolved, err)
+	}
+	m.kiroEffortProbe = func(context.Context) (bool, bool, string) { return true, true, "2.37.1" }
+	if resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "high"}}); err != nil || resolved.Effort != "high" {
+		t.Fatalf("inherited high on 2.37.1 = %#v, %v; want high", resolved, err)
 	}
 }
 
@@ -1358,17 +1444,22 @@ func TestNativeHarnessSpawnPermissionDefault(t *testing.T) {
 
 func TestRuntimeEnvInjectsAgentBrowserConfigOnRemoteHosts(t *testing.T) {
 	manager := &Manager{
-		dataDir:           "/data",
-		agentBrowserURL:   "http://127.0.0.1:8080",
-		agentBrowserToken: "shared-secret",
-		executable:        func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
-		logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		dataDir:         "/data",
+		agentBrowserURL: "http://127.0.0.1:8080",
+		executable:      func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
+		logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
-		EnvAgentBrowserURL: "http://hacked:1",
+		EnvAgentBrowserURL:   "http://hacked:1",
+		EnvAgentBrowserToken: "project-secret",
 	})
-	if env[EnvAgentBrowserURL] != "http://127.0.0.1:8080" || env[EnvAgentBrowserToken] != "shared-secret" {
-		t.Fatalf("agent browser env = %q / %q, want daemon-configured service", env[EnvAgentBrowserURL], env[EnvAgentBrowserToken])
+	if env[EnvAgentBrowserURL] != "http://127.0.0.1:8080" {
+		t.Fatalf("agent browser url = %q, want daemon-configured service", env[EnvAgentBrowserURL])
+	}
+	// The token stays with the daemon: agents reach the browser only through
+	// its approval gate.
+	if value, ok := env[EnvAgentBrowserToken]; ok && value != "" {
+		t.Fatalf("%s = %q reached the agent", EnvAgentBrowserToken, value)
 	}
 }
 
@@ -1448,5 +1539,16 @@ func TestSpawnModelTelemetryUsesOnlyFixedAliases(t *testing.T) {
 		if got := trace.Facts().Model; got != tc.want {
 			t.Errorf("model %q = %q, want %q", tc.model, got, tc.want)
 		}
+	}
+}
+
+func TestOrchestratorProviderDefaultDoesNotInheritSharedModel(t *testing.T) {
+	cfg := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "shared-model"}}
+	cfg.Orchestrator = domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{DefaultModel: true}}
+	if got := effectiveAgentConfig(domain.HarnessClaudeCode, domain.KindOrchestrator, cfg); got.Model != "" {
+		t.Fatalf("orchestrator inherited %q", got.Model)
+	}
+	if got := effectiveAgentConfig(domain.HarnessClaudeCode, domain.KindWorker, cfg); got.Model != "shared-model" {
+		t.Fatalf("worker model changed to %q", got.Model)
 	}
 }

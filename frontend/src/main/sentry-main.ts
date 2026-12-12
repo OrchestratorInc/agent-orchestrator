@@ -6,7 +6,8 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { RendererTelemetryCapture } from "../shared/telemetry-policy";
-import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN, isPublishedSentryBuild, SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName, sentryEnvironment } from "../shared/sentry-config";
+import { safeRendererErrorClass } from "../shared/renderer-error-class";
+import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN, isPublishedSentryBuild, SAFE_APP_ASSET, SAFE_FUNCTION, SAFE_REQUEST_ID, safeSentryExceptionType, safeSentryFunctionName, sentryEnvironment } from "../shared/sentry-config";
 import { AoError, safeSentryCode, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
 import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
@@ -93,16 +94,20 @@ function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean,
 	const alwaysSent = alwaysSentEvent(event);
 	if (!alwaysSent && !fullRate && !sampled) return null;
 	if (!budget(event.fingerprint ?? [])) return null;
-	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent || fullRate ? "1" : ERROR_SAMPLE_RATE } };
+	// Main sends renderer events too, and one desktop process runs both, so its
+	// platform and arch describe every event.
+	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent || fullRate ? "1" : ERROR_SAMPLE_RATE, "os.name": process.platform, arch: process.arch } };
 }
 
 const CAPTURE_KEYS = new Set(["consentGeneration", "kind", "level", "message", "tags", "exception"]);
 const TAG_KEYS = new Set([
+	"request_id",
 	"apierr_kind",
 	"category",
 	"cause",
 	"code",
 	"domain",
+	"error_class",
 	"error_code",
 	"flow",
 	"frame_loss",
@@ -112,6 +117,7 @@ const TAG_KEYS = new Set([
 	"operation",
 	"owner",
 	"platform",
+	"route",
 	"severity",
 	"surface",
 	"target",
@@ -125,6 +131,9 @@ const SAFE_CATEGORIES = new Set(["renderer_exception", "renderer_rejection", "ag
 const MAIN_CATEGORIES = new Set<string>(MAIN_ERROR_CATEGORIES);
 const MAIN_REASONS = new Set<string>(MAIN_ERROR_REASONS);
 const SAFE_OPERATION = /^[a-z][a-z0-9_-]{0,63}$/;
+// A normalized API route template ("GET /api/v1/sessions/:id"): the renderer swaps every identifier for a placeholder before it gets here.
+const SAFE_ROUTE = /^(?:GET|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9_\-\/{}:.]{1,110}$/;
+const SAFE_HTTP_STATUS = /^[1-5]\d\d$/;
 // Flows a renderer event can be tagged with while they show.
 const SAFE_FLOWS = new Set(["onboarding"]);
 
@@ -218,6 +227,14 @@ function errorFingerprint(identity: ReturnType<typeof sentryMessageIdentity>, fa
 	return [...(prefix ?? fallback), ...(hash ? ["sha256", hash] : [])];
 }
 
+// Each exception's safe type and in-app frames: function names, app-relative
+// bundle paths, and line and column numbers only.
+function safeExceptionValues(event: Sentry.ErrorEvent, renderer: boolean) {
+	return (event.exception?.values ?? []).map((value) => ({ type: safeSentryExceptionType(value.type), frames: (value.stacktrace?.frames ?? [])
+		.filter((frame) => frame.in_app !== false && typeof frame.function === "string" && frame.function.length <= 128 && SAFE_FUNCTION.test(frame.function))
+		.map((frame) => ({ function: safeSentryFunctionName(frame.function, renderer ? "renderer_frame" : "main_frame"), ...(renderer && typeof frame.filename === "string" && SAFE_APP_ASSET.test(frame.filename) ? { filename: frame.filename } : {}), ...absPathOf(frame, renderer), ...(typeof frame.lineno === "number" && Number.isSafeInteger(frame.lineno) && frame.lineno >= 1 && frame.lineno <= 1_000_000 ? { lineno: frame.lineno } : {}), ...(typeof frame.colno === "number" && Number.isSafeInteger(frame.colno) && frame.colno >= 1 && frame.colno <= 10_000_000 ? { colno: frame.colno } : {}), in_app: true })) }));
+}
+
 function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, version: string, environment: string, originalException?: unknown): Sentry.ErrorEvent | null {
 	if (isExpectedNoise(event)) return null;
 	if (event.tags?.["ao.origin"] === "main_handled") return scrubMainHandledEvent(event, installId, version, environment);
@@ -237,6 +254,13 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 	const code = event.tags?.["ao.code"];
 	const operation = event.tags?.["ao.operation"];
 	const safeOperation = typeof operation === "string" && SAFE_OPERATION.test(operation) ? operation : undefined;
+	const route = renderer ? event.tags?.["ao.route"] : undefined;
+	const safeRoute = typeof route === "string" && SAFE_ROUTE.test(route) ? route : undefined;
+	const errorClass = renderer ? safeRendererErrorClass(event.tags?.["ao.error_class"]) : undefined;
+	const httpStatus = renderer ? event.tags?.["ao.http_status"] : undefined;
+	const safeHttpStatus = typeof httpStatus === "string" && SAFE_HTTP_STATUS.test(httpStatus) ? httpStatus : undefined;
+	const requestId = renderer ? event.tags?.["ao.request_id"] : undefined;
+	const safeRequestId = typeof requestId === "string" && SAFE_REQUEST_ID.test(requestId) ? requestId : undefined;
 	const safeCategory = typeof category === "string" && SAFE_CATEGORIES.has(category) ? category : "unknown";
 	const safeCode = safeRendererCode(safeCategory, code);
 	const flow = event.tags?.["ao.flow"];
@@ -271,9 +295,7 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 		event.tags?.["ao.error_code"] ?? sentryErrorCode(originalException) ?? (renderer && !sourceLabel ? safeCode : undefined),
 		exceptionType,
 	);
-	const values = (event.exception?.values ?? []).map((value) => ({ type: safeSentryExceptionType(value.type), frames: (value.stacktrace?.frames ?? [])
-		.filter((frame) => frame.in_app !== false && typeof frame.function === "string" && frame.function.length <= 128 && SAFE_FUNCTION.test(frame.function))
-		.map((frame) => ({ function: safeSentryFunctionName(frame.function, renderer ? "renderer_frame" : "main_frame"), ...(renderer && typeof frame.filename === "string" && SAFE_APP_ASSET.test(frame.filename) ? { filename: frame.filename } : {}), ...absPathOf(frame, renderer), ...(typeof frame.lineno === "number" && Number.isSafeInteger(frame.lineno) && frame.lineno >= 1 && frame.lineno <= 1_000_000 ? { lineno: frame.lineno } : {}), ...(typeof frame.colno === "number" && Number.isSafeInteger(frame.colno) && frame.colno >= 1 && frame.colno <= 10_000_000 ? { colno: frame.colno } : {}), in_app: true })) }));
+	const values = safeExceptionValues(event, renderer);
 	const frames = values.at(-1)?.frames;
 	const topFrame = frames?.at(-1);
 	const topLocation = renderer && topFrame && "filename" in topFrame && typeof topFrame.filename === "string" && "lineno" in topFrame && typeof topFrame.lineno === "number"
@@ -305,10 +327,10 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 		message: ipcChannel && identity.text ? title + ": " + identity.text : sentryIdentityTitle(identity, title),
 		fingerprint: errorFingerprint(
 			identity,
-			["electron", kind, renderer ? rendererLabel : processReason ?? safeCode, ...(processType ? [processType] : []), exceptionType, topFunction, renderer ? "renderer" : "electron-main", ...(safeOperation ? [safeOperation] : [])],
+			["electron", kind, renderer ? rendererLabel : processReason ?? safeCode, ...(processType ? [processType] : []), exceptionType, topFunction, renderer ? "renderer" : "electron-main", ...(safeOperation ? [safeOperation] : []), ...(safeRoute && !identity.code ? [safeRoute] : []), ...(errorClass && !identity.code ? [errorClass] : [])],
 			renderer ? ["electron", kind, rendererLabel, exceptionType, "renderer", ...(safeOperation ? [safeOperation] : [])] : undefined,
 		),
-		tags: { surface: renderer ? "renderer" : "electron-main", kind, ...(messageHash(identity) ? { message_hash: messageHash(identity) as string } : {}), ...(renderer ? { category: safeCategory, code: safeCode, ...(safeOperation ? { operation: safeOperation } : {}), ...(safeFlow ? { flow: safeFlow } : {}), ...(ipcChannel ? { ipc_channel: ipcChannel } : {}), ...(safeFrameLoss(event.tags?.["ao.frame_loss"]) ? {frame_loss: event.tags?.["ao.frame_loss"] as string} : {}) } : {}), ...(processReason ? { reason: processReason, process: processType } : {}), ...(identity.code ? { error_code: identity.code } : {}) },
+		tags: { surface: renderer ? "renderer" : "electron-main", kind, ...(messageHash(identity) ? { message_hash: messageHash(identity) as string } : {}), ...(renderer ? { category: safeCategory, code: safeCode, ...(safeOperation ? { operation: safeOperation } : {}), ...(safeRoute ? { route: safeRoute } : {}), ...(safeHttpStatus ? { http_status: safeHttpStatus } : {}), ...(safeRequestId ? { request_id: safeRequestId } : {}), ...(errorClass ? { error_class: errorClass } : {}), ...(safeFlow ? { flow: safeFlow } : {}), ...(ipcChannel ? { ipc_channel: ipcChannel } : {}), ...(safeFrameLoss(event.tags?.["ao.frame_loss"]) ? {frame_loss: event.tags?.["ao.frame_loss"] as string} : {}) } : {}), ...(processReason ? { reason: processReason, process: processType } : {}), ...(identity.code ? { error_code: identity.code } : {}) },
 		user: { id: installId },
 		release: version,
 		environment,
@@ -324,8 +346,11 @@ function scrubMainHandledEvent(event: Sentry.ErrorEvent, installId: string, vers
 	if (typeof category !== "string" || !MAIN_CATEGORIES.has(category) || typeof reason !== "string" || !MAIN_REASONS.has(reason)) return null;
 	const detail = event.tags?.["ao.detail"];
 	const title = `Electron main ${category} failure (${reason})`;
-	const exceptionType = safeSentryExceptionType(event.exception?.values?.[0]?.type);
-	const identity = sentryMessageIdentity(event.exception?.values?.[0]?.value, event.tags?.["ao.error_code"], exceptionType);
+	// The handled error is the last exception; its causes come before it.
+	const exceptionType = safeSentryExceptionType(event.exception?.values?.at(-1)?.type);
+	const identity = sentryMessageIdentity(event.exception?.values?.at(-1)?.value, event.tags?.["ao.error_code"], exceptionType);
+	const values = safeExceptionValues(event, false);
+	const debugImages = values.some((value) => value.frames.length) ? safeDebugImages(event, false) : [];
 	const channel = category === "ipc" && isSafeMainErrorDetail(detail) && detail.startsWith("channel:") ? detail.slice(8) : undefined;
 	if (channel) identity.channel = channel;
 	return {
@@ -340,8 +365,22 @@ function scrubMainHandledEvent(event: Sentry.ErrorEvent, installId: string, vers
 		user: { id: installId },
 		release: version,
 		environment,
-		exception: { values: [{ type: exceptionType, value: sentryExceptionValue(sentryIdentityTitle(identity, ""), title, category === "ipc" && isSafeMainErrorDetail(detail) ? detail : "electron-main", `${category}/${reason}`) }] },
+		exception: { values: (values.length ? values : [{ type: exceptionType, frames: [] }]).map((value, index, all) => ({ type: value.type, value: index === all.length - 1 ? sentryExceptionValue(sentryIdentityTitle(identity, ""), title, category === "ipc" && isSafeMainErrorDetail(detail) ? detail : "electron-main", `${category}/${reason}`) : "", ...(value.frames.length ? { stacktrace: { frames: value.frames } } : {}) })) },
+		...(debugImages.length ? { debug_meta: { images: debugImages } } : {}),
 	};
+}
+
+// The error and every Error in its cause chain, oldest cause first as Sentry
+// expects, each with the frames parsed from its own stack.
+// ponytail: chain capped at 16 links (cycle-safe); raise if deeper chains show up.
+function mainExceptionValues(error: unknown): Array<{ type: string; value: string | undefined; stacktrace?: { frames: ReturnType<typeof Sentry.defaultStackParser> } }> {
+	if (!(error instanceof Error)) return [{ type: "Error", value: typeof error === "string" ? error : undefined }];
+	const chain: Error[] = [];
+	for (let link: unknown = error; link instanceof Error && !chain.includes(link) && chain.length < 16; link = link.cause) chain.unshift(link);
+	return chain.map((link) => {
+		const frames = Sentry.defaultStackParser(link.stack ?? "");
+		return { type: errorTypeOf(link), value: link.message, ...(frames.length ? { stacktrace: { frames } } : {}) };
+	});
 }
 
 function errorTypeOf(error: unknown): string {
@@ -428,6 +467,10 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 					"ao.code": safeRendererCode(category, code),
 					...(safeSentryCode(safe.tags?.error_code) ? { "ao.error_code": safe.tags?.error_code } : {}),
 					...(safe.tags?.operation && SAFE_OPERATION.test(safe.tags.operation) ? { "ao.operation": safe.tags.operation } : {}),
+					...(safeRendererErrorClass(safe.tags?.error_class) ? { "ao.error_class": safe.tags?.error_class as string } : {}),
+					...(safe.tags?.route && SAFE_ROUTE.test(safe.tags.route) ? { "ao.route": safe.tags.route } : {}),
+					...(safe.tags?.http_status && SAFE_HTTP_STATUS.test(safe.tags.http_status) ? { "ao.http_status": safe.tags.http_status } : {}),
+					...(safe.tags?.request_id && SAFE_REQUEST_ID.test(safe.tags.request_id) ? { "ao.request_id": safe.tags.request_id } : {}),
 					...(safe.tags?.flow && SAFE_FLOWS.has(safe.tags.flow) ? { "ao.flow": safe.tags.flow } : {}),
 					...(category === "onboarding" && onboardingSentryTarget(safe.tags?.target) ? { "ao.target": onboardingSentryTarget(safe.tags?.target) as string } : {}),
 					...(category === "onboarding" && onboardingFailureCause(safe.tags?.cause) ? { "ao.cause": onboardingFailureCause(safe.tags?.cause) as string } : {}),
@@ -443,7 +486,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 			Sentry.captureEvent({
 				message: "Electron main handled error",
 				level: "error",
-				exception: { values: [{ type: errorTypeOf(safe.error), value: safe.error instanceof Error ? safe.error.message : typeof safe.error === "string" ? safe.error : undefined }] },
+				exception: { values: mainExceptionValues(safe.error) },
 				tags: {
 					"ao.origin": "main_handled",
 					"ao.category": safe.category,

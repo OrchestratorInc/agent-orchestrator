@@ -16,8 +16,134 @@ desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
-Development builds and daemons started directly do not send remote telemetry by
-default.
+Source checkouts, locally packaged builds, repo-built Docker images and forks
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
+
+## Release defaults for product analytics
+
+The stable, nightly and RC release pipeline injects the existing project's
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
+It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
+main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
+into the bundled daemon and CLI. The arm64 host release uses the same injection.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
+The legacy npm binary build script supports the same release ldflags; it does
+not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
+
+Every official PostHog event carries `official_build: true`. Desktop and daemon
+`version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
+TestFlight binaries use the EAS `production` profile, which selects the production
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
+builds do not export. No source fallback key is included.
+
+Official desktop, daemon and CLI builds suppress automatic PostHog export in
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
+passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
+`AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
+`AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
+the desktop. Missing keys still prevent export. Existing opt-outs remain effective.
+An explicitly configured test build does not gain the official stamp.
+
+The existing PostHog project, key, history and dashboards remain in place.
+Keep the current test-account and retention filters until at least 90% of daily
+active installs carry `official_build = true`, then apply that property only to
+dates after the cutover. Historical dates retain the earlier filters.
+PostHog-side filter changes and ingestion drops are separate rollout actions.
+
+## Desktop autocapture (on with usage analytics)
+
+While Share usage analytics is on, the desktop app sends a PostHog
+`$autocapture` event for each click, form submit and field change, and a
+`$rageclick` event for repeated rapid clicks on one spot. This is on for every
+install that shares usage analytics; it is not part of the replay rollout below.
+
+Each event describes the element and its ancestors as a DOM path
+(`$elements_chain` or `$elements`): tag names, CSS class names, and each
+element's position among its siblings. Class names are styling classes from
+the app's own code, such as layout and colour utilities or the language label
+of a code block. The event never carries element
+text, attribute values (including `title`, `aria-label`, `id` and `value`),
+typed input, copied text or a clicked link's address.
+
+When the clicked element is a registered control, the event carries that
+control's fixed `data-telemetry-id` as `control_id`, from the same closed list
+as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
+from the closed list of surfaces; a click outside any listed area carries
+none. There is no separate `ao_action` identifier system.
+
+`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
+can be stopped without a release.
+
+## Masked desktop replay (default off)
+
+Share usage analytics does **not** automatically enable session replay. The
+recorder starts disabled and stays disabled while feature flags load. An
+official release build (one stamped `VITE_AO_OFFICIAL_BUILD=true` by the
+release pipeline; local, fork and development builds never record) must
+receive the explicit `ao-masked-session-replay` flag and usage analytics must
+remain enabled. A missing, false or unavailable flag
+leaves recording off; withdrawing the flag stops it. Do not enable this flag
+for an install without an explicit replay rollout decision and the published
+privacy-policy disclosure. The flag is a rollout gate, not a new user consent
+control, and must not be presented as one.
+
+Eligible sessions are sampled at 10% by the client; starting a recording never
+overrides that sampling. The feature flag controls recording volume independently
+of the PostHog project recording toggle. Minimum recording duration remains a
+project setting, not a client guarantee: posthog-js 1.413 reads it only from
+the project's remote configuration and has no client option for it. It can
+only reduce what is uploaded, never add to it. Replay stays off until the flag is
+explicitly enabled, even if recording is enabled in the dashboard.
+
+Replay describes the structure and timing of interactions with a masked desktop
+page. Text nodes, inputs, contenteditable editors, terminal DOM text and DOM
+string attributes (including `title` and `aria-label`) are masked before leaving
+the renderer. Same-origin iframe DOM is subject to the same masking. Cross-origin
+iframe recording, canvas pixels, console output, network performance capture,
+request headers and bodies are disabled. Masking rendering attributes reduces
+replay fidelity. Snapshot page metadata is replaced with `app://renderer/`,
+without its route, query or fragment. The generic event string sanitizer does
+not traverse replay DOM or CSS payloads.
+
+Turning off Share usage analytics immediately disables and stops the recorder,
+as well as ordinary event capture and feature-flag requests. The `$snapshot`
+remote kill switch also prevents replay upload.
+
+Privacy-policy disclosure for the policy owner to publish before rollout:
+
+> With usage analytics enabled, selected desktop installations may participate
+> in a separately controlled, default-off masked session replay rollout.
+> Recordings describe interface structure and interaction timing. Interface
+> text, typed input and element attributes are masked. Canvas images, console
+> output, network requests and cross-origin iframe contents are not recorded.
+> We use PostHog to process these recordings to understand product usability.
+> You can stop recording at any time by turning off Share usage analytics in
+> Settings. Ordinary usage analytics being enabled does not itself start replay.
+
+The public policy is maintained at https://orchestrator.inc/privacy outside this
+repository. This proposed disclosure must be published there before rollout;
+including the wording here does not change the published policy.
 
 ## Sentry projects
 
@@ -109,8 +235,20 @@ The sender checks consent both before capture and immediately before network
 send, so an event still queued when opt-out arrives is discarded.
 
 Mobile Sentry sends application codes and applies the same normalized first-line display rule for JavaScript engine errors. Other uncoded errors contribute only a hash of the cleaned-up text. It also receives the error category, safe stack line numbers with generic
-frame names, release version and build number, and the production or preview
-environment. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
+frame names, release version and build number, the running OTA update ID
+(`embedded` for the bundle in the binary) as `dist` and `ao.update_id`, the
+daemon's version as `ao.daemon_version`, and the production or preview
+environment. For a failed request that is the version of the desktop the
+request went to; for other errors it is sent only when every connected desktop
+reported its version and they are all the same. A failed daemon request is named by its method and route as
+`ao.operation`, such as `POST /api/v1/sessions/:id/send`: only the app's fixed
+route words are kept, every other path segment becomes `:id`, and a workspace
+file path becomes `*`, so no session, project, branch or file name is sent.
+It also carries the HTTP status as `ao.http_status` and the kind of route the
+request went over as `ao.transport` (`lan`, `tailscale`, `tunnel` or `relay`,
+never the address). The same route, status, code and desktop is reported at
+most once every 30 seconds, so a poll that keeps failing sends one event.
+The request ID is not sent. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
 desktop installation ID only. It is absent before pairing, during repair, and
 after unpairing or a failed identity refresh. The phone retains its separate
 PostHog identity across those changes. A paired Sentry error can therefore be
@@ -136,9 +274,8 @@ the release workflow (`build-artifacts.yml`) bakes into Electron main. A
 development run, a fork or self-built copy (for example `0.13.0`,
 `0.14.10+fork.1`, `0.13.0-company.7`), and an edge or PR build send nothing to
 either Sentry project. The daemon applies the same version pattern to the DSN
-it receives. A release candidate reports to Sentry and PostHog as `stable`
-(Sentry environment and `version_channel`) and is told apart only by its
-version.
+it receives. A release candidate keeps the `stable` Sentry environment.
+PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
@@ -195,6 +332,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -234,7 +380,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   session safety check that must finish before the API opens), and
   `listen_ms`. When the restore that starts alongside the API ends,
   `ao.daemon.startup_reconciled` sends `reconcile_ms` split into
-  `chat_hosts_ms`, `reviewer_recovery_ms`, `sessions_ms`, and `runtime_ms`.
+  `chat_hosts_ms`, `sessions_ms`, `reviewer_recovery_ms` (reviewer recovery runs
+  alongside the session check; this is the time it runs past it), and
+  `runtime_ms`.
   Both carry durations only
 - Basic environment information, such as the Orchestrator.inc version, operating system,
   release channel, and which supported agent types are available. Desktop and
@@ -246,11 +394,31 @@ Orchestrator.inc sends structured events in a few broad categories:
   `exe`, `appimage`, `deb`, `rpm`, `dev`, `unknown`, or `other`, and
   `installed_at` is the UTC day the app first ran. Both come from
   `~/.ao/app-state.json`; no download path or file name is sent
+- Release provenance: `official_build: true` on official PostHog events.
+  This is trusted build context, not an event payload property
 - Whether the app is running in CI (`is_ci`) or a container (`is_container`),
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. Automatic remote export is disabled
+  in either environment; these properties remain useful during explicit testing
+- A machine key (`machine_id_hash`) on desktop and daemon events: the first
+  16 hex characters of a salted SHA-256 hash of the operating system's machine
+  identifier (the hardware UUID on macOS, `MachineGuid` on Windows,
+  `/etc/machine-id` on Linux). The identifier itself never leaves your
+  computer, and the hash cannot be turned back into it. Unlike the
+  installation identifier, it stays the same when you reinstall, delete
+  `~/.ao` or reset the installation identifier, and it is the same for every
+  AO Cloud account used on that computer, so those accounts can be linked to
+  one machine. It exists so that test and scripted runs, which create many
+  fresh installations on one computer, can be filtered out of install and
+  retention counts. It is not sent from containers (including LXC and
+  systemd-nspawn, detected by `/run/systemd/container`; WSL still sends it),
+  whose machine identifier usually comes from a shared image, nor when the
+  operating system provides no machine identifier, nor from builds that send
+  no telemetry (the desktop app only looks it up once telemetry is on). The
+  daemon looks it up in the background after it starts, so its first events
+  can go without it
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
@@ -320,10 +488,27 @@ Orchestrator.inc sends structured events in a few broad categories:
   while its desktop identity is known,
   and one-way hashes of project or session identifiers when an event needs them
 - Coarse mobile-app usage, such as pairing, reconnecting, completing onboarding,
-  opening a notification, or using a core action. A phone's
-  `notification_opened` for a push from a paired machine also carries its
-  `type`, `channel` (`mobile_push`), `notification_id_hash` and
-  `ms_since_sent` (see "Session states, quits and notifications")
+  opening a notification, or using a core action. Phone events also carry the
+  running OTA update as `update_id` (a UUID, or `embedded` for the bundle in the
+  binary) and `update_channel` (`production`, `preview`, `development`, or
+  `other`), the phone's RAM as the size it was sold with in
+  `device_memory_gb` (`2`, `3`, `4`, `6`, `8`, `12`, `16`, or `24` for 24 GB
+  or more; the reported amount rounded up, since phones report a little less),
+  and while a desktop is paired its daemon's version as
+  `paired_daemon_version` (the desktop named by `paired_install_id`; with
+  several connected, the one whose identity the phone adopted).
+  `notification_opened` reports its `target` as `session`, `review`, `prs`, or
+  `cloud`, and for a push from a paired machine its `type`, `channel`
+  (`mobile_push`), `notification_id_hash` and `ms_since_sent` (see "Session
+  states, quits and notifications"). `paired` is sent for every pairing finished from Pair a machine, by
+  scan or manual entry: a new machine, a re-pair, or an edited connection. A
+  manual pairing is reported even if the person left the page while it
+  connected. `account_signed_out` reports its `reason` as `user` (they signed
+  out) or `expired` (Orchestrator's sign-in service ended the session), and
+  `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
+  `failed`, or `timed_out`. Neither carries the account's ID or email.
+  The phone also reports which of its screens are used and how long its
+  launches take (see "Mobile app screens and launches" below)
 - What state your sessions are in, as counts and durations only: how many
   times sessions entered each display status and how long they spent there
   (sent hourly, and when you quit), how many live sessions are in each status
@@ -341,6 +526,11 @@ Orchestrator.inc sends structured events in a few broad categories:
 - The version of the daemon the desktop app is connected to
   (`daemon_version`) on every desktop event, which can differ from the app's
   own version when the app reuses a daemon that was already running
+- Whether clicking a project in the sidebar opens its orchestrator or the
+  kanban board: a boolean `project_click_opens_orchestrator` on `ao.app.loaded`
+  and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
+  (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
+  `cmdk`) when you change it. Never a project name, path, or ID
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -569,7 +759,7 @@ starting, omit `daemon_version`.
 
 ## Usage counts by project
 
-The daemon sends four usage summaries when remote product telemetry is enabled:
+The daemon sends five usage summaries when remote product telemetry is enabled:
 
 | Event | What is counted |
 | --- | --- |
@@ -577,6 +767,7 @@ The daemon sends four usage summaries when remote product telemetry is enabled:
 | `ao.usage.worker_pr_associated` | A provider PR first associated with an AO worker session. This is not proof the worker created the PR. |
 | `ao.usage.worker_pr_merged` | An associated worker PR first observed as merged. |
 | `ao.prs.closed` | An associated worker PR first observed as closed without merging. |
+| `ao.usage.browser_tool_switch` | Browser tools an agent used in a project session other than Orchestrator's own browser, by family. |
 
 The project grouping value, `project_telemetry_id`, is a random UUID persisted
 locally for each project and installation. It is not a hash of a repository,
@@ -646,6 +837,30 @@ product telemetry opt-out discards pending associations before export.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
 
+`ao.usage.browser_tool_switch` is one summary per project session and browser
+tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
+`harness`, `family`, `count` (new uses since the last summary) and
+`after_ao_browser` (`true` when the session used `ao browser` before, or in
+the same command as, its first use of this family). The daemon classifies each new chat activity once, from
+the MCP server and tool name (or Claude Code's `mcp__server__tool` title) or
+the shell command, into these families (a shell command that runs several
+tools counts each):
+
+| `family` | What counts |
+| --- | --- |
+| `playwright_mcp` | A Playwright MCP server |
+| `chrome_devtools_mcp` | A Chrome DevTools MCP server |
+| `claude_in_chrome` | Claude in Chrome |
+| `computer_use` | Orchestrator's own computer-use tools, a computer-use MCP server, or Codex's computer use |
+| `playwright_script` | `npx playwright`, `python -m playwright` or the `playwright` CLI in a shell |
+| `headless_chrome` | Chrome or Chromium started with `--headless` in a shell |
+| `other_browser_mcp` | Another MCP server whose name says browser, Puppeteer or Stagehand |
+
+Anything else is not counted. Only the family is stored, never a tool or
+server name, a command or a URL. Terminal-mode sessions have no chat activity
+and are not covered, and agents that report tools by bare name without a
+server (such as OpenCode) are counted only for shell commands.
+
 New (`historical: false`) PR outcomes add:
 
 - `kind` and `harness` of the owning worker when known, plus
@@ -668,7 +883,7 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`, or `onboarding` for the first-run chat's agent) when the start asked for one and, for sessions a request started, `surface` |
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
@@ -739,7 +954,8 @@ New (`historical: false`) PR outcomes add:
   they also carry `$os`, `platform` and `arch`, whichever client launched the
   daemon.
 - `surface` is `desktop`, `mobile`, or `cli`, as above.
-- `created_by` is `user`, `orchestrator` (an orchestrator ran `ao spawn`),
+- `created_by` is `user` (including an automation a person ran with Run
+  now), `orchestrator` (an orchestrator ran `ao spawn`),
   `scheduled` (an automation's schedule), or `automation` (issue intake, or a
   worker session starting another session). It is stored in the local
   database next to the session. Sessions created before this was recorded
@@ -836,6 +1052,10 @@ project name, raw error message, or the people a link is shared with.
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
 | `ao.artifacts.link_copied` | You copy a published link | `surface` |
 | `ao.artifacts.unpublished` | Unpublishing succeeds | none |
+| `ao.artifacts.recent_recorded` | Someone else's artifact you opened in the app is added to Recently opened on the Artifacts page, once its link opens for you. Opening one already listed again sends nothing | `source`, `access`, `evicted` |
+| `ao.artifacts.recent_opened` | You open a card under Recently opened | `owner` |
+| `ao.artifacts.recent_open_failed` | A link opened from Recently opened does not open, once per open | `reason` |
+| `ao.artifacts.recent_removed` | You remove a link from Recently opened, or clear the list | `action`, `count` |
 
 - `scope` is `standalone` for the Scratchpad, `project` for a project, and
   `cloud` for an AO Cloud project.
@@ -844,8 +1064,11 @@ project name, raw error message, or the people a link is shared with.
 - `source` is `artifacts_tab` for a worker started by New artifact, otherwise
   `worker` or `orchestrator`: the kind of session that ran `ao artifact add`.
 - `content_category` comes from the file's extension: `markdown`, `html`,
-  `image`, `video`, `audio`, `pdf`, `text`, or `other` (a bundle directory is
-  `other`).
+  `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
+  (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
+  `other` (a bundle directory is `other`). App versions before these categories
+  count Office files as `other` and every text format as `text`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
@@ -871,6 +1094,19 @@ project name, raw error message, or the people a link is shared with.
 - `reason` on `publish_blocked` is `limit` or `unsupported`.
 - `surface` on `link_copied` is `panel` (the Publish popover) or `menu` (the
   artifact's ⋯ menu).
+- `source` on `recent_recorded` is `link` (opened from the artifact's web
+  page with "Open on orchestrator") or `shared_with_me` (opened from a link
+  listed as shared with you). `access` is `restricted` (only the people it is
+  shared with) or `anyone`. `evicted` is true when the list was full and its
+  oldest link was dropped. Recently opened is kept in the app on this
+  computer, per account; only these values leave it, never the link or its
+  name.
+- `owner` on `recent_opened` is `mine` (your own artifact, listed because it
+  changed lately) or `shared` (someone else's link you opened before).
+- `reason` on `recent_open_failed` is `not_found` (the link is gone or no
+  longer shared with you) or `error`.
+- `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
+  list); `count` is how many links left it.
 
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
@@ -884,10 +1120,28 @@ sign-in. Together these events give the sign-in drop-off funnel:
 `sign_in_clicked` → `cloud_signed_in` (`source` `artifact_publish`) →
 `published` → `link_copied`.
 
+How a sign-in started from the app ends, so a browser that never hands it back
+shows up: `ao.renderer.cloud_sign_in_started` when the app opens the browser to
+sign in, and `ao.renderer.cloud_sign_in_failed` when a return link arrived but
+could not sign in, with `reason` `store_unreadable`, `cancelled`, `expired`,
+`unverified`, `network` or `other`, and `source` `browser` (the browser opened
+`ao-app://`) or `paste` (pasted into the app). On Linux only, when a sign-in has
+waited 20 seconds, the app offers to take its return link by hand:
+`ao.renderer.cloud_sign_in_link_prompt_shown`, then
+`ao.renderer.cloud_sign_in_link_submitted` for each link pasted, with `result`
+`completed`, `invalid_link`, `already_used` (a finished sign-in's link while a
+newer one waits) or one of the reasons above. A started sign-in followed by
+neither `cloud_signed_in` nor a `cloud_sign_in_failed` with `source` `browser`
+is a hand-off that never came back (or a sign-in left unfinished); a failure
+with `source` `browser` shows the hand-off worked and the sign-in itself failed.
+`$os` tells where. None of them carries the link, its code or a message.
+
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
-send them. The other events are sent by the desktop app at most once per
+send them. One registration sends `ao.artifacts.registered` once per content
+category and size band, so it has no per-minute cap; the daily cap of 200
+still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.
@@ -912,15 +1166,16 @@ control ids, counts and durations. Like every desktop event, they also carry
 the shared context described under What Orchestrator.inc sends, such as
 `install_id` and `days_since_install`. They never include text you typed or
 clicked, a file name, path, URL, session or project name, chat content, error
-message, click position, window size, DOM path, or screenshot. There is no
-heatmap and no session replay.
+message, click position, window size, DOM path, or screenshot. These summary
+events are separate from the default-off masked desktop replay rollout described
+above.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.surfaces.viewed` | A surface stays on screen for a second. At most once per surface per UTC day | `surface`, `opened_by` |
 | `ao.features.first_used` | The first deliberate use of a feature on this install. At most once per feature | `feature` |
 | `ao.ui.usage_summary` | Every 45 to 60 minutes of app time, or at the next launch when a window ended while the app was closed. Not sent when nothing was counted | Window fields, counters, `surfaces`, `controls` (below) |
-| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code` |
+| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code`, `toast_key` |
 | `ao.ui.rage_clicked` | The first rage click on a surface each UTC day | `surface` |
 
 ### Closed values
@@ -928,12 +1183,13 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
-  `inspector_subagents`, `cmdk`, `notifications_panel`, `archive_modal`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
+  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`, `cmdk`,
+  `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
-  `settings_computer_use`, `settings_coder`, `settings_remote_hosts`,
+  `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
   `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
@@ -946,8 +1202,9 @@ heatmap and no session replay.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_files`,
-  `inspector_artifacts`, or `inspector_subagents`. Opening a surface counts as
+  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
+  `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_subagents`, or
+  `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
   `auto`). The marker is kept in the app's local storage, so an install that
   used a feature before this release reports it again the first time it is
@@ -967,7 +1224,7 @@ heatmap and no session replay.
   `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
   `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
   failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
-  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  `MENTION_LIMIT`, `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
   `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
   `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
   `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
@@ -986,6 +1243,13 @@ heatmap and no session replay.
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
   `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
+- `toast_key` names an error toast by the message-catalog key of its title,
+  such as `shell.copyFailed`: a fixed name from the app's source, the same in
+  every language. The title, the body and anything filled into the title (a
+  project or file name) are never sent. It is omitted when the title is not a
+  catalog message, such as error text shown as it arrived, when more than one
+  catalog message could have made the title, and on every error that is not a
+  toast.
 - `surface` on `ao.ui.error_shown` is the surface that showed the error, or,
   for a toast, the surface you used in the 10 seconds before it. It is omitted
   when neither is known.
@@ -999,7 +1263,7 @@ Window fields:
 
 | Property | Meaning |
 | --- | --- |
-| `measurement_schema_version` | `1` |
+| `measurement_schema_version` | `3`. Before `3` there was no `dead_click_zones` list and no `queued_steer_count`. In `1`, `shortcut_count` counted every key chord the page saw rather than app shortcuts, and there was no `shortcuts` list |
 | `window_id` | A random UUID for this window, not tied to anything else |
 | `window_duration_seconds` | Wall time from the window's start to the send |
 | `active_seconds` | Time the window was focused and visible, with input in the last 5 minutes |
@@ -1013,6 +1277,7 @@ Counters (a counter that stayed at 0 is left out):
 | `switch_from_<source>_count` | Those switches by where they started. `<source>` is `sidebar`, `tab`, `cmdk`, `shortcut`, `notification`, `board`, `swipe`, `archive`, or `other` (no input in the 1.5 seconds before) |
 | `send_count`, `send_keyboard_count`, `send_button_count` | Messages sent from a composer, all and by Enter or the send button |
 | `steer_count`, `queue_count` | Sends that steered a running turn or were queued behind it |
+| `queued_steer_count` | Queued messages steered into the running turn afterwards, from the queue's Steer button or its shortcut. Not a send: the message was counted in `queue_count` when it was written |
 | `send_with_attachment_count` | Sends with at least one attachment |
 | `attachment_add_paste_count`, `attachment_add_drop_count`, `attachment_add_picker_count` | Attachments added by paste, drag and drop, or the file picker |
 | `composer_draft_discarded_count` | A draft of 10 or more characters erased without sending while the composer had focus |
@@ -1023,12 +1288,18 @@ Counters (a counter that stayed at 0 is left out):
 | `mention_menu_open_count`, `mention_menu_pick_count`, `mention_menu_abandon_count` | The composer's `@` menu |
 | `notifications_panel_open_count` | Notification panel opens |
 | `click_count`, `keyboard_activation_count` | Pointer clicks, and clicks made with Enter or Space on a focused control |
-| `shortcut_count` | Key chords (Cmd, Ctrl or Alt with a key). Copy, paste, cut, undo, redo and select all inside a text field are not counted |
+| `shortcut_count` | App shortcuts run by their key chord, all of them (each one is in `shortcuts`). Running one from Cmd+K or the menu bar is not counted here |
 | `hover_click_count`, `hover_only_count` | On controls with a hover card or preview: clicks after hovering for at least 500 ms, and hovers of 500 ms or more that ended without a click |
 | `rage_click_count` | Rage clicks (below) |
 | `dead_click_count` | Dead clicks (below) |
 | `error_shown_count`, `error_toast_count` | User-visible errors, all and toasts only |
 | `retry_click_count` | Clicks on a Retry control after a failure |
+| `browser_user_navigation_addressbar_count` | Addresses a person opened from the Browser panel's address bar or its history suggestions |
+| `browser_user_navigation_link_count` | Navigations a page started (a link the person clicked, including one within the same page, or the page moving itself) in a Browser panel tab where no agent command was running |
+| `browser_agent_navigation_count` | Navigations that started while an agent command was running on that tab (its own tab or one it shares with the person) and that the person did not ask for |
+| `browser_user_tab_new_count` | New tabs a person opened with the Browser panel's new-tab button |
+| `browser_device_preset_change_count` | Times a person switched the Browser panel's device frame to a different preset or custom width |
+| `browser_devtools_open_count` | Times DevTools opened for a Browser panel tab, from the menu or its shortcut |
 
 `surfaces` is a list with one entry per surface that had any activity in the
 window. Each entry has `surface` and any of these that are above 0:
@@ -1045,14 +1316,23 @@ window. Each entry has `surface` and any of these that are above 0:
 
 `controls` is a list with one entry per named control used in the window.
 Each entry has `control_id` and any of `click_count`, `keyboard_count`,
-`hover_click_count`, `hover_only_count`, and `rage_click_count` that are above
-0. `control_id` is a stable product name from a fixed list, not a DOM path or
+`shortcut_count`, `hover_click_count`, `hover_only_count`, and
+`rage_click_count` that are above 0. `shortcut_count` is the key chord of the
+shortcut that does the same thing as the control, so clicks and shortcuts can
+be compared: `topbar.new_task` (`new-session`), `sidebar.settings`
+(`open-settings`), `sidebar.collapse` (`toggle-sidebar`), `topbar.inspector`
+(`toggle-inspector`), `topbar.open_orchestrator` (`open-orchestrator`),
+`topbar.open_editor` (`open-in-editor`), `sidebar.session_archive`
+(`archive-session`), `composer.model_picker` (`model-picker`),
+`composer.dictation` (`dictate`), `tab.close` (`close-shell-terminal`),
+`sidebar.session_row` (the session switching shortcuts) and `tab.select`
+(`previous-tab`, `next-tab`). `control_id` is a stable product name from a fixed list, not a DOM path or
 label:
 
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
-  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.project_row`,
+  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
-  `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
+  `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
   `sidebar.archived_sessions`
 - Tabs and top bar: `tab.select`, `tab.close`, `tab.new`,
@@ -1062,13 +1342,56 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_files`, `inspector.tab_artifacts`,
-  `inspector.tab_side_chat`, `inspector.tab_subagents`
-- Board: `board.card`
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
+  `inspector.tab_side_chat`, `inspector.tab_subagents`,
+  `inspector.tab_background_tasks`, `inspector.tab_pr`
+- Inspector contents: `inspector.pr_link`,
+  `inspector.comment_send_to_agent`, `inspector.comment_resolve`,
+  `inspector.comment_view_in_file`, `inspector.review_send_to_agent`,
+  `inspector.review_rerequest`, `inspector.review_open_in_browser`
+- Board: `board.card`, `board.pr_link`, `board.pr_comments`,
+  `board.issue_link`, `board.artifact_link`, `board.artifact_list_toggle`,
+  `board.open_artifacts`
+- New task and artifacts: `task.start`, `artifacts.open`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
 Hover counts are kept for `sidebar.session_row`, `tab.select`, and
 `board.card`. Retry clicks are `chat.retry` and `daemon_banner.retry`.
+
+`shortcuts` is a list with one entry per app shortcut used in the window. Each
+entry has `shortcut_id` and any of `key_count` (run by its key chord) and
+`cmdk_count` (run from Cmd+K) that are above 0. Which keys were pressed, and
+any custom binding, are never sent. Running a shortcut's action from the menu
+bar is not counted. `shortcut_id` is the shortcut's id in the keyboard
+shortcuts list: `find-in-chat`, `add-selection-to-chat`, `new-session`,
+`command-palette`, `quick-open-file`, `open-settings`, `keyboard-shortcuts`,
+`previous-session`, `next-session`, `jump-to-session`,
+`previous-attention-session`, `next-attention-session`, `history-back`,
+`history-forward`, `previous-tab`, `next-tab`, `new-shell-terminal`,
+`split-shell-terminal`, `split-shell-terminal-down`, `close-shell-terminal`,
+`reopen-closed-tab`, `archive-session`, `open-in-editor`,
+`copy-session-path`, `model-picker`, `dictate`, `open-orchestrator`,
+`toggle-sidebar`, `toggle-inspector`, `toggle-terminal`, `toggle-diff`, or
+`toggle-browser-devtools`. A session switch made by a shortcut counts as
+`switch_from_shortcut_count`.
+
+`dead_click_zones` is a list with one entry per named part of a surface a
+dead click landed in during the window. Each entry has `surface`, `zone` and
+`dead_click_count`. A zone is a product name for a region of the surface, from
+a fixed list, not a DOM path, a position or the text clicked. Only the
+surfaces being looked into are zoned; a dead click outside every zone is
+counted in the surface's `dead_click_count` and has no entry here:
+
+- Board: `board.topbar`, `board.notice` (a status or warning row),
+  `board.empty` (the welcome, empty and no-results views),
+  `board.column_header`, `board.column_body` (the space around the cards),
+  `board.footer`
+- Settings pages, where `surface` says which page:
+  `settings.section_heading`, `settings.row_label` (a setting's name and
+  description), `settings.row` (the rest of its row)
+- Files tab: `files.header`, `files.tree`, `files.review` (the changes view),
+  `files.preview` (an open file), `files.message` (a loading, empty or error
+  message)
 
 ### Definitions
 
@@ -1107,7 +1430,8 @@ layout. Hover is checked
 at most once per animation frame, for the last element the mouse entered. The
 only layout read is for a click on nothing interactive: the clicked element's
 box and cursor, read after the click's frame has painted, to tell a dead click
-from a scrollbar or a pointer-cursor element.
+from a scrollbar or a pointer-cursor element. App shortcuts are reported by
+the main process as one small message per press, sent with the shortcut itself.
 
 ## UI responsiveness
 
@@ -1234,6 +1558,175 @@ kill switch control both events. Turning Share usage analytics off stops the
 summary and deletes the window counted so far, so nothing from before is sent
 after it is turned back on.
 
+## Mobile app screens and launches
+
+When mobile telemetry is active, the phone records which of its screens and
+sheets people use, the errors it shows them, how long it takes to start and to
+reconnect, and how quickly it responds,
+the mobile counterpart of "UI usage" and "UI responsiveness" above. The
+properties specific to these events are fixed screen names, fixed error kinds,
+counts and durations. Like every phone event they also carry the shared
+context, such as `app_version`. They never include a session, project, PR or
+file name, path, URL, message text, error message, tap position or
+screenshot. There is no session replay.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `mobile.surfaces.viewed` | A screen or sheet stays on screen for a second. At most once per surface per UTC day | `surface` |
+| `mobile.ui.usage_summary` | When the app goes to the background at least 15 minutes after its window started, or at the next launch for a window that ran out while the app was closed. Not sent when nothing was counted | Window fields and counters (below) |
+| `mobile.ui.error_shown` | A user-visible error shows: a warning toast, a board failure view, or a screen or sheet that failed to draw. The same error on the same screen within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface` |
+| `mobile.usage.ui_performance` | With `mobile.ui.usage_summary`, at the end of the same window. Not sent when nothing was measured | `measurement_schema_version`, `window_seconds`, `active_seconds`, `flush_reason`, and the measurements below |
+| `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
+| `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
+| `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
+
+- `surface` is one of the app's screens or sheets: `board`, `projects`,
+  `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
+  screen while it loads), `session_chat`, `session_tui`, `session_cloud`,
+  `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
+  `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
+  `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
+  Cloud session of one's own), `cloud_new_team` (a team made from its people
+  field), `cloud_new_project`, `cloud_plan`,
+  `conversation_usage`, `model_picker`, `agent_picker`, `account`,
+  `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
+  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  to a route the app does not have), or `other` for a screen added later.
+- `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
+  `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
+  `server_error`, `phone_offline`, `cloud_unavailable`, `action_failed` (a
+  warning toast after an action), or `route_not_found` (a link to a route the
+  app does not have; the path itself is not sent).
+
+`mobile.ui.usage_summary` properties (a counter that stayed at 0 is left out):
+
+| Property | Meaning |
+| --- | --- |
+| `measurement_schema_version` | `1` |
+| `window_seconds` | Wall time from the window's start to the send, or, for a window sent at the next launch, to its last save while the app was open (time the app was closed is not counted) |
+| `active_seconds` | Time the app was in the foreground |
+| `flush_reason` | `background`, or `startup` for a window that ended while the app was closed |
+| `foreground_count` | Launches and returns to the foreground |
+| `error_shown_count` | User-visible errors, including repeats not sent as their own event |
+| `session_open_count` | Sessions opened, each once while it stays open: a remount or a chat/terminal switch is not a new opening, going straight to another session is |
+| `session_open_from_<source>_count` | Those by where they were opened from: the screen before it (`board`, `project`, `prs`, `spawn`, `notifications_inbox`), another session (`session`), a push tap that opened it (`notification`), a link (`deep_link`), the launch reopening the session the app was left on (`restore`), or `other` |
+| `surface_<surface>_seconds` | Time that screen was on screen while the app was in the foreground |
+| `surface_<surface>_opens` | Times it came on screen, including returning to it |
+
+Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
+measured, is left out):
+
+- Session opens: `session_open_count`, counted in
+  `session_open_lt500_count`, `session_open_lt1000_count`,
+  `session_open_lt3000_count` and `session_open_ge3000_count`, and
+  `session_open_p75_ms`: from the session screen coming up after another
+  screen to the session showing its content, that is the chat's messages
+  drawn or the terminal's first output (for an Orchestrator Cloud session, its
+  conversation or its agent's terminal output). A return to a session already
+  open, or a switch between sessions, is not timed.
+  `session_open_dropped_count` counts openings not timed because the screen
+  was left, another session was opened, or the app went to the background
+  before the content showed, or because it took over 30 seconds, as the
+  desktop's `switch_dropped_count` does.
+- Main-thread stalls: a timer asked to run every 500 ms while the app is in
+  front and telemetry is on reports how late it ran. `stall_count` counts runs 100 ms or more late,
+  `stall_long_count` those 500 ms or more, `stall_total_ms` their lateness and
+  `stall_max_ms` the worst. A run 10 seconds or more late is the app having been
+  suspended and is not counted. The two platforms count different things here:
+  on iOS the timer runs on the JavaScript thread, so only a busy JavaScript
+  thread delays it; on Android React Native drives timers from the UI thread's
+  frame callback, so a long UI frame delays it too. Compare platforms with the
+  long-task counts below, not these.
+- JavaScript long tasks, the JavaScript thread alone on both platforms: each
+  task of 50 ms or more that React Native's `PerformanceObserver` reports while
+  the app is in front and telemetry is on. `js_long_task_count` counts them,
+  `js_long_task_ge100_count` those of 100 ms or more (the stall threshold) and
+  `js_long_task_ge500_count` those of 500 ms or more, `js_long_task_total_ms`
+  is their total duration and `js_long_task_max_ms` the longest.
+- Requests to paired machines, timed to the answer's headers:
+  `request_count` (requests that got an answer), `request_lt300_count`,
+  `request_lt1000_count`, `request_lt3000_count`, `request_ge3000_count`,
+  `request_p75_ms` and `request_p95_ms`. `request_error_count` counts the
+  answers that were an error status; they are included in `request_count`.
+  `request_unanswered_count` counts requests that timed out or got no answer;
+  they are not included in `request_count`. By connection kind,
+  `request_<kind>_count` and `request_<kind>_p75_ms`, where `<kind>` is `lan`,
+  `tailscale`, `tunnel`, `relay`, or `unknown`. A request the app cancelled
+  because the screen was left, or one still in flight when the app went to the
+  background or telemetry was switched off or on, is not counted. Orchestrator Cloud requests are not included.
+- Returns to the app from the background with a machine paired:
+  `resume_count`, and the time until a paired machine's data was fresh again
+  in `resume_fresh_lt1000_count`,
+  `resume_fresh_lt3000_count`, `resume_fresh_ge3000_count` and
+  `resume_fresh_p75_ms`. `resume_stale_count` counts returns that went back to
+  the background with no fresh data, or got it after 30 seconds or more.
+  Coming back from iOS's `inactive` state (Control Center, Notification
+  Center, the app switcher, Face ID or a system alert) is not a return: the
+  app never left and kept refreshing.
+
+The percentiles come from the last 100 measurements of each kind in the window;
+the counts include every measurement.
+
+Properties on `mobile.launches.timed`:
+
+- `launch_kind` is `first` (the first launch of an install with this
+  telemetry), `update` (the first launch on a new app version or OTA update), or
+  `cold`.
+- `outcome` is `usable`, `timeout`, `no_machine` (the 60 seconds passed on a
+  phone with no paired machine and no Orchestrator Cloud, which has nothing to
+  load), or `backgrounded`. A launch that went to the
+  background before it was usable sends only `launch_kind`, `outcome` and
+  `landing_surface`.
+- `landing_surface` is the screen on show when the launch ended, such as
+  `board`, or `onboarding` on a phone that is not paired yet.
+- Times are in milliseconds from the app's start, read from React Native's
+  startup marks; `clock_origin` is `process`, or `runtime` when the app's own
+  start was not recorded and the JavaScript runtime's start is used instead.
+  The app does not record its own start today, so launches report `runtime`.
+  `to_js_start_ms` is the app's JavaScript starting (sent only with `process`:
+  measured from the runtime's start it is always 0), `to_visible_ms` its first
+  frame, and `to_usable_ms` the first frame after a paired machine's data or
+  Cloud's first list arrives. A time outside 0 to 10 minutes is left out.
+
+Properties on `mobile.resumes.timed`:
+
+- `outcome` is `connected`, `unreachable` (the check ended without a usable
+  route: no address answered as the paired machine, or the machine answered
+  but needs an update), or `backgrounded`.
+- `route` (only when connected) is `previous` when the address in use before
+  leaving the app answered again first, or `raced` when the check of every
+  known address found it. `endpoint_kind` is that address's kind: `lan`,
+  `tailscale`, `tunnel`, or `relay`. Neither the address nor the machine is sent.
+- `duration_ms` is the time from returning to the app to the outcome.
+  `away_seconds` is how long the app was in the background, in whole seconds.
+  `had_previous_route` is whether a checked connection was in use when the app
+  left.
+
+Properties on `mobile.connection_waits.finished`:
+
+- `action` is `send`, `steer`, or `other`.
+- `outcome` is how the wait itself ended: `connected` (a route was found),
+  `unreachable` (no route, or the machine was unpaired meanwhile),
+  `backgrounded` (the app went to the background while it waited, whatever
+  the error; switching telemetry on or off does not count), or `failed` (any other error from the wait, such as a machine
+  that needs an update). `connected` is not a delivery: the action can still be
+  dropped afterwards, for example when another machine was selected while it
+  waited, or fail on its way out; those are not part of this event.
+  `waited_ms` is how long it waited.
+
+Counting happens in memory and is saved in the app's storage when it goes to
+the background, and at most once a minute while screens change. The phone's
+analytics opt-out (which follows the paired desktop's) drops everything
+counted so far, removes the saved window, and stops counting; nothing counted
+before an opt-out is sent after opting in again. Development builds do not
+count. The once-per-day screen markers are kept only so the same screen is not
+sent twice in a day. A screen view or shown error that was not sent (rate
+limit, kill switch, or the preference still loading) is tried again on its next
+showing.
+
 ## Chat import
 
 When desktop product telemetry is enabled, Orchestrator.inc records these events
@@ -1266,10 +1759,13 @@ identifier, or error message is sent.
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
 why. The flow is: the startup dependency dialog (only when git, tmux or a
-coding agent is missing, before onboarding), the welcome page and its three-part story (the last
-part shows CI and code review on GitHub), the optional AO Cloud sign-in, Your
-tools (the GitHub CLI and coding agents), then a guided tour of the real app
-(add a project, open its orchestrator, send the first message).
+coding agent is missing, before onboarding), Your tools (the GitHub CLI and
+coding agents), how agents finish their work (defaults for the projects added
+next, beside a preview of the orchestrator chat starting its workers), the
+optional AO Cloud sign-in, then the real app with Add Project
+open: adding a project lands on its orchestrator's chat, where the person
+sends the first message. There is no guided tour; the last three steps only
+measure whether the app gets people there on its own.
 
 The onboarding properties below are only the closed values listed here,
 counts, buckets and durations: never a path, repository name or URL, project
@@ -1280,16 +1776,26 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 
 ### Steps
 
-The funnel to read is the pages and then the tour: `welcome` → `sign_in` →
-`tools` → `tour_project` → `tour_orchestrator` → `first_task` → `finish`.
+The funnel to read is the pages and then the app: `tools` →
+`work_defaults` → `sign_in` → `tour_project` → `tour_orchestrator` →
+`first_task`. `work_defaults` was added after the others, so its `step_index`
+(10) is out of flow order, and `sign_in` (2) moved to the last page when the
+welcome page was removed, so it is out of flow order too. The `tour_*`
+names are from the guided tour that used to cover those steps, but the steps
+now complete on different signals (below), so they do not read the same across
+versions: every event the unguided funnel sends for `tour_project`,
+`tour_orchestrator` and `first_task`, and every `activated`, carries
+`funnel_variant: "unguided"`. Compare across the change by that property, not
+by step name alone.
 Three steps are conditional sub-steps, not stages every run passes through,
 so `step_index` is an order, not a dense funnel:
 
 - `dependencies` shows only when git, tmux or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened from
-  the tour, only while the GitHub CLI needs installing or signing in. It has
+- `github_auth` shows inside Your tools, or in the clone dialog opened while
+  the first project is being added, only while the GitHub CLI needs
+  installing or signing in. It has
   no `already_done` skip when Your tools itself is skipped. The clone dialog
   outside onboarding sends nothing.
 - `import_chats` is not reachable today.
@@ -1300,21 +1806,23 @@ Every step is identified by `step` and its position in the flow,
 | `step_index` | `step` | What it is |
 | --- | --- | --- |
 | 0 | `dependencies` | The startup dialog for missing git, tmux or a coding agent |
-| 1 | `welcome` | The first page and its story |
+| 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
 | 3 | `tools` | Your tools: the GitHub CLI and coding agents |
 | 4 | `github_auth` | Signing the GitHub CLI in, on Your tools |
 | 5 | `import_chats` | Importing earlier chats. Not shown since the first-run prompt on Home was removed; recorded if it returns |
-| 6 | `tour_project` | Tour: open or add a project |
-| 7 | `tour_orchestrator` | Tour: open the project's orchestrator |
-| 8 | `first_task` | Tour: send the first message |
-| 9 | `finish` | Tour: the closing note |
+| 6 | `tour_project` | A project is added (Add Project opens as onboarding closes), or an existing one opened, local or on a remote host. Skipped as `dismissed` when the Add Project that onboarding opened is closed with no project (the step can still complete later) |
+| 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |
+| 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
+| 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
+| 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
+| 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.step_viewed` | A step is shown | `step`, `step_index`, `run_kind`, `missing` (dependencies, tools), `agents_ready` (tools), `chats_found_bucket` (import_chats) |
-| `ao.onboarding.step_completed` | A step is done: Continue on a page, the tour moving on, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `project_source` (tour_project) |
-| `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Sign in's "do it later", Skip setup, Skip on the import step), or by closing the tour | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
+| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome, older runs only); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` and `entry` (tour_project) |
+| `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Skip on Sign in, Skip setup, Skip on the import step), or, in versions with the tour, by closing it | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
 | `ao.onboarding.step_abandoned` | The window closes while the step is showing. Sent at once with `sendBeacon` | `step`, `step_index`, `run_kind`, `time_on_step_ms` |
 | `ao.onboarding.back_clicked` | Back is clicked | `step`, `step_index`, `to_step`, `run_kind` |
 
@@ -1335,7 +1843,7 @@ was known. Its `time_on_step_ms` runs from when it opened.
 | `ao.onboarding.started` | Onboarding opens for the first time on this installation, or a replay starts | `step`, `step_index`, `run_kind` |
 | `ao.onboarding.resumed` | Onboarding opens on a later launch after the app was quit mid-flow | `step`, `step_index`, `run_kind`, `away_ms`, `away_bucket`, `launch_count` |
 | `ao.onboarding.abandoned` | The window closes mid-flow. At most once per launch. Sent at once with `sendBeacon` | `step` (the page showing), `step_index`, `run_kind`, `duration_ms`, `duration_bucket`, `launch_count` |
-| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `welcome`, `sign_in` or `tools`), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
+| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `sign_in`, `tools` or `work_defaults`; `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
 | `ao.onboarding.activated` | The first chat message delivered after a first run finished, within 7 days. Once per installation | `milestone`, `time_since_completed_ms`, `time_bucket`, `during_tour` |
 
 PostHog sends its queue from its own `pagehide` handler before the app's run,
@@ -1347,7 +1855,7 @@ visible: the run has `started` without `completed`, and a later launch sends
 ### Actions
 
 Installs and sign-ins started during onboarding report how each attempt
-ended. The tour's project step sends no action: its add or clone is already
+ended. The `tour_project` step sends no action: its add or clone is already
 `ao.projects.added`, `ao.projects.add_failed` or `ao.projects.clone_failed`,
 and `project_source` on its `step_completed` says which it was.
 
@@ -1368,6 +1876,43 @@ not both:
 - `action_finished` (`cloud_sign_in`, `succeeded`) and
   `ao.renderer.cloud_signed_in` with `source` `onboarding`.
 - `activated` with `during_tour` true and `step_completed` (`first_task`).
+
+### Chat-first onboarding test
+
+After setup, installs in the `chat` variant land on a short chat on Home
+instead of Add Project (`docs/onboarding.md`). The variant comes from the
+install's `experiment_cohort`: cohorts below `CHAT_FIRST_ONBOARDING_PERCENT`
+(`frontend/src/renderer/lib/onboarding-experiment.ts`, 50 today: a 50/50
+split) are `chat`, the rest `control`. The PostHog flag
+`onboarding-chat-first` is an off switch: loaded as off, everyone gets
+control. Replays and installs that already have a project are not in the test.
+The chat's typed text is never sent: only closed values, counts and buckets.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
+| `ao.onboarding.chat_problem_picked` | The first question sent in the chat. Once per installation | `typed_length_bucket` |
+| `ao.onboarding.chat_message_sent` | Each retry attempt after a failed chat start, including attempts that fail again, and each follow-up accepted while the onboarding chat is open and analytics is enabled | `message_index` (2 for the second counted send); `typed_length_bucket` only for chat start retries |
+| `ao.onboarding.chat_reply_failed` | The chat's agent could not start | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
+
+- `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
+- `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
+  and on `ao.projects.added` once the installation was exposed.
+- `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
+  `chat_agent` (a project added while the chat was open, not through Add
+  Project: the chat's agent ran `ao project add`), `dialog` (the Add Project
+  onboarding opened), or `other`.
+- The chat's own agent session is `ao.sessions.spawned` with
+  `requested_output` `onboarding`; exclude it when counting sessions the
+  person started. It never takes the install's first-session milestone: it
+  carries no `first_for_install`, sends no `ao.sessions.first_spawned`, and the
+  person's first session of their own still reports `first_for_install: true`.
+
+`ao app highlight` from the active onboarding chat sends
+`ao.app.highlight_shown` once per highlight: `target` (`add-project`,
+`new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
+`source` (`onboarding_chat`) and
+`outcome` (`clicked`, `timed_out`, `not_visible`).
 
 ### Onboarding errors in Sentry
 
@@ -1399,10 +1944,10 @@ sampling.
   `left`), so a later failure is not filed as an onboarding issue. The API
   error code stays in PostHog's `action_finished`.
 - Every other renderer Sentry event (a render crash, a failed query, an API
-  error) sent while the first-run window shows, or a tour step in the launch
-  whose onboarding pages finished, carries `flow:onboarding`. A tour restored
-  on a later launch stays until it is dismissed, so it does not tag those
-  launches' errors. The tag does not change how the event is grouped.
+  error) sent while the first-run window shows, or a `tour_*` or `first_task`
+  step in the launch whose onboarding pages finished, carries
+  `flow:onboarding`. Those steps are restored on later launches until the
+  first message is sent, so they do not tag those launches' errors. The tag does not change how the event is grouped.
   Electron main's own events (process crashes, handled update or IPC
   failures) do not carry it: main does not track which screen the renderer
   shows.
@@ -1426,10 +1971,16 @@ sampling.
   picked are counted by `ao.session_imports.completed` (`source` `onboarding`).
 - `story_points_seen` is how many of the welcome story's three parts played
   before Get started (1 to 3); `story_completed` is true once the whole story
-  played at least once, CI part included.
+  played at least once, CI part included. Both come only from runs before the
+  welcome page was removed.
 - `project_source` is `clone`, `local_folder`, `existing` (a project that was
   already there) or `other` (such as an AO Cloud project).
-- `reason` on `step_skipped` is `already_done`, `user` or `dismissed`.
+- `reason` on `step_skipped` is `already_done`, `user`, `dismissed`,
+  `activated` (the first message was sent before the funnel reached that step;
+  the run ends and every step not yet completed is skipped) or `expired` (the
+  7-day activation window passed with the run unfinished; same).
+- `funnel_variant` is `unguided` on the post-setup funnel's events and on
+  `activated`; events from versions with the guided tour have none.
 - `outcome` on `completed` is `finished` (the last page's Continue),
   `skipped_setup` (Skip setup on Your tools) or `superseded` (a later launch
   found a project, or an offer to bring over data from an older installation,
@@ -1439,7 +1990,10 @@ sampling.
   the run has spanned. Durations are capped at 30 days.
 - `time_bucket` on `activated` is `lt_5m`, `5m_15m`, `15m_1h`, `1h_1d` or
   `1d_7d`. `milestone` is `first_message`. `during_tour` is true when the
-  message was the tour's task step.
+  message was sent on the `first_task` step. With `funnel_variant: "unguided"`
+  that means the person got there through Add Project, which is most first
+  messages; it meant the tour was showing before, so do not compare it across
+  the change.
 - `action` is `dependency_install`, `gh_install`, `gh_sign_in`,
   `agent_install`, `agent_sign_in` or `cloud_sign_in`. `target` is the install target or agent id from AO's own
   registry, such as `gh`, `tmux` or `claude-code`.
@@ -1447,10 +2001,10 @@ sampling.
   person closed the login or moved on), `timed_out` (a login left open 15
   minutes), `handed_off` (the agent signs in outside AO, so its guide
   opened) or `left` (onboarding ended, or the window closed, while it was
-  still running: Skip setup, onboarding closed for the person, the tour ending
-  or closing, or quitting mid-onboarding). An install or sign-in from the
-  onboarding pages keeps running into the tour, so its `left` comes when the
-  tour ends and its `duration_ms` includes the tour.
+  still running: Skip setup, onboarding closed for the person, the first
+  message being sent, or quitting mid-onboarding). An install or sign-in from
+  the onboarding pages keeps running past them, so its `left` comes with the
+  first message and its `duration_ms` includes the time until then.
 - `reason` on `action_finished` is `start_failed`, `install_failed`,
   `interrupted`, `unsupported`, `lost_contact`, `not_signed_in`,
   `cleanup_failed`, `request_failed`, `documentation` or `other`.
@@ -1600,8 +2154,9 @@ Product telemetry is designed not to include:
 - API keys, access tokens, passwords, or other credentials
 - Names, or email addresses other than the one on your signed-in AO Cloud
   account (invitee emails are never sent)
-- Screen recordings, session replays, screenshots, pointer coordinates, or
-  the text of anything you click or hover
+- Unmasked screen recordings or screenshots, and the text of anything you
+  click or hover. The separate default-off masked desktop replay rollout can
+  include masked DOM snapshots and interaction coordinates as described above.
 - Text you type, with one exception: the optional box in the first-day exit
   feedback prompt, sent with your answer (see "Exit feedback prompt")
 
@@ -1657,6 +2212,22 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+  On other events, `command` and `command_path` keep only words from a fixed
+  list of `ao` command names, including `browser` and every `ao browser`
+  subcommand (for example `ao browser run`); any path with another word is sent
+  as a short one-way hash instead.
+- Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
+  An API error has `route` (the normalized route above, as `GET
+  /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped
+  by route, so a failing endpoint is its own issue instead of one anonymous
+  "Renderer API error (http_5xx)". An uncaught window error or unhandled
+  rejection has `error_class`, a closed-list label chosen from the browser's
+  fixed wording (`null_property`, `chunk_load`, `network`, `no_error_object`
+  and the rest of `shared/renderer-error-class.ts`); the message itself is
+  still never sent. A handled update failure with no recognized kind says
+  `kind:other`, and an HTTP failure from the update server keeps its status.
+  A failed async chat start carries the `agent` harness id. A repository with
+  no resolvable default branch is setup state and is not sent.
 - Renderer API errors (`ao.requests.failed`) are not sampled. They carry the
   normalized route (identifiers replaced by `:id`), HTTP status, a category,
   and the daemon's stable `error_code` when it sent one. The desktop no longer
@@ -1665,8 +2236,10 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   while the daemon is still starting. HTTP 409 responses are dropped only for
   `POST /api/v1/sessions/:id/workspace/diffs`,
   `GET /api/v1/sessions/:id/conversation/config-options`,
-  `GET /api/v1/sessions/:id/conversation/models`, and
-  `GET /api/v1/sessions/:id/conversation/skills`. Codex
+  `GET /api/v1/sessions/:id/conversation/models`,
+  `GET /api/v1/sessions/:id/conversation/skills`, and
+  `GET /api/v1/agents/:id/skills`; none of these 4xx responses go to Sentry,
+  so a remote host too old to scan skills for the new chat page stays quiet. Codex
   account management being unwired, and an already-closed shell terminal, are
   not analytics events. A GitHub token rejected after refresh still reports
   `GITHUB_AUTH_INVALID` (with that `error_code`). A temporary refresh outage reports
@@ -1723,6 +2296,28 @@ machine; this setting does not change remote telemetry retention.
 The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free
 disk space for the rewrite.
+
+## Bring-your-own compute
+
+When your Orchestrator Cloud organization can run sessions on its own compute accounts
+(bring-your-own compute, offered only when the control plane lists
+`byo_compute`), the desktop records how connections are set up. These events carry only the provider's type, a
+closed result or stage, and the control plane's error code. They never include
+a connection's name, its settings, its key or token, the provider's message,
+or anything about the account itself.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.compute_connections.added` | An admin connects a compute account in Settings > Compute | `provider` |
+| `ao.compute_connections.validated` | A check of a connection's key finished | `provider`, `result` (`valid` or `invalid`), and `code` when invalid |
+| `ao.compute_connections.prepared` | An account this app started preparing became ready | `provider` |
+| `ao.compute_connections.failed` | Adding, checking, preparing, rotating the key of, or deleting a connection failed | `provider`, `stage` (`add`, `validate`, `prepare`, `rotate` or `delete`), `code` |
+
+`provider` is one of `freestyle`, `daytona`, `e2b`, `boat` or `coder`, and
+`other` for a type added later. `code` is the control plane's error code (for example
+`unauthorized`, `quota_exceeded` or `COMPUTE_NOT_PREPARED`), or `other` when it
+is not a plain code, and `unknown` when there was none. Visits to the page are
+recorded with `ao.surfaces.viewed` and `surface: settings_compute`.
 
 ## Signing in to AO Cloud
 
@@ -1789,6 +2384,106 @@ reserved with fixed property allowlists but nothing sends them yet. These
 server-side events are off unless the AO Cloud operator configures PostHog and
 are not controlled by the desktop opt-out below, which cannot reach the hosted
 service. Contact us to have an account's data removed.
+
+## Orchestrator Cloud placement, free hour and plans
+
+These desktop events follow a person from the first Orchestrator Cloud offer to
+a paid plan. Every property is from a fixed list; no project name, path,
+repository, org name, email, price or Stripe ID is sent.
+
+- `ao.renderer.project_placement_shown`: the Add Project step that asks where
+  agents work (On this computer or Orchestrator Cloud) showed. `variant` is the
+  Cloud tile's copy, `control` (the earlier "Cloud" wording) or `benefit` (the
+  Orchestrator Cloud wording with its price badge), from a split the control
+  plane sets in `offering.cloudSuggestions.tileCopySplitPct` (50 by default).
+  Each install draws a bucket from 0 to 99 once and keeps it in local storage,
+  so it sees the same copy every time; buckets below the split see `benefit`.
+  `badge` is the price badge the tile showed: `free` (the free hour), `starter`
+  or `none`. `signed_in` is whether the person was signed in to Orchestrator
+  Cloud.
+- `ao.renderer.project_placement_chosen`: a placement was picked, with the
+  same properties and `placement` (`local` or `cloud`).
+- `ao.renderer.project_placement_backed_out`: the flow closed on that step
+  without a choice, with the same properties as `shown`.
+- `ao.renderer.cloud_free_card_shown`: the "Your free hour is used" card
+  showed. `reason` is `paused` (the control plane paused the session because
+  the free hour ran out), `refused` (waking the session was refused) or
+  `create_refused` (starting a new cloud task was refused). `manager` is
+  whether the viewer may start the trial (an owner or admin), and `move_here`
+  whether Move back to this computer was offered. Once per card.
+- `ao.renderer.cloud_trial_started_from_free`: a Checkout started from that
+  card finished with a trial: `plan`, `interval` (`month` or `year`) and
+  `duration_ms` from opening Checkout. It is reported alongside
+  `ao.renderer.cloud_checkout_completed`.
+- `ao.renderer.cloud_checkout_started` and `ao.renderer.cloud_checkout_completed`
+  also carry `source`: `free_cloud_used` for a Checkout started from the
+  free-hour card, `settings` for one started on Plans.
+- `ao.renderer.cloud_upgrade_viewed` (the Plans page opened) carries `source`,
+  where it was opened from: `settings` (the Settings rail), `plan_refusal`
+  (Plans opened after a request was refused for having no plan),
+  `limit_refusal` (after a request hit a usage or slot limit),
+  `limit_notice` (the Upgrade plan link on a chat's plan limit notice),
+  `artifact_limit` (the artifact share limit), `free_cloud_used` (from the free
+  hour being used) or `checkout_return` (Stripe's return link). Events sent
+  before this release always said `settings`.
+- A request refused because the free hour is used is reported as
+  `ao.renderer.cloud_plan_refusal_shown` with `code` `FREE_CLOUD_USED` and
+  `shown` `false`: it shows the free-hour card instead of opening Plans.
+
+## Cloud suggestions
+
+While you work locally, the desktop app may suggest moving agents to
+Orchestrator Cloud: when an orchestrator starts several workers on a computer
+short of memory or on battery, when many agents run at once, when a long task
+meets a low battery, or under the lid-closed keep-awake setting (macOS). You can
+turn this off in Settings, General, Cloud ("Suggest Orchestrator Cloud when this
+Mac is busy", or "when this computer is busy" on Windows and Linux). The app
+reads the computer's memory use, power source, battery level and thermal state
+locally to decide; it never sends those readings as they are.
+
+It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
+succeeds), `_dismissed` and `_snoozed`, each with only:
+
+- `rule`: `plan_workers_strain`, `parallel_sessions`, `long_task_low_battery`,
+  `lid_closed`, `agent_requested`, or `other`.
+- `surface`: `orchestrator_chat`, `session_list`, `session_banner`,
+  `lid_setting`, `session_header`, or `other`.
+- `workers` (`0`, `1`, `2_3`, `4_5`, `6_10`, `11_plus`), `memory` (`unknown`,
+  `under_70`, `70_84`, `85_94`, `95_plus`), `battery` (`unknown`, `under_10`,
+  `10_19`, `20_49`, `50_plus`), `power` (`unknown`, `battery`, `ac`),
+  `sessions` (`0`, `1_2`, `3_4`, `5_9`, `10_plus`) and `run_minutes`
+  (`unknown`, `under_30`, `30_59`, `60_119`, `120_plus`): coarse buckets.
+- `signed_in` (boolean), and on `_accepted` `result` (`moved` or `partial`).
+
+No session or request ids, paths, repository names, or the text an agent gave
+as its reason are sent. A sign-in started from a suggestion carries `source`
+`cloud_suggestion` on `ao.renderer.cloud_signed_in`.
+
+## In-app nudges
+
+When your organization's control plane turns them on, the desktop app may show
+a short line about Orchestrator Cloud: a warning as your plan's usage window or
+week fills up, the next plan when your organization keeps reaching its limits,
+Try Cloud if you only work locally, or a reminder when your organization's
+cloud has gone quiet. You can turn off the last three in Settings, General,
+Cloud ("Tips about Orchestrator Cloud and plans"); what you dismiss is kept on
+your computer.
+
+It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
+`ao.renderer.nudge_dismissed`, each with only:
+
+- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `reengage`.
+- `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
+- For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
+  `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
+  `other`).
+- On `_clicked`, `action` (`upgrade`, `see_usage`, `try_cloud`, `sign_in`,
+  `start_task`); on `_dismissed`, `dismiss` (`snooze` or `never`).
+
+No usage numbers, prices, session or organization ids are sent. Plans opened
+from a nudge carry `source` `nudge` on `ao.renderer.cloud_upgrade_viewed`, and
+a sign-in started from one (or from a move's Sign in) carries `source` `nudge`
+(or `move`) on `ao.renderer.cloud_signed_in`.
 
 ## Sharing your GitHub handle
 
@@ -1997,7 +2692,7 @@ renamed event. Events not listed keep their names.
 | `ao.v2.mobile_app.paired` | `mobile.app.paired` |
 | `ao.v2.mobile_app.onboarding_started` | `mobile.app.onboarding_started` |
 | `ao.v2.mobile_app.onboarding_completed` | `mobile.app.onboarding_completed` |
-| `ao.v2.mobile_app.onboarding_skipped` | `mobile.app.onboarding_skipped` |
+| `ao.v2.mobile_app.onboarding_skipped` | `mobile.app.onboarding_skipped` (retired: onboarding has no skip, so it is not sent) |
 | `ao.v2.mobile_app.feature_used` | `mobile.app.feature_used` |
 | `ao.v2.mobile_app.notification_opened` | `mobile.app.notification_opened` |
 | `ao.usage.*` (`worker_pr_associated`, `worker_pr_merged`, `messages_sent`) | unchanged |
@@ -2009,6 +2704,8 @@ renamed event. Events not listed keep their names.
 | `ao.renderer.artifact_create_failed` | `ao.artifacts.session_start_failed` |
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
+| (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
+| (new) | `ao.projects.click_target_changed` |
 
 
 ## Questions or corrections

@@ -1066,6 +1066,8 @@ func TestWorkspaceIntegrationAutoUsesRequestedRemoteBranchWithoutRemoteHead(t *t
 	branch := "feature/resume"
 	sha := gitOutput(t, git, repo, "rev-parse", "HEAD")
 	runGit(t, git, repo, "update-ref", "refs/remotes/origin/"+branch, sha)
+	runGit(t, git, repo, "update-ref", "refs/remotes/origin/release", sha)
+	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
 	runGit(t, git, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	origin := gitOutput(t, git, repo, "remote", "get-url", "origin")
 	runGit(t, git, origin, "update-ref", "--no-deref", "HEAD", sha)
@@ -1900,5 +1902,40 @@ func TestWorkspaceIntegrationDestroyStaleAddLockStillPreservesDirtyWork(t *testi
 	}
 	if _, err := os.Stat(filepath.Join(info.Path, "agent-work.txt")); err != nil {
 		t.Fatalf("dirty work lost: %v", err)
+	}
+}
+
+// A project folder may be named anything the user picked, such as one ending
+// in spaces or holding commas and brackets; a session worktree must still be
+// created, restored and removed from it.
+func TestWorkspaceIntegrationCreateFromOddlyNamedProjectFolder(t *testing.T) {
+	git := requireGit(t)
+	for _, name := range []string{"test   ", "notes, ideas (v2)", "  café 🚀"} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := filepath.Join(tmp, name)
+			if err := os.Rename(setupOriginClone(t, git, tmp), repo); err != nil {
+				t.Fatalf("rename repo: %v", err)
+			}
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(info.Path, "README.md")); err != nil {
+				t.Fatalf("created worktree missing seed file: %v", err)
+			}
+			if _, err := ws.Restore(ctx, cfg); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatalf("destroy: %v", err)
+			}
+		})
 	}
 }

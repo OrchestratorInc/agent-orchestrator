@@ -7,6 +7,7 @@ package scm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -160,6 +161,7 @@ type fakeProvider struct {
 	credentialChecks int
 	repoGuardCalls   int
 	listCalls        int
+	listedRepos      []string
 	fetchBatches     [][]ports.SCMPRRef
 	logCalls         int
 	reviewCalls      int
@@ -221,6 +223,7 @@ func (p *fakeProvider) ListPRsByRepo(_ context.Context, repo ports.SCMRepo, _ ti
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.listCalls++
+	p.listedRepos = append(p.listedRepos, repoFullName(repo))
 	if p.listErr != nil {
 		return nil, p.listErr
 	}
@@ -1229,6 +1232,160 @@ func TestPoll_DiscoversSameRepoPRAfterRename(t *testing.T) {
 	want := []domain.RepositoryRename{{Host: "github.com", OldName: "o/r", Name: "neworg/r"}}
 	if !reflect.DeepEqual(store.renames, want) {
 		t.Fatalf("renames after two polls = %#v, want the old name recorded once: %#v", store.renames, want)
+	}
+}
+
+func TestPoll_ListsARenamedRepositoryOnceWhenBothNamesAreRemotes(t *testing.T) {
+	restoreRemotes := gitRemoteURLsFunc
+	gitRemoteURLsFunc = func(context.Context, string) []string {
+		return []string{"https://github.com/o/r.git", "https://github.com/NewOrg/r.git"}
+	}
+	defer func() { gitRemoteURLsFunc = restoreRemotes }()
+
+	newRepo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "NewOrg", Name: "r", Repo: "NewOrg/r"}
+	listing := []ports.SCMPRObservation{{URL: "https://github.com/NewOrg/r/pull/1", Number: 1, SourceBranch: "other", HeadRepo: "NewOrg/r", BaseRepo: "NewOrg/r", TargetBranch: "main", HeadSHA: "sha1"}}
+	store := testStoreWithSession()
+	store.projects["p"] = domain.ProjectRecord{ID: "p", Path: "/proj", RepoOriginURL: "https://github.com/o/r.git"}
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v1"}, prKey(newRepo, 0): {ETag: "v1"}},
+		openPRs:    map[string][]ports.SCMPRObservation{prKey(testRepo, 0): listing, prKey(newRepo, 0): listing},
+	}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	provider.listedRepos = nil
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"NewOrg/r"}; !reflect.DeepEqual(provider.listedRepos, want) {
+		t.Fatalf("second poll listed %v, want only the current name %v", provider.listedRepos, want)
+	}
+
+	later := time.Unix(1, 0).UTC().Add(renameRecheckInterval)
+	obs.clock = func() time.Time { return later }
+	provider.repoGuards[prKey(testRepo, 0)] = ports.SCMGuardResult{ETag: "v1", NotModified: true}
+	guards := provider.repoGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.repoGuardCalls - guards; got != 2 {
+		t.Fatalf("recheck poll made %d guard calls, want 2: the old name comes back after the interval", got)
+	}
+	guards = provider.repoGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.repoGuardCalls - guards; got != 1 {
+		t.Fatalf("poll after an unchanged recheck made %d guard calls, want 1: a 304 under the old name renews the rename", got)
+	}
+}
+
+func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
+	repo := func(full string) ports.SCMRepo {
+		owner, name, _ := strings.Cut(full, "/")
+		return ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: name, Repo: full}
+	}
+	sess := domain.SessionRecord{ID: "p-1"}
+	repos := checkoutSessionRepos(sess, "feat", true,
+		[]ports.SCMRepo{repo("o/r"), repo("fork/r")},
+		[]ports.SCMRepo{repo("NewOrg/r")},
+	)
+	now := time.Unix(1, 0).UTC()
+	obs := &Observer{renames: map[string]repoRename{"github.com/o/r": {name: "neworg/r", confirmedAt: now}}}
+	got := obs.skipRenamedRepos(repos, now)
+	var kept *sessionRepo
+	for i := range got {
+		switch repoFullName(got[i].repo) {
+		case "o/r":
+			t.Fatalf("old name still scanned: %#v", got)
+		case "NewOrg/r":
+			kept = &got[i]
+		}
+	}
+	if kept == nil || len(got) != 2 {
+		t.Fatalf("scan repos = %#v, want fork/r and NewOrg/r", got)
+	}
+	if len(candidatesForHeadRepo([]sessionRepo{*kept}, "fork/r")) != 1 {
+		t.Fatalf("NewOrg/r head names = %v, want fork/r carried over from the dropped checkout", kept.headNames)
+	}
+}
+
+func TestSkipRenamedReposFollowsAChainToTheKeptName(t *testing.T) {
+	repo := func(full string) ports.SCMRepo {
+		owner, name, _ := strings.Cut(full, "/")
+		return ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: name, Repo: full}
+	}
+	now := time.Unix(1, 0).UTC()
+	repos := checkoutSessionRepos(domain.SessionRecord{ID: "p-1"}, "feat", true,
+		[]ports.SCMRepo{repo("b/r")},
+		[]ports.SCMRepo{repo("a/r"), repo("fork/r")},
+		[]ports.SCMRepo{repo("c/r")},
+	)
+	obs := &Observer{renames: map[string]repoRename{
+		"github.com/a/r": {name: "b/r", confirmedAt: now},
+		"github.com/b/r": {name: "c/r", confirmedAt: now},
+	}}
+	got := obs.skipRenamedRepos(repos, now)
+	var names []string
+	for _, sr := range got {
+		names = append(names, repoFullName(sr.repo))
+	}
+	if !reflect.DeepEqual(names, []string{"fork/r", "c/r"}) {
+		t.Fatalf("scan repos = %v, want [fork/r c/r]", names)
+	}
+	if len(candidatesForHeadRepo(got[1:], "fork/r")) != 1 {
+		t.Fatalf("c/r head names = %v, want fork/r carried over through b/r", got[1].headNames)
+	}
+}
+
+func TestRenamesStayCurrentAfterARenameBackAndExpire(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1, 0).UTC()
+	old := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "o", Name: "r", Repo: "o/r"}
+	renamed := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "NewOrg", Name: "r", Repo: "NewOrg/r"}
+	sess := domain.SessionRecord{ID: "p-1"}
+	scan := func(obs *Observer, at time.Time) []string {
+		var names []string
+		for _, sr := range obs.skipRenamedRepos(checkoutSessionRepos(sess, "feat", false, []ports.SCMRepo{old, renamed}), at) {
+			names = append(names, repoFullName(sr.repo))
+		}
+		return names
+	}
+	obs := newTestObserver(testStoreWithSession(), &fakeProvider{}, &fakeLifecycle{}, now)
+	obs.recordRename(ctx, old, []ports.SCMPRObservation{{BaseRepo: "NewOrg/r"}}, now)
+	if got := scan(obs, now); !reflect.DeepEqual(got, []string{"NewOrg/r"}) {
+		t.Fatalf("after o/r -> NewOrg/r, scan = %v, want [NewOrg/r]", got)
+	}
+	if got := scan(obs, now.Add(renameRecheckInterval)); !reflect.DeepEqual(got, []string{"o/r", "NewOrg/r"}) {
+		t.Fatalf("after the recheck interval, scan = %v, want both names", got)
+	}
+	obs.recordRename(ctx, renamed, []ports.SCMPRObservation{{BaseRepo: "o/r"}}, now)
+	if got := scan(obs, now); !reflect.DeepEqual(got, []string{"o/r"}) {
+		t.Fatalf("after renaming back, scan = %v, want [o/r]", got)
+	}
+}
+
+// PR #9302's shape: a renamed task's root branch owns a sibling PR listed
+// under the repository's pre-transfer name, whose head and base GitHub reports
+// under the new owner.
+func TestPoll_DiscoversRootSiblingListedUnderPreTransferName(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].Metadata.Branch = "ao/design-guidelines/root"
+	store.sessions[0].TemporaryBranch = "ao/p-1/root"
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v2"}},
+		openPRs: map[string][]ports.SCMPRObservation{prKey(testRepo, 0): {{
+			URL: "https://github.com/neworg/r/pull/1", Number: 1, SourceBranch: "ao/design-guidelines/context-ring-size",
+			HeadRepo: "NewOrg/r", BaseRepo: "NewOrg/r", TargetBranch: "main", HeadSHA: "sha1",
+		}}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	if err := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC()).Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.writes) == 0 || store.writes[0].pr.SessionID != "p-1" || store.writes[0].pr.SourceBranch != "ao/design-guidelines/context-ring-size" {
+		t.Fatalf("root sibling listed under the old repository name must attach to p-1, got %#v", store.writes)
 	}
 }
 
@@ -2827,8 +2984,7 @@ func TestPoll_IncrementalDiscovery_OnlyUpdatedMRsRefreshed(t *testing.T) {
 	// PRs #1 and #3 are tracked open but absent from the listing, so they
 	// trigger terminal-state reconciliation fetches (Item 2). With durable
 	// hashes matching their observations, the reconciled fetches are no-op
-	// persists (no writes, no ETag/cursor advance) — but they still issue
-	// detail fetches.
+	// persists (no writes) — but they still issue detail fetches.
 	provider.mu.Lock()
 	provider.repoGuards[prKey(testRepo, 0)] = ports.SCMGuardResult{ETag: "repo2"}
 	provider.openPRs[prKey(testRepo, 0)] = []ports.SCMPRObservation{
@@ -3194,13 +3350,13 @@ func TestPoll_CommitCheckETagChange_PromotesIndependentOfListing(t *testing.T) {
 // TestPoll_GitHubTerminalReconciliation_StillOpenNoOp (Item 2) verifies that a
 // tracked open GitHub PR not in the current listing triggers a terminal-
 // reconciliation detail fetch, and that a "still open" result is a no-op
-// persistence that does NOT advance any cursor or ETag.
+// persistence that still lets the repo ETag and cursor advance.
 func TestPoll_GitHubTerminalReconciliation_StillOpenNoOp(t *testing.T) {
 	store := testStoreWithSession()
 	stillOpen := testObs(1)
 	local := knownPR(1)
 	// Compute durable hashes from the observation so the "still open" result
-	// is semantically a no-op (unchanged hashes → no write, no ETag advance).
+	// is semantically a no-op (unchanged hashes → no write).
 	local.MetadataHash = metadataSemanticHash(stillOpen)
 	local.CIHash = ciSemanticHash(stillOpen.CI)
 	local.ReviewHash = reviewSemanticHash(stillOpen.Review)
@@ -3225,13 +3381,16 @@ func TestPoll_GitHubTerminalReconciliation_StillOpenNoOp(t *testing.T) {
 	if len(provider.fetchBatches) != 1 || len(provider.fetchBatches[0]) != 1 || provider.fetchBatches[0][0].Number != 1 {
 		t.Fatalf("reconciliation must fetch the missing PR; batches=%#v", provider.fetchBatches)
 	}
-	// The repo ETag must NOT advance — the "still open" result is a no-op.
-	if got := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; got == "repo2" {
-		t.Fatalf("repo ETag advanced to %q on still-open reconciliation; durable state must not advance", got)
+	if len(store.writes) != 0 {
+		t.Fatalf("still-open reconciliation wrote %d observations, want none", len(store.writes))
 	}
-	// The sync cursor must NOT advance.
-	if cursor := obs.Cache.LastSyncCursor[prKey(testRepo, 0)]; cursor.Equal(now) {
-		t.Fatalf("sync cursor advanced to %v on still-open reconciliation; durable state must not advance", cursor)
+	// An idle PR is routinely absent from an incremental listing; pinning the
+	// ETag and cursor on it would reconcile it again on every later poll.
+	if got := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; got != "repo2" {
+		t.Fatalf("repo ETag = %q after still-open reconciliation, want repo2", got)
+	}
+	if cursor := obs.Cache.LastSyncCursor[prKey(testRepo, 0)]; !cursor.Equal(now) {
+		t.Fatalf("sync cursor = %v after still-open reconciliation, want %v", cursor, now)
 	}
 }
 
@@ -3287,55 +3446,53 @@ func TestPoll_GitHubTerminalReconciliation_TerminalTransition(t *testing.T) {
 }
 
 // TestPoll_GitHubTerminalReconciliation_SecondPollNoReconcile (Item 2)
-// verifies the reviewer's explicit multi-poll requirement: after a PR is
-// reconciled on poll N (still-open, no-op), poll N+1 does NOT re-reconcile it
-// unnecessarily when the listing is unchanged. Once the terminal
-// reconciliation finds the PR is still open, the repo ETag has not advanced,
-// so a subsequent 304 poll skips reconciliation entirely.
+// verifies the reviewer's explicit multi-poll requirement against a guard that
+// answers 304 only for the current ETag: another author's PR changes the
+// listing, the idle tracked PR falls outside the incremental cursor and is
+// reconciled once, and the next poll is a real 304 that fetches nothing.
 func TestPoll_GitHubTerminalReconciliation_SecondPollNoReconcile(t *testing.T) {
 	store := testStoreWithSession()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	idle := testObs(1)
+	idle.PR.UpdatedAtProvider = now.Add(-48 * time.Hour)
 	local := knownPR(1)
-	local.MetadataHash = "durable-meta"
-	local.CIHash = "durable-ci"
-	local.ReviewHash = "durable-review"
+	local.MetadataHash = metadataSemanticHash(idle)
+	local.CIHash = ciSemanticHash(idle.CI)
+	local.ReviewHash = reviewSemanticHash(idle.Review)
 	store.prs["p-1"] = []domain.PullRequest{local}
+	other := testObs(9).PR
+	other.Author, other.SourceBranch, other.UpdatedAtProvider = "bob", "bob/x", now.Add(-time.Minute)
+	provider := &discoveryRecoveryProvider{fakeProvider: &fakeProvider{
+		identity:     ports.SCMIdentity{Login: "alice", Human: true},
+		openPRs:      map[string][]ports.SCMPRObservation{prKey(testRepo, 0): {other, idle.PR}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): idle},
+	}}
+	obs := New(provider, store, &fakeLifecycle{}, Config{Logger: quietSlog(), Clock: func() time.Time { return now }, ScopedIdentityResolver: provider})
+	key := prKey(testRepo, 0)
+	obs.cacheSetString(obs.Cache.RepoPRListETag, &obs.Cache.repoOrder, key, "v1")
+	obs.Cache.LastSyncCursor[key] = now.Add(-time.Hour)
 
-	stillOpen := testObs(1)
-	stillOpen.PR.Title = local.Title
-	stillOpen.CI.Summary = string(domain.CIPassing)
-	stillOpen.CI.HeadSHA = local.HeadSHA
-	provider := &fakeProvider{
-		repoGuards:   map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo2"}},
-		openPRs:      map[string][]ports.SCMPRObservation{},
-		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): stillOpen},
-	}
-	now := time.Unix(1400, 0).UTC()
-	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
-	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo1"
-	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = now.Add(-time.Hour)
-
-	// Poll 1: non-304 guard, PR missing from listing → reconciliation fetch.
+	// Poll 1: the guard reports a change and the idle PR is missing from the
+	// incremental listing → reconciliation fetch.
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(provider.fetchBatches) != 1 {
-		t.Fatalf("poll 1: reconciliation must fetch the missing PR; batches=%#v", provider.fetchBatches)
+	if len(provider.fetchBatches) != 1 || provider.fetchBatches[0][0].Number != 1 {
+		t.Fatalf("poll 1: reconciliation must fetch the idle PR; batches=%#v", provider.fetchBatches)
 	}
 
-	// Poll 2: repo-list guard is now a 304 (NotModified). The PR is still
-	// missing from listing, but reconciliation must NOT run on a 304 poll.
-	provider.mu.Lock()
-	provider.repoGuards[prKey(testRepo, 0)] = ports.SCMGuardResult{ETag: "repo2", NotModified: true}
+	// Poll 2: nothing changed since poll 1 acknowledged v2, so the guard is a
+	// 304 and reconciliation must not run again.
 	provider.fetchBatches = nil
-	provider.mu.Unlock()
-
-	now2 := now.Add(time.Minute)
-	obs.clock = func() time.Time { return now2 }
+	now = now.Add(30 * time.Second)
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(provider.fetchBatches) != 0 {
-		t.Fatalf("poll 2 (304 guard): reconciliation must not re-fetch; batches=%#v", provider.fetchBatches)
+	if len(provider.guardETags) != 2 || provider.guardETags[1] != "v2" {
+		t.Fatalf("guard ETags = %q, want poll 2 to send v2 acknowledged by poll 1", provider.guardETags)
+	}
+	if len(provider.fetchBatches) != 0 || len(provider.listedAfter) != 1 {
+		t.Fatalf("poll 2 (304 guard) must not list or re-fetch; listings=%d batches=%#v", len(provider.listedAfter), provider.fetchBatches)
 	}
 }
 
@@ -3384,10 +3541,8 @@ func TestPoll_CooldownSkip_MarksRepoRefreshIncomplete(t *testing.T) {
 
 // TestPoll_RepoRefreshMonotonicity_OneRefFailsOneSucceeds (finding #1) verifies
 // that when two MRs share a repo and one fetch fails while the other succeeds,
-// the repo ETag and LastSyncCursor do NOT advance. Without per-ref tracking,
-// markRepoRefreshOK (called after the successful PR persistence) would clear
-// the repo-level failure set by markRepoRefreshFailed for the failed PR,
-// making the failed update unrecoverable.
+// the repo ETag and LastSyncCursor do NOT advance, so the failed update is
+// retried on the next poll.
 func TestPoll_RepoRefreshMonotonicity_OneRefFailsOneSucceeds(t *testing.T) {
 	store := testStoreWithSession()
 	// Two tracked PRs in the same repo with durable hashes.
@@ -3615,13 +3770,9 @@ func TestPoll_AllFail_ScopedPerProviderError(t *testing.T) {
 // TestPoll_RepoRefreshMonotonicity_ListingFailsButPRSucceeds (finding #1)
 // verifies that when ListPRsByRepo fails for a repo but a tracked PR in that
 // repo is still fetched and persisted successfully (via the commit-check ETag
-// path), the repo ETag and LastSyncCursor do NOT advance. Without the
-// repoListFailed monotonicity guard, markRepoRefreshOK (called after the
-// successful PR persistence) would flip the repo back to OK. The per-ref
-// monotonicity check would then see an empty repoCandidateKeys (because the
-// listing failed, the PR never entered candidateKeys through the listing path)
-// and allRefsOK would be vacuously true, advancing the ETag/cursor and making
-// the failed listing unrecoverable on the next poll.
+// path), the repo ETag and LastSyncCursor do NOT advance. Every candidate ref
+// succeeded, so only the repo-level failure mark keeps the failed listing
+// recoverable on the next poll; the successful write must not clear it.
 func TestPoll_RepoRefreshMonotonicity_ListingFailsButPRSucceeds(t *testing.T) {
 	store := testStoreWithSession()
 	// A tracked PR with durable hashes.
@@ -3675,6 +3826,46 @@ func TestPoll_RepoRefreshMonotonicity_ListingFailsButPRSucceeds(t *testing.T) {
 	// The sync cursor must NOT advance.
 	if got := obs.Cache.LastSyncCursor[prKey(testRepo, 0)]; got != cursorBefore {
 		t.Fatalf("sync cursor advanced when listing failed: got %v, want %v (unchanged)", got, cursorBefore)
+	}
+}
+
+// TestPoll_RepoRefreshMonotonicity_ReconcileFailsListedPRSucceeds verifies that
+// a failed terminal-reconciliation fetch keeps the repo ETag and cursor pinned
+// even when a listed PR in the same repo persists a change. The reconciled PR
+// is not a refresh candidate, so only the repo-level mark records its failure;
+// if the successful write cleared it, the next poll could be a 304 and a merge
+// of the unreconciled PR would go unseen.
+func TestPoll_RepoRefreshMonotonicity_ReconcileFailsListedPRSucceeds(t *testing.T) {
+	store := testStoreWithSession()
+	listed, unlisted := knownPR(1), knownPR(2)
+	listed.MetadataHash = "durable-meta"
+	store.prs["p-1"] = []domain.PullRequest{listed, unlisted}
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo2"}},
+		openPRs: map[string][]ports.SCMPRObservation{
+			prKey(testRepo, 0): {{Number: 1, State: "open", SourceBranch: "feat", HeadRepo: "o/r"}},
+		},
+		observations:   map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+		fetchObsErrors: map[string]error{prKey(testRepo, 2): errors.New("github 502")},
+	}
+	now := time.Unix(1900, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo1"
+	cursorBefore := now.Add(-time.Hour)
+	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = cursorBefore
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(store.writes) == 0 || store.writes[0].pr.Number != 1 {
+		t.Fatalf("listed PR 1 must be persisted; writes=%#v", store.writes)
+	}
+	if got := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; got != "repo1" {
+		t.Fatalf("repo ETag = %q after a failed reconciliation fetch, want repo1", got)
+	}
+	if got := obs.Cache.LastSyncCursor[prKey(testRepo, 0)]; !got.Equal(cursorBefore) {
+		t.Fatalf("sync cursor = %v after a failed reconciliation fetch, want %v", got, cursorBefore)
 	}
 }
 
@@ -4111,6 +4302,8 @@ func TestPoll_RequestedReviewRefreshFetchesThreadsOnce(t *testing.T) {
 	obs := newTestObserver(store, provider, lc, time.Unix(200, 0).UTC())
 	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
 	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = time.Unix(190, 0).UTC()
+	// Read recently, so the max-age backstop has nothing to do on the first poll.
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = time.Unix(195, 0).UTC()
 
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
@@ -4230,6 +4423,156 @@ func TestPoll_QueuedPRRefreshesPastGuardsAndStoresQueueOnlyChange(t *testing.T) 
 	}
 }
 
+// A commit status (external CI such as Vercel or Buildkite) or a resolved
+// review thread changes neither the PR listing nor the head's check runs, so
+// both guards stay unchanged. Once incremental discovery has a cursor, the
+// DefaultPRMaxAge read is the only thing that picks such a change up: it must
+// still run for a PR whose repository listing was skipped on a 304.
+func TestPoll_MaxAgeReadsPRPastUnchangedGuardsOnceCursorExists(t *testing.T) {
+	store := testStoreWithSession()
+	store.prs["p-1"] = []domain.PullRequest{knownPR(1)}
+	failing := testObs(1)
+	failing.CI.Summary = string(domain.CIFailing)
+	failing.CI.Checks = []ports.SCMCheckObservation{{Name: "vercel", Status: string(domain.PRCheckFailed), Conclusion: "failure", URL: "ci"}}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): failing},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+
+	// Inside the window nothing is read.
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-time.Minute)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("expected no read within DefaultPRMaxAge, got %d batches", len(provider.fetchBatches))
+	}
+
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 1 {
+		t.Fatalf("expected the stale PR to be read past unchanged guards, got %d batches", len(provider.fetchBatches))
+	}
+	var wrote *domain.PullRequest
+	for i := range store.writes {
+		if store.writes[i].pr.Number == 1 {
+			wrote = &store.writes[i].pr
+		}
+	}
+	if wrote == nil || wrote.CI != domain.CIFailing {
+		t.Fatalf("expected the status-only CI change to be stored as failing, got writes: %#v", store.writes)
+	}
+}
+
+// A merged PR stays a subject while its session waits to terminate on merge.
+// Nothing about it moves any more, so the max-age read must not keep fetching it.
+func TestPoll_MaxAgeSkipsTerminalPRPastUnchangedGuards(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].TerminateOnPRMerge = true
+	merged := knownPR(1)
+	merged.Merged = true
+	store.prs["p-1"] = []domain.PullRequest{merged}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("expected no max-age read of a merged PR, got %d batches: %#v", len(provider.fetchBatches), provider.fetchBatches)
+	}
+}
+
+// When the listing ran and left a tracked GitHub PR out, the PR may have
+// merged or closed, and terminal reconciliation reads it. The max-age read must
+// not promote it as well, or reconciliation skips it and the PR is read twice.
+func TestPoll_MaxAgeLeavesUnlistedGitHubPRToReconciliation(t *testing.T) {
+	store := testStoreWithSession()
+	store.prs["p-1"] = []domain.PullRequest{knownPR(1)}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v2"}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		openPRs:      map[string][]ports.SCMPRObservation{repoKey: {}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	for _, batch := range provider.fetchBatches {
+		for _, ref := range batch {
+			if ref.Number == 1 {
+				reads++
+			}
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("expected exactly one read of the unlisted PR (reconciliation), got %d: %#v", reads, provider.fetchBatches)
+	}
+}
+
+func TestLeftToTerminalReconciliation(t *testing.T) {
+	gitlab := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "o", Name: "r", Repo: "o/r"}
+	subjectFor := func(repo ports.SCMRepo) *subject {
+		pr := knownPR(1)
+		return &subject{repo: repo, known: pr, hasPR: true}
+	}
+	changed := func(repo ports.SCMRepo) map[string]repoGuardState {
+		return map[string]repoGuardState{prKey(repo, 0): {result: ports.SCMGuardResult{ETag: "v2"}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		s      *subject
+		guards map[string]repoGuardState
+		listed map[string]bool
+		want   bool
+	}{
+		{name: "github unlisted after a listing", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{}, want: true},
+		{name: "github listed", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{prKey(testRepo, 1): true}, want: false},
+		{name: "github listed under its subject key", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{keyForTrackedPR(knownPR(1), testRepo): true}, want: false},
+		{name: "github listing skipped on a 304", s: subjectFor(testRepo), guards: map[string]repoGuardState{prKey(testRepo, 0): {result: ports.SCMGuardResult{ETag: "v1", NotModified: true}}}, listed: map[string]bool{}, want: false},
+		{name: "github guard failed", s: subjectFor(testRepo), guards: map[string]repoGuardState{prKey(testRepo, 0): {err: errors.New("boom")}}, listed: map[string]bool{}, want: false},
+		{name: "first poll", s: subjectFor(testRepo), guards: changed(testRepo), listed: nil, want: false},
+		{name: "gitlab unlisted after a listing", s: subjectFor(gitlab), guards: changed(gitlab), listed: map[string]bool{}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := leftToTerminalReconciliation(tc.s, tc.guards, tc.listed); got != tc.want {
+				t.Fatalf("leftToTerminalReconciliation = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Local queue actions write the queue entry without touching the metadata
 // hash, so a fresh read whose only difference is the queue must still count as
 // a change, or the observer skips the write and keeps the stale entry.
@@ -4251,5 +4594,23 @@ func TestPrepareForPersistenceCountsQueueOnlyChange(t *testing.T) {
 	moved.PR.MergeQueue = &domain.MergeQueueEntry{State: domain.MergeQueueQueued, Position: 1}
 	if !o.prepareForPersistence(moved, local, persistenceOptions{}, time.Unix(10, 0).UTC()).Changed.Metadata {
 		t.Fatal("a moved queue position was not counted as a change")
+	}
+}
+
+// Upgrading to thread sides must not make every stored PR's reviews look
+// changed: only a thread on the old file gets a new hash.
+func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
+	plain := ports.SCMReviewThreadObservation{ID: "t1", Path: "a.go", Line: 3}
+	encoded, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "Side") {
+		t.Fatalf("a thread without a side hashes one: %s", encoded)
+	}
+	left := plain
+	left.Side = "LEFT"
+	if threadSemanticHash(left) == threadSemanticHash(plain) {
+		t.Fatal("a thread on the old file keeps the hash it had without a side, so its stored row is never corrected")
 	}
 }

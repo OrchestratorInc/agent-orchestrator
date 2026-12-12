@@ -1,6 +1,9 @@
 import type { BrowserLiveFrame } from "./browserLiveProtocol";
 import type { BrowserLiveCommand, BrowserLiveState } from "./browserLive";
 
+/** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
+export const HEARTBEAT_INTERVAL_MS = 2_000;
+
 /**
  * The seam between the phone's browser pane and whatever streams the page to
  * it: the desktop through the daemon (LocalBrowserTransport) or a Cloud
@@ -11,9 +14,17 @@ export type BrowserControl = "agent" | "human" | "none";
 export type FocusedEditable = {
 	kind: "text" | "password" | "email" | "number" | "url" | "search" | "tel" | "textarea" | "contenteditable";
 	value?: string;
+	/** An opaque name for the field, the same only while that field keeps focus. */
+	field?: string;
 } | null;
 export type BrowserViewState = BrowserLiveState & { control: BrowserControl; focusedEditable: FocusedEditable };
-export type BrowserFrame = BrowserLiveFrame;
+export type BrowserFrame = BrowserLiveFrame & {
+	/**
+	 * Only the image's top-left `width`×`height` pixels show the page (a
+	 * fullscreen frame, padded to the window); the rest is drawn clipped away.
+	 */
+	crop?: { width: number; height: number; imageWidth: number; imageHeight: number };
+};
 export type BrowserCommand =
 	| BrowserLiveCommand
 	| { type: "viewport"; payload: { width: number; height: number; dpr: number; mobile: boolean } | null }
@@ -29,7 +40,14 @@ export type BrowserTransportHandlers = {
 	onFrame(frame: BrowserFrame): void;
 	onDialog?(dialog: BrowserDialog): void;
 	// Also used when an older desktop does not support browser streaming.
-	onDisabled?(): void;
+	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
+	onDisabled?(reason?: string): void;
+	/**
+	 * Any message arrived. `heartbeat` is true for a host that sends one on a
+	 * schedule (a Cloud pong, the daemon's heartbeat): only then does silence
+	 * mean the stream is gone, since a still page sends nothing.
+	 */
+	onAlive?(info: { heartbeat: boolean }): void;
 };
 
 export interface BrowserTransport {

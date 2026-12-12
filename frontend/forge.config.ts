@@ -16,6 +16,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
+import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+
+// Before anything else: a Node newer than 24 makes `electron-forge package`
+// stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
+assertPackagingNode();
 
 // Default GitHub release target (production). Releases land on Untrivial-ai
 // (the org the repo was transferred to in July 2026; AgentWrapper and aoagents

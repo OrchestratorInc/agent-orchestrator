@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -58,6 +60,10 @@ const (
 	modelLoadCached modelLoadMode = iota
 	modelLoadRevalidate
 	modelLoadRefresh
+	// modelLoadSettledRetry is a revalidation a read starts for a catalog whose
+	// last failure was settled (signed out): it runs although the retry budget
+	// is spent, and keeps the saved catalog visible while it does.
+	modelLoadSettledRetry
 )
 
 type modelCatalogCall struct {
@@ -83,12 +89,20 @@ type Service struct {
 	dataDir            string // the AO data directory local sessions launch from
 	sessions           SessionUsageLookup
 	resolverMu         map[string]*sync.Mutex
-	modelCallMu        sync.Mutex
-	modelCalls         map[string]*modelCatalogCall
-	modelGeneration    map[string]int64
-	modelCacheMu       sync.Mutex
-	unsavedCatalogs    map[string]ports.CachedAgentModelCatalog
-	discoverySlots     chan struct{}
+	// settledCatalogs holds the catalogs whose last discovery failed for a
+	// reason only the user can change (signed out, no model configuration),
+	// with when a read last rediscovered one. Such a failure gets no background
+	// retries; a read (a picker opening) rediscovers it instead, at most once a
+	// modelCatalogSettledReadFloor, so a sign-in done outside AO shows the next
+	// time someone looks.
+	settledMu       sync.Mutex
+	settledCatalogs map[string]time.Time
+	modelCallMu     sync.Mutex
+	modelCalls      map[string]*modelCatalogCall
+	modelGeneration map[string]int64
+	modelCacheMu    sync.Mutex
+	unsavedCatalogs map[string]ports.CachedAgentModelCatalog
+	discoverySlots  chan struct{}
 
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
 
@@ -171,7 +185,7 @@ func NewWithDeps(deps Deps) *Service {
 	svc.readiness = newReadinessCoordinator(readinessCoordinatorConfig{
 		Agents: agents, Factory: agentregistry.Harnessed, Context: deps.Context, Logger: deps.Logger,
 		DataDir:             deps.DataDir,
-		AuthenticationCheck: svc.authenticationWithAccount,
+		AuthenticationCheck: svc.authenticationOverride,
 		// A catalog built while the agent was signed out carries that failure
 		// (a rejected-credential warning or bare fallback aliases). A detected
 		// login must rediscover it without anyone pressing refresh.
@@ -468,7 +482,20 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 			cached.Catalog.RefreshRecommended = !retriesExhausted && (due || needsRecovery || cached.RefreshState == "error" || cached.RefreshState == "queued")
 			if !retriesExhausted && (due || needsRecovery) && (cached.RetryAt.IsZero() || !s.now().Before(cached.RetryAt)) {
 				go func() { _, _ = s.revalidateModels(s.ctx, agentID, projectID) }()
+			} else if retriesExhausted && call == nil && s.claimSettledRediscovery(agentID, projectID, storedFailureIsSettled(cached.Catalog)) {
+				go func() { _, _ = s.coalesceModelLoad(s.ctx, agentID, projectID, modelLoadSettledRetry) }()
+				// Open views re-read a refreshing catalog, so they pick up the result.
+				if cached.Catalog.RefreshState == "" || cached.Catalog.RefreshState == "error" {
+					cached.Catalog.RefreshState = "refreshing"
+				}
 			} else if retriesExhausted {
+				// A rediscovery another read started may still be running; keep
+				// reporting it so open views poll until its result is saved. The
+				// snapshot taken before the saved catalog was read decides, so a
+				// run that ends between the two reads is not missed.
+				if call != nil && (cached.Catalog.RefreshState == "" || cached.Catalog.RefreshState == "error") {
+					cached.Catalog.RefreshState = "refreshing"
+				}
 				go s.revalidateChangedInputs(agentID, projectID, cached.BinaryVersion)
 			} else if !due && agentID != "claude-code" {
 				time.AfterFunc(10*time.Millisecond, func() {
@@ -688,7 +715,39 @@ func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID,
 	if len(request.Env) == 0 {
 		request.Env = s.runtimeCredentialEnv(ctx, agentID)
 	}
+	endpointEnv, err := s.customEndpointEnv(agentID)
+	if err != nil {
+		return ports.AgentModelDiscoveryRequest{}, err
+	}
+	if len(endpointEnv) > 0 {
+		// Sessions of a harness on a custom endpoint send its base URL and key,
+		// not the account's sign-in, so its catalog must come from that endpoint.
+		// The endpoint goes on last, as it does at launch: its blank entries hide
+		// a competing login the adapter would otherwise list models for.
+		env := make(map[string]string, len(request.Env)+len(endpointEnv))
+		for key, value := range request.Env {
+			env[key] = value
+		}
+		for key, value := range endpointEnv {
+			env[key] = value
+		}
+		request.Env = env
+	}
 	return s.globalModelDiscoveryRequest(request)
+}
+
+// customEndpointEnv is the saved custom endpoint env sessions of agentID get.
+// An endpoint that cannot be used fails discovery, which keeps the cached
+// catalog, instead of listing the models of a login no session will use.
+func (s *Service) customEndpointEnv(agentID string) (map[string]string, error) {
+	if s.dataDir == "" {
+		return nil, nil
+	}
+	env, err := harnessendpoint.ForDataDir(s.dataDir).Env(agentID)
+	if err != nil {
+		return nil, errors.Errorf("load custom endpoint for %s: %w", agentID, err)
+	}
+	return env, nil
 }
 
 // runtimeCredentialEnv is the credential AO adds to agentID's local sessions
@@ -935,7 +994,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		return cached.Catalog, nil
 	}
 
-	if mode != modelLoadRefresh && hasCached && !inputsChanged && !explicitlyInvalidated && modelCatalogRetriesExhausted(cached) {
+	if mode != modelLoadRefresh && mode != modelLoadSettledRetry && hasCached && !inputsChanged && !explicitlyInvalidated && modelCatalogRetriesExhausted(cached) {
 		cached.Catalog.RefreshRecommended = false
 		return cached.Catalog, nil
 	}
@@ -976,6 +1035,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	if discoverErr != nil {
 		warningCode := modelCatalogWarningCode(discoverErr)
+		settledFailure := modelCatalogFailureIsSettled(discoverErr)
 		// Discovery failures are not sent to Sentry: a missing, outdated or
 		// misconfigured agent CLI (exec_exit included) is user setup state.
 		// Provider model IDs are credential-scoped. Reuse a cached catalog only
@@ -983,16 +1043,19 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// key or provider switch could leave invalid IDs in the picker.
 		cacheMatchesInputs := hasCached && cached.BinaryVersion == version
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
-			cached.Catalog.Stale = true
-			cached.Catalog.Warning = discoverErr.Error()
-			cached.Catalog.WarningCode = warningCode
-			cached.Catalog.RefreshRecommended = true
-			if err := s.saveFailedCatalog(persistCtx, cached, cached.Catalog, generation); err != nil {
-				cached.Catalog.Warning = appendCacheWarning(cached.Catalog.Warning)
+			// Build the stale catalog on a copy: saveFailedCatalog reads the
+			// previous failure (its warning code) from cached.
+			stale := cached.Catalog
+			stale.Stale = true
+			stale.Warning = discoverErr.Error()
+			stale.WarningCode = warningCode
+			stale.RefreshRecommended = true
+			if err := s.saveFailedCatalog(persistCtx, cached, stale, generation, settledFailure); err != nil {
+				stale.Warning = appendCacheWarning(stale.Warning)
 			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
 				return updated.Catalog, nil
 			}
-			return cached.Catalog, nil
+			return stale, nil
 		}
 		if len(discovered.Models) > 0 {
 			discovered.Stale = true
@@ -1004,7 +1067,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 				previous.Catalog.LastSuccessAt = nil
 				previous.Catalog.Metadata = catalogMetadata(request)
 			}
-			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation); err != nil {
+			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation, settledFailure); err != nil {
 				discovered.Warning = appendCacheWarning(discovered.Warning)
 			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
 				return updated.Catalog, nil
@@ -1024,7 +1087,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			previous = decodedCatalog{Catalog: fallback, ProjectID: projectID}
 			previous.Catalog.Metadata = catalogMetadata(request)
 		}
-		if err := s.saveFailedCatalog(persistCtx, previous, fallback, generation); err == nil {
+		if err := s.saveFailedCatalog(persistCtx, previous, fallback, generation, settledFailure); err == nil {
 			if updated, found, _ := s.cachedCatalog(persistCtx, agentID, projectID); found {
 				return updated.Catalog, nil
 			}
@@ -1265,8 +1328,19 @@ func (s *Service) persistCatalogState(ctx context.Context, cached decodedCatalog
 	return s.saveCatalog(ctx, cached.ProjectID, catalog, generation, cached.RetryCount)
 }
 
-func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog, catalog ports.AgentModelCatalog, generation int64) error {
+func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog, catalog ports.AgentModelCatalog, generation int64, settled bool) error {
 	retryCount := previous.RetryCount + 1
+	if !settled && storedFailureIsSettled(previous.Catalog) {
+		// A settled failure spent the budget at once. A different failure after
+		// it (a rediscovery that timed out, say) gets the normal retries again.
+		retryCount = 1
+	}
+	s.markSettledCatalog(catalog.AgentID, previous.ProjectID, settled)
+	if settled && retryCount <= int64(modelCatalogMaxRetries) {
+		// Spend the retry budget at once: no background retries. A read
+		// rediscovers it instead (claimSettledRediscovery).
+		retryCount = int64(modelCatalogMaxRetries) + 1
+	}
 	catalog.LastSuccessAt = previous.Catalog.LastSuccessAt
 	catalog.RefreshState = "error"
 	catalog.RefreshError = catalog.Warning
@@ -1343,4 +1417,118 @@ func (s *Service) ResolveAgentBinary(ctx context.Context, agentID string) (strin
 	lock.Lock()
 	defer lock.Unlock()
 	return resolver.ResolveBinary(ctx)
+}
+
+// modelCatalogSettledReadFloor is the least time between the end of one
+// rediscovery a read started for a catalog that failed for a settled reason
+// and the start of the next. Measured from the end, a run slower than the
+// views' poll interval cannot be followed at once by another started by the
+// poll that sees its result.
+const modelCatalogSettledReadFloor = 10 * time.Second
+
+func settledCatalogKey(agentID, projectID string) string { return agentID + "\x00" + projectID }
+
+// markSettledCatalog records whether the catalog's latest failure was settled.
+// A settled failure saved after a read started a rediscovery restarts the
+// floor from now, the end of that run. The first settled failure leaves the
+// floor open, so the next read rediscovers at once.
+func (s *Service) markSettledCatalog(agentID, projectID string, settled bool) {
+	s.settledMu.Lock()
+	defer s.settledMu.Unlock()
+	key := settledCatalogKey(agentID, projectID)
+	if !settled {
+		delete(s.settledCatalogs, key)
+		return
+	}
+	if s.settledCatalogs == nil {
+		s.settledCatalogs = make(map[string]time.Time)
+	}
+	if last, ok := s.settledCatalogs[key]; !ok {
+		s.settledCatalogs[key] = time.Time{}
+	} else if !last.IsZero() {
+		s.settledCatalogs[key] = s.now()
+	}
+}
+
+// claimSettledRediscovery reports whether a read should rediscover a catalog
+// whose last failure was settled, and records that it does. storedSettled is
+// what the saved catalog says, so a settled failure saved before a daemon
+// restart is still rediscovered by the next read.
+func (s *Service) claimSettledRediscovery(agentID, projectID string, storedSettled bool) bool {
+	s.settledMu.Lock()
+	defer s.settledMu.Unlock()
+	key := settledCatalogKey(agentID, projectID)
+	last, ok := s.settledCatalogs[key]
+	if !ok && !storedSettled {
+		return false
+	}
+	if s.settledCatalogs == nil {
+		s.settledCatalogs = make(map[string]time.Time)
+	}
+	now := s.now()
+	if !last.IsZero() && now.Sub(last) < modelCatalogSettledReadFloor {
+		return false
+	}
+	s.settledCatalogs[key] = now
+	return true
+}
+
+// modelCatalogFailureIsSettled reports a discovery failure that only the user
+// can change: no model configuration, a rejected or expired credential, or a
+// CLI that says it is not signed in. Retrying it on a timer runs the CLI again
+// for the same answer, so it waits for the next real request instead: a read
+// (a picker opening, see claimSettledRediscovery), a refresh, a binary change.
+// An expired login is not a sign-out (the CLI renews it on its next run), but
+// a timer would only repeat the same failed listing; the next read's
+// rediscovery picks up the renewal.
+func modelCatalogFailureIsSettled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ports.ErrAgentModelConfigurationMissing) ||
+		errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected) ||
+		errors.Is(err, ports.ErrAgentModelDiscoveryCredentialExpired) {
+		return true
+	}
+	// A proxy asking for its own credentials is not the agent's sign-in.
+	text := strings.ReplaceAll(strings.ToLower(err.Error()), "proxy authentication required", "")
+	// A failure read back from a saved catalog is only its text.
+	for _, sentinel := range []error{ports.ErrAgentModelConfigurationMissing, ports.ErrAgentModelDiscoveryCredentialRejected, ports.ErrAgentModelDiscoveryCredentialExpired} {
+		if strings.Contains(text, strings.ToLower(sentinel.Error())) {
+			return true
+		}
+	}
+	// A gateway or server error that mentions sign-in is the service failing,
+	// not the agent signed out: it keeps the timed retries.
+	if modelCatalogServerFailure.MatchString(text) {
+		return false
+	}
+	for _, phrase := range []string{"not logged in", "not currently logged in", "authentication required", "set an auth method", "please log in", "please sign in", "not signed in"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// modelCatalogServerFailure matches failure text from a gateway or an HTTP
+// server error (5xx).
+var modelCatalogServerFailure = regexp.MustCompile(`gateway|\b(?:http|status)[ :]*5\d\d\b|\b5\d\d (?:internal|bad|service|gateway)`)
+
+// storedFailureIsSettled reports whether a saved catalog's last discovery
+// failed for a settled reason, from the failure text it keeps.
+func storedFailureIsSettled(catalog ports.AgentModelCatalog) bool {
+	if catalog.RefreshState != "error" {
+		return false
+	}
+	// A sign-in failure keeps its code; its saved text may be provider wording
+	// (an expired Claude Code login, say) that no phrase below matches.
+	if catalog.WarningCode != "" {
+		return true
+	}
+	text := catalog.RefreshError
+	if text == "" {
+		text = catalog.Warning
+	}
+	return text != "" && modelCatalogFailureIsSettled(errors.New(text))
 }

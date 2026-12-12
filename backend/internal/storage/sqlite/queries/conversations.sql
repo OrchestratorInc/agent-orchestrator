@@ -57,6 +57,67 @@ WHERE (
     LIMIT 1
 ) = 'interrupted';
 
+-- Sessions in the batch whose latest Chat turn failed, with the provider's
+-- error. The conversation is the one SelectConversationBySession picks, and the
+-- latest turn is SelectLatestConversationTurn's: on the active branch lineage,
+-- not rolled back or promoted. A withdrawn queued turn never counts, so any
+-- newer real turn (completed, working, queued) clears the failure.
+-- name: ListFailedLatestTurns :many
+WITH RECURSIVE wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+active_path(conversation_id, branch_id, max_sequence) AS (
+    SELECT conversations.id, conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    JOIN session_conversation ON session_conversation.conversation_id = conversations.id
+    UNION ALL
+    SELECT path.conversation_id, branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       conversation_turns.error_message
+FROM session_conversation
+JOIN conversation_turns ON conversation_turns.id = (
+    SELECT latest.id FROM conversation_turns AS latest
+    JOIN active_path AS path
+      ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
+    WHERE latest.conversation_id = session_conversation.conversation_id
+      AND latest.promoted_to_turn_id IS NULL
+      AND latest.rolled_back_at IS NULL
+      AND latest.state <> 'cancelled'
+      AND (path.max_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages AS lineage_message
+          WHERE lineage_message.turn_id = latest.id
+            AND lineage_message.conversation_id = latest.conversation_id
+            AND lineage_message.sequence <= path.max_sequence
+          UNION ALL
+          SELECT 1 FROM conversation_activities AS lineage_activity
+          WHERE lineage_activity.turn_id = latest.id
+            AND lineage_activity.conversation_id = latest.conversation_id
+            AND lineage_activity.sequence <= path.max_sequence
+      ))
+    ORDER BY latest.requested_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+WHERE conversation_turns.state = 'failed';
+
 -- The session-scoped rows a session is bound to besides the given conversation:
 -- where an orchestrator's provisioning-time prompts wait for its project row.
 -- name: SelectProvisioningConversationsForSession :many
@@ -142,8 +203,11 @@ LIMIT 1;
 SELECT * FROM conversations WHERE project_id = ? AND scope = 'project' LIMIT 1;
 
 -- name: BindProjectConversationSession :exec
-UPDATE conversations SET current_session_id = ?, updated_at = ?
-WHERE id = ? AND scope = 'project';
+UPDATE conversations
+SET queue_held_turn_id = CASE WHEN current_session_id IS sqlc.arg(current_session_id) THEN queue_held_turn_id END,
+    current_session_id = sqlc.arg(current_session_id),
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND scope = 'project';
 
 -- name: SelectConversationByID :one
 SELECT * FROM conversations WHERE id = ? LIMIT 1;
@@ -753,12 +817,14 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 
 -- Successful completion is the terminal fact for a plan even when the provider
 -- omits its customary final plan notification. Keep the timeline copy identical
--- to the turn copy that SettleTurn finalizes from the same event.
+-- to the turn copy that SettleTurn finalizes from the same event. The plan fields
+-- are patched in, so anything else on the row, such as the launch a subagent's
+-- plan belongs to, stays.
 -- name: FinalizeConversationPlanActivity :exec
 UPDATE conversation_activities
 SET status = 'completed',
     summary = sqlc.arg(summary),
-    detail_json = sqlc.arg(detail_json),
+    detail_json = json_patch(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, CAST(sqlc.arg(detail_json) AS TEXT)),
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
@@ -793,6 +859,33 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
   );
 
+-- A background child's run (a SubagentRun row under its launch) carries no
+-- turn, and so can its steps, since the child runs on its own clock: none of
+-- the turn-based settles above reach them. Only the controller that saw the
+-- child start can end them, from what it holds in memory. Once that controller
+-- is gone, or a new one starts without the child's state, nothing will: settle
+-- them as failed, as orphaned work is, rather than leave the launch reading as
+-- working forever. Only a launch with a run is touched. Another driver's child
+-- rows with no turn (Claude Code's, in a provider cycle) end through whichever
+-- controller sees the child's next update, also one that reconnected live.
+-- name: FailDetachedSubagentActivities :exec
+UPDATE conversation_activities
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND status = 'running'
+  AND turn_id IS NULL
+  AND kind <> 'ao_action'
+  AND json_valid(detail_json)
+  AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM conversation_activities AS run
+      WHERE run.conversation_id = conversation_activities.conversation_id
+        AND json_valid(run.detail_json)
+        AND json_extract(run.detail_json, '$.providerToolName') = 'SubagentRun'
+        AND json_extract(run.detail_json, '$.parentProviderItemId') =
+            json_extract(conversation_activities.detail_json, '$.parentProviderItemId')
+  );
+
 -- The same invariant applies when startup discovers work abandoned by a dead
 -- controller. This runs before SettleOrphanedConversationTurns while their turn
 -- states still identify the affected rows.
@@ -800,10 +893,23 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
 WHERE status = 'running'
-  AND turn_id IN (
-      SELECT id FROM conversation_turns
-      WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
-        AND state IN ('queued', 'running')
+  AND (
+      turn_id IN (
+          SELECT id FROM conversation_turns
+          WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+            AND state IN ('queued', 'running')
+      )
+      -- A compaction the agent ran between prompts has no turn; only the dead
+      -- controller's cycle would have settled it.
+      OR (
+          turn_id IS NULL
+          AND kind = 'system'
+          AND json_extract(detail_json, '$.event') = 'compaction'
+          AND conversation_id IN (
+              SELECT id FROM conversations
+              WHERE current_session_id = sqlc.arg(handled_by_session_id)
+          )
+      )
   );
 
 -- Restart reconciliation: a turn left running by a dead controller is not
@@ -815,6 +921,41 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = ?
 WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
+
+-- name: SettleStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = 'failed',
+    error_message = 'controller ended before the turn completed',
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))));
+
+-- Explicit desktop quit interrupts in-flight turns (including reserved queued
+-- turns whose provider delivery may already be in flight, so their prompt stays
+-- visible) and cancels unpromoted non-drain-held queued turns cleanly.
+-- name: InterruptStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
+    error_message = '',
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))));
 
 -- Reviewer Chat has its own controller generation on review, separate from
 -- the worker session. Settle only turns owned by that review conversation.
@@ -987,6 +1128,45 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
 ORDER BY conversation_turns.requested_at DESC, conversation_turns.rowid DESC
 LIMIT 1;
 
+-- The latest turn on the active branch lineage that ran or was meant to run:
+-- not rolled back, not still queued, not cancelled. A failed one holds the
+-- queue, whoever authored its prompt.
+-- name: SelectLatestSettledConversationTurn :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_turns.* FROM conversation_turns
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.promoted_to_turn_id IS NULL
+  AND conversation_turns.rolled_back_at IS NULL
+  AND conversation_turns.state NOT IN ('queued', 'cancelled')
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+ORDER BY conversation_turns.requested_at DESC, conversation_turns.rowid DESC
+LIMIT 1;
+
 -- Turns represented by one bounded timeline page. Active turns are included
 -- even before their first item arrives, so the live-turn controls never vanish.
 -- name: SelectConversationTurnsPage :many
@@ -1143,7 +1323,8 @@ SELECT conversation_turns.id,
        conversation_messages.delivery_content_json,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_turns.provider_switch_json
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1154,6 +1335,81 @@ WHERE conversation_turns.conversation_id = ?
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 LIMIT 1;
 
+-- name: HoldConversationQueueForTurn :exec
+UPDATE conversations
+SET queue_held_turn_id = sqlc.arg(turn_id)
+WHERE conversations.id = sqlc.arg(conversation_id)
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages
+      JOIN conversation_turns AS member ON member.id = conversation_messages.turn_id
+      JOIN conversation_turns AS turn ON turn.id = sqlc.arg(turn_id)
+      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids')))
+        AND conversation_messages.role = 'user'
+        AND (conversation_messages.origin = 'human' OR conversation_messages.authored_by_user = 1)
+        AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
+  );
+
+-- name: ReleaseConversationQueue :exec
+UPDATE conversations SET queue_held_turn_id = NULL
+WHERE id = ? AND queue_held_turn_id IS NOT NULL;
+
+-- name: MarkQueuedTurnsReleasedAfter :exec
+-- A provider switch that keeps the queue: the queued turns run on the new agent,
+-- after the switch row at sequence, though their prompts were recorded before it.
+-- Each also gets its place in that queue (1 = first), in the order the queue runs.
+UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence),
+    released_rank = (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL;
+
+-- name: ReleaseConversationQueueHeldByTurn :exec
+UPDATE conversations SET queue_held_turn_id = NULL
+WHERE id = sqlc.arg(conversation_id) AND queue_held_turn_id = sqlc.arg(turn_id);
+
+-- name: ReleaseConversationQueueAfterTurn :exec
+UPDATE conversations SET queue_held_turn_id = NULL
+WHERE conversations.id = sqlc.arg(conversation_id)
+  AND conversations.queue_held_turn_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS held, conversation_turns AS settled
+      WHERE held.id = conversations.queue_held_turn_id
+        AND settled.id = sqlc.arg(turn_id)
+        AND held.requested_at > settled.requested_at
+  );
+
+-- name: SelectConversationQueueHoldTurn :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_turns.* FROM conversation_turns
+JOIN conversations ON conversations.queue_held_turn_id = conversation_turns.id
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversations.id = sqlc.arg(conversation_id)
+  AND conversation_turns.rolled_back_at IS NULL
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.sequence <= path.max_sequence
+  ));
+
 -- name: SelectQueuedConversationBatch :many
 SELECT conversation_turns.id,
        conversation_messages.text,
@@ -1162,7 +1418,8 @@ SELECT conversation_turns.id,
        conversation_messages.delivery_content_json,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_turns.provider_switch_json
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1171,6 +1428,14 @@ WHERE conversation_turns.conversation_id = ?
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid;
+
+-- A queued message sent to another agent carries that switch until it has run.
+-- name: SetQueuedConversationTurnProviderSwitch :exec
+UPDATE conversation_turns
+SET provider_switch_json = sqlc.arg(provider_switch_json)
+WHERE id = sqlc.arg(id)
+  AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'queued';
 
 -- Claim one selected queue item before contacting the provider. execrows is the
 -- compare-and-set result: zero means the turn is absent, settled, or already being
@@ -1191,7 +1456,8 @@ SELECT conversation_turns.id,
        conversation_messages.client_message_id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
-       conversation_messages.delivery_content_json
+       conversation_messages.delivery_content_json,
+       conversation_messages.sender_display_name
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1274,6 +1540,11 @@ UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
 WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?;
 
+-- name: DropQueuedConversationTurns :execrows
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = ?
+WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ? AND promotion_started_at IS NULL;
+
 -- An interrupt interface handoff closes intake under the controller's dispatch
 -- lock before this runs. There can be no later accepted row to preserve, so the
 -- correct operation is independent of wall-clock ordering and cancels the whole
@@ -1341,6 +1612,27 @@ WHERE id = ?
   AND conversation_id = ?
   AND state = 'queued'
   AND promotion_started_at IS NULL;
+
+-- name: RerankReleasedQueuedTurns :exec
+-- After a reorder, renumber the queued turns a provider switch released so they show in
+-- the order they now run: after every sibling that already left the queue (dispatched or
+-- cancelled), then by their new place in it.
+UPDATE conversation_turns SET released_rank = (
+        SELECT COALESCE(MAX(gone.released_rank), 0) FROM conversation_turns AS gone
+        WHERE gone.conversation_id = conversation_turns.conversation_id
+          AND gone.released_after_sequence = conversation_turns.released_after_sequence
+          AND (gone.state <> 'queued' OR gone.rolled_back_at IS NOT NULL)
+    ) + (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.released_after_sequence = conversation_turns.released_after_sequence
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL
+  AND conversation_turns.released_after_sequence IS NOT NULL;
 
 -- name: InsertConversationMessage :exec
 INSERT INTO conversation_messages (
@@ -1917,6 +2209,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
 )
 SELECT conversation_messages.text,
        conversation_messages.origin,
+       conversation_messages.authored_by_user,
        conversation_messages.continuation,
        conversation_messages.delivery_content_json,
        conversation_turns.provider_input_text,
@@ -1988,6 +2281,27 @@ WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'failed' AND rolled_back_at IS NULL
   AND usage_limit_auto_resume = 1 AND usage_limit_resets_at <= sqlc.arg(now);
 
+-- name: SelectSupersededArmedEventTurn :one
+SELECT armed.id, armed.usage_limit_resets_at FROM conversation_turns AS armed
+JOIN conversation_turns AS newer ON newer.id = sqlc.arg(newer_id)
+WHERE armed.id = (
+    SELECT previous.id FROM conversation_turns AS previous
+    WHERE previous.conversation_id = newer.conversation_id AND previous.branch_id = newer.branch_id
+      AND previous.id <> newer.id AND previous.state NOT IN ('queued', 'cancelled')
+      AND previous.promoted_to_turn_id IS NULL AND previous.rolled_back_at IS NULL
+    ORDER BY previous.requested_at DESC, previous.rowid DESC LIMIT 1)
+  AND (armed.requested_at < newer.requested_at OR (armed.requested_at = newer.requested_at AND armed.rowid < newer.rowid))
+  AND armed.usage_limit_auto_resume = 1 AND armed.state = 'failed'
+  AND armed.handled_by_session_id = newer.handled_by_session_id
+  AND EXISTS (SELECT 1 FROM conversation_messages AS m
+      WHERE m.turn_id = armed.id AND m.role = 'user' AND m.origin = 'automation' AND m.authored_by_user = 0)
+  AND EXISTS (SELECT 1 FROM conversation_messages AS m
+      WHERE m.turn_id = newer.id AND m.role = 'user' AND m.origin = 'automation')
+  AND NOT EXISTS (SELECT 1 FROM conversation_messages AS m
+      JOIN conversation_turns AS member ON member.id = m.turn_id
+      WHERE (member.id = newer.id OR member.promoted_to_turn_id = newer.id)
+        AND m.role = 'user' AND (m.origin = 'human' OR m.authored_by_user = 1));
+
 -- name: SelectAutoResumeConversationTurns :many
 SELECT * FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
@@ -2001,11 +2315,11 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND retry_of_turn_id IS NOT NULL;
 
 -- Prompt eligibility must survive the original message falling outside a page.
--- name: SelectConversationHumanPromptTurnIDs :many
-SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id
+-- name: SelectConversationPromptOrigins :many
+SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin
 FROM conversation_messages
 WHERE conversation_id = sqlc.arg(conversation_id)
-  AND turn_id IS NOT NULL AND role = 'user' AND origin = 'human';
+  AND turn_id IS NOT NULL AND role = 'user' AND origin IN ('human', 'automation');
 
 -- Earliest prompt of the named turns. A page that ends among interleaved turns
 -- (a prompt queued while another turn runs) reaches back to it, so a turn is not
@@ -2232,3 +2546,16 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: SelectAssistantMessageTextsForTurn :many
+-- The texts of a turn's assistant messages, newest first, used as a fallback
+-- failure detail when the turn's error_message is empty (e.g. the reviewer
+-- settled as completed without submitting a review). Newer messages can be
+-- blank or whitespace-only, so the caller picks the first one that is still
+-- usable after sanitizing and folding.
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id)
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10;

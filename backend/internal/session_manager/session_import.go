@@ -63,7 +63,7 @@ func (m *Manager) importReplayedThrough(ctx context.Context, id domain.SessionID
 }
 
 // ErrSessionOpenElsewhere requires the other writer to close; AO never takes it over.
-var ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
+var ErrSessionOpenElsewhere = ports.ErrSessionOpenElsewhere
 
 // applyImportedConfigEnv points a launch at the provider home that owns the
 // imported conversation. It leaves a launch alone when that home already holds
@@ -119,7 +119,11 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 	if hooks.configValue != nil {
 		value = hooks.configValue(ref.ConfigDir)
 	}
+	accountHome := env[key]
 	setProtectedEnv(env, key, value, envKeysCaseInsensitive)
+	if rec.Harness == domain.HarnessAgy && !sameDirectory(accountHome, value) {
+		m.dropImportedAccountSignIn(ctx, rec, env)
+	}
 }
 
 // relocateImportedSession lets a provider that finds a session by the directory
@@ -553,7 +557,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 			if err != nil {
 				return rec, err
 			}
-			repoRoot := strings.TrimSpace(string(top))
+			repoRoot := strings.TrimSuffix(string(top), "\n") // only git's terminator: a folder name may end in whitespace
 			if copyFrom != "" {
 				// Never fetch or copy an unrelated repository that sits inside the project folder.
 				if !sessionimport.SameRepository(ctx, repoRoot, project.Path) {
@@ -598,7 +602,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 				m.logger.Info("imported session folder is gone; continuing from the project checkout", "sessionID", rec.ID)
 			} else if top, err := importGit(ctx, source.CWD, "rev-parse", "--show-toplevel"); err != nil {
 				return rec, err
-			} else if nativeRoot := strings.TrimSpace(string(top)); sessionimport.SameRepository(ctx, nativeRoot, project.Path) {
+			} else if nativeRoot := strings.TrimSuffix(string(top), "\n"); sessionimport.SameRepository(ctx, nativeRoot, project.Path) {
 				copyFrom = nativeRoot
 			} else {
 				for _, repo := range repos {
@@ -755,7 +759,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		// top of the resume request's budget, so a long install is not cut
 		// short and rerun from the start on every retry.
 		setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
-		err := m.provisionWorkspace(setupCtx, project, ws.Path)
+		err := m.provisionWorkspace(setupCtx, project, rec.ID, ws.Path)
 		cancelSetup()
 		if err != nil {
 			return rec, err

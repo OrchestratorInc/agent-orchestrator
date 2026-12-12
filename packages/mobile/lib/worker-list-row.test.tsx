@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
 import { createContext, createElement, useContext, useImperativeHandle, Fragment } from "react";
 
@@ -100,9 +100,10 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 	return createElement("virtual-list", props, props.data.map(item => <Fragment key={item.key}>{props.renderItem({ item })}</Fragment>));
 }
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
-vi.mock("./reviewView", () => ({ reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
+vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
 import { pullRequestLabel, WorkerListRow } from "./worker-list-row";
+import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
 
 const session: DashboardSession = {
@@ -790,6 +791,7 @@ describe("pullRequestLabel", () => {
 });
 
 describe("the pull request pill on a row", () => {
+	afterEach(() => resetPRMerges());
 	const handlers = {
 		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
 		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
@@ -805,7 +807,25 @@ describe("the pull request pill on a row", () => {
 		const renderer = render({ status: "needs_input", prs: [{ number: 12, state: "closed" }, { number: 15, state: "open" }] as never });
 		const pill = renderer.root.findByProps({ testID: "worker-pr-pill" });
 		expect(pill.findByType("Feather" as never).props).toMatchObject({ name: "git-pull-request", color: "tone:success" });
-		expect(pill.findByType("Text" as never).props.children).toBe("#15 +1");
+		const [label, more] = pill.findAllByType("Text" as never);
+		expect(label.props.children[0]).toBe("#15");
+		expect(more.props).toMatchObject({ children: " +1", style: { color: "tone:error" } });
+		act(() => renderer.unmount());
+	});
+
+	// One open pull request and three merged ones: the +3 is purple, not the lead's green.
+	it("colours the +N by the pull requests it counts", () => {
+		const renderer = render({ prs: [{ number: 15, state: "open" }, { number: 12, state: "merged" }, { number: 11, state: "merged" }, { number: 10, state: "merged" }] as never });
+		const pill = renderer.root.findByProps({ testID: "worker-pr-pill" });
+		const [label, more] = pill.findAllByType("Text" as never);
+		expect(label.props.style).toEqual(expect.arrayContaining([{ color: "tone:success" }]));
+		expect(more.props).toMatchObject({ children: " +3", style: { color: "tone:merged" } });
+		act(() => renderer.unmount());
+	});
+
+	it("draws no +N for a single pull request", () => {
+		const renderer = render({ prs: [{ number: 15, state: "open" }] as never });
+		expect(renderer.root.findByProps({ testID: "worker-pr-pill" }).findAllByType("Text" as never)).toHaveLength(1);
 		act(() => renderer.unmount());
 	});
 
@@ -836,6 +856,46 @@ describe("the pull request pill on a row", () => {
 		const renderer = render({ prs: [{ number: 12, state: "closed" }, { number: 15, state: "open" }] as never });
 		act(() => renderer.root.findByType("RowInteraction" as never).props.onAction("openPr"));
 		expect(counters.openPage).toHaveBeenCalledWith({ pathname: "/review/[sessionId]", params: { sessionId: "worker-1", prNumber: "15" } });
+		act(() => renderer.unmount());
+	});
+
+	// Left mid-merge, the PR page no longer shows the merge: the row the user
+	// lands on says it is merging, then merged, before the board's next poll.
+	it("says Merging… in purple while a merge started from its page runs, then shows it merged", async () => {
+		const url = "https://github.test/acme/tracker/pull/15";
+		let finish!: () => void;
+		const merge = trackPRMerge(prMergeKey(undefined, url), () => new Promise<void>((resolve) => { finish = resolve; }));
+		const renderer = render({ prs: [{ number: 15, state: "open", url }] as never });
+		const pill = () => renderer.root.findByProps({ testID: "worker-pr-pill" });
+		const label = () => renderer.root.findAll((node) => typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.startsWith("Polish workers."))[0].props.accessibilityLabel as string;
+		expect(pill().findByType("Feather" as never).props).toMatchObject({ name: "git-merge", color: "tone:merged" });
+		expect(pill().findByType("Text" as never).props.children[0]).toBe("#15 · Merging…");
+		expect(label()).toContain("Pull request 15, merging.");
+		await act(async () => { finish(); await merge; });
+		expect(pill().findByType("Feather" as never).props).toMatchObject({ name: "git-merge", color: "tone:merged" });
+		expect(pill().findByType("Text" as never).props.children[0]).toBe("#15");
+		expect(label()).toContain("Pull request 15, merged.");
+		act(() => renderer.unmount());
+	});
+
+	// Two open PRs: #15 leads, but the merge started from the PR list is #12's.
+	it("names a non-lead pull request on the pill while its merge runs", () => {
+		const url15 = "https://github.test/acme/tracker/pull/15";
+		const url12 = "https://github.test/acme/tracker/pull/12";
+		void trackPRMerge(prMergeKey(undefined, url12), () => new Promise<void>(() => {}));
+		const renderer = render({ prs: [{ number: 15, state: "open", url: url15 }, { number: 12, state: "open", url: url12 }] as never });
+		const text = renderer.root.findByProps({ testID: "worker-pr-pill" }).findAllByType("Text" as never);
+		expect(text[0].props.children[0]).toBe("#12 · Merging…");
+		expect(text[1].props.children).toBe(" +1");
+		act(() => renderer.unmount());
+	});
+
+	// A merge on another machine's pull request with the same number is not this one.
+	it("leaves the pill alone for a merge on another machine", () => {
+		const url = "https://github.test/acme/tracker/pull/15";
+		void trackPRMerge(prMergeKey("host-2", url), () => new Promise<void>(() => {}));
+		const renderer = render({ prs: [{ number: 15, state: "open", url }] as never });
+		expect(renderer.root.findByProps({ testID: "worker-pr-pill" }).findByType("Text" as never).props.children[0]).toBe("#15");
 		act(() => renderer.unmount());
 	});
 });

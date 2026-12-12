@@ -1,0 +1,125 @@
+# ao device
+
+Open an iOS Simulator or Android Emulator for this AO session, put the app you
+built on it, and drive it. The user watches and taps the same device in the
+desktop Device tab and in the AO phone app.
+
+Devices are a Developer mode preview. If an `ao device` command answers
+`DEVICES_UNAVAILABLE`, tell the user it needs Developer mode in Orchestrator's
+Settings > General; do not try to work around it.
+
+Device support is also opt-in. If `ao device open` answers `DEVICES_DISABLED`,
+ask the user to turn it on in the Device tab or to run `ao device setup`; do
+not run setup yourself unless the user asked for device support.
+
+## Loop
+
+1. Open a device. Without flags AO picks the platform from the project and
+   this machine, and explains its pick:
+
+   ```bash
+   ao device open
+   ao device open --platform android
+   ao device open --device "iPhone 17 Pro"
+   ```
+
+   Reopening returns this session's existing device. Other sessions' devices
+   are never handed out. To test on both platforms, open the other one too;
+   see "Two devices" below.
+
+2. Build with the project's own tools and fix build errors yourself, aimed at
+   this session's device (the `Device id:` line `ao device open` printed, or
+   `lease.device.id` with `--json`): for example
+   `npx expo run:ios --device <udid>`, `xcodebuild -destination id=<udid>`, or
+   `npx react-native run-android --deviceId <serial>`. Other sessions' devices
+   may be running too, and Android tools without a device install on every one
+   of them: `./gradlew installDebug` does, so build the APK
+   (`./gradlew assembleDebug`) and install it with `ao device install`, or set
+   `ANDROID_SERIAL=<serial>` for the Gradle run. When a build only produces an
+   artifact, install it:
+
+   ```bash
+   ao device install ios/build/Build/Products/Debug-iphonesimulator/App.app
+   ao device launch com.example.app
+   ```
+
+3. Drive and verify with the agent-device command that `ao device open`
+   printed. It is already bound to this session's device, so concurrent
+   sessions never collide: run it with a subcommand and nothing else. Use the
+   exact path it printed; a login shell may not have it on `PATH`.
+
+   ```bash
+   <agent-device> open com.example.app
+   <agent-device> snapshot -i
+   <agent-device> click @e3
+   <agent-device> fill @e5 "hello"
+   <agent-device> screenshot /tmp/device.png
+   ```
+
+   `snapshot` and taps need an agent-device session on the running app, so run
+   `open <app-id>` first; it attaches to an app `ao device launch` already
+   started. Refs go stale after every tap: take a fresh `snapshot -i` before
+   the next one.
+
+   Prefer snapshot refs over coordinates. Run `<agent-device> help workflow`
+   for waits, recovery and platform limits. Do every tap, text entry, alert
+   and screenshot through it so the user can watch. `xcrun simctl` and `adb`
+   stay fine for builds, installs, logs and port forwards, such as
+   `adb reverse tcp:8081 tcp:8081` for Metro on Android.
+
+4. Release the device when you are done. `--shutdown` also powers it off:
+
+   ```bash
+   ao device close
+   ```
+
+   Without `--shutdown` the device stays on for another session to take.
+   A session that ends releases its device automatically within half a
+   minute, and a simulator or emulator AO started is powered off then unless
+   another session has taken it. One that was already running stays on.
+
+A device AO started that nobody uses for 15 minutes (less when the machine
+is low on memory) is shut down to free memory, and so may one unused for 10
+minutes when another session needs the room. `ao device open`, `install`,
+`launch` and `screenshot`, and every run of the agent-device command, count as
+use (`ao device status` does not). A build, test run,
+install or log stream naming the device id (`xcodebuild -destination
+id=<udid>`, `simctl`, `adb -s <serial>`, `expo run:ios --device <udid>`)
+keeps it awake while it runs; Metro on its own, or an app left running on the
+device, does not. Neither does a Gradle run that finds the device only
+through `ANDROID_SERIAL`, which names it nowhere AO can see: run
+`ao device open` just before it, or install with `ao device install`. Before a long manual session, run `ao device open` again to
+count as use. This session keeps its device while it sleeps: `ao device open`,
+`install`, `launch`, `screenshot`, and the agent-device command all start it
+again first, which takes up to a minute. An emulator may come back under a new
+serial: use the `Device id:` the latest `ao device open` printed.
+
+## Two devices
+
+A session holds at most one device per platform. `ao device open --platform
+ios` and `ao device open --platform android` give it one of each; opening
+another device of a platform it already holds replaces that one.
+
+While it holds both, name the device on every command: `install`, `launch`
+and `close` take `--platform ios|android`, and without it they answer
+`DEVICE_PLATFORM_REQUIRED`. Each device has its own agent-device command,
+printed by its `ao device open --platform`; run the one for the device you
+mean. Each device sleeps on its own when unused, and opening the second on a
+full machine may put this session's idle first one to sleep. `ao device close
+--platform android` releases only that one.
+
+## Other commands
+
+- `ao device status` lists platform availability, simulators, emulators and
+  which session holds each device.
+- `ao device setup` turns device support on: it installs the pinned device
+  tools under the AO data directory and starts the device hub.
+- Every command accepts `--json`.
+
+If `ao device open` answers `NO_DEVICE_ROOM`, the devices running now fill
+the machine's room for them, or the machine is critically low on memory: wait
+a minute and run it again (another device may go idle, or the pressure ease),
+and tell the user which sessions hold them if it keeps failing. If it answers
+`NO_DEVICE_AVAILABLE` or `NO_FREE_DEVICE`, report its message to the user: it
+says what is missing (Xcode, the Android SDK, a free device) and what they
+can do.

@@ -5,6 +5,7 @@ import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import { describeCloudError } from "../lib/cloud-error-copy";
 import { restoreCloudSession } from "../lib/cloud-lifecycle";
 import { createRendererCloudCpClient } from "./useCloudCp";
 import { settingsQueryKey, type Settings } from "./useSettings";
@@ -18,7 +19,7 @@ export type RestoreSessionResult =
 	| { status: "success" }
 	| { status: "not_resumable"; message: string }
 	/** `code` is the daemon's error code, when it answered with one. */
-	| { status: "error"; message: string; code?: string };
+	| { status: "error"; message: string; code?: string; /** A Cloud failure's raw text, for a disclosure under message. */ detail?: string };
 
 /**
  * A deleted cloud session stays in the cloud sessions listing (flagged
@@ -90,10 +91,14 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 						useContentExpiredSessionsStore.getState().mark(sessionId);
 						return { status: "error", message: t("restoreUnavailable.contentExpired") };
 					}
-					return {
-						status: "error",
-						message: err instanceof Error ? err.message : "Unable to restore session",
-					};
+					// It moved to another computer and continues there: the listing's
+					// next read marks it moved away, which stops offering Restore.
+					if (err instanceof CloudCpError && err.code === "SESSION_MOVED_AWAY") {
+						await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+						return { status: "error", message: t("restoreUnavailable.movedAway"), code: err.code };
+					}
+					const failure = describeCloudError(err, t, t("cloudError.restoreFailed"));
+					return { status: "error", message: failure.summary, detail: failure.detail };
 				}
 			}
 

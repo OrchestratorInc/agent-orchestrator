@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const openedBy = vi.hoisted(() => vi.fn());
+const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
+vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
+
 import { redirectSystemPath } from "./auth-callback-intent";
+
+beforeEach(() => openedBy.mockClear());
 
 describe("redirectSystemPath", () => {
 	it("drops the Android sign-in redirect while the app is running", () => {
@@ -24,6 +32,25 @@ describe("redirectSystemPath", () => {
 		}
 	});
 
+	// A session a link opens counts as opened from a link; a sign-in return opens nothing.
+	it("marks a link the app opens, and not a sign-in return", () => {
+		redirectSystemPath({ path: "ao-app://callback?code=01M6", initial: true });
+		expect(openedBy).not.toHaveBeenCalled();
+		redirectSystemPath({ path: "aomobile://session/abc", initial: true });
+		expect(openedBy).toHaveBeenCalledWith("deep_link", { sessionId: "abc" });
+	});
+
+	// expo-router passes the root URL for a plain launch from the home screen.
+	it("does not mark a launch from the home screen or a link to another screen", () => {
+		for (const path of ["aomobile:///", "aomobile://", "/", "aomobile://pair?code=x", "/notifications"]) {
+			redirectSystemPath({ path, initial: true });
+		}
+		expect(openedBy).not.toHaveBeenCalled();
+		redirectSystemPath({ path: "aomobile:///session/abc?hostId=h", initial: false });
+		redirectSystemPath({ path: "/session/abc", initial: false });
+		expect(openedBy).toHaveBeenCalledTimes(2);
+	});
+
 	it("drops a coding-agent sign-in's return link the same way", () => {
 		expect(redirectSystemPath({ path: "ao-app://agent-login", initial: false })).toBeNull();
 		expect(redirectSystemPath({ path: "ao-app://agent-login", initial: true })).toBe("/");
@@ -38,5 +65,14 @@ describe("shared artifact intent", () => {
 			expect(redirectSystemPath({ path: `ao-app://shared-artifact?url=${encodeURIComponent(viewer)}`, initial }))
 				.toBe(`/shared-artifact?url=${encodeURIComponent(viewer)}`);
 		}
+	});
+
+	it("opens a shared session's link on the page that redeems it", () => {
+		const code = "Ab3dEf6hIj9kLm2nOp5qRs";
+		const page = `/cloud/share?link=${encodeURIComponent(`ao-app://share/${code}`)}`;
+		expect(redirectSystemPath({ path: `ao-app://share/${code}`, initial: false })).toBe(page);
+		expect(redirectSystemPath({ path: `aomobile://share/${code}`, initial: true })).toBe(page);
+		expect(redirectSystemPath({ path: `/share/${code}`, initial: false })).toBe(page);
+		expect(redirectSystemPath({ path: "ao-app://share/nope", initial: false })).toBe("ao-app://share/nope");
 	});
 });

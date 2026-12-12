@@ -1,8 +1,8 @@
 # Agent Orchestrator — Mobile
 
-Expo (expo-router) mobile supervisor for Agent Orchestrator. Three native tabs — Workers,
-Projects, Pull Requests — with Settings and Notifications in their headers, plus a
-Chat-first spawn flow, a native conversation surface, the existing live terminal, and a
+Expo (expo-router) mobile supervisor for Agent Orchestrator. Two native tabs, Workers and
+Projects, with Pull Requests, Settings, and Notifications in their headers and a **New task**
+button in the tab bar, plus a Chat-first spawn flow, a native conversation surface, the existing live terminal, and a
 preview browser. Chat sessions expose durable history,
 streaming activity, approvals, provider controls, attachments, voice input, and a plain
 worktree-shell escape hatch. It is a **thin client**: it talks to the Orchestrator daemon running on your
@@ -73,7 +73,7 @@ never sent to Orchestrator Cloud.
 | Flow | What the phone does |
 | --- | --- |
 | Sign in | The account's own sign-in, which also syncs the account's machines: Settings → Account, Sign in on an empty board, or onboarding's Sign in (an account with Cloud goes straight to the board, with no machine needed). The workspace is chosen as the desktop chooses it; a first sign-in creates one. |
-| Coding agents | Settings → Orchestrator Cloud. Claude Code: sign in on claude.com and paste back the code, or paste a `claude setup-token` / API key. Codex: ChatGPT device-code sign-in (enter the code on auth.openai.com), an API key, or `auth.json`. Cursor and OpenCode: API keys. The control plane validates each credential before storing it; nothing is kept on the phone. |
+| Coding agents | Settings → Orchestrator Cloud. Claude Code: sign in on claude.com and paste back the code, or paste a `claude setup-token` / API key. Codex: ChatGPT device-code sign-in (enter the code on auth.openai.com), an API key, or `auth.json`. Cursor and OpenCode: API keys. AGY: Google sign-in in the browser; as on the desktop, the control plane finishes it (`POST /me/providers/agy/google-sign-in`) with agy's client secret, which only it holds, so builds need none. The agents are the desktop's list (`packages/shared/cloud/agents.ts`): one the desktop adds is listed here, and a credential saved from the desktop serves the phone too. The control plane validates each credential before storing it; nothing is kept on the phone. |
 | Sessions | The local chat's own screen parts: glass header, timeline, floating composer (model, effort, approvals, Plan mode for Claude Code, photos and files uploaded with the message where the organization's plan takes attachments), the request card, banners and the "⋯" actions sheet (shell, agent terminal, project, pin, the PR on GitHub, archive or restore). Events stream from the session's event stream, with the chat-events poll behind it. Agent and Shell terminals are the local terminal's parts over single-use terminal tickets on `wss://…/terminal` (protocol 2). Opening a paused session wakes it; reading it keeps it awake. |
 | Notifications | One Notifications screen lists machine and Cloud notifications together; Cloud rows carry the cloud icon and open their session. Clearing a Cloud row hides it on the phone and marks it read (the control plane has no delete). Cloud workers waiting on you count toward the Workers badge. When the control plane supports push devices, the phone registers its Expo token with `PUT /me/push-devices/{installId}`; an older control plane answers 404 and the app keeps to the list. |
 
@@ -132,7 +132,7 @@ Nothing on the phone works until the desktop opens the LAN bridge. Do this first
 cd frontend && npm run dev      # Electron supervisor + daemon
 ```
 
-**2. Open the pairing modal:** in the desktop app, **Settings → Connect Mobile**.
+**2. Open the pairing page:** in the desktop app, **Settings → Mobile**.
 
 **3. Choose **Generate**.** The bridge binds immediately and the panel reveals the pairing
 details:
@@ -141,10 +141,10 @@ details:
   and `secure`, plus the bearer `token` in the link fragment. The QR or copied link is a
   secret;
 - the current address and port, for example `192.168.1.84:3011`;
-- the 8-character **connection password** (copyable);
-- **Regenerate password**, which rotates the secret and invalidates every old token.
+- a one-time **pairing code** for one device, and the **connection password** (both copyable);
+- **Revoke all devices**, which rotates the secret and invalidates every old token.
 
-Leave the modal open — you scan that QR in step 3. Toggling **off** tears the bridge down,
+Leave the page open — you scan that QR in step 3. Toggling **off** tears the bridge down,
 so the phone goes offline until you turn it back on.
 
 **Headless (daemon only, no Electron UI)?** Start the daemon and drive the same routes over
@@ -302,10 +302,14 @@ restarts into a pending update and shows what is running. Dev builds
 
   ```bash
   eas update --channel preview --environment preview -m "fix: ..."
-  eas update --channel production --environment production -m "fix: ..." --rollout-percentage 10
+  npm run update:production -- -m "fix: ..." --rollout-percentage 10
   ```
 
   `--environment` selects the EAS environment variables and is required from SDK 55.
+  Set `EXPO_PUBLIC_POSTHOG_KEY` and `EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in the
+  production EAS environment as plaintext variables. Keep both out of preview.
+  Use the production npm command so that both values are checked in EAS
+  before publishing. A direct `eas update` bypasses this check.
   Start production at a partial rollout and widen it from the EAS dashboard once it looks healthy.
   Publish from the machine that builds, so the fingerprint is computed with the same
   inputs. `eas update:list --branch production` shows what is live (note `--branch`,
@@ -410,7 +414,7 @@ Play Store** checks on demand.
 
   ```bash
   eas env:create --environment production --name EXPO_PUBLIC_AO_MIN_APP_VERSION --value 1.3.0 --visibility plaintext
-  eas update --channel production --environment production -m "raise the floor to 1.3.0" --rollout-percentage 10
+  npm run update:production -- -m "raise the floor to 1.3.0" --rollout-percentage 10
   ```
 
   Four things to know before you do:

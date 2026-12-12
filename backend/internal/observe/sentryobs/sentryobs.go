@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
@@ -202,6 +203,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
 	"AUTOMATION_READ_FAILED":                    {},
+	"AUTOMATION_RUN_FAILED":                     {},
 	"AUTOMATION_RUN_LIST_FAILED":                {},
 	"AUTOMATION_UPDATE_FAILED":                  {},
 	"CLONE_PREPARATION_FAILED":                  {},
@@ -209,7 +211,10 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_ACCOUNT_MANAGEMENT_UNSUPPORTED":      {},
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
+	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
+	"HOOKS_UNAVAILABLE":                         {},
+	"HOOK_CALL_FAILED":                          {},
 	"INTERNAL":                                  {},
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
@@ -218,6 +223,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
+	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
 	"PROJECT_PERMISSIONS_UPDATE_FAILED":         {},
 	"PROJECT_REMOVE_FAILED":                     {},
@@ -253,16 +259,22 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_ENDPOINT_STORE_FAILED":         {},
 	"AGENT_ENDPOINT_UNAVAILABLE":          {},
 	"AGENT_SHUTDOWN_UNAVAILABLE":          {},
+	"AGENT_TOKENS_UNREADABLE":             {},
+	"AGENT_TOKEN_NOT_REVOKED":             {},
+	"AGENT_TOKEN_NOT_SAVED":               {},
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
+	"BOT_CREATE_INCOMPLETE":               {},
+	"BOT_HOME_SESSION_FAILED":             {},
 	"BROWSER_CHROME_REMOVE_FAILED":        {},
 	"BROWSER_COMMAND_FAILED":              {},
 	"BROWSER_COMMAND_TIMEOUT":             {},
 	"CHAT_FIND_UNAVAILABLE":               {},
 	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"CONNECTOR_SIGNIN_FAILED":             {},
 	"DEVICE_DELETE_FAILED":                {},
 	"DEVICE_PAIRING":                      {},
 	"DEVICE_UNPAIR_FAILED":                {},
@@ -278,6 +290,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
 	"MOBILE_SECURE_PAIRING":               {},
+	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
 	"MOVE_UNSUPPORTED":                    {},
 	"ORCHESTRATOR_REPLACEMENT_UNVERIFIED": {},
@@ -569,11 +582,30 @@ func safeSentryTag(key, value string) bool {
 		return ok
 	case "cause":
 		return telemetrymeta.IsSpawnFailureCause(value)
+	case "request_id":
+		return safeRequestID.MatchString(value)
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
 	}
 	return false
+}
+
+// safeRequestID is the random-counter suffix of a chi request id. The
+// hostname prefix and client-supplied ids never pass.
+var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)
+
+// RequestIDTag returns the part of a daemon request id that may be sent to
+// Sentry, or "" when the id did not come from the daemon. The desktop app tags
+// its API-error events with the same value, so the two can be linked.
+func RequestIDTag(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	if !safeRequestID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func safeErrorCode(code string) bool {
@@ -759,6 +791,8 @@ func capture(level sentry.Level, err error, tags map[string]string, fingerprint 
 		event.Level = level
 		if isPanic {
 			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
+		} else if helper := (*helperError)(nil); errors.As(err, &helper) {
+			event.Exception = []sentry.Exception{{Stacktrace: helper.stack}}
 		} else {
 			event.SetException(err, 10)
 			// SetException adds a reporting-goroutine stack when no error stack exists.

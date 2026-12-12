@@ -114,6 +114,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
 	}
+	// A bot's workers have no project orchestrator to report to, and bot
+	// report delivery is not built yet. Refuse rather than store a report no
+	// one would receive.
+	if session.ProjectID == "" && session.BotID != "" {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
+	}
 
 	now := s.now().UTC()
 	var availableAt time.Time
@@ -127,8 +133,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	default:
 		availableAt = now.Add(domain.ReportBatchFallback)
 	}
+	target, err := s.reportTarget(ctx, session)
+	if err != nil {
+		return domain.ReportRecord{}, err
+	}
 	rec := domain.ReportRecord{
-		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID,
+		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1,
@@ -151,4 +161,15 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		}
 	}
 	return created, nil
+}
+
+func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord) (domain.SessionID, error) {
+	if worker.ParentSessionID == "" {
+		return "", nil
+	}
+	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
+	if err != nil || !found || parent.Kind == domain.KindOrchestrator {
+		return "", err
+	}
+	return parent.ID, nil
 }

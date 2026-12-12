@@ -1,5 +1,7 @@
+import { APP_SHORTCUTS, type AppShortcutId } from "../../shared/shortcuts";
 import { isUiSurface, UI_SURFACES, type UiSurface } from "./ui-surfaces";
 import { COMPOSER_ERROR_CODES } from "./composer-send-failure";
+import { enMessages } from "../i18n/messages";
 
 // Closed vocabularies for UI usage telemetry, imported by the call sites and by
 // the sanitizer so the two cannot drift. Only these ids, counts and durations
@@ -18,9 +20,11 @@ export const UI_CONTROLS = [
 	"sidebar.new_project",
 	"sidebar.settings",
 	"sidebar.connect_mobile",
+	"sidebar.devices",
 	"sidebar.project_row",
 	"sidebar.project_toggle",
 	"sidebar.project_new_session",
+	"sidebar.project_board",
 	"sidebar.project_orchestrator",
 	"sidebar.project_menu",
 	"sidebar.project_unpin",
@@ -50,12 +54,34 @@ export const UI_CONTROLS = [
 	"inspector.tab_summary",
 	"inspector.tab_reviews",
 	"inspector.tab_browser",
+	"inspector.tab_device",
+	"inspector.tab_computer_use",
 	"inspector.tab_files",
 	"inspector.tab_artifacts",
+	"inspector.tab_canvas",
 	"inspector.tab_side_chat",
 	"inspector.tab_subagents",
+	"inspector.tab_background_tasks",
+	"inspector.tab_pr",
+	// Inspector contents
+	"inspector.pr_link",
+	"inspector.comment_send_to_agent",
+	"inspector.comment_resolve",
+	"inspector.comment_view_in_file",
+	"inspector.review_send_to_agent",
+	"inspector.review_rerequest",
+	"inspector.review_open_in_browser",
 	// Board
 	"board.card",
+	"board.pr_link",
+	"board.pr_comments",
+	"board.issue_link",
+	"board.artifact_link",
+	"board.artifact_list_toggle",
+	"board.open_artifacts",
+	// New task and artifacts
+	"task.start",
+	"artifacts.open",
 	// Toasts and banners
 	"toast.action",
 	"toast.dismiss",
@@ -101,9 +127,13 @@ export const UI_FEATURES = [
 	"inspector_summary",
 	"inspector_reviews",
 	"inspector_browser",
+	"inspector_device",
+	"inspector_computer_use",
 	"inspector_files",
 	"inspector_artifacts",
+	"inspector_canvas",
 	"inspector_subagents",
+	"inspector_background_tasks",
 ] as const;
 
 export type UiFeature = (typeof UI_FEATURES)[number];
@@ -131,9 +161,13 @@ export const SURFACE_FEATURES: Partial<Record<UiSurface, UiFeature>> = {
 	inspector_summary: "inspector_summary",
 	inspector_reviews: "inspector_reviews",
 	inspector_browser: "inspector_browser",
+	inspector_device: "inspector_device",
+	inspector_computer_use: "inspector_computer_use",
 	inspector_files: "inspector_files",
 	inspector_artifacts: "inspector_artifacts",
+	inspector_canvas: "inspector_canvas",
 	inspector_subagents: "inspector_subagents",
+	inspector_background_tasks: "inspector_background_tasks",
 };
 
 /** How a surface came into view. */
@@ -198,6 +232,51 @@ export function isErrorCode(value: unknown): value is ErrorCode {
 	return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
 }
 
+/**
+ * Whether a value is a key of the app's message catalog. An error toast is
+ * named by the catalog key of its title (`shell.copyFailed`), never its text.
+ */
+export function isToastMessageKey(value: unknown): value is string {
+	return typeof value === "string" && Object.hasOwn(enMessages, value);
+}
+
+/**
+ * The named parts of a surface a dead click can land on. The part's DOM root
+ * carries `data-telemetry-zone="<zone>"`; a dead click reports the nearest one,
+ * so "the board has dead clicks" becomes "people click the column header".
+ * Zones are product names for a region, not a DOM path, and a dead click
+ * outside every zone reports none. Only surfaces being looked into are zoned.
+ */
+export const UI_ZONES = [
+	// Board
+	"board.topbar",
+	"board.notice",
+	"board.empty",
+	"board.column_header",
+	"board.column_body",
+	"board.footer",
+	// Settings pages (the surface says which page)
+	"settings.section_heading",
+	"settings.row_label",
+	"settings.row",
+	// Files tab
+	"files.header",
+	"files.tree",
+	"files.review",
+	"files.preview",
+	"files.message",
+] as const;
+export type UiZone = (typeof UI_ZONES)[number];
+
+const UI_ZONE_SET = new Set<string>(UI_ZONES);
+
+export function isUiZone(value: unknown): value is UiZone {
+	return typeof value === "string" && UI_ZONE_SET.has(value);
+}
+
+/** The most `dead_click_zones` rows one summary carries. */
+export const DEAD_CLICK_ZONE_ROWS_MAX = 60;
+
 /** Where an attachment came from. */
 export const ATTACHMENT_SOURCES = ["paste", "drop", "picker"] as const;
 export type AttachmentSource = (typeof ATTACHMENT_SOURCES)[number];
@@ -205,6 +284,47 @@ export type AttachmentSource = (typeof ATTACHMENT_SOURCES)[number];
 /** How a message left the composer. */
 export const SEND_INPUTS = ["keyboard", "button"] as const;
 export type SendInput = (typeof SEND_INPUTS)[number];
+
+/** Every app shortcut, by its id in the keyboard shortcuts list. */
+export const SHORTCUT_IDS: readonly AppShortcutId[] = APP_SHORTCUTS.map((shortcut) => shortcut.id);
+
+const SHORTCUT_ID_SET = new Set<string>(SHORTCUT_IDS);
+
+export function isShortcutId(value: unknown): value is AppShortcutId {
+	return typeof value === "string" && SHORTCUT_ID_SET.has(value);
+}
+
+/** How a shortcut's action ran: its key chord, or picked from the command palette. */
+export const SHORTCUT_VIAS = ["key", "cmdk"] as const;
+export type ShortcutVia = (typeof SHORTCUT_VIAS)[number];
+
+/** Numeric keys of one entry in the summary's `shortcuts` array. */
+export const SHORTCUT_STAT_KEYS = ["key_count", "cmdk_count"] as const;
+export type ShortcutStatKey = (typeof SHORTCUT_STAT_KEYS)[number];
+
+/**
+ * The control a shortcut does the same thing as. Its key chord is counted on
+ * that control too, as `shortcut_count` beside `click_count`.
+ */
+export const SHORTCUT_CONTROLS: Partial<Record<AppShortcutId, UiControl>> = {
+	"new-session": "topbar.new_task",
+	"open-settings": "sidebar.settings",
+	"toggle-sidebar": "sidebar.collapse",
+	"toggle-inspector": "topbar.inspector",
+	"open-orchestrator": "topbar.open_orchestrator",
+	"open-in-editor": "topbar.open_editor",
+	"archive-session": "sidebar.session_archive",
+	"model-picker": "composer.model_picker",
+	"dictate": "composer.dictation",
+	"close-shell-terminal": "tab.close",
+	"previous-session": "sidebar.session_row",
+	"next-session": "sidebar.session_row",
+	"jump-to-session": "sidebar.session_row",
+	"previous-attention-session": "sidebar.session_row",
+	"next-attention-session": "sidebar.session_row",
+	"previous-tab": "tab.select",
+	"next-tab": "tab.select",
+};
 
 /** Top-level numeric keys of `ao.ui.usage_summary`. A key left out means 0. */
 export const USAGE_SUMMARY_COUNTERS = [
@@ -215,6 +335,7 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"send_button_count",
 	"steer_count",
 	"queue_count",
+	"queued_steer_count",
 	"send_with_attachment_count",
 	"attachment_add_paste_count",
 	"attachment_add_drop_count",
@@ -243,7 +364,36 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"error_shown_count",
 	"error_toast_count",
 	"retry_click_count",
+	// Browser panel: what people and agents do inside it. Counts only, never
+	// an address.
+	"browser_user_navigation_addressbar_count",
+	"browser_user_navigation_link_count",
+	"browser_agent_navigation_count",
+	"browser_user_tab_new_count",
+	"browser_device_preset_change_count",
+	"browser_devtools_open_count",
 ] as const;
+
+/** Browser panel actions the usage summary counts. */
+export const BROWSER_USAGE_KINDS = [
+	"addressbar_navigation",
+	"link_navigation",
+	"agent_navigation",
+	"tab_new",
+	"device_preset_change",
+	"devtools_open",
+] as const;
+
+export type BrowserUsageKind = (typeof BROWSER_USAGE_KINDS)[number];
+
+export const BROWSER_USAGE_COUNTERS: Record<BrowserUsageKind, DirectCounter> = {
+	addressbar_navigation: "browser_user_navigation_addressbar_count",
+	link_navigation: "browser_user_navigation_link_count",
+	agent_navigation: "browser_agent_navigation_count",
+	tab_new: "browser_user_tab_new_count",
+	device_preset_change: "browser_device_preset_change_count",
+	devtools_open: "browser_devtools_open_count",
+};
 
 export type UsageSummaryCounter = (typeof USAGE_SUMMARY_COUNTERS)[number];
 
@@ -272,6 +422,7 @@ export type SurfaceStatKey = (typeof SURFACE_STAT_KEYS)[number];
 export const CONTROL_STAT_KEYS = [
 	"click_count",
 	"keyboard_count",
+	"shortcut_count",
 	"hover_click_count",
 	"hover_only_count",
 	"rage_click_count",
@@ -326,6 +477,43 @@ function sanitizeControlStats(value: unknown): Properties[] | undefined {
 	return rows.length ? rows : undefined;
 }
 
+function sanitizeShortcutStats(value: unknown): Properties[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const seen = new Set<string>();
+	const rows: Properties[] = [];
+	for (const entry of value.slice(0, SHORTCUT_IDS.length)) {
+		if (!entry || typeof entry !== "object") continue;
+		const raw = entry as Properties;
+		if (!isShortcutId(raw.shortcut_id) || seen.has(raw.shortcut_id)) continue;
+		seen.add(raw.shortcut_id);
+		const row: Properties = { shortcut_id: raw.shortcut_id };
+		for (const key of SHORTCUT_STAT_KEYS) {
+			const n = count(raw[key]);
+			if (n) row[key] = n;
+		}
+		if (Object.keys(row).length > 1) rows.push(row);
+	}
+	return rows.length ? rows : undefined;
+}
+
+function sanitizeDeadClickZones(value: unknown): Properties[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const seen = new Set<string>();
+	const rows: Properties[] = [];
+	for (const entry of value) {
+		if (rows.length >= DEAD_CLICK_ZONE_ROWS_MAX) break;
+		if (!entry || typeof entry !== "object") continue;
+		const raw = entry as Properties;
+		if (!isUiSurface(raw.surface) || !isUiZone(raw.zone)) continue;
+		const key = `${raw.surface}|${raw.zone}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const n = count(raw.dead_click_count);
+		if (n) rows.push({ surface: raw.surface, zone: raw.zone, dead_click_count: n });
+	}
+	return rows.length ? rows : undefined;
+}
+
 export const UI_USAGE_EVENTS = [
 	"ao.surfaces.viewed",
 	"ao.features.first_used",
@@ -366,6 +554,8 @@ export function sanitizeUiUsageProperties(event: string, properties?: Properties
 			set("error_kind", oneOf(properties?.error_kind, ERROR_KINDS));
 			// A known daemon or provider code, never a message.
 			set("error_code", isErrorCode(properties?.error_code) ? properties.error_code : undefined);
+			// The catalog key of an error toast's title, never the title.
+			set("toast_key", isToastMessageKey(properties?.toast_key) ? properties.toast_key : undefined);
 			break;
 		}
 		case "ao.ui.usage_summary": {
@@ -377,6 +567,8 @@ export function sanitizeUiUsageProperties(event: string, properties?: Properties
 			if (properties?.flush_reason === "interval" || properties?.flush_reason === "startup") safe.flush_reason = properties.flush_reason;
 			set("surfaces", sanitizeSurfaceStats(properties?.surfaces));
 			set("controls", sanitizeControlStats(properties?.controls));
+			set("shortcuts", sanitizeShortcutStats(properties?.shortcuts));
+			set("dead_click_zones", sanitizeDeadClickZones(properties?.dead_click_zones));
 			break;
 		}
 	}

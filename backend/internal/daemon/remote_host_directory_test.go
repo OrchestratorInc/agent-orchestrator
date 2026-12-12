@@ -45,6 +45,41 @@ func TestPublishRemoteHostAddressUsesScopedDigestWithoutRedirects(t *testing.T) 
 	}
 }
 
+func TestBotKeyActiveStopsOnlyOnAClearNo(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, hash, body string
+		status           int
+		want             bool
+	}{
+		{"active", hash, `{"active":true}`, http.StatusOK, true},
+		{"revoked", hash, `{"active":false}`, http.StatusOK, false},
+		{"not listed", hash, `{"code":"unauthorized"}`, http.StatusUnauthorized, false},
+		{"older AO Cloud", hash, "404 page not found", http.StatusNotFound, true},
+		{"AO Cloud down", hash, "", http.StatusBadGateway, true},
+		{"not linked", "", `{"active":true}`, http.StatusOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := mobilebridge.Path(t.TempDir())
+			if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: tc.hash}); err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/cloud/v1/remote-hosts/h_test/bots/key-1" ||
+					r.Header.Get("Authorization") != "Bearer "+hash || !strings.Contains(r.Header.Get("X-AO-Host-Signature"), ".") {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			if got := botKeyActive(context.Background(), srv.Client(), srv.URL, "h_test", "key-1", path); got != tc.want {
+				t.Fatalf("active = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 type fakeQuickTunnel struct{}
 
 func (fakeQuickTunnel) Start(int) {}
@@ -105,4 +140,33 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(false)
+}
+
+func TestAccountListingAddressIsTheTailnetWhileUseTailscaleIsOn(t *testing.T) {
+	path := mobilebridge.Path(t.TempDir())
+	none := func() []string { return nil }
+	bridge := &controllers.BridgeService{
+		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
+		Tunnel: fakeQuickTunnel{}, PickLANHosts: none, PickTailscaleHosts: none,
+		QueryTS: func() mobilebridge.TailscaleInfo {
+			return mobilebridge.TailscaleInfo{Name: "mac.tail1234.ts.net", CertsEnabled: true}
+		},
+		ServeTarget: func() int { return 3011 },
+	}
+	hash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		useTailscale bool
+		want         string
+	}{
+		{false, "https://quick.trycloudflare.com:443"},
+		{true, "https://mac.tail1234.ts.net:443"},
+	} {
+		state := mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: hash, SecurePairing: true, UseTailscale: tc.useTailscale, NoPublicTunnel: tc.useTailscale}
+		if err := mobilebridge.Save(path, state); err != nil {
+			t.Fatal(err)
+		}
+		if got, gotHash := accountListingAddress(bridge); got != tc.want || gotHash != hash {
+			t.Errorf("useTailscale=%v: got %q, %q; want %q", tc.useTailscale, got, gotHash, tc.want)
+		}
+	}
 }

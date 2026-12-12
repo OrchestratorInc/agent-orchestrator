@@ -4,6 +4,7 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
+import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
 /**
@@ -36,9 +37,19 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 		const surface = surfaceRef.current;
 		const controls = actionsHost?.parentElement;
 		if (!surface || !controls) return;
-		const measure = () => surface.style.setProperty("--topbar-trailing-width", `${controls.getBoundingClientRect().width}px`);
-		measure();
-		const observer = new ResizeObserver(measure);
+		let lastWidth = -1;
+		const applyWidth = (width: number) => {
+			const rounded = Math.round(width * 2) / 2;
+			if (rounded === lastWidth) return;
+			lastWidth = rounded;
+			surface.style.setProperty("--topbar-trailing-width", `${rounded}px`);
+		};
+		applyWidth(controls.getBoundingClientRect().width);
+		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			const width = entry?.borderBoxSize?.[0]?.inlineSize ?? controls.getBoundingClientRect().width;
+			applyWidth(width);
+		});
 		observer.observe(controls);
 		return () => {
 			observer.disconnect();
@@ -85,7 +96,7 @@ function PageTopbarFrame({ className, ...props }: ComponentProps<"header">) {
 	return <header className={cn("flex h-toolbar w-full shrink-0 items-center", className)} data-telemetry-surface="topbar" style={dragStyle} {...props} />;
 }
 
-export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-none text-foreground whitespace-nowrap";
+export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-5 text-foreground whitespace-nowrap";
 
 export function PageTopbar({
 	lead,
@@ -99,8 +110,12 @@ export function PageTopbar({
 	actions?: ReactNode;
 }) {
 	const paddingLeft = usePageTopbarPaddingLeft();
+	// On macOS, the sidebar's live width, so the title's clearance
+	// (styles.css) follows the sidebar's animation instead of switching at once.
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform());
 	return (
 		<PageTopbarFrame
+			ref={clearanceRef}
 			className={cn("workspace-topbar-container center-panel-titlebar relative z-chrome gap-3 border-b border-border-strong pr-(--gap-topbar-control)", className)}
 			style={{ ...dragStyle, paddingLeft: isMacPlatform() ? undefined : paddingLeft }}
 			{...props}
@@ -155,6 +170,7 @@ export function PageTopbarActions({ className, children, ...props }: ComponentPr
  */
 export function SessionTabsTopbar({
 	className,
+	leading,
 	tabs,
 	tabsTrailing,
 	actions,
@@ -165,6 +181,8 @@ export function SessionTabsTopbar({
 	fullscreen = false,
 }: {
 	className?: string;
+	/** Sits right before the first tab (e.g. a bot's session: the way back to the bot). */
+	leading?: ReactNode;
 	tabs: ReactNode;
 	/** Sits right after the last tab (e.g. New terminal). */
 	tabsTrailing?: ReactNode;
@@ -186,6 +204,7 @@ export function SessionTabsTopbar({
 					ref={clearanceRef}
 					style={{ width: regionWidth }}
 				>
+					{leading}
 					{tabs}
 					{tabsTrailing ? (
 						<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-testid="session-tab-strip-action">

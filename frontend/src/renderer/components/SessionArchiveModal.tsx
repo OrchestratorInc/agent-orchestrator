@@ -273,7 +273,8 @@ export function SessionArchiveModal({
 	};
 
 	const restore = async (session: WorkspaceSession) => {
-		if (!restoreAvailable) return;
+		// A session that moved to Orchestrator Cloud continues there.
+		if (!restoreAvailable || session.movedTo || session.cloud?.movedAway) return;
 		const scope = resetKeyRef.current;
 		const generation = restoreGenerationRef.current;
 		const stillHere = () => generation === restoreGenerationRef.current && resetKeyRef.current === scope;
@@ -454,7 +455,7 @@ export function SessionArchiveModal({
 			>
 				<div className="contents" onKeyDown={onBodyKeyDown} ref={bodyRef}>
 					<CommandBar>
-						<Search className="size-icon-base shrink-0 text-muted-foreground" aria-hidden="true" />
+						<Search className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 						<input
 							aria-activedescendant={activeSession ? cellId(activeSession) : undefined}
 							aria-autocomplete="list"

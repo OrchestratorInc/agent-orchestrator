@@ -75,6 +75,9 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 			void queryClient.invalidateQueries({ queryKey: ["session-fork-options"] });
 			void navigate(sessionNavigateTarget(session.workspaceId, data.sessionId, session.hostId));
 		},
+		onSettled: () => {
+			inFlight.current = false;
+		},
 	});
 	const refusal = options.data?.refusal?.message;
 	const unavailable = !options.data?.allowed || fork.isPending;
@@ -82,7 +85,7 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 	const start = () => {
 		if (unavailable || inFlight.current) return;
 		inFlight.current = true;
-		fork.mutate(undefined, { onSettled: () => { inFlight.current = false; } });
+		fork.mutate();
 	};
 	return { refusal, unavailable, tooltip, start, pending: fork.isPending, error: fork.error, anyTurn: options.data?.anyTurn === true };
 }
@@ -118,7 +121,7 @@ function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSe
 					data-testid="fork-turn"
 					className={cn(fork.unavailable && "opacity-40")}
 				>
-					<GitFork aria-hidden="true" className={cn("size-3.5", fork.pending && "animate-pulse motion-reduce:animate-none")} />
+					<GitFork aria-hidden="true" className={cn("size-icon-sm", fork.pending && "animate-pulse motion-reduce:animate-none")} />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{fork.error ? fork.error.message : fork.tooltip}</TooltipContent>

@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useDeferredValue, useEffect, us
 // under a different name to avoid colliding with it.
 import { AppState as RNAppState } from "react-native";
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from "expo-network";
-import { shouldPoll } from "./appStatePoll";
+import { setAppStateForPolling, shouldPoll } from "./appStatePoll";
 import {
 	ApiError,
 	delegateTask,
@@ -30,13 +30,14 @@ import {
 	type SessionMode,
 	type SpawnAttachmentInput,
 } from "./api";
-import { hostMachineIdentity, isConfigured, machineIdentity, type ServerConfig } from "./config";
+import { hostMachineIdentity, isConfigured, loadConfig, machineIdentity, type ServerConfig } from "./config";
 import { createBoardSaver, loadBoard } from "./boardSnapshot";
 import { resolveActiveConfig, runtimeResolveDeps } from "./resolveConfig";
 import { pollIntervalFor } from "./pollInterval";
 import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRace, type ConnectOptions } from "./connectRuntime";
 import type { Endpoint } from "./endpoints";
 import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
+import { createLaunchConnect } from "./launchConnect";
 import { knowsRemoteAddress, learnRemoteAddress, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
 import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
@@ -75,10 +76,12 @@ import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummar
 import { createHostedRowsCache, type HostedOrchestrator, type HostedProject, type HostedSession } from "./hostedRows";
 import { reconcileRows } from "./rowSharing";
 import { machineAppearance } from "./machineAppearance";
+import { createResumeTimer } from "./resumeTiming";
 import { createConnectionWaiters, MachineUnreachableError, nextReach, reachConnection, reachIsLoading, UNKNOWN_REACH, type MachineReach, type ReachEvent } from "./machineConnection";
 import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, createCloudEnvironment, isCloudHost, type CloudEnvironment } from "./cloud/mapping";
-import { archiveCloudSession, launchCloudOrchestrator, renameCloudSession, restoreCloudSession, resumeCloudAgent, sendCloudMessage, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./cloud/actions";
+import { phoneFileStartDeps } from "./cloud/fileStartDeps";
+import { archiveCloudSession, type CloudFileStartProgress, launchCloudOrchestrator, renameCloudSession, restoreCloudSession, resumeCloudAgent, sendCloudMessage, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./cloud/actions";
 import { emulatedHostSnapshots, useEmulatedMachines } from "./emulatedMachines";
 import type { ApprovalMode } from "./spawnApproval";
 import { viewMachine } from "./viewMachine";
@@ -109,6 +112,8 @@ export type SpawnOptions = {
 	/** Mobile defaults to Chat; TUI remains an explicit compatibility choice. */
 	mode?: SessionMode;
 	clientRequestId?: string;
+	/** Told as a Cloud task's files go up, so a slow link shows progress. */
+	onUploadProgress?: (progress: CloudFileStartProgress) => void;
 };
 
 type AppState = {
@@ -241,6 +246,32 @@ type AppState = {
 };
 
 const AppContext = createContext<AppState | null>(null);
+
+const launchConnect = createLaunchConnect({
+	activeHost: () => activeHost(),
+	storedConfig: () => loadConfig(),
+	answers: (route) => endpointStillAnswers(route),
+	sessions: (route, signal) => getSessions(route, "all", { signal }),
+	now: Date.now,
+});
+
+/**
+ * Starts the launch's first look for the selected machine. Called by the root
+ * layout as the bundle loads, so it runs beside the fonts and the first render
+ * instead of after them. A launch in the background (a notification woke the
+ * app) asks nothing until the app is in front, as the poll does.
+ */
+export function startLaunchConnect(): void {
+	if (!shouldPoll(RNAppState.currentState)) return;
+	launchConnect.start();
+	// Its read is this stay in front's alone: it stops with it, as the poll's own
+	// does, even after the store has taken it.
+	const sub = RNAppState.addEventListener("change", (state) => {
+		if (shouldPoll(state)) return;
+		launchConnect.leftFront();
+		sub.remove();
+	});
+}
 
 export function useApp(): AppState {
 	const ctx = useContext(AppContext);
@@ -408,7 +439,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	cloudActionsRef.current = {
 		client: cloudState.client, org: cloudState.org, projects: cloudState.projects, connections: cloudState.connections,
 		chatHarnesses: cloudState.chatHarnesses, sessions: cloudState.sessions, upsertSession: cloudState.upsertSession, refreshSessions: cloudState.refreshSessions,
-		upsertProject: cloudState.upsertProject, scoped: cloudState.scoped,
+		upsertProject: cloudState.upsertProject, scoped: cloudState.scoped, files: phoneFileStartDeps,
 	};
 	const refreshCloudRef = useRef(cloudState.refresh);
 	refreshCloudRef.current = cloudState.refresh;
@@ -557,6 +588,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		mountedRef.current = true;
 		pollActiveRef.current = shouldPoll(RNAppState.currentState);
+		setAppStateForPolling(RNAppState.currentState);
 		return () => {
 			mountedRef.current = false;
 			pollActiveRef.current = false;
@@ -604,8 +636,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const lastReRaceAt = useRef(0);
 	// Set when the app returns to the foreground, consumed by the upgrade check.
 	const resumedRef = useRef(false);
+	// The verified route in use when the app left the foreground, and when it
+	// left. The return checks that route on its own beside the race (see
+	// reloadConfig's `resumeFrom`), and times the return (resumeTiming.ts).
+	const resumeRouteRef = useRef<ServerConfig | null>(null);
+	const backgroundedAtRef = useRef<number | null>(null);
+	// The resolution of the race a return (or the launch) started, while it runs.
+	const resumeRaceRef = useRef(0);
+	// Whether the launch has asked its stored route; only the first look does.
+	const launchRouteAsked = useRef(false);
+	const [resumeTimer] = useState(() => createResumeTimer({
+		now: Date.now,
+		capture: (props) => { mobileTelemetry()?.capture(MOBILE_EVENTS.resumeTimed, props); },
+	}));
 
-	const reloadConfig = useCallback(async (options?: ConnectOptions): Promise<ServerConfig | null> => {
+	const reloadConfig = useCallback(async (options?: ConnectOptions, resumeFrom?: ServerConfig | null): Promise<ServerConfig | null> => {
 		if (!mountedRef.current) return null;
 		const resolution = ++configResolution.current;
 		// Races the active machine's endpoints rather than reading one stored
@@ -619,6 +664,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		// failure that skipped every branch below must not leave it attempting.
 		let settled = false;
 		let attemptedHostId: string | null = null;
+		// The route from before leaving is asked who it is before anything is read
+		// from storage: the question carries no credential, and its answer is only
+		// used below once the selected machine is known to be the one it names.
+		const resumeAnswers = resumeFrom ? endpointStillAnswers(resumeFrom) : null;
 		try {
 			const selected = await activeHost();
 			if (resolution !== configResolution.current) return null;
@@ -649,10 +698,49 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// for the previous one is now its own runner's to settle (the waits
 				// are shared with useOtherHosts), or fails if it was forgotten.
 				moveReach("reset");
+				resumeTimer.cancel();
 			}
 			if (selected) {
 				attemptedHostId = selected.id;
 				moveReach("attempt");
+			}
+			// The route from before leaving, once its own check below put it in
+			// use; null when it did not answer or was not wanted.
+			let previousRoute: Promise<ServerConfig | null> | null = null;
+			// A launch has no route from before leaving. Its first look for the
+			// machine takes the route the last launch stored instead, rebuilt from
+			// the machine as it is paired now and already asked who it is since the
+			// bundle loaded (see launchConnect). Beside the race, never ahead of it.
+			const launching = !launchRouteAsked.current && !resumeFrom && !cfgRef.current && selected !== null;
+			if (selected) launchRouteAsked.current = true;
+			const askFirst: Promise<ServerConfig | null> | null = launching
+				? launchConnect.route(selected)
+				: resumeFrom && resumeAnswers && selected && resumeFrom.hostId === selected.id
+					? resumeAnswers.then((answers) => answers ? resumeFrom : null)
+					: null;
+			if (askFirst && selected) {
+				resumeRaceRef.current = resolution;
+				// The race below asks every endpoint, keeps the best for a grace
+				// window, then refreshes the advertised endpoints before handing a
+				// route back: on a slow link, seconds after the machine first
+				// answered. The route in use before leaving is asked who it is on
+				// its own meanwhile, and used as soon as it answers as this machine.
+				// That identity check is the one the race makes, so a LAN address
+				// that is now another machine's still gets nothing. The race goes on
+				// and can still move to a better route; its result replaces this one.
+				previousRoute = askFirst.then((route) => {
+					if (!route || !mountedRef.current || !pollActiveRef.current) return null;
+					// Superseded (another machine, leaving the app again), or the race
+					// already verified a route: that one stands.
+					if (resolution !== configResolution.current || cfgRef.current || selected.id !== route.hostId) return null;
+					cfgRef.current = route;
+					setConfig(route);
+					// Set with the config so the poll starts once, not again when the
+					// race's `finally` marks the resolution done.
+					setConfigResolved(true);
+					resumeTimer.connected(selected.id, "previous", route.endpointKind);
+					return route;
+				});
 			}
 			// Let every other paired machine connect while the selected one's
 			// endpoint race is still waiting for an unreachable LAN or tunnel.
@@ -671,6 +759,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				if (refusedInUse || (live === null && resolution === configResolution.current)) void reloadConfig(options);
 			});
 			if (resolution !== configResolution.current) return null;
+			// The race found nothing while the route from before leaving is still
+			// being asked: its answer decides, or a send waiting for this return
+			// would fail just before that route went into use.
+			if (!(c && isConfigured(c)) && previousRoute) {
+				const answered = await previousRoute;
+				if (resolution !== configResolution.current) return null;
+				if (answered && cfgRef.current === answered) c = answered;
+			}
 			// A re-check (a network change, the look for a better address) that
 			// found nothing must not cost a connection that still works: the one in
 			// use is asked once more, with the slow-link limit, before it goes.
@@ -690,9 +786,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				settled = true;
 				moveReach("unanswered");
 				connectionWaiters.reject(selected.id, new MachineUnreachableError(selected.name));
+				resumeTimer.unreachable(selected.id);
 			} else if (selected) {
 				settled = true;
 				moveReach("routed");
+				resumeTimer.connected(selected.id, "raced", c?.endpointKind);
 			}
 		// Keep the previous object when the endpoint has not actually changed.
 		// Resolution builds a fresh one every time, and the live conversation
@@ -709,6 +807,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (next !== prev) primaryLoadRef.current?.controller.abort();
 			cfgRef.current = next;
 			setConfig(next);
+			// Set with the config, not a storage read later in `finally`: the poll
+			// keys on both, so setting them apart started its first read, aborted
+			// it and sent it again on every launch.
+			setConfigResolved(true);
 			// Read alongside the config so a failure can be explained: a stored
 			// tunnel that no longer answers is a rotated hostname, not a machine
 			// that is merely out of range.
@@ -730,13 +832,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			recordLink("answered-error");
 			settled = true;
 			moveReach("unanswered");
-			if (attemptedHostId) connectionWaiters.reject(attemptedHostId, new AoError("HOST_INCOMPATIBLE", cause.message, { cause }));
+			if (attemptedHostId) {
+				connectionWaiters.reject(attemptedHostId, new AoError("HOST_INCOMPATIBLE", cause.message, { cause }));
+				resumeTimer.unreachable(attemptedHostId);
+			}
 			return null;
 		} finally {
+			if (resumeRaceRef.current === resolution) resumeRaceRef.current = 0;
 			if (resolution === configResolution.current) {
 				if (attemptedHostId && !settled) {
 					moveReach("unanswered");
 					connectionWaiters.reject(attemptedHostId, new MachineUnreachableError());
+					resumeTimer.unreachable(attemptedHostId);
 				}
 				setConfigResolved(true);
 				// An unreachable selected host must not hide other paired hosts.
@@ -746,10 +853,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				}
 			}
 		}
-	}, [recordLink, moveReach, connectionWaiters]);
+	}, [recordLink, moveReach, connectionWaiters, resumeTimer]);
 
 	useEffect(() => {
 		const sub = RNAppState.addEventListener("change", (state) => {
+			setAppStateForPolling(state);
 			const active = shouldPoll(state);
 			if (active === pollActiveRef.current) return;
 			pollActiveRef.current = active;
@@ -764,6 +872,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// does not: `machine` stays put, so its rows and every screen keyed on
 				// it stay mounted instead of falling back to a loader.
 				configResolution.current++;
+				// Kept to be asked again on return (see reloadConfig's `resumeFrom`),
+				// never used before it answers as this machine.
+				const route = cfgRef.current;
+				resumeRouteRef.current = route && isConfigured(route) && route.hostId && route.hostId === selectedHostIdRef.current ? route : null;
+				backgroundedAtRef.current = Date.now();
+				resumeTimer.backgrounded();
 				promotedConfigRef.current = null;
 				cfgRef.current = null;
 				setConfig(null);
@@ -777,12 +891,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				resumedRef.current = true;
 				// Failures from before the app went away say nothing about now.
 				resetLink();
-				void reloadConfig();
+				const previous = resumeRouteRef.current;
+				resumeRouteRef.current = null;
+				const selected = selectedHostIdRef.current;
+				if (selected) {
+					const awayMs = backgroundedAtRef.current === null ? 0 : Date.now() - backgroundedAtRef.current;
+					resumeTimer.start(selected, { awayMs, hadPreviousRoute: previous !== null });
+				}
+				void reloadConfig(undefined, previous);
 			}
 			setAppActive(active);
 		});
 		return () => sub.remove();
-	}, [reloadConfig, resetLink]);
+	}, [reloadConfig, resetLink, resumeTimer]);
 
 	// Anything waiting for the selected machine goes once the race verifies a route.
 	useEffect(() => {
@@ -980,6 +1101,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (isPhoneOffline(trustedNetwork())) return;
 			const resumed = resumedRef.current;
 			resumedRef.current = false;
+			// Set early by the route from before leaving: the return's own race is
+			// still running and is already trying every better route.
+			if (resumeRaceRef.current !== 0) return;
 			let known: Endpoint[] = [];
 			try {
 				known = (await activeHost())?.endpoints ?? [];
@@ -1066,7 +1190,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// getSessions returns projects, so don't fetch /projects again alongside
 			// it — that duplicate doubled the auth attempts spent per failing tick.
 			const startedAt = Date.now();
-			const sess = await getSessions(c, "all", { signal: controller.signal });
+			// The launch's first read may already be on its way (see launchConnect).
+			const sess = await (launchConnect.takeSessions(c) ?? getSessions(c, "all", { signal: controller.signal }));
 			// A poll that started against the previous pairing must not publish any
 			// of its board state after the user has moved to another machine.
 			if (!isCurrent()) return false;
@@ -1483,11 +1608,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	}, [activeProjectId, projects]);
 
 	const spawn = useCallback(
-		async ({ hostId, projectId, prompt, harness, model, effort, approvalMode, accountId, mode, attachments, clientRequestId }: SpawnOptions) => {
+		async ({ hostId, projectId, prompt, harness, model, effort, approvalMode, accountId, mode, attachments, clientRequestId, onUploadProgress }: SpawnOptions) => {
 			const resolvedMode = mode ?? "chat";
 			return trackFeature("spawn", async () => {
 				// Standalone on Cloud starts a standalone agent, which brings its own project.
-				if (isCloudHost(hostId)) return spawnCloudWorker(cloudActionsRef.current, { ...(projectId === STANDALONE_PROJECT ? { standalone: true } : { projectId }), prompt, harness, model, effort, approvalMode, mode: resolvedMode, attachments, clientRequestId });
+				if (isCloudHost(hostId)) return spawnCloudWorker(cloudActionsRef.current, { ...(projectId === STANDALONE_PROJECT ? { standalone: true } : { projectId }), prompt, harness, model, effort, approvalMode, mode: resolvedMode, attachments, clientRequestId, onProgress: onUploadProgress });
 				const c = requireConfig(hostId);
 				if (projectId === STANDALONE_PROJECT) {
 					const session = await spawnSession(c, { prompt, harness, model, effort, approvalMode, accountId, mode: resolvedMode, attachments, clientRequestId });
@@ -1517,7 +1642,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	);
 
 	const launchConductor = useCallback(
-		async (projectId: string, clean = false, mode: SessionMode = "chat", hostId?: string) =>
+		// No mode means "Chat where this machine can run it": see apiLaunchOrchestrator.
+		async (projectId: string, clean = false, mode?: SessionMode, hostId?: string) =>
 			trackFeature("conductor", async () => {
 				if (isCloudHost(hostId)) return launchCloudOrchestrator(cloudActionsRef.current, projectId, mode);
 				const c = requireConfig(hostId);
