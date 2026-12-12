@@ -1,3 +1,4 @@
+import { decodeHTMLAttribute } from "entities/decode";
 import type { ArtifactSnapshot } from "./api";
 import { pageFileReferences, servedPath } from "../../shared/artifacts/page-files";
 import { AoError } from "../../shared/telemetry/ao-error";
@@ -234,7 +235,7 @@ export function cloudPageFiles(pagePath: string, html: string, listed: ReadonlyA
 	const missing: string[] = [];
 	const seen = new Set<string>();
 	let skipped = 0;
-	for (const { url, svgUse } of pageFileReferences(html)) {
+	for (const { url, svgUse } of pageFileReferences(html, decodeHTMLAttribute)) {
 		const served = servedPath(url);
 		// A fragment, or an external or data URL: nothing of the page's to send.
 		if (served === null) continue;
