@@ -262,10 +262,15 @@ func acquireHostLock(dataDir, sessionID string) (func(), error) {
 		_ = os.Remove(path)
 		return nil, err
 	}
-	if err := f.Close(); err != nil {
+	// A provider may start only after the owner PID is on disk. This does
+	// not make lock acquisition and PID publication atomic; interrupted or
+	// legacy empty locks must still be treated as unknown ownership.
+	syncErr := f.Sync()
+	if err := errors.Join(syncErr, f.Close()); err != nil {
 		_ = os.Remove(path)
 		return nil, err
 	}
+	syncHostDir(dir)
 	return func() { _ = os.Remove(path) }, nil
 }
 
@@ -308,16 +313,35 @@ func writeDescriptor(dataDir string, d Descriptor) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".host.json.tmp-"+strconv.Itoa(os.Getpid()))
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".host.json.tmp-*")
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "host.json")
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	// Do not publish the filename before its contents are durable. A plain
+	// write followed by rename can expose a zero-byte file after a crash.
+	_, writeErr := tmp.Write(b)
+	if writeErr == nil {
+		writeErr = tmp.Sync()
+	}
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, "host.json")); err != nil {
+		return err
+	}
+	syncHostDir(dir)
+	return nil
+}
+
+// syncHostDir persists the directory entry where directory syncing is supported.
+// File contents must have been synced before publication; Windows and some
+// filesystems do not expose a usable directory sync through os.File.
+func syncHostDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
 }
 
 func randomToken() (string, error) {
@@ -441,6 +465,18 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	}
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
 		return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
+	} else if errors.Is(readErr, os.ErrNotExist) {
+		// Allow a concurrent starter the full window to publish its descriptor.
+		// A remaining lock makes ownership uncertain even without a descriptor.
+		path, err := lockPath(cfg.DataDir, cfg.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Lstat(path); err == nil {
+			return nil, errors.Errorf("%w: launch lock remains without a host descriptor", ErrOwnershipInconclusive)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Errorf("%w: inspect launch lock: %w", ErrOwnershipInconclusive, err)
+		}
 	}
 	return nil, hostStartError{err: errors.Errorf("start chat host: %w", lastErr)}
 }
