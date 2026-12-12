@@ -10034,7 +10034,6 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
-[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
