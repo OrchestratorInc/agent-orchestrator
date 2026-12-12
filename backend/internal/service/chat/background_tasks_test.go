@@ -1243,7 +1243,7 @@ func TestBackgroundTasksChangeInvalidatesInFlightRead(t *testing.T) {
 		t.Fatal("missing change during read")
 	}
 	conv.tasks = nil
-	h.advance(20 * time.Second)
+	h.advance(7 * time.Second)
 	read(0)
 	conv.changed()
 	select {

@@ -99,8 +99,8 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
 		if out.Watching {
-			// A cached sample plus the client's 20 s recovery interval must fit within 30 s.
-			cacheFor = 8 * time.Second
+			// Leave room for the 20 s recovery interval and 3 s read timeout before tasks expire at 30 s.
+			cacheFor = 6 * time.Second
 		}
 		if controller.backgroundErr != nil {
 			cacheFor = 5 * time.Second
