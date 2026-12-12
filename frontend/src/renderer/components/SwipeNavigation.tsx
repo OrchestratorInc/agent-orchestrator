@@ -207,21 +207,28 @@ export function SwipeNavigation({
 			navigate(ended.offset);
 		};
 
+		const yieldGesture = () => {
+			if (!gesture || gesture.mode === "owned") return;
+			gesture.mode = "owned";
+			gesture.flick = false;
+			release();
+		};
+
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Shift") yieldGesture();
+		};
+
 		// Runs after the event's own handlers, which the capture listener cannot
 		// see: one that claimed the swipe took it, even on its last event. A
 		// prevented default says nothing here; modal scroll locks prevent every
 		// wheel event that cannot scroll.
 		const afterWheel = () => {
 			if (!gesture) return;
-			const taken = swipeClaimed();
 			// Including a flick decided on this event: its momentum tail stays owned.
-			if (taken && gesture.mode !== "owned") {
-				gesture.mode = "owned";
-				release();
-			}
+			if (swipeClaimed()) return yieldGesture();
 			if (!gesture.flick) return;
 			gesture.flick = false;
-			if (!taken) navigate(gesture.offset);
+			navigate(gesture.offset);
 		};
 
 		const onWheel = (event: WheelEvent) => {
@@ -256,12 +263,11 @@ export function SwipeNavigation({
 					scrollers: owned ? [] : horizontalScrollers(path, container),
 				};
 			}
+			if (event.shiftKey) return yieldGesture();
 			if (gesture.mode === "done" || gesture.mode === "owned") return;
 			// Content that scrolled with the swipe, or a handler that claimed it, keeps it.
 			if (swipeClaimed() || gesture.scrollers.some(([el, start]) => el.scrollLeft !== start)) {
-				gesture.mode = "owned";
-				release();
-				return;
+				return yieldGesture();
 			}
 
 			let deltaX = event.deltaX;
@@ -325,10 +331,12 @@ export function SwipeNavigation({
 		// starts, so the rest of one that began elsewhere is known to be its tail.
 		window.addEventListener("wheel", onWheel, { capture: true, passive: true });
 		window.addEventListener("wheel", afterWheel, { passive: true });
+		window.addEventListener("keydown", onKeyDown, true);
 		return () => {
 			stopPhases();
 			window.removeEventListener("wheel", onWheel, { capture: true });
 			window.removeEventListener("wheel", afterWheel);
+			window.removeEventListener("keydown", onKeyDown, true);
 			window.clearTimeout(idleTimer);
 			cancelAnimationFrame(frame);
 		};
