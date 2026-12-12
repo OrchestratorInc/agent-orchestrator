@@ -1134,19 +1134,20 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	}
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
+	// opencode is absent: it is device-only, its account is the computer's own
+	// login rather than a folder with a sign-in, and LoginArgv refuses every
+	// sign-in, so no terminal is ever opened for one and no title is used.
 	title := map[domain.AgentAccountProvider]string{
-		domain.AgentAccountProviderClaude:   "Add Claude account",
-		domain.AgentAccountProviderCodex:    "Add Codex account",
-		domain.AgentAccountProviderAgy:      "Add AGY account",
-		domain.AgentAccountProviderOpencode: "Add OpenCode account",
+		domain.AgentAccountProviderClaude: "Add Claude account",
+		domain.AgentAccountProviderCodex:  "Add Codex account",
+		domain.AgentAccountProviderAgy:    "Add AGY account",
 	}[p]
 	if account != nil {
 		home = account.Home
 		title = map[domain.AgentAccountProvider]string{
-			domain.AgentAccountProviderClaude:   "Sign in to Claude account",
-			domain.AgentAccountProviderCodex:    "Sign in to Codex account",
-			domain.AgentAccountProviderAgy:      "Sign in to AGY account",
-			domain.AgentAccountProviderOpencode: "Sign in to OpenCode account",
+			domain.AgentAccountProviderClaude: "Sign in to Claude account",
+			domain.AgentAccountProviderCodex:  "Sign in to Codex account",
+			domain.AgentAccountProviderAgy:    "Sign in to AGY account",
 		}[p]
 	}
 	// A saved account's folder is never removed here; only a new one is.
