@@ -103,7 +103,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	repos := map[string][]branchTarget{}
 	live := map[domain.SessionID]bool{}
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
+		if rec.IsTerminated || rec.Kind == domain.KindSubagent || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
 			continue
 		}
 		live[rec.ID] = true

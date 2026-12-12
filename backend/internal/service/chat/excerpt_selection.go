@@ -21,15 +21,30 @@ import (
 // Markdown. Verify against readable text from the durable source, never against
 // a client-supplied rendering of that source.
 func sourceContainsExcerptSelection(source domain.ConversationMessage, selection string) bool {
-	needle := normalizeExcerptWhitespace(selection)
-	if needle == "" {
-		return false
+	return excerptSelectionMatcher(source)(selection)
+}
+
+// excerptSelectionMatcher renders the source at most once per form, however many selections it checks.
+func excerptSelectionMatcher(source domain.ConversationMessage) func(selection string) bool {
+	var plain, rendered, native *string
+	readable := func(cached **string, build func() string) string {
+		if *cached == nil {
+			text := normalizeExcerptWhitespace(build())
+			*cached = &text
+		}
+		return **cached
 	}
-	if source.Role != domain.MessageRoleAssistant {
-		return strings.Contains(normalizeExcerptWhitespace(source.Text), needle)
+	return func(selection string) bool {
+		needle := normalizeExcerptWhitespace(selection)
+		if needle == "" {
+			return false
+		}
+		if source.Role != domain.MessageRoleAssistant {
+			return strings.Contains(readable(&plain, func() string { return source.Text }), needle)
+		}
+		return strings.Contains(readable(&rendered, func() string { return renderedExcerptText(source.Text) }), needle) ||
+			strings.Contains(readable(&native, func() string { return renderedExcerptTextWithMarkers(source.Text, true) }), needle)
 	}
-	return strings.Contains(normalizeExcerptWhitespace(renderedExcerptText(source.Text)), needle) ||
-		strings.Contains(normalizeExcerptWhitespace(renderedExcerptTextWithMarkers(source.Text, true)), needle)
 }
 
 func normalizeExcerptWhitespace(text string) string {

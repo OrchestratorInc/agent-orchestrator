@@ -107,7 +107,7 @@ type recordingLauncher struct {
 	drained  []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -2151,7 +2151,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
 	return "", nil
 }
 

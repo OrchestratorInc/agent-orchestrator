@@ -272,6 +272,7 @@ type sessionLifecycle interface {
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
+	HibernateIdleSubagents(ctx context.Context) error
 	// ReconcileWorkspaceCleanup finishes interrupted workspace cleanups and
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
@@ -925,9 +926,10 @@ func (c chatLauncher) RelaySessionChatTurn(ctx context.Context, id domain.Sessio
 	return c.svc.RelaySessionChatTurn(ctx, id, text, clientMessageID, options)
 }
 
-func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
+		SenderSessionID:    string(sender),
 		SpawnOpeningPrompt: true,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,

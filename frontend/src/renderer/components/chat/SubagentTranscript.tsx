@@ -13,7 +13,8 @@ import { cn } from "../../lib/utils";
 import { ActivityRun } from "./ActivityRun";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { LiveResponseStatus, liveTaskLabel } from "./ChatTimelineItems";
-import { isChildMessage, stepSections, type Subagent } from "./subagent-team";
+import { SubagentTeam } from "./SubagentTeam";
+import { isChildMessage, stepSections, type NestedSubagents, type Subagent } from "./subagent-team";
 
 /** A prompt longer than this starts folded, like a long message from another agent. */
 const PROMPT_FOLD_CHARS = 360;
@@ -21,17 +22,20 @@ const PROMPT_FOLD_LINES = 6;
 
 export function SubagentTranscript({
 	agent,
+	nested,
 	disclosureKey,
 	disclosureOverrides,
 	onDisclosureChange,
 }: {
 	agent: Subagent;
+	/** The subagents this one started, listed where it started them. */
+	nested?: NestedSubagents;
 	disclosureKey: string;
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const sections = useMemo(() => stepSections(agent.steps), [agent.steps]);
+	const sections = useMemo(() => stepSections(agent.steps, nested?.launches), [agent.steps, nested]);
 	const working = agent.state === "working";
 	const empty = !working && sections.length === 0 && !agent.report && !agent.error;
 	// The live row names the step the child is on, as a turn's does; what it writes is prose, not a step.
@@ -47,6 +51,17 @@ export function SubagentTranscript({
 					<ChatMarkdown key={section.key} text={section.text} />
 				) : section.kind === "sent" ? (
 					<SubagentPrompt key={section.key} prompt={section.text} labelled={false} />
+				) : section.kind === "team" && nested ? (
+					<SubagentTeam
+						key={section.key}
+						launches={nested.launches.filter((launch) => section.steps.some((step) => step.id === launch.id))}
+						steps={nested.steps}
+						live={nested.live}
+						harness={agent.harness}
+						disclosureKey={`${disclosureKey}:${section.key}`}
+						disclosureOverrides={disclosureOverrides}
+						onDisclosureChange={onDisclosureChange}
+					/>
 				) : (
 					<ActivityRun
 						key={section.key}
