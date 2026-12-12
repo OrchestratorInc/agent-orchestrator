@@ -287,11 +287,18 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 			wrapper: ({ children }) => createElement(QueryClientProvider, { client: queryClient }, children),
 		});
 		try {
-			for (let i = 0; i < 14; i++) {
+			for (let i = 0; i < 26; i++) {
 				await act(async () => { await vi.advanceTimersByTimeAsync(170); });
 				queryClient.setQueryData(key, workspace(files, { workspaceVersion: `edit-${i}` }));
 				view.rerender();
 				if (i === 9) expect(revisions()).toHaveLength(1);
+				if (i === 13) {
+					expect(revisions()).toHaveLength(0);
+					expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
+					queryClient.setQueryData(unused.queryKey, unused.state.data);
+					await queryClient.invalidateQueries({ queryKey: unused.queryKey, exact: true, refetchType: "none" });
+					expect(queryClient.getQueryState(unused.queryKey)?.isInvalidated).toBe(true);
+				}
 			}
 			expect(revisions()).toHaveLength(0);
 			expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
