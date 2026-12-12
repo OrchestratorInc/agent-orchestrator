@@ -2192,3 +2192,37 @@ describe("composer add menu", () => {
 		expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
 	});
 });
+
+// agy acp has no mode that never asks, so AO runs its auto tiers in accept-edits.
+describe("agy acp approval under AO's auto tiers", () => {
+	const agyACPMode = (currentValue: string): ChatConfigOption => ({
+		id: "mode", name: "Mode", category: "mode", type: "select", currentValue,
+		choices: [
+			{ value: "default", name: "Default", permissionMode: "default" },
+			{ value: "accept-edits", name: "Accept edits", permissionMode: "accept-edits" },
+		],
+	});
+
+	it.each(["auto", "bypass-permissions"] as const)("shows %s as Auto-approve rather than the echoed accept-edits", (approvalMode) => {
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[agyACPMode("accept-edits")]} onChange={vi.fn()} onChangeConfigOption={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent("Auto-approve");
+	});
+
+	it("sets AO's auto approval when Auto-approve is picked, and the provider mode for the others", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const onChangeConfigOption = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[agyACPMode("accept-edits")]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Accept edits");
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" });
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
+		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "default" });
+	});
+});
