@@ -1,22 +1,14 @@
-import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark, SpinningIcon } from "@/components/app-icons";
+import { CircleAlert, GitMerge, GitPullRequest, QuestionMark } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 
-// The icons a row or a collapsed project can show, plus the working
-// spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
-// Each state has its own glyph, so colour is never the only difference: an
-// amber question mark is the agent asking you something, a red alert is
-// something to fix (CI, conflicts, changes requested), an amber alert (the
-// same amber, a different shape) is a person's review next, a green pull
-// request is ready to merge. A question is not an error, so it never takes the
-// red. A row's blue spinner (working) and its dot are drawn by
-// SessionActivityGlyph.
+const SPINNER_SPOKES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
+
 export const SESSION_MARKER_ICONS = {
 	input: { Icon: QuestionMark, tone: "text-status-in-review" },
 	attention: { Icon: CircleAlert, tone: "text-destructive" },
 	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
 	review: { Icon: CircleAlert, tone: "text-status-in-review" },
-	// Done, so it sits a step below the colours that ask something of you.
 	merged: { Icon: GitMerge, tone: "text-status-merged" },
 } as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;
 
@@ -36,19 +28,42 @@ export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
 	);
 }
 
-// The spinner and the dot: a blue spinner while the agent works, a filled grey
-// dot for a session that changed since the user last opened it, a hollow grey
-// ring otherwise.
+let workingRowObserver: IntersectionObserver | undefined;
+
+function observeWorkingRow(spinner: HTMLSpanElement | null) {
+	if (!spinner || typeof IntersectionObserver === "undefined") return;
+	const row = spinner.closest("[data-session-row]");
+	if (!row) return;
+	const margin = { rootMargin: "180px 0px", scrollMargin: "180px 0px" };
+	workingRowObserver ??= new IntersectionObserver((entries) => {
+		for (const { target, isIntersecting } of entries) {
+			if (target.querySelector("[data-session-spinner]")) target.toggleAttribute("data-working-offscreen", !isIntersecting);
+		}
+	}, margin);
+	workingRowObserver.observe(row);
+	return () => {
+		workingRowObserver?.unobserve(row);
+		row.removeAttribute("data-working-offscreen");
+	};
+}
+
 export function SessionActivityGlyph({ state, ...rest }: {
-	state: "working" | "unread" | "read";
+	state: "working" | "fixing_ci" | "unread" | "read";
 } & Record<`data-${string}`, string | undefined>) {
-	if (state === "working") {
+	if (state === "working" || state === "fixing_ci") {
 		return (
-			<SpinningIcon
-				className="-mx-0.5 size-icon-xs animate-spin text-status-working motion-reduce:animate-none"
-				icon={LoaderCircle}
+			<span
+				ref={rest["data-session-spinner"] !== undefined ? observeWorkingRow : undefined}
+				className={cn(
+					"session-spinner -mx-0.5 size-icon-xs",
+					state === "fixing_ci" ? "text-status-validating" : "text-status-working",
+				)}
 				{...rest}
-			/>
+			>
+				{SPINNER_SPOKES.map((spoke) => (
+					<span key={spoke} />
+				))}
+			</span>
 		);
 	}
 	return (

@@ -13,6 +13,7 @@ import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls,
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { rememberSharedSessions } from "../lib/shared-session-memory";
+import { cloudSessionWebLink } from "../lib/session-links";
 import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
@@ -109,10 +110,13 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
  * Sessions without a bot get none of these keys.
  */
 export function botSessionFields(
-	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId">,
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId" | "ownerName">,
 	botHomeIds?: ReadonlySet<string>,
-): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId"> {
-	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
+): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId" | "ownerName"> {
+	const parent = {
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+	};
 	if (session.kind === "bot") return { ...parent, botHome: true };
 	return {
 		...parent,
@@ -142,6 +146,7 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,
@@ -195,6 +200,7 @@ export function toWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -256,6 +262,7 @@ function toLocalWorkspaceSession(
 	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId,
@@ -309,6 +316,7 @@ function toLocalWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -674,6 +682,7 @@ export function toCloudWorkspaceSession(
 ): WorkspaceSession {
 	return {
 		id: session.id,
+		url: cloudSessionWebLink(session.projectId, session.id, orgId),
 		// The terminal pane only mounts for a session that has a terminal handle.
 		// A cloud session's PTY is addressed by the session id over its ticketed
 		// CP WebSocket, so the session id is its handle.
@@ -703,6 +712,7 @@ export function toCloudWorkspaceSession(
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -932,12 +942,13 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
-			subscribed: options.subscribed,
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(orgId ?? "", session.id, { signal })).artifacts),
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 		combine: queryResultsData,
 	});
 	// A session keeps its last good list while a new version loads or after a
@@ -1111,21 +1122,25 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteProjectsQueryKey(hostId),
 			queryFn: () => fetchRemoteProjects(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	const sessions = useQueries({
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteSessionsQueryKey(hostId),
 			queryFn: () => fetchRemoteSessions(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	// Pins removed here that the host has not confirmed yet (it may be offline).
 	const unpins = useRemoteUnpinStore((state) => state.unpins);
@@ -1162,11 +1177,14 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	const loadedProjectHostIds = useStableArray(live((index) => projects[index]?.data !== undefined));
 	const loadedSessionHostIds = useStableArray(live((index) => sessions[index]?.data !== undefined));
 	const failedHostIds = useStableArray(live((index) => Boolean(projects[index]?.isError || sessions[index]?.isError)));
+	// Connected hosts whose first read is still on its way.
+	const pendingHostIds = useStableArray(live((index) => Boolean(projects[index]?.isLoading || sessions[index]?.isLoading)));
 	return {
 		data,
 		loadedProjectHostIds,
 		loadedSessionHostIds,
 		failedHostIds,
+		pendingHostIds,
 		refetch: () => Promise.all([...projects, ...sessions].map((query) => query.refetch())),
 	};
 }

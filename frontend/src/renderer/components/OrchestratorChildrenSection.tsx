@@ -631,7 +631,7 @@ function WorkerRow({
 			<Pressable
 				aria-label={t("inspector.workersRowLabel", { name: child.title, state })}
 				className={cn(
-					"flex w-full min-w-0 cursor-pointer gap-2 px-2.5 focus-visible:bg-foreground/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+					"flex w-full min-w-0 gap-2 px-2.5 focus-visible:bg-foreground/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
 					compact ? "h-8 items-center" : "items-start py-2",
 				)}
 				data-worker-id={child.id}

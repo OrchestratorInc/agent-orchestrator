@@ -4,7 +4,7 @@ import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
-import { newDesktopUiStorageKey } from "../lib/new-desktop-ui";
+import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
@@ -34,6 +34,7 @@ export type { Theme, ThemePreference, ThemeStyle } from "../lib/theme";
 export { readStoredThemePreference, readStoredThemeStyle, resolveTheme } from "../lib/theme";
 
 export type ChatSendKeyMode = "enter" | "mod-enter";
+export type ChatFollowUpMode = "queue" | "steer";
 /**
  * How a bot's chat is drawn: its replies in bubbles, or the full chat with every step.
  * A view of the same conversation; switching it never changes the session.
@@ -108,7 +109,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -355,11 +356,10 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Appearance preference, on by default. */
-	newDesktopUi: boolean;
+	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
+	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default on; only an explicit "false" turns it off. */
 	modularSidebar: boolean;
 	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
 	leftSidebarV2: boolean;
@@ -380,6 +380,7 @@ export type UiState = {
 	terminalSelectHintShown: boolean;
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
+	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
 	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
@@ -398,6 +399,10 @@ export type UiState = {
 	// running in the background. The board renders a progress banner and gates
 	// session actions until the spawn settles, instead of blocking navigation.
 	provisioningProjectIds: ReadonlySet<string>;
+	// This launch opened straight onto first-run onboarding, over the startup
+	// screen, until the onboarding closes.
+	firstRunLaunch: boolean;
+	endFirstRunLaunch: () => void;
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
@@ -424,6 +429,12 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
+	newChatResetNonce: number;
+	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
+	newChatPageKey: number;
+	// Sends left to start their sessions in the background, shown on the new chat page of their host.
+	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -470,7 +481,7 @@ export type UiState = {
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
-	setNewDesktopUi: (enabled: boolean) => void;
+	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
 	setLeftSidebarV2: (enabled: boolean) => void;
@@ -480,6 +491,7 @@ export type UiState = {
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
+	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
 	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
@@ -615,6 +627,7 @@ const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
+const chatFollowUpModeStorageKey = "ao.chatFollowUpMode";
 const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
@@ -668,6 +681,10 @@ function initialProjectAvatars() {
 
 function initialChatSendKeyMode(): ChatSendKeyMode {
 	return getLocalStorage()?.getItem(chatSendKeyModeStorageKey) === "mod-enter" ? "mod-enter" : "enter";
+}
+
+function initialChatFollowUpMode(): ChatFollowUpMode {
+	return getLocalStorage()?.getItem(chatFollowUpModeStorageKey) === "steer" ? "steer" : "queue";
 }
 
 /** The bots set to the full chat; anything unreadable or unknown reads as Bubbles. */
@@ -826,9 +843,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
+	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -836,6 +853,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalClickMode: initialTerminalClickMode(),
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
+	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
 	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
@@ -845,6 +863,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
+	firstRunLaunch: aoBridge.appState?.firstRunLaunch?.() === true,
+	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
 	projectClickOrchestratorNoticeOpen: false,
@@ -861,6 +881,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newChatResetNonce: 0,
+	newChatPageKey: 0,
+	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
@@ -979,9 +1002,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(splitPanesStorageKey, String(splitPanes));
 		set({ splitPanes });
 	},
-	setNewDesktopUi: (newDesktopUi) => {
-		getLocalStorage()?.setItem(newDesktopUiStorageKey, String(newDesktopUi));
-		set({ newDesktopUi });
+	setPointerCursor: (pointerCursor) => {
+		try {
+			getLocalStorage()?.setItem(pointerCursorStorageKey, String(pointerCursor));
+		} catch {
+			// Best effort: the choice still applies for this run.
+		}
+		applyPointerCursor(pointerCursor);
+		set({ pointerCursor });
 	},
 	setPRView: (prView) => {
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
@@ -1052,6 +1080,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setChatSendKeyMode: (chatSendKeyMode) => {
 		getLocalStorage()?.setItem(chatSendKeyModeStorageKey, chatSendKeyMode);
 		set({ chatSendKeyMode });
+	},
+	setChatFollowUpMode: (chatFollowUpMode) => {
+		getLocalStorage()?.setItem(chatFollowUpModeStorageKey, chatFollowUpMode);
+		set({ chatFollowUpMode });
 	},
 	setBotChatStyle: (botId, style) => {
 		// Only the full chat is kept: Bubbles is what a bot not in the list opens in.

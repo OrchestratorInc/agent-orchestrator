@@ -112,10 +112,12 @@ type taskExitError struct {
 	code  int
 	msg   string
 	cause error
+	hint  string
 }
 
-func (e taskExitError) Error() string { return e.msg }
-func (e taskExitError) Unwrap() error { return e.cause }
+func (e taskExitError) Error() string     { return e.msg }
+func (e taskExitError) Unwrap() error     { return e.cause }
+func (e taskExitError) errorHint() string { return e.hint }
 
 type taskStartOptions struct {
 	project string
@@ -154,7 +156,7 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return usageError{fmt.Errorf("unknown command %q for %q; run `ao task --help`", args[0], cmd.CommandPath())}
+				return usageError{unknownSubcommand(cmd, args[0])}
 			}
 			return cmd.Help()
 		},
@@ -217,7 +219,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
-	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -235,7 +237,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -260,7 +262,7 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -411,6 +413,13 @@ func parseTaskID(raw string) (taskID, error) {
 
 func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 	res.Fix = c.onHost(res.Fix)
+	if res.Fix == "" {
+		hint, fromDaemon := findHint(res.cause)
+		if fromDaemon {
+			hint = c.onHost(hint)
+		}
+		res.Fix = hint
+	}
 	if res.SessionIDs == nil {
 		res.SessionIDs = []string{}
 	}
@@ -456,23 +465,20 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 		}
 	}
 	msg := res.Reason
-	if res.Fix != "" {
-		msg += "; " + res.Fix
-	}
 	switch res.Status {
 	case taskStatusFailed:
-		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause}
+		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause, hint: res.Fix}
 	case taskStatusNeedsInput:
-		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
+		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg, hint: res.Fix}
 	}
 	if res.waitTimedOut {
 		// Submitted, not confirmed before --timeout ran out: never a retry.
-		return taskExitError{code: taskExitStillQueued, msg: "task not confirmed in time: " + msg}
+		return taskExitError{code: taskExitStillQueued, msg: "task not confirmed in time: " + msg, hint: res.Fix}
 	}
 	if res.waitInterrupted {
 		// Same contract as a queued timeout: submitted, not yet confirmed,
 		// and must not be started again.
-		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg}
+		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg, hint: res.Fix}
 	}
 	return nil
 }

@@ -375,7 +375,7 @@ export function PeopleField({
 									aria-selected={index === highlight}
 									aria-disabled={option.disabled || undefined}
 									className={cn(
-										"flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-control",
+										"flex min-h-8 items-center gap-2.5 rounded-md px-2 py-1.5 text-control",
 										option.disabled ? "text-muted-foreground" : "text-foreground",
 										index === highlight && !option.disabled ? "bg-foreground/10" : "",
 									)}
