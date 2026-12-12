@@ -299,6 +299,13 @@ type sessionLifecycle interface {
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
+	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
+	// again and asks each to continue; the version refresh sweep drives it.
+	ResumeAfterQuit(ctx context.Context) error
+	// NoteInterruptedWork records the sessions the last run left mid-turn and
+	// the orchestrators it left running, by a quit or a crash, for
+	// ResumeAfterQuit. It runs once at startup, before agents are marked exited.
+	NoteInterruptedWork(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)

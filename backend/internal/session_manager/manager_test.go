@@ -2783,6 +2783,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 
 func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports.Agent) (*Manager, *fakeStore, *fakeWorkspace) {
 	t.Helper()
+	return newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+}
+
+// newExitedResumeManagerWith is newExitedResumeManager with a messenger the
+// test keeps, to read what was sent.
+func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent ports.Agent, messenger *fakeMessenger) (*Manager, *fakeStore, *fakeWorkspace) {
+	t.Helper()
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	st.sessions["mer-1"] = domain.SessionRecord{
@@ -2803,7 +2810,7 @@ func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports
 	ws := &fakeWorkspace{}
 	m := New(Deps{
 		Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
-		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+		Messenger: messenger, Lifecycle: &fakeLCM{store: st},
 		DataDir:     t.TempDir(),
 		LookPath:    func(string) (string, error) { return "/bin/true", nil },
 		Executable:  func() (string, error) { return "/opt/ao", nil },
