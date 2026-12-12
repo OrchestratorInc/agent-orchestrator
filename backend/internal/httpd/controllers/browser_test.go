@@ -189,6 +189,18 @@ func TestBrowserCommandValidationAndErrors(t *testing.T) {
 	}
 }
 
+func TestBrowserLendErrorsAre503(t *testing.T) {
+	runtime := &fakeBrowserRuntime{}
+	srv := browserServer(t, runtime)
+	for _, code := range []string{"LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED"} {
+		runtime.err = browserruntime.CommandError{Code: code, Message: "MacBook Pro is not connected. Open Orchestrator on MacBook Pro, or turn off its row."}
+		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"snapshot"}`)
+		if status != http.StatusServiceUnavailable || !containsAll(body, `"code":"`+code+`"`, `"message":"MacBook Pro is not connected. Open Orchestrator on MacBook Pro, or turn off its row."`) {
+			t.Fatalf("%s = %d body=%s", code, status, body)
+		}
+	}
+}
+
 func containsAll(body []byte, parts ...string) bool {
 	value := string(body)
 	for _, part := range parts {

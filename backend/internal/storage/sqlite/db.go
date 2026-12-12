@@ -54,8 +54,9 @@ const readOnlyPragmas = "?mode=ro" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=foreign_keys(ON)"
 
-// maxReaders caps the reader pool. WAL allows many concurrent readers.
-const maxReaders = 8
+// maxReaders caps the reader pool. Each connection keeps its own parsed copy of
+// the schema, about 6 MB, which stays allocated while any connection is open.
+const maxReaders = 2
 
 // databaseURI preserves filesystem characters instead of interpreting them as
 // SQLite URI parameters/fragments. Both pools and read-only opens must address

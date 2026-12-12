@@ -46,6 +46,12 @@ type runtime interface {
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
 }
 
+// Lender is the runtime a lending Mac serves while its browser row is on.
+type Lender interface {
+	runtime
+	Serving(kind string) (mac string, on bool)
+}
+
 // Service validates worker ownership and lifecycle state before dispatching to
 // the session's browser runtime: the Electron panel by default, or the user's
 // Chrome through the AO extension when the session chose it.
@@ -64,6 +70,7 @@ type Service struct {
 	// so a stuck read (a hidden tab's capture) never delays the prompt.
 	describeTimeout time.Duration
 	remote          RemoteBrowser
+	lender          Lender
 	// approvalsErr is why the gate could not load. While set, actions that
 	// may need approval are refused rather than run unasked.
 	approvalsErr error
@@ -85,13 +92,31 @@ func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logg
 	s.log = log
 }
 
+// UseLender runs this computer's browser steps on a lending Mac while its
+// browser row is on.
+func (s *Service) UseLender(l Lender) {
+	s.lender = l
+}
+
+func (s *Service) lent() (string, bool) {
+	if s.lender == nil {
+		return "", false
+	}
+	return s.lender.Serving("browser")
+}
+
 // Status returns transport state after validating the session owner.
 func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error) {
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return browserruntime.Status{}, err
 	}
 	target := s.targetFor(sessionID)
-	status := s.runtimeFor(target).Status()
+	var status browserruntime.Status
+	if _, on := s.lent(); on {
+		status = s.lender.Status()
+	} else {
+		status = s.runtimeFor(target).Status()
+	}
 	status.Target = target
 	return status, nil
 }
@@ -145,6 +170,13 @@ func (s *Service) Execute(
 			return browserruntime.Result{}, action, err
 		}
 		result, err := s.runtime.Execute(ctx, sessionID, action, args)
+		return result, action, err
+	}
+	if mac, on := s.lent(); on {
+		if _, ok := credentialActions[action]; ok {
+			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
+		}
+		result, err := s.lender.Execute(ctx, sessionID, action, args)
 		return result, action, err
 	}
 	target := s.targetFor(sessionID)
@@ -230,10 +262,11 @@ type sessionDestroyer interface {
 type Lifecycle struct {
 	Panel   sessionDestroyer
 	Chrome  sessionDestroyer
+	Lender  sessionDestroyer
 	Targets *TargetStore
 }
 
-// DestroySession releases the session in both runtimes.
+// DestroySession releases the session in every runtime that may hold it.
 func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
 	var errs []error
 	if l.Panel != nil {
@@ -241,6 +274,9 @@ func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionI
 	}
 	if l.Chrome != nil {
 		errs = append(errs, l.Chrome.DestroySession(ctx, sessionID))
+	}
+	if l.Lender != nil {
+		errs = append(errs, l.Lender.DestroySession(ctx, sessionID))
 	}
 	errs = append(errs, l.Targets.Delete(sessionID))
 	return errors.Join(errs...)

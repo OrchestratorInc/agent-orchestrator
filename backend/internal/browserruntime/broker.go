@@ -97,6 +97,8 @@ type Status struct {
 	ClientVersion string
 	// Target is set by the session router: which browser the session uses.
 	Target string
+	// RunsOn names the lending Mac while one serves this runtime.
+	RunsOn string
 }
 
 // Command is one session-scoped operation sent to the Electron browser runtime.
@@ -140,6 +142,7 @@ type wireMessage struct {
 	OK            bool                   `json:"ok,omitempty"`
 	Result        json.RawMessage        `json:"result,omitempty"`
 	Error         *CommandError          `json:"error,omitempty"`
+	Rows          []string               `json:"rows,omitempty"`
 }
 
 type pendingResult struct {
@@ -158,6 +161,7 @@ type Broker struct {
 	connectedAt       time.Time
 	pending           map[string]chan pendingResult
 	writeGate         chan struct{}
+	writing           net.Conn
 	connectionChanged chan struct{}
 	token             string
 	transport         string
@@ -166,6 +170,8 @@ type Broker struct {
 	verifyPeer        func(net.Conn) error
 	exclusive         bool
 	pongAt            time.Time
+	onRows            func(net.Conn, []string)
+	admit             func(net.Conn, []string) bool
 
 	liveness livenessConfig
 }
@@ -211,6 +217,38 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 	b.mu.Lock()
 	b.verifyPeer = verify
 	b.mu.Unlock()
+}
+
+// OnRows is called with the connection and the rows a lending runtime reports
+// in its hello and in every later rows message. Call before ServeConn.
+func (b *Broker) OnRows(fn func(conn net.Conn, rows []string)) {
+	b.mu.Lock()
+	b.onRows = fn
+	b.mu.Unlock()
+}
+
+// OnHello decides whether a connection whose hello is valid replaces the
+// current one; false refuses it. Call before ServeConn.
+func (b *Broker) OnHello(admit func(conn net.Conn, rows []string) bool) {
+	b.mu.Lock()
+	b.admit = admit
+	b.mu.Unlock()
+}
+
+func (b *Broker) reportRows(conn net.Conn, rows []string) {
+	b.mu.Lock()
+	fn := b.onRows
+	b.mu.Unlock()
+	if fn != nil {
+		fn(conn, rows)
+	}
+}
+
+// ServeConn serves one already-accepted runtime connection and returns when it ends.
+func (b *Broker) ServeConn(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b.serveConn(ctx, conn)
 }
 
 // NewToken returns a per-daemon-launch secret used to authenticate the desktop
@@ -353,6 +391,14 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	b.mu.Lock()
+	admit := b.admit
+	b.mu.Unlock()
+	if admit != nil && !admit(conn, hello.Rows) {
+		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: errRuntimeBusy})
+		_ = conn.Close()
+		return
+	}
 	_ = conn.SetReadDeadline(time.Time{})
 	// Nothing else can write to conn until it is published below, so hello-ok is
 	// always the first frame the runtime reads.
@@ -387,6 +433,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = old.Close()
 	}
 	failPending(pending, ErrUnavailable)
+	b.reportRows(conn, hello.Rows)
 	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion)
 
 	if hello.Version >= ProtocolVersion {
@@ -409,6 +456,10 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 				b.pongAt = time.Now()
 			}
 			b.mu.Unlock()
+			continue
+		}
+		if msg.Type == "rows" {
+			b.reportRows(conn, msg.Rows)
 			continue
 		}
 		if msg.Type != "result" || msg.RequestID == "" {
@@ -459,14 +510,28 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
-
+	b.mu.Lock()
+	if msg.Type == "command" {
+		if _, queued := b.pending[msg.RequestID]; !queued || b.conn != conn {
+			b.mu.Unlock()
+			return ErrUnavailable
+		}
+	}
 	deadline := time.Now().Add(30 * time.Second)
 	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
 		deadline = requested
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
+		b.mu.Unlock()
 		return err
 	}
+	b.writing = conn
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.writing = nil
+		b.mu.Unlock()
+	}()
 	interruptDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.SetWriteDeadline(time.Now())
@@ -590,11 +655,14 @@ func (b *Broker) resolve(msg wireMessage) {
 	ch <- pendingResult{value: value}
 }
 
-func (b *Broker) disconnect(conn net.Conn, cause error) {
+// Detach stops sending commands to conn and fails the ones in flight on it,
+// without closing it, so its owner can close it with its own status. A write
+// under way on conn is cut short, and Detach returns only once it has ended.
+func (b *Broker) Detach(conn net.Conn) bool {
 	b.mu.Lock()
 	if b.conn != conn {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	b.conn = nil
 	b.connectedAt = time.Time{}
@@ -602,9 +670,21 @@ func (b *Broker) disconnect(conn net.Conn, cause error) {
 	b.clientVersion = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
+	if b.writing == conn {
+		_ = conn.SetWriteDeadline(time.Now())
+	}
 	b.mu.Unlock()
-	_ = conn.Close()
 	failPending(pending, ErrUnavailable)
+	<-b.writeGate
+	b.writeGate <- struct{}{}
+	return true
+}
+
+func (b *Broker) disconnect(conn net.Conn, cause error) {
+	if !b.Detach(conn) {
+		return
+	}
+	_ = conn.Close()
 	if cause != nil && !errors.Is(cause, io.EOF) && !errors.Is(cause, net.ErrClosed) {
 		b.log.Warn("browser runtime disconnected", "err", cause)
 	} else {

@@ -188,7 +188,7 @@ account rather than posting, sending, or buying as the wrong person.
   `COMPUTER_USE_REMOTE_UNAUTHORIZED`, `COMPUTER_USE_REMOTE_UNSUPPORTED`,
   `COMPUTER_USE_REMOTE_HOST_CHANGED`: computer use runs on another computer that
   refused or did not answer. Tell the user what the message says; they fix it
-  on that computer or under **Run computer use on**.
+  on that computer, under Settings > Computer use agents > Other computers.
 - `COMPUTER_USE_TARGET_CHANGED`: the user moved computer use to another
   computer after this chat started. Stop using these tools and tell the user to
   start a new chat to use computer use there.
