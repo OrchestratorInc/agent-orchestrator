@@ -20,19 +20,8 @@ import type {
 
 export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
-/**
- * boat VMs: the Cloud VM every new Cloud session runs on. The control plane
- * offers boat in Freestyle's place; Freestyle stays only for the sessions
- * already on it, so a session or project may still name either.
- */
 export const BOAT_PROVIDER = "boat";
 
-/**
- * Whether a provider's sessions start in place: the conversation (or a new
- * project's orchestrator) shows at once while the sandbox comes up in a few
- * seconds, instead of the startup screen. Freestyle and boat boot from prepared
- * snapshots; Coder keeps the screen for its build steps and workspace link.
- */
 export function startsInPlace(provider: string | undefined): boolean {
 	return provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER;
 }
@@ -133,7 +122,6 @@ export interface ResolvedCloudOffering {
 /** Kind from the provider list, for a control plane that does not send one. */
 export function offeringKindFor(providers: readonly string[]): CloudCpOfferingKind {
 	const coder = providers.includes(CODER_PROVIDER);
-	// boat VMs present like Freestyle ones.
 	const hosted = providers.includes(FREESTYLE_PROVIDER) || providers.includes(BOAT_PROVIDER);
 	if (coder && hosted) return "both";
 	if (coder) return "b2b";
