@@ -4,6 +4,8 @@ import type { ShellRunner } from "../shared/shell-env";
 type SpawnProcess = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 type KillProcess = (pid: number, signal: NodeJS.Signals) => void;
 
+const STDOUT_DRAIN_MS = 50;
+
 export type LoginShellRunnerOptions = {
 	spawnProcess?: SpawnProcess;
 	killProcess?: KillProcess;
@@ -65,9 +67,16 @@ export function createLoginShellRunner(timeoutMs: number, options: LoginShellRun
 				clearTimeout(timer);
 				finish(null);
 			});
-			child.once("close", (code) => {
+			child.once("exit", (code) => {
 				clearTimeout(timer);
-				finish(code === 0 ? stdout : null);
+				if (settled) return;
+				if (code !== 0) return finish(null);
+				// A background process started by the profile can keep stdout open after the shell exits.
+				const drain = setTimeout(() => finish(stdout), STDOUT_DRAIN_MS);
+				child.once("close", () => {
+					clearTimeout(drain);
+					finish(stdout);
+				});
 			});
 		});
 }

@@ -55,11 +55,20 @@ describe("createLoginShellRunner", () => {
 		await expect(result).resolves.toBe(output);
 	});
 
+	it("keeps the successful probe when a profile's background job holds stdout open", async () => {
+		const { child, stdout } = childProcessDouble();
+		const result = createLoginShellRunner(3_000, { spawnProcess: () => child, platform: "linux" })("/bin/bash", []);
+		stdout.write("PATH=/opt/tools/bin\0");
+		child.emit("exit", 0, null);
+		vi.advanceTimersByTime(3_000);
+
+		await expect(result).resolves.toBe("PATH=/opt/tools/bin\0");
+	});
+
 	it("resolves null on a non-zero exit", async () => {
 		const { child } = childProcessDouble();
 		const result = createLoginShellRunner(3_000, { spawnProcess: () => child, platform: "linux" })("/bin/zsh", []);
 		child.emit("exit", 1, null);
-		child.emit("close", 1, null);
 
 		await expect(result).resolves.toBeNull();
 	});
