@@ -5927,6 +5927,28 @@ type DeviceSummary struct {
 	Booted   bool   `json:"booted"`
 	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
 	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected,no_permission" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule)."`
+	Wireless bool   `json:"wireless,omitempty" description:"A connected phone reached over Wireless debugging rather than a cable."`
+}
+
+// WirelessPairingView is a QR code an Android phone scans to pair over Wireless
+// debugging, and how pairing with it goes.
+type WirelessPairingView struct {
+	ID        string         `json:"id"`
+	QR        string         `json:"qr" description:"Text to show as a QR code, for the phone's Developer options > Wireless debugging > Pair device with QR code."`
+	State     string         `json:"state" enum:"waiting,pairing,connecting,connected,failed,expired" description:"waiting for the phone to scan the code, pairing with it, waiting for it to connect, done, failed (message says why), or no scan in time."`
+	Message   string         `json:"message,omitempty"`
+	ExpiresAt time.Time      `json:"expiresAt" description:"When the code stops working if no phone scanned it."`
+	Device    *DeviceSummary `json:"device,omitempty" description:"The phone, once it connected."`
+}
+
+// WirelessPairingResponse wraps one wireless pairing.
+type WirelessPairingResponse struct {
+	Pairing WirelessPairingView `json:"pairing"`
+}
+
+// WirelessPairingIDParam names a wireless pairing.
+type WirelessPairingIDParam struct {
+	PairingID string `path:"pairingId" description:"Wireless pairing identifier."`
 }
 
 // DeviceAgentControl is the agent-device invocation pinned to a session's

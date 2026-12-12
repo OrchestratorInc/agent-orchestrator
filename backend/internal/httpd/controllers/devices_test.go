@@ -565,3 +565,55 @@ func TestDevicesAPI_TwoDevicesPerSession(t *testing.T) {
 		t.Fatalf("after closing ios = %+v, %d leases", left.Lease, len(left.Leases))
 	}
 }
+
+// pairingProvider is an Android machine where no phone scans the code.
+type pairingProvider struct{ hubOnlyProvider }
+
+func (pairingProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}}
+}
+func (pairingProvider) PairingServices(context.Context) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+func (pairingProvider) Pair(context.Context, string, string) (string, error) { return "", nil }
+
+// A pairing is started for a QR code, read while it waits, and cancelled when
+// its dialog closes.
+func TestDevicesAPI_WirelessPairing(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: pairingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}}})
+	svc.SetAvailable(true)
+	t.Cleanup(func() { _ = svc.Shutdown() })
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	do := func(method, path string) (int, controllers.WirelessPairingResponse) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, nil)
+		req.Header.Set("Cookie", "ao_conn=host-password")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var body controllers.WirelessPairingResponse
+		_ = json.NewDecoder(res.Body).Decode(&body)
+		return res.StatusCode, body
+	}
+	code, started := do(http.MethodPost, "/api/v1/devices/wireless-pairings")
+	if code != http.StatusCreated || started.Pairing.State != "waiting" || !strings.HasPrefix(started.Pairing.QR, "WIFI:T:ADB;S:") {
+		t.Fatalf("start = %d %+v, want a QR code waiting for a scan", code, started)
+	}
+	path := "/api/v1/devices/wireless-pairings/" + started.Pairing.ID
+	if code, got := do(http.MethodGet, path); code != http.StatusOK || got.Pairing.ID != started.Pairing.ID {
+		t.Fatalf("get = %d %+v", code, got)
+	}
+	if code, _ := do(http.MethodDelete, path); code != http.StatusNoContent {
+		t.Fatalf("cancel = %d, want 204", code)
+	}
+	if code, _ := do(http.MethodGet, path); code != http.StatusNotFound {
+		t.Fatalf("get after cancel = %d, want 404", code)
+	}
+}

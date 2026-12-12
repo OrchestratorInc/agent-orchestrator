@@ -7298,6 +7298,87 @@ paths:
         the device hub'
       tags:
       - devices
+  /api/v1/devices/wireless-pairings:
+    post:
+      operationId: startDeviceWirelessPairing
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: Created
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make a QR code an Android phone scans to pair over Wireless debugging,
+        and pair with the phone that scans it
+      tags:
+      - devices
+  /api/v1/devices/wireless-pairings/{pairingId}:
+    delete:
+      operationId: cancelDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop waiting for a phone to scan a pairing code
+      tags:
+      - devices
+    get:
+      operationId: getDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how pairing a phone over Wireless debugging is going
+      tags:
+      - devices
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -30601,6 +30682,10 @@ components:
           type: string
         version:
           type: string
+        wireless:
+          description: A connected phone reached over Wireless debugging rather than
+            a cable.
+          type: boolean
       required:
       - id
       - name
@@ -38227,6 +38312,47 @@ components:
           type: string
       required:
       - kind
+      type: object
+    WirelessPairing:
+      properties:
+        device:
+          $ref: '#/components/schemas/DeviceSummary'
+          description: The phone, once it connected.
+        expiresAt:
+          description: When the code stops working if no phone scanned it.
+          format: date-time
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+        qr:
+          description: Text to show as a QR code, for the phone's Developer options
+            > Wireless debugging > Pair device with QR code.
+          type: string
+        state:
+          description: waiting for the phone to scan the code, pairing with it, waiting
+            for it to connect, done, failed (message says why), or no scan in time.
+          enum:
+          - waiting
+          - pairing
+          - connecting
+          - connected
+          - failed
+          - expired
+          type: string
+      required:
+      - id
+      - qr
+      - state
+      - expiresAt
+      type: object
+    WirelessPairingResponse:
+      properties:
+        pairing:
+          $ref: '#/components/schemas/WirelessPairing'
+      required:
+      - pairing
       type: object
     WorkspaceBranchResponse:
       properties:

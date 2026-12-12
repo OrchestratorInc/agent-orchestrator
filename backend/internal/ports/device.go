@@ -39,6 +39,9 @@ type DeviceInfo struct {
 	// Problem is why a physical device cannot be used right now; empty when
 	// it can.
 	Problem DeviceProblem
+	// Wireless marks a physical device connected over Wireless debugging rather
+	// than a cable.
+	Wireless bool
 }
 
 // DeviceProblem is why a connected phone cannot be used right now.
@@ -157,6 +160,33 @@ func (q DeviceStreamQuality) Valid() bool {
 // belongs to the device's stream, so it applies to every viewer of it.
 type DeviceStreamTuner interface {
 	SetStreamQuality(ctx context.Context, device DeviceInfo, quality DeviceStreamQuality) error
+}
+
+// DeviceWirelessPairer is implemented by a provider that can pair an Android
+// phone for Wireless debugging the way Android Studio does: the phone scans a
+// QR code naming a pairing service and its code, then offers that service on
+// the network, and the provider pairs with it.
+type DeviceWirelessPairer interface {
+	// PairingServices returns each phone offering to pair, by the service name
+	// its QR code gave it, with the address to pair at.
+	PairingServices(ctx context.Context) (map[string]string, error)
+	// Pair pairs with the phone offering a pairing service at addr, and returns
+	// the phone's adb id (adb-<serial>-<suffix>); the phone's serial once it
+	// connects starts with it.
+	Pair(ctx context.Context, addr, code string) (string, error)
+}
+
+// ErrLocalNetworkBlocked is a pairing failure where adb could not reach the
+// phone because the system blocks adb from the local network (macOS's Local
+// Network privacy, for an adb server started without that permission).
+var ErrLocalNetworkBlocked = errors.New("adb is blocked from the local network")
+
+// DevicePairingWitness is implemented by a provider that can look for a
+// pairing service through the system's own service discovery rather than
+// adb's. The phone offering to pair there while adb cannot see it means adb
+// is cut off from the local network.
+type DevicePairingWitness interface {
+	SystemSeesPairing(ctx context.Context, name string) bool
 }
 
 // DevicePlatformLister is implemented by a provider whose List can succeed
