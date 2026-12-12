@@ -1182,7 +1182,7 @@ func TestReviewNoticeChatDeliveryDistinguishesOrphanedTurns(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+			if err := s.SettleOrphanedTurns(ctx, session, "", histClock.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			state, failure, started, found, err := s.ReviewNoticeChatDelivery(ctx, session, clientID)

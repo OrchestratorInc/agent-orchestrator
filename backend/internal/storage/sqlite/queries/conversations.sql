@@ -912,15 +912,20 @@ WHERE status = 'running'
       )
   );
 
--- Restart reconciliation: a turn left running by a dead controller is not
--- evidence the work finished, so it is settled honestly rather than silently
--- completed.
+-- Restart reconciliation fails work left in flight. Intake held by a usage
+-- limit can stay queued when the same conversation resumes its provider.
 -- name: SettleOrphanedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND state IN ('queued', 'running')
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id)
+           AND EXISTS (SELECT 1 FROM conversations
+                       WHERE id = conversation_turns.conversation_id
+                         AND current_session_id = conversation_turns.handled_by_session_id));
 
 -- name: SettleStoppedControllerTurns :exec
 UPDATE conversation_turns
@@ -928,6 +933,8 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id))
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
@@ -1153,6 +1160,15 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   AND conversation_turns.promoted_to_turn_id IS NULL
   AND conversation_turns.rolled_back_at IS NULL
   AND conversation_turns.state NOT IN ('queued', 'cancelled')
+  -- A second cleanup (EOF or a cold restart) may see a reservation that the
+  -- first cleanup failed before any provider acknowledgement. That settlement
+  -- must not hide the hold from the remaining queue.
+  AND NOT (CAST(sqlc.arg(ignore_unconfirmed_stop_failures) AS INTEGER) = 1
+           AND conversation_turns.state = 'failed'
+           AND conversation_turns.error_message = 'controller ended before the turn completed'
+           AND conversation_turns.promotion_started_at IS NOT NULL
+           AND conversation_turns.started_at IS NULL
+           AND conversation_turns.provider_turn_id = '')
   AND (path.max_sequence IS NULL OR EXISTS (
       SELECT 1 FROM conversation_messages AS lineage_message
       WHERE lineage_message.turn_id = conversation_turns.id
@@ -1367,6 +1383,22 @@ WHERE conversations.id = sqlc.arg(conversation_id)
         AND conversation_messages.role = 'user'
         AND (conversation_messages.origin = 'human' OR conversation_messages.authored_by_user = 1)
         AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
+  );
+
+-- name: RestoreConversationQueueHold :exec
+UPDATE conversations SET queue_held_turn_id = sqlc.narg(turn_id)
+WHERE conversations.id = sqlc.arg(conversation_id)
+  AND conversations.current_session_id = sqlc.arg(session_id)
+  AND conversations.queue_held_turn_id IS NOT sqlc.narg(turn_id)
+  AND conversations.active_branch_id = (
+      SELECT branch_id FROM conversation_turns WHERE id = sqlc.narg(turn_id)
+  )
+  AND EXISTS (
+      SELECT 1 FROM conversation_turns AS queued
+      WHERE queued.conversation_id = conversations.id
+        AND queued.handled_by_session_id = conversations.current_session_id
+        AND queued.state = 'queued' AND queued.promotion_started_at IS NULL
+        AND queued.rolled_back_at IS NULL
   );
 
 -- name: ReleaseConversationQueue :exec

@@ -171,7 +171,7 @@ func TestCleanupKeepsOnlyAHeldQueueThatIsMovingAccounts(t *testing.T) {
 				t.Fatalf("advance transition: %v, %v", ok, err)
 			}
 
-			if owned, err := s.CleanupOwnedControllerWork(ctx, session.ID, conversation.ID, "generation-root", testNow); err != nil || !owned {
+			if owned, err := s.CleanupOwnedControllerWork(ctx, session.ID, conversation.ID, "generation-root", false, testNow); err != nil || !owned {
 				t.Fatalf("cleanup = %v, %v", owned, err)
 			}
 			for id, want := range map[string]domain.TurnState{
@@ -214,6 +214,69 @@ func TestQueueHoldCountsOnlyWhileItsTurnIsVisible(t *testing.T) {
 	_, err := s.RollbackTurns(ctx, conversation.ID, "turn-limited", testNow)
 	mustNoError(t, err)
 	held(false, "undoing the limited turn")
+}
+
+func TestHeldQueueControllerSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		mode     string
+		queued   domain.TurnState
+		reserved domain.TurnState
+		running  domain.TurnState
+	}{
+		{"provider exit", domain.TurnStateQueued, domain.TurnStateFailed, domain.TurnStateFailed},
+		{"cold restart", domain.TurnStateQueued, domain.TurnStateFailed, domain.TurnStateFailed},
+		{"explicit quit", domain.TurnStateCancelled, domain.TurnStateInterrupted, domain.TurnStateInterrupted},
+		{"different branch", domain.TurnStateFailed, domain.TurnStateFailed, domain.TurnStateFailed},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx := t.Context()
+			s, session, conversation := seededChatConversation(t)
+			generation := "generation-root"
+			appendBranchPrompt(t, s, session, conversation, generation, "limited", "original request")
+			if tc.mode == "different branch" {
+				// Fork before the limited turn. Its stored hold and failure are
+				// both outside the active branch's visible history.
+				branch := domain.ConversationBranch{
+					ID: "earlier-fork", ConversationID: conversation.ID, SessionID: session.ID,
+					ParentBranchID: conversation.ActiveBranchID, ProviderConversationID: "thread-fork",
+				}
+				generation = "generation-fork"
+				mustNoError(t, s.CreateConversationBranch(ctx, branch, testNow))
+				activateTestBranch(t, s, session, conversation, branch.ID, branch.ProviderConversationID, generation)
+			}
+			for _, name := range []string{"queued", "reserved", "running"} {
+				appendBranchPrompt(t, s, session, conversation, generation, name, name+" prompt")
+			}
+			if _, err := s.ReserveQueuedTurnForPromotion(ctx, conversation.ID, "turn-reserved", testNow); err != nil {
+				t.Fatalf("reserve queued delivery: %v", err)
+			}
+			mustNoError(t, s.BindTurnToProvider(ctx, "turn-running", "provider-running", testNow))
+			const refusal = "You've hit your session limit · resets 12pm (Asia/Calcutta)"
+			mustNoError(t, s.SettleTurnByID(ctx, "turn-limited", domain.TurnStateFailed, refusal, testNow))
+			if held, err := s.ConversationQueueHeld(ctx, conversation.ID, testNow); err != nil || held != (tc.mode != "different branch") {
+				t.Fatalf("stored hold before cleanup = %v, %v", held, err)
+			}
+			switch tc.mode {
+			case "cold restart":
+				mustNoError(t, s.SettleOrphanedTurns(ctx, session.ID, conversation.ID, testNow))
+			case "explicit quit":
+				if owned, err := s.CleanupOwnedControllerWorkForQuit(ctx, session.ID, conversation.ID, generation, testNow); err != nil || !owned {
+					t.Fatalf("quit cleanup = %v, %v", owned, err)
+				}
+			default:
+				if owned, err := s.CleanupOwnedControllerWork(ctx, session.ID, conversation.ID, generation, true, testNow); err != nil || !owned {
+					t.Fatalf("provider exit cleanup = %v, %v", owned, err)
+				}
+			}
+			for id, want := range map[string]domain.TurnState{
+				"turn-queued": tc.queued, "turn-reserved": tc.reserved, "turn-running": tc.running,
+			} {
+				if turn, err := s.TurnByID(ctx, id); err != nil || turn.State != want {
+					t.Errorf("%s = %q, %v, want %q", id, turn.State, err, want)
+				}
+			}
+		})
+	}
 }
 
 func TestQueueHoldFollowsTheTurnThatOwnsIt(t *testing.T) {

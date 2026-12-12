@@ -636,6 +636,232 @@ func TestColdResumeAfterAnAutomatedTurnHitAUsageLimitRunsTheQueuedMessageFirst(t
 	}
 }
 
+func TestHeldQueueAfterProviderExit(t *testing.T) {
+	queued := []string{"first queued prompt", "second queued prompt"}
+	for _, hold := range []struct {
+		name   string
+		origin domain.MessageOrigin
+	}{
+		{"stored hold", domain.MessageOriginHuman},
+		{"failed-turn hold", domain.MessageOriginAutomation},
+	} {
+		t.Run(hold.name+"/cold restart", func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false)
+			ctx := t.Context()
+			limited := exitProviderWithHeldQueue(t, h, hold.origin, queued)
+			wantStoredHold := hold.origin == domain.MessageOriginHuman
+			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), h.now()); err != nil || held != wantStoredHold {
+				t.Fatalf("stored hold after exit = %v, %v, want %v", held, err, wantStoredHold)
+			}
+			branch := loadTestSnapshot(t, h).ActiveBranch.ID
+			replacement, err := h.svc.Start(ctx, chatsvc.StartConfig{
+				SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+				WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+			})
+			if err != nil || replacement == h.ctrl {
+				t.Fatalf("start replacement: controller %p, err %v", replacement, err)
+			}
+			resumed := driver.resumed[h.conv.ProviderConversationID()]
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain while held: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != 0 {
+				t.Fatalf("restarted provider received held prompts: %q", got)
+			}
+			after := loadTestSnapshot(t, h)
+			if after.ActiveBranch.ID != branch {
+				t.Fatalf("restart changed branch from %q to %q", branch, after.ActiveBranch.ID)
+			}
+			states := turnStateByText(t, after)
+			for _, prompt := range queued {
+				if states[prompt] != domain.TurnStateQueued {
+					t.Fatalf("%q after cold restart and drain = %q, want queued", prompt, states[prompt])
+				}
+			}
+			retry, err := h.svc.RetryTurn(ctx, testSession, limited)
+			if err != nil {
+				t.Fatalf("retry the limited turn: %v", err)
+			}
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain during retry: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "long request") {
+				t.Fatalf("restarted provider received %q before retry completed, want just the retry", got)
+			}
+			completeFakeProviderTurn(resumed, retry.ProviderTurnID)
+			for i, prompt := range queued {
+				got := awaitSentTexts(resumed, i+2)
+				if len(got) != i+2 || got[i+1] != prompt {
+					t.Fatalf("restarted provider received %q, want delivery %d to be %q", got, i+2, prompt)
+				}
+				completeFakeProviderTurn(resumed, fmt.Sprintf("provider-turn-%d", 302+i))
+			}
+			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+				states := turnStateByText(t, snapshot)
+				return states[queued[len(queued)-1]] == domain.TurnStateCompleted
+			})
+			if repeated, err := h.svc.RetryTurn(ctx, testSession, limited); err != nil || repeated.ID != retry.ID {
+				t.Fatalf("repeat retry = %q, %v, want the original retry %q", repeated.ID, err, retry.ID)
+			}
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain after release: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != len(queued)+1 || !slices.Equal(got[1:], queued) {
+				t.Fatalf("restarted provider received %q, want the retry followed by each queued prompt once", got)
+			}
+		})
+		t.Run(hold.name+"/switch and resume", func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false)
+			ctx := t.Context()
+			limited := exitProviderWithHeldQueue(t, h, hold.origin, queued)
+			cfg := chatsvc.StartConfig{
+				SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+				WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+			}
+			driver.mu.Lock()
+			driver.resumeErr = errors.New("codex will not start")
+			target := driver.fresh
+			driver.mu.Unlock()
+			h.svc.SetResumeAgentCallback(func(ctx context.Context, _ domain.SessionID) error {
+				_, err := h.svc.Start(ctx, cfg)
+				return err
+			})
+			h.svc.SetColdSwitchLauncher(func(ctx context.Context, _ domain.SessionID, _ domain.AgentHarness, start func(context.Context, chatsvc.StartConfig) error) error {
+				return start(ctx, cfg)
+			})
+
+			request := domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-after-exit", ResumeTurnID: limited,
+			}
+			msg := ports.ChatUserMessage{Text: "Carry on with the request above.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-after-exit"}
+			result, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, msg)
+			if err != nil || !result.Switched {
+				t.Fatalf("cold switch and Resume = switched %v, err %v", result.Switched, err)
+			}
+			for i, prompt := range append(slices.Clone(queued), msg.Text) {
+				got := awaitSentTexts(target, i+1)
+				if len(got) != i+1 || !strings.Contains(got[i], prompt) {
+					t.Fatalf("target received %q, want delivery %d to contain %q", got, i+1, prompt)
+				}
+				completeFakeProviderTurn(target, fmt.Sprintf("provider-turn-%d", 101+i))
+			}
+			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+				return slices.ContainsFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool {
+					return turn.ID == result.Turn.ID && turn.State == domain.TurnStateCompleted
+				})
+			})
+			if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, msg); err != nil {
+				t.Fatalf("retry switch and Resume: %v", err)
+			}
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil || target.sendCallCount() != len(queued)+1 {
+				t.Fatalf("target got %q after retry and drain, err %v", target.sentTexts(), err)
+			}
+		})
+	}
+}
+
+func TestSwitchAfterRestartReleasesTheRecoveredQueue(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	queued := []string{"queued prompt"}
+	exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, queued)
+	if _, err := h.svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatalf("restart source provider: %v", err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-recovered-queue",
+	}); err != nil {
+		t.Fatalf("switch after restart: %v", err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatalf("drain on switch target: %v", err)
+	}
+	if got := driver.fresh.sentTexts(); !slices.Equal(got, queued) {
+		t.Fatalf("target received %q, want %q", got, queued)
+	}
+}
+
+func exitProviderWithHeldQueue(t *testing.T, h *harness, origin domain.MessageOrigin, queued []string) string {
+	t.Helper()
+	limited := queueBehindFakeUsageLimit(t, h, origin, queued)
+	// Close the provider's stream without requesting a controller stop.
+	if err := h.conv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.ctrl.Wait()
+	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"long request"}) {
+		t.Fatalf("exited provider received %q", got)
+	}
+	return limited
+}
+
+func queueBehindFakeUsageLimit(t *testing.T, h *harness, origin domain.MessageOrigin, queued []string) string {
+	t.Helper()
+	ctx := t.Context()
+	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long request", Origin: origin})
+	if err != nil {
+		t.Fatalf("send limited request: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: limited.ProviderTurnID})
+	for _, prompt := range queued {
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: prompt, Origin: domain.MessageOriginHuman})
+		if err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("enqueue %q: state %q, err %v", prompt, turn.State, err)
+		}
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
+	})
+	return limited.ID
+}
+
+func TestRepeatedControllerCleanupKeepsTheFailedTurnHold(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := t.Context()
+	queueBehindFakeUsageLimit(t, h, domain.MessageOriginAutomation, []string{"pending prompt", "reserved prompt"})
+	conversationID := h.ctrl.ConversationID()
+	queued, err := h.st.ListQueuedBatch(ctx, conversationID, 0)
+	if err != nil || len(queued) != 2 {
+		t.Fatalf("queued batch = %+v, err %v", queued, err)
+	}
+	if _, err := h.st.ReserveQueuedTurnForPromotion(ctx, conversationID, queued[1].TurnID, h.now()); err != nil {
+		t.Fatalf("reserve queued delivery: %v", err)
+	}
+	// Codex emits a stopped event and then closes the stream. Both paths settle
+	// work, and a subsequent cold start reconciles the same conversation again.
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped, ProviderEventID: "provider-stopped",
+	})
+	if err := h.conv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.ctrl.Wait()
+	assertStates := func(step string) {
+		t.Helper()
+		states := turnStateByText(t, loadTestSnapshot(t, h))
+		if states["pending prompt"] != domain.TurnStateQueued || states["reserved prompt"] != domain.TurnStateFailed {
+			t.Fatalf("%s: pending = %q, reserved = %q, want queued and failed", step, states["pending prompt"], states["reserved prompt"])
+		}
+	}
+	assertStates("after stop and EOF")
+	if _, err := h.svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatalf("start replacement: %v", err)
+	}
+	assertStates("after cold restart")
+}
+
+func completeFakeProviderTurn(conv *fakeConversation, id string) {
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: id},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateCompleted})
+}
+
 // A forced cold switch that keeps the queue still closes the approvals and
 // questions the dead agent left: nothing can answer them now, and the switch
 // reports them as failed. Only the queued message goes on with the chat.
