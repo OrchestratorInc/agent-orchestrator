@@ -1,10 +1,12 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, MessageSquare, type AppIcon } from "./app-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
@@ -12,8 +14,10 @@ import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, 
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
+import { useDiffViewOptions } from "../lib/diff-view-options";
+import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
 import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
@@ -302,6 +306,28 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 }
 
 /**
+ * Reads the PR's Files tab while the PR is on screen, so picking the tab shows
+ * its diff at once instead of starting the reads then. The reads are the tab's
+ * own, under its keys and with its whitespace option; a moved head reads anew.
+ */
+function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boolean; hostId?: string; pr: SessionPRSummary | undefined; sessionId: string }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const prView = usePRViewEnabled();
+	const viewOptions = useDiffViewOptions();
+	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const errorMessage = t("files.error.loadWorkspace");
+	const headSha = pr?.headSha;
+	const number = pr?.number;
+	const sourceBranch = pr?.sourceBranch;
+	const url = pr?.url;
+	useEffect(() => {
+		if (!enabled || number === undefined || !url) return;
+		void prefetchPRReview(queryClient, { errorMessage, hostId, ignoreWhitespace, pr: { headSha: headSha ?? "", number, sourceBranch: sourceBranch ?? "", url }, sessionId }).catch(() => {});
+	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
+}
+
+/**
  * A PR in its own tab, beside the chat: its state (changed from the pill), title
  * and who opened it on top, then its description, its conversation and its
  * changed files as tabs, the things the sidebar's card only previews, with its
@@ -362,6 +388,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	useEffect(() => {
 		if (filesShown) setFilesOpened(true);
 	}, [filesShown]);
+	usePrefetchPRFiles({ enabled: active && hasFiles && sessionWorkspaceReady(session), hostId, pr, sessionId: session.id });
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is
 	// clipped at the tabs' lower edge instead, which holds in every theme.

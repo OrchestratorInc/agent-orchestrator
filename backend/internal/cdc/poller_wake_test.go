@@ -3,6 +3,7 @@ package cdc
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,5 +68,75 @@ func TestPollerWithWakePollsOnSignalAndDrainsFullBatches(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("event %d not delivered after one signal", want)
 		}
+	}
+}
+
+func TestPollerWithWakeDeliversBackToBackWritesPromptly(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	got := make(chan int64, 10)
+	bc.Subscribe(func(e Event) { got <- e.Seq })
+	wake := make(chan struct{}, 1)
+	// Far past the 2 s deadline, so waiting an Interval between burst polls fails.
+	p := NewPoller(src, bc, PollerConfig{Interval: 10 * time.Second, Wake: wake})
+	p.fallback = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	for seq := int64(1); seq <= 3; seq++ {
+		src.add(seq)
+		// As the store signals: one slot, never blocking the writer.
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		select {
+		case got := <-got:
+			if got != seq {
+				t.Fatalf("event seq %d, want %d", got, seq)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("event %d not delivered within 2s of its write", seq)
+		}
+	}
+}
+
+func TestPollerWithWakeCoalescesAWriteStorm(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	var delivered atomic.Int64
+	bc.Subscribe(func(Event) { delivered.Add(1) })
+	wake := make(chan struct{}, 1)
+	p := NewPoller(src, bc, PollerConfig{Wake: wake})
+	p.fallback = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	start := time.Now()
+	var writes int64
+	for time.Since(start) < 300*time.Millisecond {
+		writes++
+		src.add(writes)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	stormed := time.Since(start)
+	for deadline := time.Now().Add(5 * time.Second); delivered.Load() < writes && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if got := delivered.Load(); got != writes {
+		t.Fatalf("delivered %d of %d events", got, writes)
+	}
+	src.mu.Lock()
+	reads := src.reads
+	src.mu.Unlock()
+	// The +5 covers the polls that drain the storm's tail.
+	if limit := burstPolls + int(stormed/DefaultPollInterval) + 5; reads > limit {
+		t.Fatalf("%d polls for %d writes in %v, want at most %d", reads, writes, stormed, limit)
 	}
 }

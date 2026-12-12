@@ -117,7 +117,7 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 			return writer.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -183,7 +183,7 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&color, "color", "", "Color token, for example violet (default: blue)")
 	f.StringVar(&agent, "agent", "", "Agent for the home session and workers, for example claude-code")
 	f.StringVar(&workerAgent, "worker-agent", "", "Agent for workers when it differs from --agent")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -204,7 +204,7 @@ func newBotShowCommand(ctx *commandContext) *cobra.Command {
 			return writeBot(cmd, bot)
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -253,7 +253,7 @@ func newBotObjectiveCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&set, "set", "", "Replace the objective with this text")
 	cmd.Flags().BoolVar(&useDefault, "default", false, "Go back to the default objective")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -269,6 +269,9 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			"The bot disappears at once; stopping its sessions and removing its folder finish in the background.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.json && !yes {
+				return usageError{errors.New("usage: --json needs --yes")}
+			}
 			bot, err := ctx.resolveBot(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -288,12 +291,11 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSONPathWithHeadersAndTimeout(cmd.Context(), http.MethodDelete, "/api/v1/bots/"+url.PathEscape(bot.ID), nil, nil, nil, 0); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "deleted bot %s %q; its sessions are stopping in the background (session folders with uncommitted changes, if any, are kept)\n", bot.ID, bot.Name)
-			return err
+			return ctx.printResult(out, map[string]any{"id": bot.ID, "name": bot.Name, "deleted": true}, fmt.Sprintf("deleted bot %s %q; its sessions are stopping in the background (session folders with uncommitted changes, if any, are kept)", bot.ID, bot.Name))
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Delete without asking")
-	return cmd
+	return markJSON(cmd)
 }
 
 // resolveBot finds a bot by id, or else by its exact name.

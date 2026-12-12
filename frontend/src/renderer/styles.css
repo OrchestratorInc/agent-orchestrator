@@ -8642,8 +8642,9 @@ html[data-new-desktop-ui][data-ao-platform="darwin"] [data-slot="sidebar-contain
 /* Dropdown triggers (selects, option menus, any button that opens a menu) are
  * flat: no bevel and a very slight edge. The face paints under the border, so
  * the edge is a bare 2% tint of the text colour, not a mix with the face.
- * Hover and press still deepen the face. */
-html[data-new-desktop-ui] .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
+ * Hover and press still deepen the face. A split button's menu half
+ * (`.button-split-menu`) is part of its raised button, so it keeps the bevel. */
+html[data-new-desktop-ui] .button-raised:not(.button-split-menu):is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
 	border-color: color-mix(in oklch, var(--color-text-primary) 2%, transparent);
 	background-image: none;
 	box-shadow: none;
@@ -8874,6 +8875,17 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .c
 	--composer-merge-fill: var(--color-bg-secondary);
 }
 
+/* Translucent dark: the composer and its tray take the opaque fill the strips
+ * on top of the composer need (--ao-composer-solid), so the whole stack is one
+ * colour instead of a tint next to a guess at it. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .cursor-chat-composer {
+	--composer-bg: var(--ao-composer-solid);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
+	--composer-merge-fill: var(--ao-composer-solid);
+}
+
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer {
 	box-shadow: none;
 }
@@ -8907,11 +8919,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
  * where it meets the composer, so its hairline divides the two. Several stack
  * as one column: each one's top edge divides it from the one above, and only
  * the top one rounds its corners. They float over the transcript, so the
- * fill has to be opaque: in a see-through
- * window --color-bg-secondary is a 5% tint, and the solid canvas is the
- * frame's colour, darker than the panel, so the strip read as a black slab.
- * The panel there is the sidebar tint over the window material, so the
- * composer's tint over --sidebar lands on the composer's own tone. */
+ * fill has to be opaque: in a see-through window --color-bg-secondary is a 5%
+ * tint, so there they and the composer share --ao-composer-solid (see the
+ * translucent :root rule). Mixing the tint into --sidebar in OKLCH instead
+ * left it black on a black-sidebar theme while the composer's tint, blended
+ * over the window material, stayed gray. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(
 	.chat-composer-tasks,
 	.chat-composer-band-tray,
@@ -8930,7 +8942,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	.chat-composer-floating-stack [data-composer-notice],
 	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
 ) {
-	--composer-float-fill: color-mix(in oklch, var(--foreground) 5%, var(--sidebar));
+	--composer-float-fill: var(--ao-composer-solid);
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
@@ -8947,6 +8959,26 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .c
  * the notice's tone when it has one. */
 html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-surface .chat-composer-floating-stack [data-composer-notice] {
 	border-color: var(--composer-float-edge);
+}
+
+/* The queue, question and unsent cards sit at z-10 so an open queue floats
+ * over the transcript, which also painted them over the 1px outline the
+ * composer draws outside its top edge, so nothing divided a strip from the
+ * composer. The composer lifts above them so its own outline divides the two,
+ * as it does over the New Chat tray, in the strips' and the tray's 8%. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack + .cursor-chat-composer {
+	z-index: 11;
+}
+
+/* That outline sits 1px outside the composer, so the box resting on it ends
+ * 1px higher and its side edges stop where the outline starts instead of
+ * stacking on it at the corners (the tray does the same from below). */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child {
+	margin-bottom: 1px;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> *) + .cursor-chat-composer:not([data-composer-tray] *) {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
 /* A notice now sits inside the composer's corners, so the composer keeps them. */
@@ -8979,6 +9011,9 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	border-bottom-width: 0;
 	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
 	background-color: var(--composer-float-fill);
+	/* The edge sits over the panel, not the fill, so it reads like the
+	 * composer's outline and the tray's edge. */
+	background-clip: padding-box;
 	box-shadow: none;
 }
 
@@ -9022,9 +9057,25 @@ html[data-new-desktop-ui] [data-slot="sidebar"] .sidebar-icon-action {
  * (75%, 77% light). */
 html[data-new-desktop-ui]:root[data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--sidebar) 75%, transparent);
+	/* The colour the shell tint carries, opaque, for surfaces that have to
+	 * stand in for the panel without seeing through it. */
+	--ao-shell-solid: var(--sidebar);
 	/* Dark centre panel: one step darker than the shell, so the frame around
 	 * it reads as the lighter surface. */
 	--ao-center-plate: color-mix(in srgb, black 15%, transparent);
+	/* Dark: the composer, its tray and every strip on top of it share this
+	 * one opaque fill. The strips float over the transcript and have to be
+	 * opaque, and a 5% tint over the see-through panel takes its tone from the
+	 * window material, which no opaque colour can follow, so the composer is
+	 * opaque too and all of them are the same colour. It is the composer's 5%
+	 * tint laid over the centre plate over the shell colour, blended in sRGB
+	 * the way the window composites them. */
+	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, color-mix(in srgb, black 15%, var(--ao-shell-solid)));
+}
+
+/* A live browser page clears the centre plate (below), so the fill leaves it out too. */
+html[data-new-desktop-ui]:root[data-window-translucent="true"][data-browser-native-live] {
+	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, var(--ao-shell-solid));
 }
 
 html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true"] {
@@ -9033,6 +9084,7 @@ html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true
 
 html[data-new-desktop-ui]:root[data-style-theme][data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--background) 75%, transparent);
+	--ao-shell-solid: var(--background);
 }
 
 html[data-new-desktop-ui]:root[data-style-theme][data-theme="light"][data-window-translucent="true"] {
@@ -9983,6 +10035,7 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
+[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
