@@ -1118,7 +1118,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const lastPrefetchedReview = new Map<string, string>();
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -1161,6 +1161,13 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	if (files.length === 0) return;
 	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${ignoreWhitespace}:${files.map((file) => file.path).join("\n")}`;
 
+	let reviews = prefetchedReviews.get(queryClient);
+	if (!reviews) {
+		reviews = new Map();
+		prefetchedReviews.set(queryClient, reviews);
+	}
+	const request = { token };
+
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
 		const { parsePatchFiles } = await import("@pierre/diffs");
@@ -1168,11 +1175,11 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 		for (let index = 0; index < files.length; index += WORKSPACE_REVIEW_BATCH_SIZE) batches.push(files.slice(index, index + WORKSPACE_REVIEW_BATCH_SIZE));
 		// An existing entry can be invalidated by a file edit without its summary
 		// version changing. Skip only if every batch is still present and fresh.
-		if (lastPrefetchedReview.get(cacheKey) === token && batches.every((batch) => {
+		if (reviews.get(cacheKey)?.token === token && batches.every((batch) => {
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		lastPrefetchedReview.set(cacheKey, token);
+		reviews.set(cacheKey, request);
 		// A speculative read takes one connection at a time. The renderer has
 		// few to the daemon (its event streams hold most), and the view the user
 		// opens next must not queue behind a guess.
@@ -1195,6 +1202,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				staleTime: Infinity,
 				gcTime: 30 * 60 * 1000,
 			}));
+			if (reviews.get(cacheKey) !== request) return;
 		}
 
 		const filesByPath = new Map(files.map((file) => [file.path, file]));
@@ -1219,6 +1227,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 		// joins it instead of sending the same pair again. A failed read leaves
 		// no data, and the pane reads that file itself when it mounts.
 		for (const { file, identity } of endOfFile) {
+			if (reviews.get(cacheKey) !== request) return;
 			await queryClient.prefetchQuery({
 				queryKey: filesReviewEndOfFileQueryKey(sessionId, target.scope, target.selectionKey, file.path, file.fileFingerprint ?? "", identity, hostId),
 				queryFn: async ({ signal }) => {
@@ -1239,7 +1248,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			});
 		}
 	} catch {
-		if (lastPrefetchedReview.get(cacheKey) === token) lastPrefetchedReview.delete(cacheKey);
+		if (reviews.get(cacheKey) === request) reviews.delete(cacheKey);
 	}
 }
 
