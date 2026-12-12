@@ -2,6 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
+import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
 import { AppBrowserLinkContext } from "../components/AppLink";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
@@ -75,6 +76,7 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
+import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -86,7 +88,6 @@ import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
-import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
@@ -169,6 +170,9 @@ export const Route = createFileRoute("/_shell")({
 	loader: async ({ context }) => {
 		await refreshDaemonStatus().catch(() => undefined);
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
+		// A first run mounts straight onto the onboarding, which waits for the
+		// project list itself: don't hold its first frame on the fetch.
+		if (useUiStore.getState().firstRunLaunch) return;
 		// Fresh on navigation, but deduped: a hover preload followed by its click,
 		// or a quick run of navigations, shares one /projects + /sessions fetch
 		// instead of one each. Mutations and CDC events invalidate regardless.
@@ -401,6 +405,7 @@ function ShellLayout() {
 	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
+	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -410,19 +415,25 @@ function ShellLayout() {
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
-	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
-	// show, so the shell's frame changes in the same commit as the page inside it.
+	// Reads the rendered matches, the ones the Outlet and useParams show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
 	// for a frame in the bare, no-top-bar frame of the page it came from.
 	const routeKind = useRouterState({
 		select: (state) =>
-			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
+			shellRouteKind(state.matches.at(-1)?.pathname ?? state.location.pathname),
 	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient, ready: cloudReady } = useCloudCp();
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
+	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
+	const prevCloudScopeKey = useRef(cloudScopeKey);
+	useEffect(() => {
+		if (prevCloudScopeKey.current === cloudScopeKey) return;
+		prevCloudScopeKey.current = cloudScopeKey;
+		evictArtifactFramesForCloud();
+		keepArtifactFrameHosts([]);
+	}, [cloudScopeKey]);
 	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
@@ -443,12 +454,16 @@ function ShellLayout() {
 		void syncRemoteCache(queryClient, remoteHostIds);
 		// Pins removed here for a host that is no longer saved have no row left to hide.
 		useRemoteUnpinStore.getState().keepHosts(remoteHostIds);
+		keepArtifactFrameHosts(remoteHostIds);
 	}, [queryClient, remoteHostIds, remoteHostsListed]);
 	// Pins removed here while a host was unreachable reach it once its list loads.
 	useEffect(() => watchRemoteUnpins(queryClient), [queryClient]);
 	const refusedRemoteHostKey = remoteHosts.filter((host) => host.failureReason === "unauthorized").map((host) => host.hostId).join("\0");
 	useEffect(() => {
-		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) void forgetRemoteHost(queryClient, hostId);
+		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) {
+			evictArtifactFramesForHost(hostId);
+			void forgetRemoteHost(queryClient, hostId);
+		}
 	}, [queryClient, refusedRemoteHostKey]);
 	const { data: remoteWorkspaces, failedHostIds: remoteFailedHostIds, loadedProjectHostIds: remoteLoadedProjectHostIds, loadedSessionHostIds: remoteLoadedSessionHostIds } = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
 	useAutoSpawnPauseNotice([...(workspaceQuery.data ?? EMPTY_PAUSE_PROJECTS), ...(remoteWorkspaces ?? EMPTY_PAUSE_PROJECTS)]);
@@ -494,6 +509,7 @@ function ShellLayout() {
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
+	const firstRunLaunch = useUiStore((state) => state.firstRunLaunch);
 	// While the full-window onboarding shows, the shell behind it takes no
 	// focus or clicks; Settings opened from it lifts that, as it steps aside.
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
@@ -1246,9 +1262,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
 		[openProjectSettings],
 	);
-	const retryRemoteHosts = useCallback(() => {
-		void retryRemoteHostsNow();
+	const retryRemoteHosts = useCallback(async () => {
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
+		await retryRemoteHostsNow();
 	}, [queryClient, retryRemoteHostsNow]);
 	// Read the current visibility from the store inside the handler so toggling
 	// the sidebar never invalidates this callback or re-renders AppShell.
@@ -1410,14 +1426,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			cancelAnimationFrame(frame);
 			observer?.disconnect();
 		};
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
 	}, [windowTranslucent]);
-	useEffect(() => {
-		applyNewDesktopUi(newDesktopUi);
-	}, [newDesktopUi]);
 	useEffect(() => {
 		applyPointerCursor(pointerCursor);
 	}, [pointerCursor]);
@@ -1736,7 +1749,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const quitConfirmDialog = (
 		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
 	);
-	if (isStartupLoading) {
+	// A first run opens straight onto the onboarding instead of the startup
+	// screen. The onboarding covers the window, so nothing renders behind it
+	// until the shell is ready, and it sits in the same place in both trees so
+	// the daemon coming up does not remount it. If it closes before then, the
+	// startup screen takes over.
+	if (isStartupLoading && !firstRunLaunch) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
@@ -1744,6 +1762,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</>
 		);
 	}
+	const shellReady = !isStartupLoading;
 
 	return (
 		<ShellProvider
@@ -1751,6 +1770,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime />
@@ -1774,7 +1794,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
-				<FirstRunOnboarding />
+				</>) : null}
+				<FirstRunOnboarding shellReady={shellReady} />
+				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
@@ -1905,6 +1927,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					<CommandPalette />
 				</div>
 				</TerminalCacheProvider>
+				</>) : quitConfirmDialog}
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>
