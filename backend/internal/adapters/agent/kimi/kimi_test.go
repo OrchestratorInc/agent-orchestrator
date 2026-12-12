@@ -619,6 +619,64 @@ func TestGetAgentHooksSeedsCredentialReferencedByOAuthConfig(t *testing.T) {
 	}
 }
 
+// Chat runs in AO's Kimi home, so the scoped credential AO shares also needs
+// the provider table that points at it; otherwise Kimi reports auth required.
+func TestShareCredentialsSeedsProviderForScopedOAuthLogin(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+
+	const scopedName = "kimi-code-env-a1b2c3"
+	userConfig := strings.Replace(
+		kimiOAuthUserConfig,
+		`key = "oauth/kimi-code"`,
+		`key = "oauth/`+scopedName+`"`,
+		1,
+	)
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userCredentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(userCredentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userCredentialsDir, scopedName+".json"), []byte(`{"refresh_token":"scoped-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	assertKimiCredentialsShared(t, userHome, aoHome)
+
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	text := string(config)
+	for _, want := range []string{
+		"[providers.",
+		"managed:kimi-code",
+		"oauth/" + scopedName,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AO config missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "[[hooks]]") {
+		t.Fatalf("AO config copied user hooks:\n%s", text)
+	}
+
+	if err := os.WriteFile(filepath.Join(aoHome, "credentials", scopedName+".json"), []byte(`{"refresh_token":"renewed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(userCredentialsDir, scopedName+".json")); string(got) != `{"refresh_token":"renewed"}` {
+		t.Fatalf("user credentials = %s, want the renewed token", got)
+	}
+}
+
 func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *testing.T) {
 	workspace := t.TempDir()
 	userHome := t.TempDir()
