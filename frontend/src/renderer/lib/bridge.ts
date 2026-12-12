@@ -279,6 +279,7 @@ export const aoBridge: AoBridge =
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -471,6 +472,7 @@ export const aoBridge: AoBridge =
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,

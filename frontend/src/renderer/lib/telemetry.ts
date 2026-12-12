@@ -299,12 +299,13 @@ export type DailyActiveHeartbeatOptions = {
  * nothing about someone who had switched channels but not yet updated. The
  * setting is the truth; the version is a consequence of it.
  */
-export type ReleaseChannel = "stable" | "nightly" | "feature" | "unknown";
+export type ReleaseChannel = "stable" | "nightly" | "rc" | "feature" | "unknown";
 
 export function releaseChannelFrom(settings: { channel?: unknown; feature?: unknown } | null | undefined): ReleaseChannel {
 	if (!settings) return "unknown";
 	if (settings.feature != null) return "feature";
 	if (settings.channel === "nightly") return "nightly";
+	if (settings.channel === "rc") return "rc";
 	if (settings.channel === "latest") return "stable";
 	return "unknown";
 }
@@ -749,10 +750,38 @@ async function sendFirstOpen(): Promise<void> {
 			.catch(() => "unknown" as const);
 		if (claim === "claimed") {
 			posthog.capture("ao.app.first_opened", withTelemetryContext({}));
+			void sendWebDownloadMatch();
 			return;
 		}
 		if (claim !== "unknown") return;
 	}
+}
+
+const WEB_DOWNLOAD_MATCHED_EVENT = "ao.app.web_download_matched";
+
+// Right after the first open: main asks orchestrator.inc whether this network
+// just downloaded this build from the website, and on a hit this sends the
+// website visitor id, so the install can be joined to that visit. A rough
+// match by network and build; see docs/telemetry.md.
+async function sendWebDownloadMatch(): Promise<void> {
+	if (analyticsOptedOut || isDeniedEvent(WEB_DOWNLOAD_MATCHED_EVENT)) return;
+	const generation = optOutGeneration;
+	const match = await Promise.resolve()
+		.then(() => aoBridge.telemetry.claimWebDownload())
+		.catch(() => null);
+	// An opt-out while the request was out, even one undone since, discards it.
+	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
+	// Ask main for the stored choice too: an opt-out saved while the request was
+	// out may not have reached this renderer yet.
+	const optedOut = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getAnalyticsOptOut())
+		.catch(() => true);
+	if (optedOut || analyticsOptedOut || generation !== optOutGeneration) return;
+	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
+		website_distinct_id: match.websiteDistinctId,
+		minutes_since_download: match.minutesSinceDownload,
+		match_method: "network_build_6h",
+	}));
 }
 
 // The signed-in cloud org, tagged on every event and exception once /me has

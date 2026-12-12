@@ -601,6 +601,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
@@ -642,6 +643,22 @@ export type CloudCpServiceKeyComputer = ServiceKeyComputer;
 export type CloudCpSetServiceKeyComputersInput = SetServiceKeyComputersInput;
 export type CloudCpCreateServiceKeyRequest = CreateServiceKeyInput;
 export type CloudCpCreatedServiceKey = CreatedServiceKey;
+/** A model endpoint the user saved for Cloud (custom-model-endpoints). */
+export type CloudCpCustomModelConnection = CustomModelConnection;
+export type CloudCpCustomModelConnectionList = CustomModelConnectionList;
+export type CloudCpCustomModelProtocol = CustomModelProtocol;
+export type CloudCpCustomModelCheck = CustomModelCheck;
+export type CloudCpCreateCustomModelConnectionRequest = CreateCustomModelConnectionInput;
+export type CloudCpUpdateCustomModelConnectionRequest = UpdateCustomModelConnectionInput;
+export type CloudCpVerifyCustomModelRequest = VerifyCustomModelInput;
+export type CloudCpCustomModelCheckResult = CustomModelCheckResult;
+export interface CloudCpCustomModelConnectionResponse {
+	connection: CloudCpCustomModelConnection;
+}
+export interface CloudCpVerifyCustomModelResponse {
+	connection: CloudCpCustomModelConnection;
+	result: CloudCpCustomModelCheckResult;
+}
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
@@ -836,6 +853,12 @@ export interface CloudCpCreateSessionRequest {
 	 * omitted uses the harness default.
 	 */
 	model?: string;
+	/**
+	 * One of the caller's custom model endpoints the session runs on, with
+	 * model one of its models (its default when omitted). Sent only when the
+	 * organization's offering lists custom-model-sessions.
+	 */
+	modelConnectionId?: string;
 	reasoningEffort?: string;
 	/**
 	 * Approval mode the opening prompt's turn runs with, for a session that
@@ -2739,6 +2762,14 @@ export interface CloudCpPublicFreeCloud {
 	tryCloud?: boolean;
 }
 
+/** GET /public/plans: the deployment's paid plans and prices, read without signing in. */
+export interface CloudCpPublicPlans {
+	/** The deployment sells plans through self-serve billing. */
+	enabled: boolean;
+	/** Cheapest first; empty when enabled is false. None carries trialDays. */
+	plans: CloudCpPlanOffer[];
+}
+
 /** `freeCloud` on the billing summary: the one-time free working minutes. */
 export interface CloudCpFreeCloud {
 	/** The allowance is configured and this org's kind can use it. */
@@ -2784,6 +2815,8 @@ export interface CloudCpPlanOffer {
 	 * an org that already subscribed or trialed. Absent from older control planes.
 	 */
 	trialDays?: number;
+	/** Usage credits the plan grants each paid month, yearly plans included; absent when none or credits are off. */
+	includedCredits?: number;
 	/** The same plan sold yearly, with the same limits; absent when the deployment sells it monthly only. */
 	yearly?: CloudCpPlanOfferPrice;
 }

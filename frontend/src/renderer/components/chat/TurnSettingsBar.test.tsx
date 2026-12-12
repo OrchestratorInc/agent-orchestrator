@@ -2192,3 +2192,92 @@ describe("composer add menu", () => {
 		expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
 	});
 });
+
+// agy acp has no mode that never asks, so AO runs its auto tiers in accept-edits,
+// and the daemon adds an Auto-approve choice that sets AO's approval.
+describe("agy acp approval under AO's auto tiers", () => {
+	const agyACPMode = (currentValue: string, ...extra: ChatConfigOption["choices"]): ChatConfigOption => ({
+		id: "mode", name: "Mode", category: "mode", type: "select", currentValue,
+		choices: [
+			{ value: "default", name: "Default", permissionMode: "default" },
+			{ value: "accept-edits", name: "Accept edits", permissionMode: "accept-edits" },
+			...extra,
+		],
+	});
+	const aoAutoApprove = { value: "ao-auto-approve", name: "Auto-approve", permissionMode: "auto" as const };
+	const agyAuto = { value: "auto", name: "Auto-approve", permissionMode: "auto" as const };
+
+	// Local chats and the New chat page pass no onChange once the agent reports its modes.
+	it.each(["auto", "bypass-permissions"] as const)("shows %s as Auto-approve rather than the echoed accept-edits", (approvalMode) => {
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChangeConfigOption={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent("Auto-approve");
+	});
+
+	it("shows Auto-approve and remembers auto while agy still reports the mode it had before the pick", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
+			configOptions={[agyACPMode("default", aoAutoApprove)]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("auto");
+	});
+
+	it.each(["auto", "bypass-permissions"] as const)("lists agy acp's own auto once, as the %s session's tier", async (approvalMode) => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[agyACPMode("accept-edits", agyAuto, { value: "plan", name: "Plan" })]}
+			onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Ask for approval", "Accept edits", "Auto-approve"]);
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith(approvalMode);
+	});
+
+	it("sends the Auto-approve pick to the daemon in a local chat", async () => {
+		const user = userEvent.setup();
+		const onChangeConfigOption = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChangeConfigOption={onChangeConfigOption} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Accept edits");
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-auto-approve" });
+	});
+
+	// The picker may still show another mode, such as an unlabelled one agy reports.
+	it.each(["auto", "bypass-permissions"] as const)("reports an Auto-approve pick in a Cloud chat already on %s, without asking agy for accept-edits", async (approvalMode) => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const onChangeConfigOption = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[agyACPMode("custom", aoAutoApprove, { value: "custom", name: "Custom" })]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode }, "approvalMode");
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+	});
+
+	it("picks AO's auto approval in a Cloud chat, and the provider mode for the others", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const onChangeConfigOption = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
+		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "default" });
+	});
+});
