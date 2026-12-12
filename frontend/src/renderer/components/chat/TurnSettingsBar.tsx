@@ -696,13 +696,14 @@ const AGY_MODEL_EFFORT = "ao-agy-model-effort";
 // AO runs its auto tiers in accept-edits and approves the rest itself.
 const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
 
-// Under AO's auto tiers agy acp reports accept-edits; show the session's own tier.
+// agy acp runs AO's auto tiers in accept-edits and reports the mode before them
+// until the next turn applies one, so show the session's own tier instead.
 function agyApprovalMode(option: ChatConfigOption, approvalMode: ApprovalMode | undefined): ChatConfigOption {
 	const aoTier = approvalMode === "auto" || approvalMode === "bypass-permissions";
 	const choices = option.choices;
 	const auto = choices.find((choice) => choice.permissionMode === "auto");
-	const echoed = choices.find((choice) => choice.value === option.currentValue)?.permissionMode === "accept-edits";
-	if (!aoTier || !echoed || !auto) return option;
+	const reported = choices.find((choice) => choice.value === option.currentValue)?.permissionMode;
+	if (!aoTier || !auto || !reported || reported === "auto") return option;
 	const shown = { ...auto, permissionMode: approvalMode };
 	return { ...option, choices: choices.map((choice) => choice === auto ? shown : choice), currentValue: shown.value };
 }
