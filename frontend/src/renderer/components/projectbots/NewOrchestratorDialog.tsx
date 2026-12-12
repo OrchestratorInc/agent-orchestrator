@@ -77,10 +77,10 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 		if (!step && !cloudLoading) setStep(cloudEnabled ? "placement" : "identity");
 	}, [cloudEnabled, cloudLoading, step]);
 
-	const taken = projects.flatMap((project) => [project.name, project.bot?.name ?? ""]).filter(Boolean);
+	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	const defaultName = nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
 	const [name, setName] = useState<string>();
-	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.bot ? [project.bot.color] : []))));
+	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	const shownName = name ?? defaultName;

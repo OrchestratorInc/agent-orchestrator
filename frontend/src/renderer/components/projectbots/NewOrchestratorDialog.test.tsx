@@ -12,7 +12,7 @@ const { state, navigate, create } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: state.cloud, loading: false }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: [{ id: "web", name: "web-app", sessions: [], bot: { name: "Orchestrator 2", color: "blue" } }] }),
+	useWorkspaceQuery: () => ({ data: [{ id: "web", name: "web-app", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] }),
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
 	useCreateOrchestratorProject: () => ({ mutateAsync: create, isPending: false, error: null }),

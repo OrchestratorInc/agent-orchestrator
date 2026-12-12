@@ -169,7 +169,7 @@ export function OrchestratorV2Intro({ open, onOpenChange, onContinue, onNotNow }
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
-				className={cn(settingsDialogContentClass, "bg-popover")}
+				className={settingsDialogContentClass}
 				data-dialog-layout="confirm"
 				data-dialog-size="wide"
 				data-orchestrator-v2-intro=""

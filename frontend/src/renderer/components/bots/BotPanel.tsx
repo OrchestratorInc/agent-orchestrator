@@ -1,6 +1,7 @@
 import { Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH } from "../../hooks/useProjectBot";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -88,7 +89,7 @@ function ObjectiveField({ objective, onSave }: { objective: string; onSave: (obj
 			aria-label={t("projectBots.objective.title")}
 			placeholder={t("projectBots.objective.placeholder")}
 			value={draft}
-			maxLength={4000}
+			maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
 			rows={4}
 			disabled={ops.updating}
 			onChange={(event) => setDraft(event.target.value)}

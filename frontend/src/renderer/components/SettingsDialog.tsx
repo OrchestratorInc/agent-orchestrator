@@ -150,7 +150,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		queryFn: ({ signal }) => cloudCp.client.getProject(cloudOrgId ?? "", projectId, { signal }).then((response) => response.project),
 	});
 	const isProjectSettings = displaySettings?.scope === "project";
-	const orchestratorMode = useOrchestratorMode();
+	// Only a local or self-hosted project shows as an orchestrator, so only its
+	// settings read the mode; a Cloud project's never ask the daemon for it.
+	const orchestratorMode = useOrchestratorMode(isProjectSettings && (knownLocal || Boolean(remoteHostId)));
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);

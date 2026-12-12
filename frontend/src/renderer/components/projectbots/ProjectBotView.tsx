@@ -153,7 +153,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 
 function ProjectOrchestrator({ workspace, bot, hostId, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
-	bot: ProjectBotIdentity;
+	bot: OrchestratorIdentityView;
 	hostId?: string;
 	hostLabel?: string;
 	homeId: string;

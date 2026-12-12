@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
-import { type ProjectBotIdentity, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetProjectBot } from "../../hooks/useProjectBot";
+import { type OrchestratorIdentityView, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -55,7 +56,7 @@ const BotOpsContext = createContext<BotOps | null>(null);
 /** The operations of the bot the screen shows. */
 export function useBotOps(): BotOps {
 	const ops = useContext(BotOpsContext);
-	if (!ops) throw new Error("useBotOps needs a BotOpsProvider");
+	if (!ops) throw new AoError("BOT_OPS_PROVIDER_MISSING", "useBotOps needs a BotOpsProvider");
 	return ops;
 }
 
@@ -108,7 +109,7 @@ export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children
 }
 
 /** A project's orchestrator as the bot screens draw it. */
-export function projectBotView(workspace: WorkspaceSummary, bot: ProjectBotIdentity, repos: ProjectRepo[], homeSessionId?: string): BotView {
+export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
 	return {
 		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
 		name: bot.name,
@@ -125,13 +126,13 @@ export function projectBotView(workspace: WorkspaceSummary, bot: ProjectBotIdent
 
 /**
  * A project's orchestrator's operations: its look, name and objective through
- * PATCH /projects/{id}/bot, its repos through /projects/{id}/repos, and its
+ * PATCH /projects/{id}/identity, its repos through /projects/{id}/repos, and its
  * sessions from the project.
  */
 export function useProjectBotOps(workspace: WorkspaceSummary, hostId?: string, homeSessionId?: string): BotOps {
 	const projectId = workspace.id;
 	const queryClient = useQueryClient();
-	const setBot = useSetProjectBot(projectId, hostId);
+	const setBot = useSetOrchestratorIdentity(projectId, hostId);
 	const repos = useProjectRepos(projectId, hostId);
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {

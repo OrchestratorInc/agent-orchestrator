@@ -52,7 +52,7 @@ const project: WorkspaceSummary = {
 	kind: "workspace",
 	path: "/code/web-app",
 	sessions: [worker],
-	bot: { name: "Shipper", color: "amber.singer", nameSet: true, setUp: true },
+	identity: { name: "Shipper", color: "amber.singer", nameSet: true, setUp: true },
 };
 
 function renderSidebar(workspaces: WorkspaceSummary[] = [project]) {
@@ -108,7 +108,7 @@ describe("Sidebar in Orchestrator V2", () => {
 
 	it("keeps a project whose orchestrator agent has no Chat as a project in V2", () => {
 		state.mode = "v2";
-		renderSidebar([{ ...project, bot: { ...project.bot!, chatUnsupported: true } }]);
+		renderSidebar([{ ...project, identity: { ...project.identity!, chatUnsupported: true } }]);
 		expect(document.querySelector("[data-project-label]")).toHaveTextContent("web-app");
 		expect(document.querySelector('svg[data-bot-color="amber"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();

@@ -42,10 +42,10 @@ describe("useLeaveSettingsForOrchestrator", () => {
 		vi.clearAllMocks();
 		queryClient = new QueryClient();
 		queryClient.setQueryData(workspaceQueryKey, [
-			{ id: "ao", name: "ao", path: "/code/ao", sessions: [], bot },
-			{ id: "cloudy", name: "cloudy", path: "", sessions: [], kind: "cloud", bot },
+			{ id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot },
+			{ id: "cloudy", name: "cloudy", path: "", sessions: [], kind: "cloud", identity: bot },
 		]);
-		queryClient.setQueryData(remoteWorkspaceQueryKey("h1"), [{ id: "web", name: "web", path: "/code/web", hostId: "h1", sessions: [], bot }]);
+		queryClient.setQueryData(remoteWorkspaceQueryKey("h1"), [{ id: "web", name: "web", path: "/code/web", hostId: "h1", sessions: [], identity: bot }]);
 		router.state.location.pathname = "/";
 	});
 
