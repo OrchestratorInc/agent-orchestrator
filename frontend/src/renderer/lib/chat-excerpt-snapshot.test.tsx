@@ -90,6 +90,7 @@ describe("captured chat excerpts", () => {
 	});
 	it.each([
 		["Repeat **same** and **same**", "same"],
+		["\uFEFFSee **selected**.", "selected"],
 		["## Heading\r\n\r\n- One\r\n- Two **🙂text**", "🙂text"],
 		["| First | Second |\n| --- | --- |\n| Same | **target** |", "target"],
 		["    first\n    second", "second"],
@@ -104,8 +105,10 @@ describe("captured chat excerpts", () => {
 		const range = document.createRange();
 		range.setStart(first.node, from - first.start); range.setEnd(last.node, to - last.start);
 		const captured = captureExcerptSnapshot(container, range, source);
+		const start = source.lastIndexOf(text);
+		expect(captured.text).toBe(text);
 		expect(captured.snapshot.captureMode).toBe("exact");
-		expect(captured.snapshot.sourceRange?.start).toBe(source.lastIndexOf(text));
+		expect(captured.snapshot.sourceRange).toEqual({ start, end: start + text.length, offsetUnit: "utf-16" });
 		expect(captured.snapshot.rawText).toBe(text);
 		expect(container.querySelector("[data-excerpt-map]")).toBeNull();
 	});
