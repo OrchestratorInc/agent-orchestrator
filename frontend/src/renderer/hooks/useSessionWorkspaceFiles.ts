@@ -1148,6 +1148,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
+const MAX_PREFETCHED_REVIEW_TARGETS = 64;
 const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
@@ -1201,7 +1202,12 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	if (files.length === 0 && !reviews.has(cacheKey)) return;
 	const previous = reviews.get(cacheKey);
 	let request = previous?.token === token ? previous : { token };
+	reviews.delete(cacheKey);
 	reviews.set(cacheKey, request);
+	if (reviews.size > MAX_PREFETCHED_REVIEW_TARGETS) {
+		const oldest = reviews.keys().next().value;
+		if (oldest !== undefined) reviews.delete(oldest);
+	}
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
