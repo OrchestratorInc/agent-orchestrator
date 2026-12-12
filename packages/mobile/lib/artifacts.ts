@@ -6,6 +6,7 @@
 
 import { deliverableArtifacts, type ArtifactFacts } from "../../shared/artifacts/deliverables";
 import type { FileAnnotationTarget } from "../../shared/files/file-annotations";
+import { formatBytes as formatArtifactSize } from "../../shared/files/file-size";
 import { fileMediaKind, isDelimitedTextPath, isMermaidPath, isRasterImagePath, isSvgPath } from "../../shared/files/file-formats";
 
 /** The daemon's classification of an artifact file. */
@@ -266,11 +267,7 @@ export function artifactLanguage(path: string): string | undefined {
 }
 
 /** "1.2 MB", "340 KB", "12 B". */
-export function formatArtifactSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatArtifactSize };
 
 /** The file's extension in capitals, for a card that has no picture, e.g. "CSV". */
 export function artifactExtensionLabel(path: string): string {

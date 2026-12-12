@@ -11,6 +11,7 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
  * re-sorting. Those belong to the daemon.
  */
 
+import { formatBytes } from "../../../../../packages/shared/files/file-size";
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
 import { ToolImageThumbsRow } from "./ToolImageThumbs";
@@ -4210,12 +4211,6 @@ function payloadCap(value: unknown): { note?: string; kept?: unknown } {
 		return { note: `This payload${bytes} was larger than Orchestrator stores, so it was not kept.` };
 	}
 	return { note: `This payload${bytes} was larger than Orchestrator stores, so its long text was left out.`, kept: rest };
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatJson(value: unknown): string {
