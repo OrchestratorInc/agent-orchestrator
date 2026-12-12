@@ -3396,7 +3396,7 @@ const SessionRow = memo(function SessionRow({
 					}}
 					onFocus={prefetchConversation}
 					onClick={(event) => {
-						if (event.detail > 1) return;
+						if (active && event.detail > 1) return;
 						if (suppressTouchOpenRef.current) {
 							suppressTouchOpenRef.current = false;
 							return;
