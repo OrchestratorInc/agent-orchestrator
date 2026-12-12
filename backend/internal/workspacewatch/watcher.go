@@ -7,15 +7,18 @@ package workspacewatch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 
@@ -48,6 +51,11 @@ type dirWatchLimiter struct {
 	used      int
 	skipped   int
 	lastError error
+
+	// Only the watch loop uses parked: it remembers which directories lost
+	// a watch to an ignore rule, even if they go empty before unignoring.
+	// The map is bounded by limit independently of the active watch budget.
+	parked map[string]fs.FileInfo
 }
 
 func newDirWatchLimiter(watcher *fsnotify.Watcher, limit int) *dirWatchLimiter {
@@ -261,16 +269,9 @@ func discoverGitWorkspace(ctx context.Context, root string) gitWorkspace {
 	if err != nil {
 		return gitWorkspace{}
 	}
-	filesRaw, err := aoprocess.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	files, err := listWorkspaceFiles(ctx, root)
 	if err != nil {
 		return gitWorkspace{}
-	}
-	files := make([]string, 0)
-	for _, raw := range bytes.Split(filesRaw, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		files = append(files, filepath.FromSlash(string(raw)))
 	}
 	gitDir := strings.TrimSpace(string(gitDirRaw))
 	metadataFiles := map[string]struct{}{
@@ -299,24 +300,46 @@ func discoverGitWorkspace(ctx context.Context, root string) gitWorkspace {
 	return gitWorkspace{available: true, files: files, metadataFiles: metadataFiles}
 }
 
+func listWorkspaceFiles(ctx context.Context, root string) ([]string, error) {
+	filesRaw, err := aoprocess.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		return nil, err
+	}
+	files := make([]string, 0)
+	for _, raw := range bytes.Split(filesRaw, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		files = append(files, filepath.FromSlash(string(raw)))
+	}
+	return files, nil
+}
+
+func gitWatchDirectories(root string, files []string, metadataFiles map[string]struct{}) map[string]struct{} {
+	dirs := map[string]struct{}{root: {}}
+	for _, rel := range files {
+		dir := filepath.Dir(filepath.Join(root, rel))
+		for isWithin(root, dir) {
+			dirs[dir] = struct{}{}
+			if dir == root {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+	}
+	for metadataFile := range metadataFiles {
+		dir := filepath.Dir(metadataFile)
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			dirs[dir] = struct{}{}
+		}
+	}
+	return dirs
+}
+
 func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace) error {
 	dirs := map[string]struct{}{root: {}}
 	if git.available {
-		for _, rel := range git.files {
-			dir := filepath.Dir(filepath.Join(root, rel))
-			for isWithin(root, dir) {
-				dirs[dir] = struct{}{}
-				if dir == root {
-					break
-				}
-				dir = filepath.Dir(dir)
-			}
-		}
-		for metadataFile := range git.metadataFiles {
-			if info, err := os.Stat(filepath.Dir(metadataFile)); err == nil && info.IsDir() {
-				dirs[filepath.Dir(metadataFile)] = struct{}{}
-			}
-		}
+		dirs = gitWatchDirectories(root, git.files, git.metadataFiles)
 	} else if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -332,6 +355,10 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 	}); err != nil {
 		return fmt.Errorf("walk workspace directories: %w", err)
 	}
+	return addDirectories(ctx, limiter, root, git, dirs)
+}
+
+func addDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace, dirs map[string]struct{}) error {
 	// A repository can list a skipped directory's files.
 	for dir := range dirs {
 		if git.skips(root, dir) {
@@ -354,8 +381,8 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 		}
 		return ordered[i] < ordered[j]
 	})
-	if len(ordered) > maxWatchedDirectories {
-		ordered = ordered[:maxWatchedDirectories]
+	if len(ordered) > limiter.limit {
+		ordered = ordered[:limiter.limit]
 	}
 
 	for _, dir := range ordered {
@@ -364,6 +391,79 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 		}
 	}
 	return nil
+}
+
+// refreshGitDirectories reconciles worktree watches without replacing the watcher
+// or touching Git metadata watches. The Git file list does not include empty
+// directories; reconsider previously watched ones that were parked on ignore.
+func refreshGitDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace) {
+	files, err := listWorkspaceFiles(ctx, root)
+	if err != nil {
+		return // Keep existing coverage if Git cannot list files.
+	}
+	dirs := gitWatchDirectories(root, files, git.metadataFiles)
+	var candidates strings.Builder
+	queue := func(dir string) {
+		if _, keep := dirs[dir]; keep {
+			return
+		}
+		if rel, err := filepath.Rel(root, dir); err == nil {
+			candidates.WriteString(filepath.ToSlash(rel))
+			candidates.WriteByte(0)
+		}
+	}
+	active := limiter.watcher.WatchList()
+	for _, dir := range active {
+		if isWithin(root, dir) && !hasGitMetadataComponent(root, dir) {
+			queue(dir)
+		}
+	}
+	for dir, before := range limiter.parked {
+		if now, err := os.Lstat(dir); err != nil || !os.SameFile(before, now) || git.skips(root, dir) {
+			delete(limiter.parked, dir)
+			continue
+		}
+		queue(dir)
+	}
+
+	if candidates.Len() > 0 {
+		cmd := aoprocess.CommandContext(ctx, "git", "-C", root, "check-ignore", "-z", "--stdin")
+		cmd.Stdin = strings.NewReader(candidates.String())
+		raw, err := cmd.Output()
+		var exit *exec.ExitError
+		// Exit 1 is a successful classification with no ignored paths.
+		if err == nil || (errors.As(err, &exit) && exit.ExitCode() == 1) {
+			ignored := make(map[string]struct{})
+			for rel := range strings.SplitSeq(string(raw), "\x00") {
+				if rel != "" {
+					ignored[filepath.Join(root, filepath.FromSlash(rel))] = struct{}{}
+				}
+			}
+			for dir := range limiter.parked {
+				if _, skip := ignored[dir]; !skip {
+					dirs[dir] = struct{}{}
+				}
+			}
+			for _, dir := range active {
+				if _, skip := ignored[dir]; !skip || len(limiter.parked) >= limiter.limit {
+					continue
+				}
+				if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+					if limiter.parked == nil {
+						limiter.parked = make(map[string]fs.FileInfo)
+					}
+					limiter.parked[dir] = info
+					limiter.release(dir)
+				}
+			}
+		}
+	}
+	_ = addDirectories(ctx, limiter, root, git, dirs)
+	if len(limiter.parked) > 0 {
+		for _, dir := range limiter.watcher.WatchList() {
+			delete(limiter.parked, dir)
+		}
+	}
 }
 
 func directoryDepth(root, dir string) int {
@@ -385,22 +485,55 @@ func run(ctx context.Context, watcher *fsnotify.Watcher, root string, git gitWor
 		}
 	}
 
+	// An editor save can emit several write/create/rename events. Group
+	// them in a short, bounded window and refresh coverage before notifying
+	// Files. Do not postpone indefinitely if writes keep arriving.
+	const ignoreRefreshDelay = 50 * time.Millisecond
+	ignorePath := filepath.Join(root, ".gitignore")
+	var ignoreTimer *time.Timer
+	var ignoreRefresh <-chan time.Time
+	defer func() {
+		if ignoreTimer != nil {
+			ignoreTimer.Stop()
+		}
+	}()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ignoreRefresh:
+			ignoreRefresh = nil
+			refreshGitDirectories(ctx, limiter, root, git)
+			notify()
 		case _, ok := <-watcher.Errors:
 			if !ok {
 				return
 			}
 			// The precise event may have been dropped. Force one model refresh;
 			// subsequent filesystem notifications can still keep the stream live.
-			notify()
+			if ignoreRefresh == nil {
+				notify()
+			}
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return
 			}
-			if handleEvent(ctx, limiter, root, git, event) {
+			name := filepath.Clean(event.Name)
+			isRootIgnore := name == ignorePath || (runtime.GOOS == "windows" && strings.EqualFold(name, ignorePath))
+			if git.available && isRootIgnore && !git.skips(root, name) &&
+				event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+				if ignoreRefresh == nil {
+					if ignoreTimer == nil {
+						ignoreTimer = time.NewTimer(ignoreRefreshDelay)
+					} else {
+						ignoreTimer.Reset(ignoreRefreshDelay)
+					}
+					ignoreRefresh = ignoreTimer.C
+				}
+				continue
+			}
+			if handleEvent(ctx, limiter, root, git, event) && ignoreRefresh == nil {
 				notify()
 			}
 		}
