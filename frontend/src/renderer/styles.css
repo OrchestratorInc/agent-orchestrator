@@ -4584,9 +4584,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* In a chat drawn as bubbles each side's bubble is rounder, with one tight
-   corner at the top on its own side: left for the agent, right for the user. */
+   corner on its own side: bottom left for the agent, top right for the user. */
 .chat-reply-bubble {
-	border-radius: 4px 16px 16px 16px;
+	border-radius: 16px 16px 16px 4px;
 }
 
 [data-bubble-turn] .cursor-chat-human-message,

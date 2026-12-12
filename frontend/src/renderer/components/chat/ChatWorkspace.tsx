@@ -7589,8 +7589,8 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
-			// A bubbles chat with a Subagents panel: the bot says what it started, and a name opens it there.
-			if (bubbleReplies && openSubagent) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
+			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
+			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
 			return (
 				<SubagentTeam
 					key={run.key}
