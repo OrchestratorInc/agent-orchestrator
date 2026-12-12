@@ -50,7 +50,7 @@ function setup(execute: Parameters<typeof connectBrowserRuntime>[1]["execute"], 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 describe("desktop command admission", () => {
-	it.each([12_000, 15_000, 120_000, undefined])("bounds only the queue for timeout %s and never runs an expired write", async timeout => {
+	it.each([1_000, 12_000, 15_000, 21_000, 120_000, undefined])("bounds only the queue for timeout %s and never runs an expired write", async timeout => {
 		const approval = { action: "click", category: "submit", reason: "PRIVATE-REASON" };
 		const ran: string[] = [];
 		const h = setup(async (command, _, ctx) => {
@@ -63,7 +63,7 @@ describe("desktop command admission", () => {
 		h.run("write", timeout);
 		h.run("other", 100, "other-session");
 		h.send({ type: "ping" });
-		const limit = Math.min(timeout ?? 120_000, 15_000);
+		const limit = timeout ?? 120_000;
 		await tick(limit - 1);
 		expect(h.results("write")).toEqual([]);
 		expect(h.results("other")).toHaveLength(1);
@@ -79,6 +79,28 @@ describe("desktop command admission", () => {
 		await tick();
 		expect(ran).toEqual(["first", "other", "next"]);
 		expect(h.results("write")).toHaveLength(1);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("admits a 21s follower once after a 16.508s wait without reducing its execution timeout", async () => {
+		const gate = deferred();
+		const writes: unknown[] = [];
+		const h = setup(async c => {
+			if (c.requestId === "first") await gate.promise;
+			else writes.push(c.args?.timeoutMs);
+			return { ok: true };
+		});
+		h.run("first");
+		await tick();
+		h.run("write", 21_000);
+		await tick(16_508);
+		expect(writes).toEqual([]);
+		expect(h.results("write")).toEqual([]);
+		gate.release();
+		await tick(21_000);
+		expect(writes).toEqual([21_000]);
+		expect(h.results("write")).toMatchObject([{ ok: true }]);
+		expect(h.timings()[1]).toMatchObject({ queueMs: 16_508, queueLimitMs: 21_000 });
 		expect(vi.getTimerCount()).toBe(0);
 	});
 

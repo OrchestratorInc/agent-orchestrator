@@ -15,7 +15,9 @@ const MAX_RESULT_BYTES = 8 << 20;
 
 // Separate admission budget. The script retains its full execution timeout,
 // including the existing pause while the daemon handles approval checks.
-const MAX_RUN_QUEUE_MS = 15_000;
+// Match the desktop run maximum and default. MCP sends 120000 for both
+// omitted and explicit maximum timeouts; direct commands may omit the field.
+const MAX_RUN_QUEUE_MS = 120_000;
 
 type CommandJob = {
 	command: BrowserRuntimeCommand;
