@@ -71,12 +71,12 @@ const SLIDER_KEYS_OVERLAP = -10;
 export function EffortSliderOverlay({ bottom, overKeyboard, onDismiss, visible = true, ...props }: EffortSliderProps & SliderToggles & { bottom?: DimensionValue; overKeyboard?: boolean; onDismiss?: () => void; visible?: boolean }) {
 	return (
 		<ComposerOverlay bottom={bottom} overKeyboard={overKeyboard} keysOverlap={SLIDER_KEYS_OVERLAP} onDismiss={onDismiss} visible={visible}>
-			<EffortSlider {...props} />
+			<EffortSlider {...props} open={visible} />
 		</ComposerOverlay>
 	);
 }
 
-export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode }: EffortSliderProps & SliderToggles) {
+export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, open = true }: EffortSliderProps & SliderToggles & { open?: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const reduceMotion = useReducedMotion();
 	const [width, setWidth] = useState(0);
@@ -133,6 +133,14 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode }: 
 		held.value = index;
 		blobX.value = END + index * step.value;
 	}, [index]); // eslint-disable-line react-hooks/exhaustive-deps
+	// Mounted hidden ahead of its first open (useWarmAfterIdle), the slider sits
+	// in a window that holds no views yet, and a level that came in meanwhile
+	// moved a blob nothing drew: it opened on the first stop. Placed again as
+	// it shows.
+	useEffect(() => {
+		if (!open || dragging.value) return;
+		blobX.value = END + shown.current * step.value;
+	}, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const onLevel = (stop: number) => {
 		midDrag.current = true;
