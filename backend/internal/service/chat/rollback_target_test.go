@@ -28,6 +28,8 @@ type messageRollbackRecorder struct {
 	targets  []ports.ChatRollbackTarget
 	recorded []ports.ChatRollbackTarget
 	blocked  error
+	// applied runs once the provider has discarded the history.
+	applied func()
 }
 
 func (m *messageRollbackRecorder) SendBlocked() error {
@@ -62,8 +64,12 @@ func newMessageRollbackRecorder(caps ports.ChatCapabilities) *messageRollbackRec
 
 func (m *messageRollbackRecorder) RollbackToMessage(_ context.Context, target ports.ChatRollbackTarget) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.targets = append(m.targets, target)
+	applied := m.applied
+	m.mu.Unlock()
+	if applied != nil {
+		applied()
+	}
 	return nil
 }
 
@@ -825,5 +831,31 @@ func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
 	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
 	if got := h.conv.sentTexts(); got[1] != "queued" {
 		t.Fatalf("sent %q, want the waiting message next", got)
+	}
+}
+
+// A client that goes away after the provider discarded the history does not
+// leave AO's timeline showing what the agent forgot.
+func TestRollbackTheProviderConfirmedIsRecordedAfterTheClientLeaves(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	recorder.applied = cancel
+	discarded, err := h.svc.Rollback(ctx, testSession, second, "")
+	if err != nil || discarded != 1 {
+		t.Fatalf("Rollback = %d, %v, want the confirmed rollback recorded", discarded, err)
+	}
+	turn, err := h.st.TurnByID(context.Background(), second)
+	if err != nil || turn.RolledBackAt == nil {
+		t.Fatalf("turn = %+v, %v, want it rolled back", turn, err)
+	}
+	if got := recorder.recordedTargets(); len(got) != 1 {
+		t.Fatalf("provider told of %d recorded rollbacks, want 1", len(got))
 	}
 }
