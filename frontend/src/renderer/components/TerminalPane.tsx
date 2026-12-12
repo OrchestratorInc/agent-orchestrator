@@ -42,6 +42,7 @@ import { useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspa
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useShellTerminals } from "../hooks/useShellTerminals";
 import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attachments";
+import { cloudLifecycleStage, isCloudPausedStage } from "../lib/cloud-lifecycle";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -66,6 +67,7 @@ import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
+import { FailedShellTerminal } from "./FailedShellTerminal";
 import type { HostId } from "../lib/hosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
@@ -836,6 +838,9 @@ export function TerminalPane({
 		terminalTarget.kind === "shell"
 			? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.endedAt)
 			: undefined;
+	const failedShell = isOptimisticShell
+		? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.openError !== undefined)
+		: undefined;
 	const cache = useContext(TerminalCacheContext);
 	// Subscribe to this session's terminal-reset nonce so a restore (which bumps
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
@@ -907,6 +912,8 @@ export function TerminalPane({
 	// rather than surfacing a separate loading state or attaching xterm to a
 	// handle that cannot exist yet.
 	if (isOptimisticShell) {
+		// Its create request failed: say why, rather than an empty surface.
+		if (failedShell) return <FailedShellTerminal hostId={shellHostId} shell={failedShell} />;
 		return (
 			<div
 				aria-label={t("terminal.shellAria")}
@@ -1106,15 +1113,29 @@ function bannerText(
 	state: TerminalSessionState,
 	t: TFunction,
 	hasAttached: boolean,
-	isCloud: boolean,
+	cloud: { hasConnectingCover: boolean; paused: boolean } | undefined,
 	error?: string,
 ): string | undefined {
-	// Cloud only: before the first successful open (the sandbox worker is still
-	// coming up), the centered connecting cover owns the "Connecting" message, so
-	// suppress the top-left banner entirely to avoid a second overlapping loader.
-	// A local terminal keeps its original "disconnected — reattaching" wording.
+	if (state === "connecting") {
+		// A Cloud shell tab's first attach can wait on its sandbox waking. An agent
+		// pane's centered cover owns this message, and a local terminal shows none.
+		if (!cloud || cloud.hasConnectingCover) return undefined;
+		// A paused session refuses the attach until it is woken, as below.
+		if (cloud.paused) return t("terminal.cloudPausedReconnect");
+		return t("terminal.cloudConnecting");
+	}
 	if (state === "reattaching") {
-		return isCloud && !hasAttached ? undefined : t("terminal.reattaching");
+		// A local terminal keeps its original "disconnected — reattaching" wording.
+		if (!cloud) return t("terminal.reattaching");
+		// Before the first successful open, an agent pane's centered connecting
+		// cover owns the "Connecting" message, so no second overlapping loader. A
+		// shell tab has no such cover and speaks here.
+		if (!hasAttached && cloud.hasConnectingCover) return undefined;
+		// A Cloud terminal is not broken while its sandbox is paused or coming up:
+		// it reconnects once the worker is up again, so say that instead of
+		// "disconnected".
+		if (cloud.paused) return t("terminal.cloudPausedReconnect");
+		return hasAttached ? t("terminal.cloudReconnecting") : t("terminal.cloudConnecting");
 	}
 	if (state === "error") return t("terminal.error", { error: error ?? t("terminal.connectionFailed") });
 	return undefined;
@@ -1395,7 +1416,17 @@ function AttachedTerminal({
 		Boolean(error?.includes("WebSocket cannot connect"));
 	const banner = isCloudConnectError
 		? undefined
-		: bannerText(state, t, hasAttached, Boolean(attachSession?.cloud), error);
+		: bannerText(
+			state,
+			t,
+			hasAttached,
+			// The pane's own session, not attachSession: a shell tab attaches without
+			// one, which made every Cloud shell read as local here.
+			session?.cloud
+				? { hasConnectingCover: Boolean(attachSession?.cloud), paused: isCloudPausedStage(cloudLifecycleStage(session)) }
+				: undefined,
+			error,
+		);
 	const showEmptyState = !handleId;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.
