@@ -887,12 +887,19 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:setLend", "h_workbox", "disk", true)).rejects.toThrow();
 		});
 
-		it("tells the lent links when a host with a row on is removed", async () => {
-			const { ipc, remotes, onLendChange } = await registered();
+		it("forgets a removed host but delivers its turn-off after a restart", async () => {
+			const { file, ipc, remotes, onLendChange } = await registered();
 			await remotes.setLend("h_workbox", "browser", true);
 			const [{ url }] = await remotes.lendHosts();
 			await ipc.invoke("remotes:remove", url);
-			expect(await remotes.lendHosts()).toEqual([]);
+			expect(await ipc.invoke("remotes:list")).toEqual([]);
+			const restarted = registerRemotes(fakeIpc().ipcMain, {
+				file, requireAccount: signedIn, registry: new RemoteRegistry(async () => { throw new Error("unexpected connection"); }),
+			});
+			expect(await restarted.lendHosts()).toMatchObject([{ hostId: "h_workbox", url, lend: { pendingOff: true } }]);
+			await restarted.lendRevoked("h_workbox");
+			expect(await restarted.lendHosts()).toEqual([]);
+			expect(await readFile(file, "utf8")).not.toContain("old");
 			expect(onLendChange).toHaveBeenCalledTimes(2);
 		});
 
@@ -973,6 +980,37 @@ describe("registerRemotesIpc", () => {
 			expect(await remotes.lendHosts()).toEqual([]);
 			await remotes.setLend("h_workbox", "screen", true);
 			expect((await saved(file))[0].lend).toEqual({ screen: true });
+		});
+
+		it("retries an interrupted takeover after restart even if the host was removed", async () => {
+			const { file, ipc, remotes } = await registered();
+			await remotes.setLend("h_workbox", "screen", true);
+			await remotes.lendMoved("h_workbox", { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" });
+			await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
+			let on = true;
+			let another = true;
+			let fail = true;
+			const restarted = registerRemotes(fakeIpc().ipcMain, {
+				file, requireAccount: signedIn, registry: new RemoteRegistry(async () => { throw new Error("unexpected connection"); }),
+				localDaemonBase: () => "http://localhost:3587",
+				daemonFetch: async (url, init) => {
+					if (init?.method === "PUT") {
+						if (String(url).endsWith("/another")) another = JSON.parse(String(init.body)).on;
+						else if (fail) return new Response(null, { status: 503 });
+						else on = JSON.parse(String(init.body)).on;
+					}
+					return Response.json({ devices: [{ deviceId: "paired", hostId: "h_workbox", on }, { deviceId: "another", hostId: "h_workbox", on: another }] });
+				},
+			});
+			await restarted.syncComputerUseTarget();
+			expect(on).toBe(true);
+			expect(another).toBe(false);
+			fail = false;
+			await restarted.syncComputerUseTarget();
+			expect(on).toBe(false);
+			on = true;
+			await restarted.syncComputerUseTarget();
+			expect(on).toBe(true);
 		});
 
 		it("turns off this Mac's matching paired-device rows when another Mac takes the host over", async () => {
