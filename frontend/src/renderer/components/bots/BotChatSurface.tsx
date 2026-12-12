@@ -1,7 +1,6 @@
 import { PanelRight } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { botColorVar } from "../../lib/bot-palette";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { useBotSetupRecord } from "../../lib/bot-setup";
@@ -85,7 +84,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id} style={{ "--chat-bot-color": botColorVar(bot.color) } as CSSProperties}>
+		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
 				ref={splitRef}
 				className="session-split relative flex min-h-0 flex-1 overflow-hidden"
