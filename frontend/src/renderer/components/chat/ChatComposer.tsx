@@ -2976,7 +2976,7 @@ export const ChatComposer = memo(function ChatComposer({
 					return;
 				}
 			}
-			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			if (plainKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
 				event.preventDefault();
 				const next = moveHighlight(
 					Math.min(highlightedRef.current, liveSuggestions.length - 1),
