@@ -983,6 +983,11 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// either the executable or the configuration behind it invalidates the cache.
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
+	// A short listing is confirmed only once its retry time has come, by the
+	// scheduled retry or a later read; a refresh pressed straight after it does
+	// not count. Read before a refresh clears the stored failure below.
+	shortListingConfirmable := hasCached && cached.RefreshState == "error" && cached.RefreshError == errShortListingUnconfirmed.Error() &&
+		!cached.RetryAt.IsZero() && !s.now().Before(cached.RetryAt)
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
 	if hasCached && mode == modelLoadCached && cached.BinaryVersion == version {
 		// A command-backed catalog can drift without the binary or its config
@@ -1028,6 +1033,15 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
+	if discoverErr == nil && confirmsShortListings(agentID) && !shortListingConfirmable && hasCached && cached.BinaryVersion == version &&
+		!catalogLastSuccess(cached.Catalog).IsZero() && listingOmitsModels(discovered.Models, cached.Catalog.Models) {
+		// A successful listing that drops models from the last good catalog for
+		// the same discovery inputs may be a transient short answer. Treat it as
+		// a failure: the last good catalog stays (stale) and the normal retry
+		// schedule lists again. Models drop only when a listing at or after the
+		// retry time still omits them.
+		discoverErr = errShortListingUnconfirmed
+	}
 	discovered = applyCustomModelEntryPolicy(discovered, policy)
 	discovered.BinaryVersion = version
 	if errors.Is(discoverErr, ports.ErrAgentModelDiscoverySignInRequired) {
@@ -1120,6 +1134,33 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		discovered.Warning = appendCacheWarning(discovered.Warning)
 	}
 	return discovered, nil
+}
+
+// errShortListingUnconfirmed marks a listing that dropped models from the
+// last good catalog and is waiting for a later listing to confirm it.
+var errShortListingUnconfirmed = errors.New("model listing omitted models from the last good catalog; keeping them until the next listing confirms")
+
+// confirmsShortListings names agents whose listing command can succeed with an
+// incomplete catalog. `agy models` was reported to answer with a shortened
+// list while its backend was still loading or signing in (#10031); how long
+// that lasts is unknown, so confirmation waits for the scheduled retry rather
+// than listing again at once.
+func confirmsShortListings(agentID string) bool {
+	return agentID == "agy"
+}
+
+// listingOmitsModels reports whether listed lacks any model ID in previous.
+func listingOmitsModels(listed, previous []ports.AgentModelInfo) bool {
+	ids := make(map[string]struct{}, len(listed))
+	for _, model := range listed {
+		ids[model.ID] = struct{}{}
+	}
+	for _, model := range previous {
+		if _, ok := ids[model.ID]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // keepCatalogUntilSignIn handles discovery skipped because the agent is
