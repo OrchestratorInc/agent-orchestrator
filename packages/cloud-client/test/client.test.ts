@@ -1248,6 +1248,43 @@ describe("CloudClient", () => {
     ]);
   });
 
+  it("routes Cloud goals to the organization's goal resources", async () => {
+    const goal = { id: "goal 1" };
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      if (init?.method === "DELETE" && !String(_input).includes("/steps/")) return new Response(null, { status: 204 });
+      return jsonResponse({ goals: [goal], goal });
+    });
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock as typeof fetch });
+    const base = "https://cloud.test/api/cloud/v1/orgs/org%2F1/goals";
+
+    await expect(client.listGoals("org/1", { projectId: "project" })).resolves.toMatchObject({ goals: [goal] });
+    await expect(client.getGoal("org/1", "goal 1")).resolves.toMatchObject({ goal });
+    await client.createGoal("org/1", { projectId: "project", objective: "Add dark mode" });
+    await client.updateGoal("org/1", "goal 1", { pauseOnFailure: true });
+    await client.goalAction("org/1", "goal 1", "start");
+    await client.setGoalPlan("org/1", "goal 1", { steps: [{ key: "tokens", title: "Theme tokens" }] });
+    await client.addGoalStep("org/1", "goal 1", { title: "Docs" });
+    await client.updateGoalStep("org/1", "goal 1", "docs", { resolution: "done" });
+    await client.retryGoalStep("org/1", "goal 1", "docs");
+    await client.deleteGoalStep("org/1", "goal 1", "docs");
+    await expect(client.deleteGoal("org/1", "goal 1")).resolves.toBeUndefined();
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => [String(input), init?.method ?? "GET"]);
+    expect(calls).toEqual([
+      [`${base}?projectId=project`, "GET"],
+      [`${base}/goal%201`, "GET"],
+      [base, "POST"],
+      [`${base}/goal%201`, "PATCH"],
+      [`${base}/goal%201/start`, "POST"],
+      [`${base}/goal%201/plan`, "PUT"],
+      [`${base}/goal%201/steps`, "POST"],
+      [`${base}/goal%201/steps/docs`, "PATCH"],
+      [`${base}/goal%201/steps/docs/retry`, "POST"],
+      [`${base}/goal%201/steps/docs`, "DELETE"],
+      [`${base}/goal%201`, "DELETE"],
+    ]);
+  });
+
   it.each(["codex", "agy"] as const)("routes %s Cloud automations to the organization's automation resources", async (harness) => {
     const automation = { id: "auto 1" };
     const run = { id: "run", automationId: "auto 1", status: "pending" };

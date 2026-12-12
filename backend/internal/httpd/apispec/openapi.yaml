@@ -7542,6 +7542,754 @@ paths:
         is signed in as
       tags:
       - github
+  /api/v1/goals:
+    get:
+      operationId: listGoals
+      parameters:
+      - description: Only this project's goals. Empty lists every goal.
+        in: query
+        name: projectId
+        schema:
+          description: Only this project's goals. Empty lists every goal.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListGoalsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List goals with their plans
+      tags:
+      - goals
+    post:
+      operationId: createGoal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGoalRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create a goal and ask the project's orchestrator to plan it
+      tags:
+      - goals
+  /api/v1/goals/{goalId}:
+    delete:
+      operationId: deleteGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a goal and its plan; its workers are left alone
+      tags:
+      - goals
+    get:
+      operationId: getGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Get one goal with its plan and derived step statuses
+      tags:
+      - goals
+    patch:
+      operationId: updateGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGoalRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Edit a goal's text and checkpoints
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/cancel:
+    post:
+      operationId: cancelGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel a goal
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/pause:
+    post:
+      operationId: pauseGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop new workers from starting
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/plan:
+    put:
+      operationId: setGoalPlan
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetGoalPlanRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Write the plan, matching steps by key
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/replan:
+    post:
+      operationId: replanGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the orchestrator to plan the goal again
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/start:
+    post:
+      operationId: startGoal
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Approve the plan or resume, letting workers start
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/steps:
+    post:
+      operationId: addGoalStep
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoalStepInput'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Add a step to the plan
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/steps/{stepId}:
+    delete:
+      operationId: deleteGoalStep
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      - description: Step identifier or step key.
+        in: path
+        name: stepId
+        required: true
+        schema:
+          description: Step identifier or step key.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a step no worker has served
+      tags:
+      - goals
+    patch:
+      operationId: updateGoalStep
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      - description: Step identifier or step key.
+        in: path
+        name: stepId
+        required: true
+        schema:
+          description: Step identifier or step key.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGoalStepRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Edit a step or record its outcome
+      tags:
+      - goals
+  /api/v1/goals/{goalId}/steps/{stepId}/retry:
+    post:
+      operationId: retryGoalStep
+      parameters:
+      - description: Goal identifier.
+        in: path
+        name: goalId
+        required: true
+        schema:
+          description: Goal identifier.
+          type: string
+      - description: Step identifier or step key.
+        in: path
+        name: stepId
+        required: true
+        schema:
+          description: Step identifier or step key.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start a fresh attempt at a step
+      tags:
+      - goals
   /api/v1/identity:
     get:
       operationId: getIdentity
@@ -30157,6 +30905,40 @@ components:
       required:
       - side
       type: object
+    CreateGoalRequest:
+      properties:
+        acceptanceCriteria:
+          type: string
+        maxParallel:
+          description: Workers that may run at once, 1 to 10. Defaults to 3.
+          type: integer
+        objective:
+          type: string
+        pauseOnFailure:
+          type: boolean
+        plan:
+          description: Ask the project's orchestrator to plan the goal. Defaults to
+            true; ignored when steps are given.
+          type:
+          - "null"
+          - boolean
+        projectId:
+          type: string
+        requireApproval:
+          description: Wait for the user to start a written plan. Defaults to true.
+          type:
+          - "null"
+          - boolean
+        steps:
+          items:
+            $ref: '#/components/schemas/GoalStepInput'
+          type: array
+        title:
+          type: string
+      required:
+      - projectId
+      - objective
+      type: object
     CreateReportRequest:
       properties:
         message:
@@ -31049,6 +31831,251 @@ components:
       - repoPath
       - approvedActions
       type: object
+    GoalEnvelope:
+      properties:
+        goal:
+          $ref: '#/components/schemas/GoalResponse'
+      required:
+      - goal
+      type: object
+    GoalResponse:
+      properties:
+        acceptanceCriteria:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        maxParallel:
+          type: integer
+        objective:
+          type: string
+        pauseOnFailure:
+          type: boolean
+        planError:
+          type: string
+        planRequest:
+          type: integer
+        planRevision:
+          type: integer
+        planSummary:
+          type: string
+        plannerSessionId:
+          type: string
+        projectId:
+          type: string
+        requireApproval:
+          type: boolean
+        state:
+          enum:
+          - planning
+          - review
+          - running
+          - paused
+          - cancelled
+          type: string
+        status:
+          description: Derived from the state and the steps.
+          enum:
+          - planning
+          - review
+          - running
+          - paused
+          - cancelled
+          - done
+          - blocked
+          type: string
+        stepCounts:
+          additionalProperties:
+            type: integer
+          type:
+          - object
+          - "null"
+        steps:
+          items:
+            $ref: '#/components/schemas/GoalStepResponse'
+          type: array
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - projectId
+      - title
+      - objective
+      - acceptanceCriteria
+      - state
+      - status
+      - requireApproval
+      - pauseOnFailure
+      - maxParallel
+      - planRevision
+      - planRequest
+      - stepCounts
+      - steps
+      - createdAt
+      - updatedAt
+      type: object
+    GoalStepInput:
+      properties:
+        acceptanceCriteria:
+          type: string
+        dependsOn:
+          description: Keys of the steps this one waits for.
+          items:
+            type: string
+          type: array
+        detail:
+          description: The worker's task.
+          type: string
+        key:
+          description: Stable slug for the step. Derived from the title when empty.
+          type: string
+        title:
+          type: string
+      required:
+      - title
+      type: object
+    GoalStepResponse:
+      properties:
+        acceptanceCriteria:
+          type: string
+        attempt:
+          type: integer
+        dependsOn:
+          items:
+            type: string
+          type: array
+        detail:
+          type: string
+        id:
+          type: string
+        key:
+          type: string
+        position:
+          type: integer
+        resolution:
+          enum:
+          - open
+          - done
+          - failed
+          - skipped
+          type: string
+        resolutionNote:
+          type: string
+        sessionId:
+          type: string
+        status:
+          description: Derived at read time from the worker's session, PR and report
+            facts.
+          enum:
+          - pending
+          - blocked
+          - ready
+          - working
+          - needs_you
+          - in_review
+          - ready_to_merge
+          - done
+          - failed
+          - skipped
+          type: string
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        worker:
+          $ref: '#/components/schemas/GoalWorkerResponse'
+      required:
+      - id
+      - key
+      - position
+      - title
+      - detail
+      - acceptanceCriteria
+      - dependsOn
+      - status
+      - resolution
+      - attempt
+      - updatedAt
+      type: object
+    GoalWorkerPRResponse:
+      properties:
+        ci:
+          type: string
+        number:
+          type: integer
+        state:
+          enum:
+          - open
+          - draft
+          - merged
+          - closed
+          type: string
+        url:
+          type: string
+      required:
+      - url
+      - number
+      - state
+      type: object
+    GoalWorkerReportResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        note:
+          type: string
+        state:
+          enum:
+          - checkpoint
+          - needs_input
+          - stuck
+          - done
+          type: string
+      required:
+      - state
+      - createdAt
+      type: object
+    GoalWorkerResponse:
+      properties:
+        activityState:
+          type: string
+        displayName:
+          type: string
+        displayStatus:
+          type: string
+        harness:
+          type: string
+        isTerminated:
+          type: boolean
+        kanbanColumn:
+          type: string
+        latestReport:
+          $ref: '#/components/schemas/GoalWorkerReportResponse'
+        pr:
+          $ref: '#/components/schemas/GoalWorkerPRResponse'
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        startError:
+          type: string
+        status:
+          type: string
+      required:
+      - sessionId
+      - projectId
+      - status
+      - displayStatus
+      - kanbanColumn
+      - activityState
+      - isTerminated
+      type: object
     HarnessDefault:
       properties:
         disabledModels:
@@ -31670,6 +32697,15 @@ components:
       - path
       - parent
       - entries
+      type: object
+    ListGoalsResponse:
+      properties:
+        goals:
+          items:
+            $ref: '#/components/schemas/GoalResponse'
+          type: array
+      required:
+      - goals
       type: object
     ListNotificationsResponse:
       properties:
@@ -35853,6 +36889,24 @@ components:
       required:
       - title
       type: object
+    SetGoalPlanRequest:
+      properties:
+        request:
+          description: The plan request this plan answers (the goal's planRequest).
+            A plan for an earlier request is refused with GOAL_PLAN_STALE. Omit it
+            to edit the plan by hand.
+          type:
+          - "null"
+          - integer
+        steps:
+          items:
+            $ref: '#/components/schemas/GoalStepInput'
+          type: array
+        summary:
+          type: string
+      required:
+      - steps
+      type: object
     SetProjectConfigInput:
       properties:
         config:
@@ -37654,6 +38708,67 @@ components:
       required:
       - enabled
       type: object
+    UpdateGoalRequest:
+      properties:
+        acceptanceCriteria:
+          type:
+          - "null"
+          - string
+        maxParallel:
+          type:
+          - "null"
+          - integer
+        objective:
+          type:
+          - "null"
+          - string
+        pauseOnFailure:
+          type:
+          - "null"
+          - boolean
+        requireApproval:
+          type:
+          - "null"
+          - boolean
+        title:
+          type:
+          - "null"
+          - string
+      type: object
+    UpdateGoalStepRequest:
+      properties:
+        acceptanceCriteria:
+          type:
+          - "null"
+          - string
+        dependsOn:
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+        detail:
+          type:
+          - "null"
+          - string
+        note:
+          type:
+          - "null"
+          - string
+        resolution:
+          enum:
+          - open
+          - done
+          - failed
+          - skipped
+          type:
+          - "null"
+          - string
+        title:
+          type:
+          - "null"
+          - string
+      type: object
     UpdateHarnessDefaultRequest:
       properties:
         disabledModels:
@@ -38965,6 +40080,8 @@ tags:
   name: notifications
 - description: Durable worker reports
   name: reports
+- description: Goals the orchestrator plans into steps, each served by a worker
+  name: goals
 - description: Token usage telemetry for AO sessions
   name: usage
 - description: Mobile push-device registration for OS push notifications

@@ -85,6 +85,8 @@ func Build() ([]byte, error) {
 			"Durable dashboard notifications"),
 		*(&openapi31.Tag{Name: "reports"}).WithDescription(
 			"Durable worker reports"),
+		*(&openapi31.Tag{Name: "goals"}).WithDescription(
+			"Goals the orchestrator plans into steps, each served by a worker"),
 		*(&openapi31.Tag{Name: "usage"}).WithDescription(
 			"Token usage telemetry for AO sessions"),
 		*(&openapi31.Tag{Name: "push"}).WithDescription(
@@ -383,6 +385,21 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAutomationRunResponse":                     "AutomationRunResponse",
 	"ControllersListAutomationRunsResponse":                "ListAutomationRunsResponse",
 	"ControllersAutomationRunEnvelope":                     "AutomationRunEnvelope",
+	"ControllersGoalIDParam":                               "GoalIDParam",
+	"ControllersGoalStepParam":                             "GoalStepParam",
+	"ControllersListGoalsQuery":                            "ListGoalsQuery",
+	"ControllersGoalStepInput":                             "GoalStepInput",
+	"ControllersCreateGoalRequest":                         "CreateGoalRequest",
+	"ControllersUpdateGoalRequest":                         "UpdateGoalRequest",
+	"ControllersSetGoalPlanRequest":                        "SetGoalPlanRequest",
+	"ControllersUpdateGoalStepRequest":                     "UpdateGoalStepRequest",
+	"ControllersGoalWorkerPRResponse":                      "GoalWorkerPRResponse",
+	"ControllersGoalWorkerReportResponse":                  "GoalWorkerReportResponse",
+	"ControllersGoalWorkerResponse":                        "GoalWorkerResponse",
+	"ControllersGoalStepResponse":                          "GoalStepResponse",
+	"ControllersGoalResponse":                              "GoalResponse",
+	"ControllersGoalEnvelope":                              "GoalEnvelope",
+	"ControllersListGoalsResponse":                         "ListGoalsResponse",
 	// httpd/envelope
 	"EnvelopeAPIError": "APIError",
 	// observe/ownership
@@ -1090,6 +1107,7 @@ func operations() []operation {
 	ops = append(ops, projectOperations()...)
 	ops = append(ops, sessionOperations()...)
 	ops = append(ops, automationOperations()...)
+	ops = append(ops, goalOperations()...)
 	ops = append(ops, prOperations()...)
 	ops = append(ops, reviewOperations()...)
 	ops = append(ops, notificationOperations()...)
@@ -1162,6 +1180,37 @@ func automationOperations() []operation {
 		{method: http.MethodDelete, path: "/api/v1/automations/{automationId}", id: "deleteAutomation", tag: "automations", summary: "Delete an automation and its run history", pathParams: id, resps: append([]respUnit{{http.StatusNoContent, nil}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations/{automationId}/run", id: "runAutomation", tag: "automations", summary: "Queue one manual run of an automation now", pathParams: id, resps: append([]respUnit{{http.StatusAccepted, controllers.AutomationRunEnvelope{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/runs", id: "listAutomationRuns", tag: "automations", summary: "List durable automation run history", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationRunsResponse{}}}, commonErrors...)},
+	}
+}
+
+// goalOperations declares the goal planner routes. Must stay 1:1 with the
+// routes GoalsController.Register mounts (enforced by the parity test).
+func goalOperations() []operation {
+	id := []any{controllers.GoalIDParam{}}
+	step := []any{controllers.GoalStepParam{}}
+	errs := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	goal := func(status int) []respUnit { return append([]respUnit{{status, controllers.GoalEnvelope{}}}, errs...) }
+	return []operation{
+		{method: http.MethodGet, path: "/api/v1/goals", id: "listGoals", tag: "goals", summary: "List goals with their plans", pathParams: []any{controllers.ListGoalsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListGoalsResponse{}}}, errs...)},
+		{method: http.MethodPost, path: "/api/v1/goals", id: "createGoal", tag: "goals", summary: "Create a goal and ask the project's orchestrator to plan it", reqBody: controllers.CreateGoalRequest{}, resps: goal(http.StatusCreated)},
+		{method: http.MethodGet, path: "/api/v1/goals/{goalId}", id: "getGoal", tag: "goals", summary: "Get one goal with its plan and derived step statuses", pathParams: id, resps: goal(http.StatusOK)},
+		{method: http.MethodPatch, path: "/api/v1/goals/{goalId}", id: "updateGoal", tag: "goals", summary: "Edit a goal's text and checkpoints", pathParams: id, reqBody: controllers.UpdateGoalRequest{}, resps: goal(http.StatusOK)},
+		{method: http.MethodDelete, path: "/api/v1/goals/{goalId}", id: "deleteGoal", tag: "goals", summary: "Delete a goal and its plan; its workers are left alone", pathParams: id, resps: append([]respUnit{{http.StatusNoContent, nil}}, errs...)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/start", id: "startGoal", tag: "goals", summary: "Approve the plan or resume, letting workers start", pathParams: id, resps: goal(http.StatusOK)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/pause", id: "pauseGoal", tag: "goals", summary: "Stop new workers from starting", pathParams: id, resps: goal(http.StatusOK)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/cancel", id: "cancelGoal", tag: "goals", summary: "Cancel a goal", pathParams: id, resps: goal(http.StatusOK)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/replan", id: "replanGoal", tag: "goals", summary: "Ask the orchestrator to plan the goal again", pathParams: id, resps: goal(http.StatusOK)},
+		{method: http.MethodPut, path: "/api/v1/goals/{goalId}/plan", id: "setGoalPlan", tag: "goals", summary: "Write the plan, matching steps by key", pathParams: id, reqBody: controllers.SetGoalPlanRequest{}, resps: goal(http.StatusOK)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/steps", id: "addGoalStep", tag: "goals", summary: "Add a step to the plan", pathParams: id, reqBody: controllers.GoalStepInput{}, resps: goal(http.StatusCreated)},
+		{method: http.MethodPatch, path: "/api/v1/goals/{goalId}/steps/{stepId}", id: "updateGoalStep", tag: "goals", summary: "Edit a step or record its outcome", pathParams: step, reqBody: controllers.UpdateGoalStepRequest{}, resps: goal(http.StatusOK)},
+		{method: http.MethodDelete, path: "/api/v1/goals/{goalId}/steps/{stepId}", id: "deleteGoalStep", tag: "goals", summary: "Remove a step no worker has served", pathParams: step, resps: goal(http.StatusOK)},
+		{method: http.MethodPost, path: "/api/v1/goals/{goalId}/steps/{stepId}/retry", id: "retryGoalStep", tag: "goals", summary: "Start a fresh attempt at a step", pathParams: step, resps: goal(http.StatusOK)},
 	}
 }
 

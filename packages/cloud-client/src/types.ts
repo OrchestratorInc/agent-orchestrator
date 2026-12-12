@@ -56,6 +56,22 @@ export type AutomationSubscription = Schemas["AutomationSubscription"];
 export type CreateAutomationInput = Schemas["CreateAutomationInput"];
 export type UpdateAutomationInput = Schemas["UpdateAutomationInput"];
 
+export type Goal = Schemas["Goal"];
+export type GoalStep = Schemas["GoalStep"];
+export type GoalWorker = Schemas["GoalWorker"];
+export type GoalState = Schemas["GoalState"];
+export type GoalStatus = Schemas["GoalStatus"];
+export type GoalStepStatus = Schemas["GoalStepStatus"];
+export type GoalStepResolution = Schemas["GoalStepResolution"];
+export type GoalList = Schemas["GoalList"];
+export type GoalEnvelope = Schemas["GoalEnvelope"];
+export type GoalStepInput = Schemas["GoalStepInput"];
+export type CreateGoalInput = Schemas["CreateGoalInput"];
+export type UpdateGoalInput = Schemas["UpdateGoalInput"];
+export type SetGoalPlanInput = Schemas["SetGoalPlanInput"];
+export type UpdateGoalStepInput = Schemas["UpdateGoalStepInput"];
+export type GoalAction = "start" | "pause" | "cancel" | "replan";
+
 export type ServiceKey = Schemas["ServiceKey"];
 export type ServiceKeyLevel = Schemas["ServiceKeyLevel"];
 export type ServiceKeyList = Schemas["ServiceKeyList"];

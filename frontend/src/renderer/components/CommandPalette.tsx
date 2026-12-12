@@ -1033,6 +1033,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				case "/":
 				case "/usage":
 				case "/automations":
+				case "/goals":
 				case "/artifacts":
 					void navigate({ to: target.to });
 					break;

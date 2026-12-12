@@ -518,6 +518,43 @@ type DeviceAgentAccountIdentity struct {
 	Color     sql.NullString
 }
 
+type Goal struct {
+	ID                 string
+	ProjectID          string
+	Title              string
+	Objective          string
+	AcceptanceCriteria string
+	State              string
+	RequireApproval    int64
+	PauseOnFailure     int64
+	MaxParallel        int64
+	PlannerSessionID   sql.NullString
+	PlanSummary        string
+	PlanRevision       int64
+	PlanRequest        int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type GoalStep struct {
+	ID                     string
+	GoalID                 string
+	StepKey                string
+	Position               int64
+	Title                  string
+	Detail                 string
+	AcceptanceCriteria     string
+	DependsOn              string
+	SessionID              sql.NullString
+	Resolution             string
+	ResolutionNote         string
+	Attempt                int64
+	ReplanRequestedAttempt int64
+	FailureSeenAttempt     int64
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
 type KeptArtifact struct {
 	ID            string
 	SessionID     string

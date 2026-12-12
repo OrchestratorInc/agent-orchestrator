@@ -88,6 +88,13 @@ import type { CloudCpCreditLedger,
 	CloudCpAutomationRunList,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
+	CloudCpCreateGoalRequest,
+	CloudCpGoalAction,
+	CloudCpGoalEnvelope,
+	CloudCpGoalList,
+	CloudCpGoalStepInput,
+	CloudCpUpdateGoalRequest,
+	CloudCpUpdateGoalStepRequest,
 	CloudCpServiceKeyList,
 	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
@@ -324,6 +331,15 @@ export interface CloudCpClient {
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
 	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
+	listGoals(orgId: string, query?: { projectId?: string }, options?: CloudCpRequestOptions): Promise<CloudCpGoalList>;
+	createGoal(orgId: string, body: CloudCpCreateGoalRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	updateGoal(orgId: string, goalId: string, body: CloudCpUpdateGoalRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	deleteGoal(orgId: string, goalId: string, options?: CloudCpRequestOptions): Promise<void>;
+	goalAction(orgId: string, goalId: string, action: CloudCpGoalAction, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	addGoalStep(orgId: string, goalId: string, body: CloudCpGoalStepInput, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	updateGoalStep(orgId: string, goalId: string, stepId: string, body: CloudCpUpdateGoalStepRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	deleteGoalStep(orgId: string, goalId: string, stepId: string, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
+	retryGoalStep(orgId: string, goalId: string, stepId: string, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
 	/** The organization's keys for scripts, CI jobs and bots; owners and admins only. */
 	listServiceKeys(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpServiceKeyList>;
 	/** Makes a key; its secret is in this answer only. */
@@ -1303,6 +1319,19 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setAutomationSubscription: (orgId, automationId, subscribed, o) =>
 			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
+		listGoals: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/goals`, { query: { projectId: query?.projectId }, signal: o?.signal }),
+		createGoal: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/goals`, { body, signal: o?.signal }),
+		updateGoal: (orgId, goalId, body, o) => requestJson("PATCH", `/orgs/${seg(orgId)}/goals/${seg(goalId)}`, { body, signal: o?.signal }),
+		deleteGoal: (orgId, goalId, o) => requestVoid("DELETE", `/orgs/${seg(orgId)}/goals/${seg(goalId)}`, { signal: o?.signal }),
+		goalAction: (orgId, goalId, action, o) => requestJson("POST", `/orgs/${seg(orgId)}/goals/${seg(goalId)}/${action}`, { signal: o?.signal }),
+		addGoalStep: (orgId, goalId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/goals/${seg(goalId)}/steps`, { body, signal: o?.signal }),
+		updateGoalStep: (orgId, goalId, stepId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/goals/${seg(goalId)}/steps/${seg(stepId)}`, { body, signal: o?.signal }),
+		deleteGoalStep: (orgId, goalId, stepId, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/goals/${seg(goalId)}/steps/${seg(stepId)}`, { signal: o?.signal }),
+		retryGoalStep: (orgId, goalId, stepId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/goals/${seg(goalId)}/steps/${seg(stepId)}/retry`, { signal: o?.signal }),
 		listServiceKeys: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/service-keys`, { signal: o?.signal }),
 		createServiceKey: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/service-keys`, { body, signal: o?.signal }),
 		setServiceKeyComputers: (orgId, keyId, body, o) =>
