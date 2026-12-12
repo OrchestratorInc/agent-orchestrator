@@ -75,6 +75,7 @@ After creating or updating the PR, read the published description and verify tha
 
 - its opening lines match the current GitHub diff counts and required order;
 - every image and recording in Before / After, or in a PR comment, loads.
-- Site impact says `none`, or names the orchestrator.inc pages this change
-  affects and either links the companion `ao-landing` PR or, without access to
-  that repo, lists the facts that changed and tags a maintainer in a comment (see `AGENTS.md`, "orchestrator.inc pages").
+- Site impact says `none`, or lists the docs pages updated in this PR and the
+  orchestrator.inc pages that need a change (with the facts that changed), and one
+  PR comment tags @somewherelostt and @illegalcall with that list (see `AGENTS.md`,
+  "Docs and orchestrator.inc pages").
