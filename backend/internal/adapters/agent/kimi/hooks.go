@@ -223,6 +223,7 @@ func kimiCredentialStoreAuthorized(home string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var firstErr error
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -233,13 +234,16 @@ func kimiCredentialStoreAuthorized(home string) (bool, error) {
 		}
 		status, ok, err := kimiCredentialsAuthStatus(filepath.Join(dir, name))
 		if err != nil {
-			return false, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if ok && status == ports.AgentAuthStatusAuthorized {
 			return true, nil
 		}
 	}
-	return false, nil
+	return false, firstErr
 }
 
 func isKimiScopedCredential(name string) bool {
@@ -325,6 +329,7 @@ func kimiSharedOAuthProviders(sourceHome string, data []byte) (map[string]any, e
 		return nil, nil
 	}
 	shared := make(map[string]any)
+	var firstErr error
 	for id, value := range providers {
 		table, ok := value.(map[string]any)
 		if !ok {
@@ -341,12 +346,18 @@ func kimiSharedOAuthProviders(sourceHome string, data []byte) (map[string]any, e
 		}
 		status, found, err := kimiCredentialsAuthStatus(credentialPath)
 		if err != nil {
-			return nil, errors.Errorf("read Kimi credentials %s: %w", credentialPath, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if !found || status != ports.AgentAuthStatusAuthorized {
 			continue
 		}
 		shared[id] = table
+	}
+	if len(shared) == 0 {
+		return nil, firstErr
 	}
 	return shared, nil
 }
