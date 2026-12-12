@@ -39,9 +39,10 @@ export function useBoardSidebar(): SidebarControl {
  * The board's sidebar, around the tabs: the whole board, header and tab bar
  * included, slides aside with rounded corners to show the panel under it, as
  * ChatGPT's and Claude's apps do. The panel is headed by Orchestrator's
- * mascot and name, and holds Pull requests, Artifacts and Notifications, with
- * Settings at its foot. A tap on the board, or dragging it back, slides it home; a
- * destination opens over everything as the board slides home under it.
+ * mascot and name, and holds Pull requests, Artifacts, Usage and
+ * Notifications, with Settings at its foot. A tap on the board, or dragging
+ * it back, slides it home; a destination opens over everything as the board
+ * slides home under it.
  *
  * Pull requests and notifications come from a paired machine, so a board with
  * none lists Settings alone; pairing starts from there.
@@ -142,6 +143,7 @@ export function BoardSidebar({ unread = 0, paired = true, children }: {
 						</View>
 						{paired ? row("prs", "Pull requests", "/prs", <Image source={PULL_REQUEST_GLYPH} style={[styles.glyph, { tintColor: t.textPrimary }]} />) : null}
 						{paired ? row("artifacts", "Artifacts", "/artifacts", <Feather name="file-text" size={iconSize.lg} color={t.textPrimary} strokeWidth={1.75} />) : null}
+						{paired ? row("usage", "Usage", "/usage", <Feather name="bar-chart" size={iconSize.lg} color={t.textPrimary} strokeWidth={1.75} />) : null}
 						{paired ? row("notifications", "Notifications", "/notifications", <AppSymbol name="notifications" size={iconSize.lg} color={t.textPrimary} />, unread) : null}
 					</View>
 					<View style={styles.group}>
