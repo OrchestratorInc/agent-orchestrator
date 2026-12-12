@@ -821,14 +821,16 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
-						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
-							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
-							event.preventDefault();
-							if (event.metaKey || event.ctrlKey) submit();
-							else addComment();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
-							event.preventDefault();
-							submitAll();
+						} else if (event.key === "Enter") {
+							if (event.nativeEvent.isComposing || event.shiftKey || event.altKey || (event.metaKey && event.ctrlKey)) return;
+							if (event.metaKey || event.ctrlKey) {
+								event.preventDefault();
+								if (add) submit();
+								else submitAll();
+							} else if (add) {
+								event.preventDefault();
+								addComment();
+							}
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
 							const quote = quoteToCopy(event.currentTarget);
 							if (quote === undefined) return;

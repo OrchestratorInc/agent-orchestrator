@@ -313,6 +313,12 @@ describe("ReviewDiffBody", () => {
 		expect(model.setDraft).toHaveBeenCalledWith(second, "Keep this guard");
 		// With several comments written, the hint says the shortcut sends them all.
 		expect(screen.getByText("⌘/Ctrl + Enter to send all")).toBeInTheDocument();
+		fireEvent.keyDown(secondBox, { key: "Enter", ctrlKey: true, shiftKey: true });
+		fireEvent.keyDown(secondBox, { key: "Enter", metaKey: true, altKey: true });
+		fireEvent.keyDown(secondBox, { key: "Enter", ctrlKey: true, metaKey: true });
+		expect(model.submit).not.toHaveBeenCalled();
+		expect(firstBox).toHaveValue("Rename this");
+		expect(secondBox).toHaveValue("Keep this guard");
 		const [, secondSend] = screen.getAllByRole("button", { name: "Send feedback" });
 		fireEvent.click(secondSend);
 		expect(model.submit).toHaveBeenCalledWith(second, "Keep this guard");
