@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -103,48 +105,6 @@ func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
 	env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
 	if got := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; got != "1" {
 		t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want 1 so Claude has a to-do tool", got)
-	}
-}
-
-func TestClaudeACPLaunchEnvSetsSpaceEfficientMalloc(t *testing.T) {
-	unset := func(key string) {
-		t.Helper()
-		t.Setenv(key, "")
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
-		}
-	}
-	unset("AO_CLAUDE_ACP_COMMAND")
-	unset("MallocSpaceEfficient")
-	if !claudeMallocDefault(nil, "darwin") {
-		t.Fatal("macOS with no value set: want the default")
-	}
-	if claudeMallocDefault(nil, "linux") || claudeMallocDefault(nil, "windows") {
-		t.Fatal("want no default off macOS")
-	}
-	if claudeMallocDefault(map[string]string{"MallocSpaceEfficient": "0"}, "darwin") {
-		t.Fatal("project value: want no default")
-	}
-	want := ""
-	if runtime.GOOS == "darwin" {
-		want = "1"
-	}
-	env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
-	if got := [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}; got != [2]string{want, want} {
-		t.Fatalf("launch env = %q, want the setting and its marker only on macOS", got)
-	}
-	env = claudeACPLaunchEnv(map[string]string{"MallocSpaceEfficient": "0"}, "/opt/claude", "", nil)
-	if got := [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}; got != [2]string{"0", ""} {
-		t.Fatalf("project value = %q, want it kept without a marker", got)
-	}
-	t.Setenv("MallocSpaceEfficient", "")
-	if claudeMallocDefault(nil, "darwin") {
-		t.Fatal("empty daemon value: want no default")
-	}
-	unset("MallocSpaceEfficient")
-	t.Setenv("AO_CLAUDE_ACP_COMMAND", "claude-agent-acp")
-	if claudeMallocDefault(nil, "darwin") {
-		t.Fatal("adapter override: want no default")
 	}
 }
 
@@ -624,17 +584,56 @@ func TestValidateClaudeACPExecutableRejectsWindowsCommandShims(t *testing.T) {
 	}
 }
 
+func TestRuntimeMallocDefault(t *testing.T) {
+	const key = "MallocSpaceEfficient"
+	t.Setenv(key, "")
+	r := runtimeLaunch{command: "node", entry: "adapter.mjs"}
+	checkUnchanged := func(goos string, env map[string]string) {
+		t.Helper()
+		want := maps.Clone(env)
+		launch := r.withEnv(env, goos)
+		if !maps.Equal(launch.Env, want) || !slices.Equal(launch.Args, []string{r.entry}) {
+			t.Fatalf("%s with %v: unexpected launch %#v", goos, want, launch)
+		}
+	}
+	checkUnchanged("darwin", map[string]string{})
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+	checkUnchanged("darwin", map[string]string{key: "0"})
+	checkUnchanged("linux", map[string]string{})
+	checkUnchanged("windows", map[string]string{})
+
+	r.entry = filepath.Join(t.TempDir(), "adapter.mjs")
+	launch := r.withEnv(map[string]string{}, "darwin")
+	if launch.Env[key] != "1" || len(launch.Args) != 3 || launch.Args[0] != "--import" || launch.Args[2] != r.entry {
+		t.Fatalf("expected adapter-only malloc default, got %#v", launch)
+	}
+	if err := requireNodeVersion(t.Context(), launch.Command); err != nil {
+		t.Skip(err)
+	}
+	if err := os.WriteFile(r.entry, []byte(`if ("MallocSpaceEfficient" in process.env) process.exit(1)`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), launch.Command, launch.Args...)
+	cmd.Env = append(os.Environ(), key+"="+launch.Env[key])
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("adapter preload: %v: %s", err, out)
+	}
+}
+
 func TestRuntimeCommandOverride(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AO_CLAUDE_ACP_COMMAND", executable)
-	launch, err := resolveRuntime(context.Background())
+	resolved, err := resolveRuntime(context.Background())
 	if err != nil {
 		t.Fatalf("resolveRuntime: %v", err)
 	}
-	if launch.command != executable || len(launch.args) != 0 {
+	launch := resolved.withEnv(map[string]string{}, "darwin")
+	if launch.Command != executable || len(launch.Args) != 0 || len(launch.Env) != 0 {
 		t.Fatalf("runtime = %#v", launch)
 	}
 }

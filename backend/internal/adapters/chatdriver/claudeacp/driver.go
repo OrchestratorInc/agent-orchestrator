@@ -44,7 +44,6 @@ const (
 	claudeArtifactEnv   = "CLAUDE_CODE_ARTIFACT"
 
 	mallocSpaceEfficientEnv = "MallocSpaceEfficient"
-	mallocDefaultMarkerEnv  = "AO_MALLOC_DEFAULT"
 )
 
 // claudePlanGuidance asks Claude to plan multi-step work with its to-do tools.
@@ -194,14 +193,11 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
 				env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
 			if share {
-				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
+				runtimeLaunch.entry = runtimeLaunch.sharedEntry
 			}
-			return acpdriver.Launch{
-				ShareClaude: share,
-				Command:     runtimeLaunch.command,
-				Args:        runtimeLaunch.args,
-				Env:         env,
-			}, nil
+			launch := runtimeLaunch.withEnv(env, runtime.GOOS)
+			launch.ShareClaude = share
+			return launch, nil
 		},
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
 			return claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
@@ -450,11 +446,6 @@ func claudeACPLaunchEnv(
 	if strings.TrimSpace(input[claudeEntrypointEnv]) == "" {
 		env[claudeEntrypointEnv] = claudeEntrypoint
 	}
-	// Frees the adapter's dirty malloc memory; the packaged adapter drops a marked default before Claude Code.
-	if claudeMallocDefault(input, runtime.GOOS) {
-		env[mallocSpaceEfficientEnv] = "1"
-		env[mallocDefaultMarkerEnv] = "1"
-	}
 	if strings.TrimSpace(input[claudeArtifactEnv]) == "" {
 		if strings.TrimSpace(os.Getenv(claudeArtifactEnv)) == "" {
 			env[claudeArtifactEnv] = "0"
@@ -516,16 +507,6 @@ func claudeACPLaunchEnv(
 	}
 	env["CLAUDE_MODEL_CONFIG"] = string(encodedConfig)
 	return env
-}
-
-// claudeMallocDefault is true on macOS when no value is set and AO's packaged adapter runs.
-func claudeMallocDefault(input map[string]string, goos string) bool {
-	if goos != "darwin" || strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) != "" {
-		return false
-	}
-	_, project := input[mallocSpaceEfficientEnv]
-	_, daemon := os.LookupEnv(mallocSpaceEfficientEnv)
-	return !project && !daemon
 }
 
 func isClaudeNativeModelAlias(model string) bool {
@@ -687,7 +668,23 @@ func claudeSessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOp
 type runtimeLaunch struct {
 	sharedEntry string
 	command     string
-	args        []string
+	entry       string
+}
+
+func (r runtimeLaunch) withEnv(env map[string]string, goos string) acpdriver.Launch {
+	launch := acpdriver.Launch{Command: r.command, Env: env}
+	if r.entry == "" {
+		return launch
+	}
+	launch.Args = []string{r.entry}
+	_, project := env[mallocSpaceEfficientEnv]
+	_, daemon := os.LookupEnv(mallocSpaceEfficientEnv)
+	if goos == "darwin" && !project && !daemon {
+		// macOS reads the setting at startup. Remove it before the adapter starts Claude Code.
+		env[mallocSpaceEfficientEnv] = "1"
+		launch.Args = []string{"--import", "data:text/javascript,delete%20process.env." + mallocSpaceEfficientEnv, r.entry}
+	}
+	return launch
 }
 
 // resolveRuntime finds AO's packaged ACP runtime. Explicit command and path
@@ -732,7 +729,7 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if err != nil {
 		return runtimeLaunch{}, err
 	}
-	launch := runtimeLaunch{command: node, args: []string{entry}}
+	launch := runtimeLaunch{command: node, entry: entry}
 	shared := filepath.Join(runtimeDir, "claude-host.mjs")
 	if info, err := os.Stat(shared); err == nil && info.Mode().IsRegular() {
 		launch.sharedEntry = shared

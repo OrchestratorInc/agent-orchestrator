@@ -19,7 +19,6 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeMallocEnv,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
@@ -104,7 +103,6 @@ patchClaudeStaleIdleDebt(claudeAdapter);
 patchClaudeSteerSettlement(claudeAdapter);
 patchClaudeCompactionStatus(claudeAdapter);
 patchClaudeSharedHost(claudeAdapter);
-patchClaudeMallocEnv(expectedAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.

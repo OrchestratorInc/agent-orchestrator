@@ -47,7 +47,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 	_ = enc.Encode(cfg.Env)
 	files := []string{os.Args[0], cfg.Argv[0]}
 	if protocol == protocolClaudePool && len(cfg.Argv) > 1 {
-		files = append(files, cfg.Argv[1])
+		files = append(files, cfg.Argv[len(cfg.Argv)-1])
 	}
 	for _, file := range files {
 		if stat, err := os.Stat(file); err == nil {
