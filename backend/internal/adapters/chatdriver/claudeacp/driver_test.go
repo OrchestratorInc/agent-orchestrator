@@ -21,6 +21,27 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestClaudeACPLaunchEnvPassesProviderModelWindows(t *testing.T) {
+	t.Setenv("CLAUDE_MODEL_CONFIG", "")
+	models := []ports.AgentModelInfo{
+		{ID: "claude-opus-5-5", ContextWindow: 1_000_000},
+		{ID: "claude-haiku-4-5-20251001", ContextWindow: 200_000},
+		{ID: "gateway-model"},
+	}
+	env := claudeACPLaunchEnv(nil, "/opt/claude", "", models)
+	var windows map[string]int64
+	if err := json.Unmarshal([]byte(env["AO_CLAUDE_MODEL_WINDOWS"]), &windows); err != nil {
+		t.Fatalf("AO_CLAUDE_MODEL_WINDOWS = %q: %v", env["AO_CLAUDE_MODEL_WINDOWS"], err)
+	}
+	want := map[string]int64{"claude-opus-5-5": 1_000_000, "claude-haiku-4-5-20251001": 200_000}
+	if !reflect.DeepEqual(windows, want) {
+		t.Fatalf("windows = %v, want %v", windows, want)
+	}
+	if env := claudeACPLaunchEnv(nil, "/opt/claude", "", []ports.AgentModelInfo{{ID: "gateway-model"}}); env["AO_CLAUDE_MODEL_WINDOWS"] != "" {
+		t.Fatalf("windows without any limit = %q, want unset", env["AO_CLAUDE_MODEL_WINDOWS"])
+	}
+}
+
 func TestClaudeACPLaunchEnvAdvertisesProviderModels(t *testing.T) {
 	t.Setenv("CLAUDE_MODEL_CONFIG", "")
 	models := []ports.AgentModelInfo{

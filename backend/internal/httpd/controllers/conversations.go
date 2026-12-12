@@ -1711,7 +1711,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 		BranchPoints:                     make([]ConversationBranchPointResponse, 0, len(s.BranchPoints)),
 		BranchMaterialization:            branchMaterializationPayload(s.ActiveBranch),
 		Settings:                         turnSettingsPayload(s.Conversation.Settings),
-		Usage:                            usagePayload(usageAgainstCompaction(s)),
+		Usage:                            usagePayload(s.Usage),
 		RateLimits:                       rateLimitsPayload(s.RateLimits),
 		CompactedAt:                      optionalTimestamp(s.Conversation.CompactedAt),
 		Title:                            s.Conversation.ProviderTitle,
@@ -1870,17 +1870,6 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		summaries = append(summaries, summary)
 	}
 	return summaries, true
-}
-
-// usageAgainstCompaction caps the window at the picked size: Claude Code compacts there.
-func usageAgainstCompaction(s chatsvc.Snapshot) *domain.ConversationUsage {
-	picked := int64(domain.AutoCompactTokens[s.Conversation.Settings.AutoCompactWindow])
-	if s.Usage == nil || s.Harness != domain.HarnessClaudeCode || picked == 0 || picked >= s.Usage.ContextWindow {
-		return s.Usage
-	}
-	usage := *s.Usage
-	usage.ContextWindow = picked
-	return &usage
 }
 
 // usagePayload maps the conversation's token position onto the wire shape. A nil

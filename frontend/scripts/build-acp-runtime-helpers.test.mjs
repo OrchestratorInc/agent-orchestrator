@@ -24,6 +24,7 @@ import {
 	patchClaudePersistedContextWindows,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
+	patchClaudeCompactionWindow,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
@@ -176,11 +177,113 @@ export function logout() {
 		}
 	});
 
+	it("uses the provider's listed limit until a result confirms one", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		vi.stubEnv("AO_CLAUDE_MODEL_WINDOWS", JSON.stringify({ "claude-fable-5-2": 1000000, "claude-opus-4-6": 1000000 }));
+		const adapter = await start(directory);
+		expect(adapter.immediateContextWindow(key)).toEqual({ size: 1000000, authoritative: true });
+		expect(adapter.immediateContextWindow("p\0claude-opus-4-6[1m]").size).toBe(1000000);
+		expect(adapter.immediateContextWindow("p\0claude-unlisted").authoritative).toBe(false);
+		adapter.cacheContextWindow(key, 400000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(400000);
+		vi.stubEnv("AO_CLAUDE_MODEL_WINDOWS", "not json");
+		expect((await start("")).immediateContextWindow(key).authoritative).toBe(false);
+	});
+
 	it("fails packaging without modifying a changed adapter", () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.mjs");
 		for (const changed of [adapter.replace("new Map()", "new Map([])"), adapter + adapter]) {
 			writeFileSync(adapterPath, changed);
 			expect(() => patchClaudePersistedContextWindows(adapterPath)).toThrow("window cache patch");
+			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
+		}
+	});
+});
+
+describe("patchClaudeCompactionWindow", () => {
+	const adapter = `
+class SettingsManager { constructor() {} }
+export function newSession(params) {
+        const settingsManager = new SettingsManager(params.cwd, {
+        });
+}
+export const reports = (session) => [
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+];
+`;
+	let adapterModule;
+	let sessions = 0;
+
+	async function patchedAdapter() {
+		if (adapterModule) return adapterModule;
+		const root = temporaryDirectory();
+		const sdk = join(root, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+		mkdirSync(sdk, { recursive: true });
+		writeFileSync(join(sdk, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk", type: "module", main: "index.js" }));
+		writeFileSync(join(sdk, "index.js"), "export const resolveSettings = async ({ cwd }) => ({ sources: globalThis.aoTestSettings[cwd] });");
+		const adapterPath = join(root, "acp-agent.mjs");
+		writeFileSync(adapterPath, adapter);
+		expect(patchClaudeCompactionWindow(adapterPath)).toBe(true);
+		expect(patchClaudeCompactionWindow(adapterPath)).toBe(false);
+		adapterModule = await import(pathToFileURL(adapterPath).href);
+		return adapterModule;
+	}
+
+	// The size a session reports, given settings files from lowest to highest precedence and process env.
+	async function reported({ files = [], env = {}, window = 1000000, model = "opus" } = {}) {
+		const adapter = await patchedAdapter();
+		const cwd = `/project-${sessions++}`;
+		globalThis.aoTestSettings = { ...globalThis.aoTestSettings, [cwd]: files.map((settings) => ({ settings })) };
+		for (const name of ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_COMPACT", "DISABLE_AUTO_COMPACT"]) vi.stubEnv(name, env[name] ?? "");
+		adapter.newSession({ cwd });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const sizes = adapter.reports({
+			cwd, contextWindowSize: window, models: { currentModelId: model },
+			modelInfos: [{ value: "opus", resolvedModel: "claude-opus-5-5[1m]" }],
+		}).map(({ size }) => size);
+		vi.unstubAllEnvs();
+		expect(new Set(sizes).size).toBe(1);
+		return sizes[0];
+	}
+
+	it("reports the model's window unless a setting lowers it", async () => {
+		expect(await reported()).toBe(1000000);
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" } })).toBe(200000);
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500000" }, window: 200000 })).toBe(200000);
+		const parsed = { "300k": 300000, " 300000 ": 300000, "250.5k": 250500, "1m": 1000000, "2000000": 1000000, "50000": 100000, "200": 100000, auto: 1000000, lots: 1000000 };
+		for (const [value, size] of Object.entries(parsed)) {
+			expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: value } })).toBe(size);
+		}
+	});
+
+	it("reads settings files the way Claude Code does", async () => {
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }] })).toBe(300000);
+		const ownAuto = { modelSettings: { "claude-opus-5-5": { autoCompactWindow: "auto" } } };
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }, ownAuto] })).toBe(1000000);
+		const own = { modelSettings: { "claude-opus-5-5": { autoCompactWindow: 400000 } } };
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }, own] })).toBe(400000);
+		expect(await reported({ files: [own, { autoCompactWindow: 300000 }] })).toBe(300000);
+		expect(await reported({ files: [own], model: "claude-sonnet-5-5" })).toBe(1000000);
+		for (const ignored of [50000, "300k", "auto"]) expect(await reported({ files: [{ autoCompactWindow: ignored }] })).toBe(1000000);
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }], env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "250000" } })).toBe(250000);
+		const fileEnv = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "250000" } };
+		expect(await reported({ files: [fileEnv], env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500000" } })).toBe(250000);
+	});
+
+	it("reports the configured window when compaction is off, as Claude Code does", async () => {
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000", DISABLE_AUTO_COMPACT: "1" } })).toBe(200000);
+		expect(await reported({ files: [{ autoCompactEnabled: false, autoCompactWindow: 300000 }] })).toBe(300000);
+	});
+
+	it("fails packaging without modifying a changed adapter", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.mjs");
+		for (const changed of [adapter.replace("    { size: session.contextWindowSize, },\n", ""), adapter.replace("params.cwd, {", "cwd, {")]) {
+			writeFileSync(adapterPath, changed);
+			expect(() => patchClaudeCompactionWindow(adapterPath)).toThrow("compaction window patch");
 			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
 		}
 	});

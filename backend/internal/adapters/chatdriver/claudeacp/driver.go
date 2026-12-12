@@ -459,6 +459,16 @@ func claudeACPLaunchEnv(
 		// actually starting this session with.
 		env["ANTHROPIC_CUSTOM_MODEL_OPTION"] = selected
 	}
+	windows := map[string]int64{}
+	for _, model := range models {
+		if id := strings.TrimSpace(model.ID); id != "" && model.ContextWindow > 0 {
+			windows[id] = model.ContextWindow
+		}
+	}
+	if encoded, err := json.Marshal(windows); err == nil && len(windows) > 0 {
+		// The adapter reports these limits until a turn's result confirms one.
+		env["AO_CLAUDE_MODEL_WINDOWS"] = string(encoded)
+	}
 	config, preserve := claudeACPModelConfig(input)
 	if preserve {
 		return env

@@ -83,6 +83,7 @@ export function patchClaudeRetryDetails(adapterPath) {
 }
 
 // Hashed file names keep provider credentials out of the directory and logins apart.
+// A model no result has confirmed yet takes the limit from AO_CLAUDE_MODEL_WINDOWS, the provider's list.
 export function patchClaudePersistedContextWindows(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	if (source.includes("function aoPersistedContextWindows(")) return false;
@@ -103,8 +104,13 @@ import { join as aoJoin } from "node:path";
 const contextWindowCache = aoPersistedContextWindows(process.env.AO_CLAUDE_CONTEXT_WINDOWS);
 function aoPersistedContextWindows(dir) {
     const cache = new Map();
-    if (!dir) return cache;
     const { get, set } = Map.prototype;
+    let listed = {};
+    try { listed = JSON.parse(process.env.AO_CLAUDE_MODEL_WINDOWS ?? "{}") ?? {}; } catch {}
+    const listedWindow = (key) => {
+        const window = listed[key.slice(key.lastIndexOf("\\0") + 1).replace(/\\[1m\\]$/i, "")];
+        return Number.isFinite(window) && window > 0 ? window : undefined;
+    };
     const fileFor = (key) => {
         let login;
         try {
@@ -117,12 +123,14 @@ function aoPersistedContextWindows(dir) {
         const known = get.call(cache, key);
         if (known !== undefined) return known;
         try {
-            const saved = Number(aoReadFileSync(fileFor(key), "utf8"));
-            return saved > 0 ? saved : undefined;
-        } catch { return undefined; }
+            const saved = dir ? Number(aoReadFileSync(fileFor(key), "utf8")) : 0;
+            if (saved > 0) return saved;
+        } catch {}
+        return listedWindow(key);
     };
     cache.set = (key, window) => {
         set.call(cache, key, window);
+        if (!dir) return cache;
         try {
             aoMkdirSync(dir, { recursive: true });
             aoWriteFileSync(fileFor(key), String(window));
@@ -130,6 +138,53 @@ function aoPersistedContextWindows(dir) {
         return cache;
     };
     return cache;
+}
+`;
+
+// Claude Code compacts below the model's limit when a setting asks it to. Report that window, resolved
+// the way Claude Code does, so the meter and compaction rows measure against where compaction happens.
+export function patchClaudeCompactionWindow(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	if (source.includes("function aoReportedWindow(")) return false;
+	const size = "size: session.contextWindowSize,";
+	const start = "const settingsManager = new SettingsManager(params.cwd, {";
+	if (source.split(size).length !== 5 || source.split(start).length !== 2) {
+		throw new Error("claude-agent-acp usage reports no longer match AO's compaction window patch");
+	}
+	const patched = source.replaceAll(size, "size: aoReportedWindow(session),").replace(start, `aoLoadClaudeSettings(params.cwd);\n        ${start}`);
+	writeFileSync(adapterPath, CLAUDE_COMPACTION_WINDOW + patched);
+	return true;
+}
+
+const CLAUDE_COMPACTION_WINDOW = `import { resolveSettings as aoResolveSettings } from "@anthropic-ai/claude-agent-sdk";
+const aoClaudeSettings = new Map();
+function aoLoadClaudeSettings(cwd) {
+    if (aoClaudeSettings.has(cwd)) return;
+    aoClaudeSettings.set(cwd, undefined);
+    aoResolveSettings({ cwd }).then((resolved) => aoClaudeSettings.set(cwd, resolved), () => {});
+}
+// Claude Code's order, checked against its own report: CLAUDE_CODE_AUTO_COMPACT_WINDOW (a number with an
+// optional k or m, raised to 100K), then per settings file from the highest precedence,
+// modelSettings.<model>.autoCompactWindow and autoCompactWindow (numbers of at least 100K).
+function aoReportedWindow(session) {
+    const window = session.contextWindowSize;
+    const files = [...(aoClaudeSettings.get(session.cwd)?.sources ?? [])].reverse().map((source) => source.settings ?? {});
+    const env = files.find((file) => typeof file.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "string")?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ??
+        process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? "";
+    const size = /^\\s*(\\d+(?:\\.\\d+)?)\\s*([km]?)\\s*$/i.exec(env);
+    let compact = size ? Math.max(100000, Math.round(Number(size[1]) * ({ k: 1e3, m: 1e6 }[size[2].toLowerCase()] ?? 1))) : undefined;
+    if (compact === undefined) {
+        const id = session.models?.currentModelId;
+        const model = String(session.modelInfos?.find((info) => info.value === id)?.resolvedModel ?? id ?? "").replace(/\\[1m\\]$/i, "");
+        const valid = (value) => typeof value === "number" && value >= 100000 ? value : undefined;
+        for (const file of files) {
+            const own = (file.modelSettings?.[model] ?? file.modelSettings?.[model.replace(/-\\d{8}$/, "")])?.autoCompactWindow;
+            if (own === "auto") break;
+            compact = valid(own) ?? valid(file.autoCompactWindow);
+            if (compact !== undefined || file.autoCompactWindow === "auto") break;
+        }
+    }
+    return compact !== undefined && compact < window ? compact : window;
 }
 `;
 

@@ -21,6 +21,7 @@ import {
 	patchClaudePersistedContextWindows,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
+	patchClaudeCompactionWindow,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
@@ -92,6 +93,7 @@ const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scri
 run(npm.command, npm.args, { cwd: outDir });
 patchClaudeRetryDetails(claudeAdapter);
 patchClaudePersistedContextWindows(claudeAdapter);
+patchClaudeCompactionWindow(claudeAdapter);
 patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
