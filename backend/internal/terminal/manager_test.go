@@ -1517,3 +1517,189 @@ func TestForgottenViewExitsInsteadOfReattaching(t *testing.T) {
 		t.Fatal("a fresh view's input was not recorded after the old one was forgotten")
 	}
 }
+
+func TestTypedInputIgnoresTerminalTraffic(t *testing.T) {
+	for _, raw := range []string{"a", "\r", "\t", "\x03", "\x7f", "hello\x1b[I", "é"} {
+		if !typedInput([]byte(raw)) {
+			t.Errorf("%q should count as typed", raw)
+		}
+	}
+	// Replies and reports a terminal emulator sends by itself, including the
+	// mouse reports a phone's scroll gestures produce, and keys led by ESC.
+	for _, raw := range []string{"", "\x1b", "\x1b[A", "\x1b[<64;10;5M", "\x1b[M ab", "\x1b[?1;2c", "\x1b[12;40R", "\x1b[I",
+		"\x1b]11;rgb:0000/0000/0000\x07", "\x1bP>|xterm.js(5.5.0)\x1b\\", "\x9b?1;2c"} {
+		if typedInput([]byte(raw)) {
+			t.Errorf("%q should not count as typed", raw)
+		}
+	}
+}
+
+// sendInput writes raw to terminal id from conn, as a keystroke frame.
+func sendInput(conn *fakeConn, id, raw string) {
+	conn.in <- clientMsg{Ch: chTerminal, ID: id, Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte(raw))}
+}
+
+// expectNoResize fails if conn is told a new grid before the frames it has
+// already sent are handled: the read loop handles frames in order, so a ping
+// sent last is answered after them.
+func expectNoResize(t *testing.T, conn *fakeConn, why string) {
+	t.Helper()
+	conn.in <- clientMsg{Ch: chSystem, Type: msgPing}
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case m := <-conn.out:
+			if m.Ch == chTerminal && m.Type == msgResize {
+				t.Fatalf("%s: got a resize to %dx%d", why, m.Cols, m.Rows)
+			}
+			if m.Ch == chSystem && m.Type == msgPong {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("%s: no pong", why)
+		}
+	}
+}
+
+func expectGrid(t *testing.T, conn *fakeConn, cols, rows uint16, why string) {
+	t.Helper()
+	if r := recv(t, conn, chTerminal, msgResize, time.Second); r.Cols != cols || r.Rows != rows {
+		t.Fatalf("%s: grid = %dx%d, want %dx%d", why, r.Cols, r.Rows, cols, rows)
+	}
+}
+
+// A phone that types into a shared terminal takes its size, so the TUI lays
+// itself out for the phone; the desktop typing takes it back. Terminal
+// traffic the phone sends by itself (scroll reports, query replies) does not.
+// Each change reaches both viewers, so each is read off both; a check that
+// nothing changed reads the connection that sent the frames, whose read loop
+// handled them before its ping.
+func TestServeSecondaryTypistDrivesSharedGrid(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY(), newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	desktop, phone := newFakeConn(), newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, desktop)
+	go mgr.Serve(ctx, phone)
+	both := func(cols, rows uint16, why string) {
+		t.Helper()
+		expectGrid(t, desktop, cols, rows, why+" (desktop)")
+		expectGrid(t, phone, cols, rows, why+" (phone)")
+	}
+
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 120, Rows: 40}
+	expectGrid(t, desktop, 120, 40, "desktop opens")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 55, Rows: 48, Role: roleSecondary}
+	expectGrid(t, phone, 120, 40, "phone opens beside the desktop")
+	recv(t, phone, chTerminal, msgOpened, time.Second)
+
+	sendInput(phone, "t1", "\x1b[<64;10;5M")
+	sendInput(phone, "t1", "\x1b[?1;2c")
+	sendInput(phone, "t1", "\x1b[A")
+	expectNoResize(t, phone, "scroll reports, query replies and arrows from the phone")
+
+	sendInput(phone, "t1", "l")
+	both(55, 48, "phone types")
+	sendInput(phone, "t1", "s\r")
+	expectNoResize(t, phone, "the phone typing on")
+
+	sendInput(desktop, "t1", "\x1b[I")
+	expectNoResize(t, desktop, "a focus report from the desktop")
+	sendInput(desktop, "t1", "x")
+	both(120, 40, "desktop types")
+
+	// Hiding its grid (0x0) hands the size back, and typing while hidden does
+	// not take it.
+	sendInput(phone, "t1", "y")
+	both(55, 48, "phone types again")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 0, Rows: 0}
+	both(120, 40, "phone hides its grid")
+	sendInput(phone, "t1", "z")
+	expectNoResize(t, phone, "the hidden phone typing")
+
+	// Back with a new grid, the phone has to type to take the size again, and
+	// its grid then follows its keyboard. Once it leaves, the desktop has it.
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 50, Rows: 30}
+	expectNoResize(t, phone, "the phone showing its grid again")
+	sendInput(phone, "t1", "q")
+	both(50, 30, "phone types at its new grid")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 52, Rows: 31}
+	both(52, 31, "the typist's grid changes")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgClose}
+	expectGrid(t, desktop, 120, 40, "phone leaves")
+}
+
+// A desktop putting the terminal on screen (opening it, or un-parking a hidden
+// pane from 0x0) takes the size back from the phone; a visible desktop pane's
+// ordinary resize does not.
+func TestServePrimaryOnScreenTakesSizeBackFromTypist(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY(), newFakePTY(), newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	desktop, phone, second := newFakeConn(), newFakeConn(), newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, desktop)
+	go mgr.Serve(ctx, phone)
+	go mgr.Serve(ctx, second)
+	both := func(cols, rows uint16, why string) {
+		t.Helper()
+		expectGrid(t, desktop, cols, rows, why+" (desktop)")
+		expectGrid(t, phone, cols, rows, why+" (phone)")
+	}
+
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 120, Rows: 40}
+	expectGrid(t, desktop, 120, 40, "desktop opens")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 55, Rows: 48, Role: roleSecondary}
+	expectGrid(t, phone, 120, 40, "phone opens")
+	recv(t, phone, chTerminal, msgOpened, time.Second)
+
+	sendInput(phone, "t1", "l")
+	both(55, 48, "phone types")
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 130, Rows: 42}
+	expectNoResize(t, desktop, "a visible desktop pane resizing")
+
+	// The pane is hidden (0x0), then shown again: the desktop has the size.
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 0, Rows: 0}
+	expectNoResize(t, desktop, "the desktop pane hiding")
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 130, Rows: 42}
+	both(130, 42, "the desktop pane shown again")
+
+	sendInput(phone, "t1", "s")
+	both(55, 48, "phone types again")
+	// Another desktop window opening the terminal on screen takes it back too.
+	second.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 100, Rows: 30}
+	both(130, 42, "a second desktop window opens it")
+	expectGrid(t, second, 130, 42, "the second window follows the largest desktop")
+}
+
+// Typing never moves the size between primaries: desktop-only viewers keep the
+// largest-primary rule exactly.
+func TestServePrimaryTypingKeepsLargestPrimaryGrid(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY(), newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	big, small := newFakeConn(), newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, big)
+	go mgr.Serve(ctx, small)
+
+	big.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 120, Rows: 40}
+	expectGrid(t, big, 120, 40, "big window opens")
+	small.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 80, Rows: 24}
+	expectGrid(t, small, 120, 40, "small window opens")
+	recv(t, small, chTerminal, msgOpened, time.Second)
+
+	sendInput(small, "t1", "ls\r")
+	expectNoResize(t, small, "the smaller primary typing")
+	expectNoResize(t, big, "the smaller primary typing")
+}
