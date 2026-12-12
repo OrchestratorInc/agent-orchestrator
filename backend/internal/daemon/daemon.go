@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -527,10 +528,16 @@ func Run(buildVersion string) (retErr error) {
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	var cancelBrowserSession atomic.Pointer[browsersvc.Service]
 	createdPRs := &createdPRClaimer{}
 	chatSvc := chatsvc.New(chatsvc.Options{
-		PRChanged:           reviewRefresher.RequestSessionRefresh,
-		PRCreated:           createdPRs.ClaimCreatedPRs,
+		PRChanged: reviewRefresher.RequestSessionRefresh,
+		PRCreated: createdPRs.ClaimCreatedPRs,
+		OnInterrupt: func(sessionID domain.SessionID) {
+			if svc := cancelBrowserSession.Load(); svc != nil {
+				svc.CancelSession(sessionID)
+			}
+		},
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
@@ -1111,6 +1118,7 @@ func Run(buildVersion string) (retErr error) {
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
+	browserBroker.SetApprovalHandler(browserService.HandleRuntimeApprovalCheck)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.
 	var approvals controllers.ApprovalService
@@ -1151,6 +1159,7 @@ func Run(buildVersion string) (retErr error) {
 		browserService.UseChrome(chrome.broker, chrome.targets, log)
 		browserChrome = chrome
 	}
+	cancelBrowserSession.Store(browserService)
 	browserLive := httpd.NewBrowserLiveHub(browserStreamBroker, sessionSvc, func() bool {
 		state, err := mobilebridge.Load(bs.ConfigPath)
 		return err == nil && state.Enabled && state.BrowserRemoteAccess

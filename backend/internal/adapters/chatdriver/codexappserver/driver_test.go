@@ -1897,7 +1897,7 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	// Only AO's own server is pre-approved, and given time for a
 	// computer-use batch.
 	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
-		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"tool_timeout_sec":150},` +
+		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"tool_timeout_sec":630},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		t.Run(method, func(t *testing.T) {
@@ -1978,6 +1978,102 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 	if tier, ok := params["serviceTier"]; ok {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
 	}
+}
+
+func TestStartResumeAndForkForwardBrowserCapabilityViaEnvVars(t *testing.T) {
+	newServers := func() []ports.ChatMCPServerConfig {
+		return []ports.ChatMCPServerConfig{{
+			Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
+			Env: map[string]string{"AO_SESSION_ID": "ao-1"},
+		}, {
+			Name: "other", Type: "stdio", Command: "/opt/other", Env: map[string]string{"FOO": "bar"},
+		}}
+	}
+
+	wantLocal := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
+		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},` +
+		`"env_vars":["AO_BROWSER_CAPABILITY"],"tool_timeout_sec":630},` +
+		`"other":{"command":"/opt/other","env":{"FOO":"bar"}}}}`
+
+	for _, method := range []string{"thread/start", "thread/resume", "thread/fork"} {
+		t.Run(method, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			servers := newServers()
+			prepare := func(context.Context) (map[string]string, error) {
+				return map[string]string{"AO_BROWSER_CAPABILITY": "live-secret-token"}, nil
+			}
+			var conv ports.ChatConversation
+			var err error
+			switch method {
+			case "thread/start":
+				conv, err = d.Start(context.Background(), ports.ChatStartConfig{
+					SessionID: "ao-1", WorkspacePath: "/tmp/ws", PrepareEnv: prepare, MCPServers: servers,
+				})
+			case "thread/resume":
+				conv, err = d.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1", WorkspacePath: "/tmp/ws", PrepareEnv: prepare, MCPServers: servers,
+				})
+			case "thread/fork":
+				srv.respondTo("thread/fork", `{"thread":{"id":"thread-fork-2"}}`)
+				conv, err = d.ForkIntoHost(context.Background(), "thread-1", "turn-1", ports.ChatStartConfig{
+					SessionID: "ao-1", WorkspacePath: "/tmp/ws", PrepareEnv: prepare, MCPServers: servers,
+				})
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", method, err)
+			}
+			defer func() { _ = conv.Close() }()
+
+			if _, leaked := servers[0].Env["AO_BROWSER_CAPABILITY"]; leaked {
+				t.Fatalf("%s mutated cfg.MCPServers[0].Env: %+v", method, servers[0].Env)
+			}
+
+			f := srv.awaitFrame(func(f frame) bool { return f.Method == method })
+			var params struct {
+				Config json.RawMessage `json:"config"`
+			}
+			if err := json.Unmarshal(f.Params, &params); err != nil {
+				t.Fatal(err)
+			}
+			if string(params.Config) != wantLocal {
+				t.Fatalf("%s config = %s\nwant      %s", method, params.Config, wantLocal)
+			}
+			if strings.Contains(string(params.Config), "live-secret-token") {
+				t.Fatalf("%s embedded secret token in thread config payload: %s", method, params.Config)
+			}
+		})
+	}
+
+	t.Run("remote browser session omits env_vars", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		servers := newServers()
+		conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+			SessionID:     "ao-1",
+			WorkspacePath: "/tmp/ws",
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{
+					"AO_BROWSER_CAPABILITY": "live-secret-token",
+					"AO_AGENT_BROWSER_URL":  "http://127.0.0.1:8080",
+				}, nil
+			},
+			MCPServers: servers,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+
+		f := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+		var params struct {
+			Config json.RawMessage `json:"config"`
+		}
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(params.Config), "env_vars") || strings.Contains(string(params.Config), "AO_BROWSER_CAPABILITY") {
+			t.Fatalf("remote session forwarded AO_BROWSER_CAPABILITY: %s", params.Config)
+		}
+	})
 }
 
 func TestFailureOriginStack(t *testing.T) {

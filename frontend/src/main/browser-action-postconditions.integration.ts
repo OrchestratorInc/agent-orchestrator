@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
-import { app, BrowserWindow, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, webContents, WebContentsView } from "electron";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
 import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
 import { AgentBrowserRuntime } from "./agent-browser-runtime";
+import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
 import { createBrowserViewHost } from "./browser-view-host";
 import type { BrowserTabsState } from "./browser-view-host";
 
@@ -165,6 +167,34 @@ async function run(): Promise<void> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>Native popup child</title><h1>Child report</h1>
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
+			return;
+		}
+		if (request.url === "/repl-dialog") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL dialog fixture</title>
+				<button id="al" onclick="alert('hi'); window.alertDone = true;">Alert</button>
+				<button id="cf" onclick="window.confirmed = confirm('sure?')">Confirm</button>
+				<div id="status">ready</div>`);
+			return;
+		}
+		if (request.url === "/repl-shop") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL shop fixture</title>
+				<button id="more" onclick="window.moreClicks = (window.moreClicks || 0) + 1">Learn more</button>
+				<button id="pay" onclick="window.payClicks = (window.payClicks || 0) + 1">Pay now</button>`);
+			return;
+		}
+		if (request.url === "/repl-canvas") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL canvas fixture</title>
+				<style>html,body{margin:0}canvas{display:block}</style>
+				<canvas id="c" width="400" height="300"></canvas>
+				<script>
+					window.canvasClicks = 0;
+					const c = document.getElementById("c");
+					c.getContext("2d").fillRect(0, 0, 400, 300);
+					c.addEventListener("click", () => { window.canvasClicks++; });
+				</script>`);
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -394,10 +424,11 @@ async function run(): Promise<void> {
 	} as never;
 	const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
 	const ipcEvents = new Map<string, (...args: unknown[]) => unknown>();
+	let windowContentWidth = 800;
 	const hostOptions = {
 		mainWindow: {
 			contentView: window.contentView,
-			getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: windowContentWidth, height: 600 }),
 		} as never,
 		shellWebContents,
 		ipcMain: {
@@ -602,38 +633,57 @@ async function run(): Promise<void> {
 			assert.ok(ref, `Missing ${name} in snapshot: ${snapshot}`);
 			return ref;
 		}
+		// One panel runtime numbers tabs across every session it serves and never
+		// recycles an ID, so read each tab's ID from the host instead of assuming t1.
+		const seenNativeTabIds = new Set<string>();
+		function claimFreshTabId(tabId: string | undefined, label: string): string {
+			assert.ok(tabId, `${label} must have a tab ID`);
+			assert.ok(!seenNativeTabIds.has(tabId), `${label} reused tab ID ${tabId} from an earlier tab or session`);
+			seenNativeTabIds.add(tabId);
+			return tabId;
+		}
 		for (const name of ["Open report link", "Open report window"]) {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const sessionId = `native-popup-${name.endsWith("link") ? "link" : "window"}-${attempt}`;
 				await nativeCommand(sessionId, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
-				const openerSnapshot = await nativeSnapshot(sessionId, name, "t1");
+				const openedState = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
+				assert.equal(openedState.tabs.length, 1, "a fresh session opens exactly one tab");
+				const openerId = claimFreshTabId(openedState.activeTabId, `${name} attempt ${attempt + 1} opener`);
+				assert.equal(openedState.tabs[0]?.id, openerId);
+				const openerSnapshot = await nativeSnapshot(sessionId, name, openerId);
 				window.show();
 				window.focus();
 				await waitForFirstFrame(activeWebContents());
 				await nativeCommand(sessionId, "click", { ref: refFor(openerSnapshot, name) });
+				let childTabId: string | undefined;
 				try {
-					await deadline((async () => {
+					childTabId = await deadline((async () => {
 						for (;;) {
 							const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
-							if (state.activeTabId === "t2" && state.tabs.length === 2) return;
+							if (state.tabs.length === 2 && state.tabs[0]?.id === openerId &&
+								state.activeTabId && state.activeTabId !== openerId && state.tabs[1]?.id === state.activeTabId) {
+								return state.activeTabId;
+							}
 							await new Promise(resolve => setTimeout(resolve, 10));
 						}
 					})());
 				} catch (error) {
 					throw new Error(`${name} attempt ${attempt + 1}: ${String(error)}; last created view URL=${activeWebContents().getURL()}; tabs=${JSON.stringify(await nativeCommand(sessionId, "tabs"))}`);
 				}
-				const childSnapshot = await nativeSnapshot(sessionId, "Change child", "t2");
+				const childId = claimFreshTabId(childTabId, `${name} attempt ${attempt + 1} popup`);
+				const childSnapshot = await nativeSnapshot(sessionId, "Change child", childId);
 				assert.equal((await nativeCommand(sessionId, "get", { property: "title" }) as { value: string }).value, "Native popup child");
 				await nativeCommand(sessionId, "click", { ref: refFor(childSnapshot, "Change child") });
 				await nativeCommand(sessionId, "wait", { text: "Child changed", timeoutMs: 2_500 });
-				await nativeSnapshot(sessionId, "Child changed", "t2");
-				await nativeCommand(sessionId, "tab-select", { tabId: "t1" });
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				await nativeSnapshot(sessionId, "Child changed", childId);
+				await nativeCommand(sessionId, "tab-select", { tabId: openerId });
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 				assert.equal((await nativeCommand(sessionId, "get", { property: "title" }) as { value: string }).value, "Native popup opener");
-				await nativeCommand(sessionId, "tab-select", { tabId: "t2" });
-				await nativeSnapshot(sessionId, "Child changed", "t2");
-				await nativeCommand(sessionId, "tab-close", { tabId: "t2" });
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				await nativeCommand(sessionId, "tab-select", { tabId: childId });
+				await nativeSnapshot(sessionId, "Child changed", childId);
+				await nativeCommand(sessionId, "tab-close", { tabId: childId });
+				await waitForTabs(sessionId, [openerId], openerId);
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 				await nativeCommand(sessionId, "__destroy-session");
 				process.stdout.write(`browser native popup ${name.endsWith("link") ? "link" : "window"} attempt ${attempt + 1} passed\n`);
 			}
@@ -680,18 +730,31 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab gap ${restart ? "restart" : "queued selection"} scenario starting\n`);
 			await nativeCommand(sessionId, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
 			const gapOpener = activeWebContents();
-			async function openGapPopup(name: "Third" | "Fourth" | "Transient", ids: string[]) {
+			const gapOpened = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
+			assert.equal(gapOpened.tabs.length, 1, "a fresh session opens exactly one tab");
+			const openerId = claimFreshTabId(gapOpened.activeTabId, `${sessionId} opener`);
+			// Returns the popup's contents and the one new tab ID the host reports.
+			async function openGapPopup(name: "Third" | "Fourth" | "Transient", previousIds: string[]) {
 				await gapOpener.executeJavaScript(`window.open(${JSON.stringify(new URL(`/native-tab?name=${name}`, fixtureURL).href)}, '_blank'); undefined`, true);
 				// The popup comes to the front of the panel. It becomes the agent's
 				// tab only when its opener is the agent's tab (not for Fourth: the
-				// agent is on t3 by then).
-				await waitForTabs(sessionId, ids, undefined, ids[ids.length - 1]);
+				// agent is on Third by then).
+				const tabId = await deadline((async () => {
+					for (;;) {
+						const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState & { panelTabId?: string };
+						const ids = state.tabs.map(tab => tab.id);
+						const added = ids.at(-1);
+						if (ids.length === previousIds.length + 1 && previousIds.every((id, index) => ids[index] === id) &&
+							added && state.panelTabId === added) return added;
+						await new Promise(resolve => setTimeout(resolve, 10));
+					}
+				})());
 				const contents = activeWebContents();
 				await deadline((async () => {
 					while (await contents.executeJavaScript("document.title") !== `${name} tab`)
 						await new Promise(resolve => setTimeout(resolve, 10));
 				})());
-				return contents;
+				return { contents, tabId: claimFreshTabId(tabId, `${sessionId} ${name} popup`) };
 			}
 			// Popup activation also queues a native synchronization. Hold that
 			// boundary until t2 is gone so the daemon cannot discover it early.
@@ -711,56 +774,63 @@ async function run(): Promise<void> {
 			};
 			let third: WebContentsView["webContents"];
 			let fourth: WebContentsView["webContents"];
+			let thirdId: string;
+			let fourthId: string;
 			try {
-				const transient = await openGapPopup("Transient", ["t1", "t2"]);
+				const transient = await openGapPopup("Transient", [openerId]);
 				await deadline(backgroundStarted);
-				const transientClosed = new Promise<void>(resolve => transient.once("destroyed", () => resolve()));
-				void transient.executeJavaScript("window.close()").catch(() => undefined);
+				const transientClosed = new Promise<void>(resolve => transient.contents.once("destroyed", () => resolve()));
+				void transient.contents.executeJavaScript("window.close()").catch(() => undefined);
 				await deadline(transientClosed);
-				await waitForTabs(sessionId, ["t1"], "t1");
-				third = await openGapPopup("Third", ["t1", "t3"]);
-				fourth = await openGapPopup("Fourth", ["t1", "t3", "t4"]);
+				await waitForTabs(sessionId, [openerId], openerId);
+				// claimFreshTabId also proves the closed transient's ID is never reused.
+				({ contents: third, tabId: thirdId } = await openGapPopup("Third", [openerId]));
+				({ contents: fourth, tabId: fourthId } = await openGapPopup("Fourth", [openerId, thirdId]));
 			} finally {
 				releaseBackground?.();
 				nativeRuntime.runAction = originalRunAction;
 			}
-			await nativeCommand(sessionId, "tab-select", { tabId: "t3" });
-			// The agent's selection moves only the agent; the person brings t3
+			await nativeCommand(sessionId, "tab-select", { tabId: thirdId });
+			// The agent's selection moves only the agent; the person brings Third
 			// into the panel themselves.
 			{
 				const ensure = ipcHandlers.get("browser:ensure");
 				const select = ipcHandlers.get("browser:selectTab");
 				assert.ok(ensure && select);
 				const { viewId } = await ensure({ sender: shellWebContents }, sessionId) as { viewId: string };
-				await select({ sender: shellWebContents }, { viewId, tabId: "t3" });
+				await select({ sender: shellWebContents }, { viewId, tabId: thirdId });
 			}
-			assert.equal(browserViews.get(third.id)?.getBounds().x, 0, "AO t3 must occupy the visible panel");
-			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, "inactive AO t4 must be parked outside the panel");
+			assert.equal(browserViews.get(third.id)?.getBounds().x, 0, `AO ${thirdId} (Third) must occupy the visible panel`);
+			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, `inactive AO ${fourthId} (Fourth) must be parked outside the panel`);
 			assert.ok(targetProvider, "background synchronization must expose this session's real target provider");
 			const nativeTabs = (await nativeRuntime.runAction(sessionId, "tabs", {}, targetProvider)).tabs as Array<{ tabId: string; targetId: string }>;
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t3")?.tabId, "t2", "fixture must prove AO t3 differs from native t2");
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t4")?.tabId, "t3", "fixture must prove native t3 means AO t4");
-			let snapshot = await nativeSnapshot(sessionId, "Change Third", "t3");
+			// Native IDs are positional; AO IDs are not. Third is native t2 and Fourth is
+			// native t3, and neither AO ID may equal its native position.
+			assert.equal(nativeTabs.find(tab => tab.targetId === thirdId)?.tabId, "t2", `fixture must prove AO ${thirdId} (Third) is native t2`);
+			assert.equal(nativeTabs.find(tab => tab.targetId === fourthId)?.tabId, "t3", `fixture must prove native t3 means AO ${fourthId} (Fourth)`);
+			assert.notEqual(thirdId, "t2", "AO Third must differ from its native position t2");
+			assert.notEqual(fourthId, "t3", "AO Fourth must differ from its native position t3");
+			let snapshot = await nativeSnapshot(sessionId, "Change Third", thirdId);
 			if (restart) {
 				await stopNativeDaemon(sessionId);
-				// Read before explicit selection: the host still caches t3 while
-				// a freshly connected native daemon may default to opener t1.
+				// Read before explicit selection: the host still caches Third while
+				// a freshly connected native daemon may default to the opener.
 				try {
 					const result = await nativeCommand(sessionId, "get", { property: "title" }) as { value: string; target: { tabId: string } };
-					assert.equal(result.target.tabId, "t3");
+					assert.equal(result.target.tabId, thirdId);
 					assert.equal(result.value, "Third tab", "restart must not read the opener under the cached child identity");
 				} catch (error) {
 					assert.equal((error as { code?: string }).code, "BROWSER_TARGET_MISMATCH", "a restart may fail closed, but must not return another page");
 				}
-				await nativeCommand(sessionId, "tab-select", { tabId: "t3" });
-				snapshot = await nativeSnapshot(sessionId, "Change Third", "t3");
+				await nativeCommand(sessionId, "tab-select", { tabId: thirdId });
+				snapshot = await nativeSnapshot(sessionId, "Change Third", thirdId);
 			}
-			assert.equal(browserViews.get(third.id)?.getVisible(), true, "selected AO t3 must be drawn");
-			assert.equal(browserViews.get(fourth.id)?.getVisible(), false, "inactive AO t4 must not cover the selected page");
+			assert.equal(browserViews.get(third.id)?.getVisible(), true, `selected AO ${thirdId} (Third) must be drawn`);
+			assert.equal(browserViews.get(fourth.id)?.getVisible(), false, `inactive AO ${fourthId} (Fourth) must not cover the selected page`);
 			await nativeCommand(sessionId, "click", { ref: refFor(snapshot, "Change Third") });
 			try {
 				await nativeCommand(sessionId, "wait", { text: "Third changed", timeoutMs: 2_500 });
-				await nativeSnapshot(sessionId, "Third changed", "t3");
+				await nativeSnapshot(sessionId, "Third changed", thirdId);
 			} catch (error) {
 				const pages = await Promise.all([third, fourth].map(async (contents) => ({
 					state: await contents.executeJavaScript("({button: document.querySelector('button').textContent, focused: document.hasFocus()})"),
@@ -783,20 +853,20 @@ async function run(): Promise<void> {
 				const started = new Promise<void>(resolve => { entered = resolve; });
 				const held = new Promise<void>(resolve => { release = resolve; });
 				nativeRuntime.runAction = async (...args: Parameters<AgentBrowserRuntime["runAction"]>) => {
-					if (args[0] === sessionId && args[1] === "tab-select" && args[2].tabId === "t4") {
+					if (args[0] === sessionId && args[1] === "tab-select" && args[2].tabId === fourthId) {
 						entered?.();
 						await held;
 					}
 					return runAction(...args);
 				};
-				const first = nativeCommand(sessionId, "tab-select", { tabId: "t4" });
+				const first = nativeCommand(sessionId, "tab-select", { tabId: fourthId });
 				try {
 					await deadline(started);
-					const second = nativeCommand(sessionId, "tab-select", { tabId: "t1" });
+					const second = nativeCommand(sessionId, "tab-select", { tabId: openerId });
 					// Let the admitted command enqueue behind the held native operation
 					// before the independent renderer selects its final page.
 					await new Promise<void>(resolve => setImmediate(resolve));
-					const human = Promise.resolve(select({ sender: shellWebContents }, { viewId: state.viewId, tabId: "t3" }));
+					const human = Promise.resolve(select({ sender: shellWebContents }, { viewId: state.viewId, tabId: thirdId }));
 					release?.();
 					await Promise.all([first, second, human]);
 				} finally {
@@ -804,22 +874,439 @@ async function run(): Promise<void> {
 					nativeRuntime.runAction = runAction;
 				}
 				// The person's selection takes the panel at once; the agent's own
-				// queued selections still run in order and leave it on t1.
-				await waitForTabs(sessionId, ["t1", "t3", "t4"], "t1", "t3");
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				// queued selections still run in order and leave it on the opener.
+				await waitForTabs(sessionId, [openerId, thirdId, fourthId], openerId, thirdId);
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 			}
 			const thirdClosed = new Promise<void>(resolve => third.once("destroyed", () => resolve()));
-			await nativeCommand(sessionId, "tab-close", { tabId: "t3" });
+			await nativeCommand(sessionId, "tab-close", { tabId: thirdId });
 			await deadline(thirdClosed);
-			assert.equal(third.isDestroyed(), true, "close must remove exact AO t3 despite native numbering drift");
-			assert.equal(fourth.isDestroyed(), false, "closing AO t3 must leave native t3 / AO t4 intact");
-			await waitForTabs(sessionId, ["t1", "t4"]);
-			await nativeCommand(sessionId, "tab-select", { tabId: "t4" });
-			await nativeSnapshot(sessionId, "Change Fourth", "t4");
-			await nativeCommand(sessionId, "tab-select", { tabId: "t1" });
-			await nativeSnapshot(sessionId, "Open report link", "t1");
+			assert.equal(third.isDestroyed(), true, `close must remove exact AO ${thirdId} (Third) despite native numbering drift`);
+			assert.equal(fourth.isDestroyed(), false, `closing AO ${thirdId} must leave native t3 / AO ${fourthId} (Fourth) intact`);
+			await waitForTabs(sessionId, [openerId, fourthId]);
+			await nativeCommand(sessionId, "tab-select", { tabId: fourthId });
+			await nativeSnapshot(sessionId, "Change Fourth", fourthId);
+			await nativeCommand(sessionId, "tab-select", { tabId: openerId });
+			await nativeSnapshot(sessionId, "Open report link", openerId);
 			await nativeCommand(sessionId, "__destroy-session");
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
+		}
+
+		// Real @orchestratorinc/browser-engine@0.4.2 REPL E2E: dialog guard (#al/#cf),
+		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
+		if (isBrowserEngineAvailable()) {
+			const replRuntime = new PanelBrowserRuntime();
+			const replHost = createBrowserViewHost({
+				...hostOptions,
+				agentBrowserRuntime: replRuntime,
+				enableApprovals: false,
+			});
+			// Electron's own alert/confirm box must never show for an agent-driven
+			// tab: the engine answers the dialog over DevTools, and a native box
+			// would stay on screen after the page moved on.
+			const nativeDialogs: string[] = [];
+			const showMessageBox = dialog.showMessageBox;
+			const showMessageBoxSync = dialog.showMessageBoxSync;
+			const recordNativeDialog = (args: unknown[]) => {
+				const options = args.find((arg) => typeof arg === "object" && arg !== null && "message" in arg) as
+					| { message?: string }
+					| undefined;
+				nativeDialogs.push(options?.message ?? "");
+			};
+			dialog.showMessageBox = ((...args: unknown[]) => {
+				recordNativeDialog(args);
+				return (showMessageBox as (...a: unknown[]) => unknown).apply(dialog, args);
+			}) as typeof dialog.showMessageBox;
+			dialog.showMessageBoxSync = ((...args: unknown[]) => {
+				recordNativeDialog(args);
+				return (showMessageBoxSync as (...a: unknown[]) => unknown).apply(dialog, args);
+			}) as typeof dialog.showMessageBoxSync;
+			try {
+				const ensure = ipcHandlers.get("browser:ensure");
+				const setBounds = ipcEvents.get("browser:setBounds");
+				const selectTab = ipcHandlers.get("browser:selectTab");
+				const openUserTabIpc = ipcHandlers.get("browser:openTab");
+				assert.ok(ensure && setBounds && selectTab && openUserTabIpc);
+
+				const replSessionId = "repl-e2e-024";
+				const { viewId } = (await ensure({ sender: shellWebContents }, replSessionId)) as { viewId: string };
+				let revision = 1;
+				forceInitialPresentation = false;
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+
+				// Navigate the user's initial tab t1 to /destination (borrowed user tab).
+				const userUrl = `http://127.0.0.1:${address.port}/destination`;
+				const dialogUrl = `http://127.0.0.1:${address.port}/repl-dialog`;
+				const bgUrl = `http://localhost:${address.port}/native-tab?name=Third`;
+				const navigateIpc = ipcHandlers.get("browser:navigate");
+				assert.ok(navigateIpc);
+				await navigateIpc({ sender: shellWebContents }, { viewId, url: userUrl });
+				const userContents = activeWebContents();
+				await waitForFirstFrame(userContents);
+
+				// 1. Agent opens its own tab via openTab() and navigates to /repl-dialog.
+				//    Verify #al and #cf fail fast with BROWSER_DIALOG_OPEN + recover via handleDialog.
+				const openRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						globalThis.__agentPage = await openTab(${JSON.stringify(dialogUrl)});
+						console.log("OPENED:" + globalThis.__agentPage.url());
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(openRes.ok, true, `openTab failed: ${JSON.stringify(openRes)}`);
+
+				const dialogGuardRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const agentPage = globalThis.__agentPage;
+						let alErr = "";
+						try {
+							await agentPage.click("#al");
+						} catch (e) {
+							alErr = String(e?.code || e?.message || e);
+						}
+						await agentPage.handleDialog(false);
+						let cfErr = "";
+						try {
+							await agentPage.click("#cf");
+						} catch (e) {
+							cfErr = String(e?.code || e?.message || e);
+						}
+						await agentPage.handleDialog(false);
+						const confirmedAfterDismiss = await agentPage.evaluate(() => window.confirmed);
+						console.log("RESULT:" + JSON.stringify({ alErr, cfErr, confirmedAfterDismiss }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(dialogGuardRes.ok, true, `dialog guard run failed: ${JSON.stringify(dialogGuardRes)}`);
+				const dialogGuardLine = dialogGuardRes.output.split("\n").find((l) => l.startsWith("RESULT:"));
+				assert.ok(dialogGuardLine, `missing RESULT line: ${dialogGuardRes.output}`);
+				const dialogGuardOut = JSON.parse(dialogGuardLine.slice("RESULT:".length)) as {
+					alErr: string;
+					cfErr: string;
+					confirmedAfterDismiss: unknown;
+				};
+				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
+				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
+				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
+				process.stdout.write("REPL 0.4.2 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+
+				// 2. page.on("dialog") auto-handling with zero host workarounds.
+				const onDialogRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const seen = [];
+						globalThis.__agentPage.on("dialog", async (dialog) => {
+							seen.push(dialog.type + ":" + dialog.message);
+							await dialog.accept();
+						});
+						await globalThis.__agentPage.click("#al");
+						await globalThis.__agentPage.click("#cf");
+						const state = await globalThis.__agentPage.evaluate(() => ({
+							alertDone: window.alertDone,
+							confirmed: window.confirmed,
+						}));
+						console.log(JSON.stringify({ seen, state }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(onDialogRes.ok, true, `page.on('dialog') run failed: ${JSON.stringify(onDialogRes)}`);
+				const onDialogOut = JSON.parse(onDialogRes.output.trim()) as {
+					seen: string[];
+					state: { alertDone: boolean; confirmed: boolean };
+				};
+				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
+				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
+				assert.deepEqual(nativeDialogs, [], "agent-tab dialogs must not open a native Electron box");
+				process.stdout.write("REPL 0.4.2 page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
+
+				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
+				const bgRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const bg = await openTab();
+						await bg.goto(${JSON.stringify(bgUrl)});
+						await bg.click("button");
+						const text = await bg.evaluate(() => document.querySelector("button")?.textContent);
+						console.log(JSON.stringify({ text }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(bgRes.ok, true, `background tab run failed: ${JSON.stringify(bgRes)}`);
+				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
+				assert.equal(bgOut.text, "Third changed");
+				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
+				process.stdout.write("REPL 0.4.2 background tab cross-origin goto + click passed\n");
+
+				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
+				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
+				//    - Agent-opened tab t2 fits 640/1280 = 0.5x (~1280px innerWidth).
+				//    - Switching away to t1 and back preserves 0.5x (zero flash).
+				//    - setViewportSize toggles explicit-viewport (1.0x) and back (0.5x).
+				//    - Widening to 1000px sets 1.0x; manual zoom sets user-override.
+				assert.ok(Math.abs(userContents.getZoomFactor() - 1) < 0.01, "borrowed user tab must remain at 1.0x");
+				const tabsAfter = (await replHost.execute(replSessionId, "tabs")) as BrowserTabsState;
+				const agentTabId = tabsAfter.tabs[1]!.id;
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: agentTabId });
+				const agentContents = [...browserViews.values()]
+					.map((v) => v.webContents)
+					.find((wc) => Boolean(wc) && !wc.isDestroyed() && wc.getURL() === dialogUrl);
+				assert.ok(agentContents, "agent tab WebContents must exist");
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					`expected 0.5x desktop-fit zoom at 640px, got ${agentContents.getZoomFactor()}`,
+				);
+				const fittedInnerWidth = (await agentContents.executeJavaScript("window.innerWidth")) as number;
+				assert.ok(
+					fittedInnerWidth >= 1240 && fittedInnerWidth <= 1320,
+					`expected ~1280px innerWidth at 0.5x zoom, got ${fittedInnerWidth}`,
+				);
+
+				// Switch away to user tab t1: agent tab stays at 0.5x in visible panel (zero flash).
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: tabsAfter.tabs[0]!.id });
+				assert.ok(Math.abs(userContents.getZoomFactor() - 1) < 0.01, "user tab stays 1.0x");
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					"inactive agent tab must preserve fitted zoom for zero-flash switch-back",
+				);
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: agentTabId });
+				assert.ok(Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02);
+
+				// Explicit viewport override from REPL -> 1.0x, then clear -> 0.5x.
+				const vpRes = (await replHost.execute(replSessionId, "run", {
+					code: `
+						await globalThis.__agentPage.setViewportSize({ width: 900, height: 600 });
+						console.log("VP_SET_OK");
+					`,
+				})) as { ok: boolean; output?: string; error?: unknown };
+				assert.equal(vpRes.ok, true, `vpRes failed: ${JSON.stringify(vpRes)}`);
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 1) < 0.02,
+					`explicit-viewport must reset zoom to 1.0x (got ${agentContents.getZoomFactor()})`,
+				);
+
+				// Clear explicit viewport -> restores 0.5x.
+				const vpClear = (await replHost.execute(replSessionId, "run", {
+					code: `
+						await globalThis.__agentPage.setViewportSize(null);
+						console.log("VP_CLEAR_OK");
+					`,
+				})) as { ok: boolean; output?: string; error?: unknown };
+				assert.equal(vpClear.ok, true, `vpClear failed: ${JSON.stringify(vpClear)}`);
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					`clearing explicit-viewport restores 0.5x (got ${agentContents.getZoomFactor()})`,
+				);
+
+				windowContentWidth = 1100;
+				window.setContentSize(1100, 600);
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 1000, height: 600 },
+					visible: true,
+				});
+				assert.ok(Math.abs(agentContents.getZoomFactor() - 1) < 0.02, "panel >= 960px must reconcile to 1.0x");
+
+				// Manual user zoom -> user-override survives panel resize.
+				agentContents.setZoomFactor(1.25);
+				agentContents.emit("zoom-changed", {} as never, "in");
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
+					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
+				);
+				process.stdout.write("REPL 0.4.2 agent-tab desktop-fit zoom integration passed\n");
+
+				// 5. display() downscaling through the host nativeImage resizer, and
+				//    engine-confined artifact writes via the per-run artifactDir.
+				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
+				const artifactDir = path.join(userDataPath, "repl-artifacts");
+				const displayRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 20_000,
+					_artifactDir: artifactDir,
+					code: `
+						const p = await openTab(${JSON.stringify(canvasUrl)});
+						display(await p.screenshot({ path: "shots/canvas.png" }));
+						let escapeErr = "";
+						try {
+							await p.screenshot({ path: "../escape.png" });
+						} catch (e) {
+							escapeErr = String(e?.code || e?.message || e);
+						}
+						const viewport = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
+						console.log("RESULT:" + JSON.stringify({ escapeErr, viewport }));
+					`,
+				})) as {
+					ok: boolean;
+					output: string;
+					images?: Array<{ width?: number; height?: number; data: string }>;
+				};
+				assert.equal(displayRes.ok, true, `display run failed: ${JSON.stringify({ ...displayRes, images: undefined })}`);
+				const displayLine = displayRes.output.split("\n").find((l) => l.startsWith("RESULT:"));
+				assert.ok(displayLine, `missing RESULT line: ${displayRes.output}`);
+				const displayOut = JSON.parse(displayLine.slice("RESULT:".length)) as {
+					escapeErr: string;
+					viewport: [number, number];
+				};
+				assert.match(displayOut.escapeErr, /INVALID_ARGUMENT|escapes/);
+				const savedShot = await readFile(path.join(artifactDir, "shots", "canvas.png"));
+				assert.ok(savedShot.byteLength > 0, "screenshot path must be written inside the artifact dir");
+				assert.equal(displayRes.images?.length, 1, "display() must return one image");
+				const [vw, vh] = displayOut.viewport;
+				const scale = Math.min(1, 1600 / Math.max(vw, vh));
+				const image = displayRes.images![0]!;
+				assert.ok(
+					Math.abs((image.width ?? 0) - Math.round(vw * scale)) <= 1 &&
+						Math.abs((image.height ?? 0) - Math.round(vh * scale)) <= 1,
+					`display() image must be normalized to CSS viewport ${vw}x${vh}, got ${image.width}x${image.height}`,
+				);
+				process.stdout.write("REPL 0.4.2 display() scaling + artifactDir confinement passed\n");
+
+				await replHost.execute(replSessionId, "__destroy-session");
+			} finally {
+				dialog.showMessageBox = showMessageBox;
+				dialog.showMessageBoxSync = showMessageBoxSync;
+				replHost.destroyAll();
+				await replHost.dispose();
+				await replRuntime.dispose();
+			}
+
+			// 6/7. Engine-classified approvals: a benign click never asks, a risky
+			//      click asks once with its crop, a canvas point asks as unidentified,
+			//      and queued runs keep their own approval mode and context.
+			const approvalRuntime = new PanelBrowserRuntime();
+			const approvalHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: approvalRuntime });
+			try {
+				const ensure = ipcHandlers.get("browser:ensure");
+				const setBounds = ipcEvents.get("browser:setBounds");
+				assert.ok(ensure && setBounds);
+				const approvalSessionId = "repl-e2e-approval";
+				const { viewId } = (await ensure({ sender: shellWebContents }, approvalSessionId)) as { viewId: string };
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+				const shopUrl = `http://127.0.0.1:${address.port}/repl-shop`;
+				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
+				type Prompt = { action: string; category: string; site?: string; element?: string; image?: string };
+				const requester = (seen: Prompt[], approved: boolean | ((p: Prompt) => boolean) = true) => ({
+					requestApproval: async (prompt: Prompt) => {
+						seen.push(prompt);
+						return { approved: typeof approved === "function" ? approved(prompt) : approved };
+					},
+				});
+				const run = (code: string, context: ReturnType<typeof requester>, mode = "risky") =>
+					approvalHost.execute(
+						approvalSessionId,
+						"run",
+						{ timeoutMs: 20_000, code, _approvalMode: mode },
+						undefined,
+						context as never,
+					) as Promise<{ ok: boolean; output: string; error?: { code?: string; message?: string } }>;
+				const count = (page: string, name: string) =>
+					`console.log(await globalThis.${page}.evaluate(() => window.${name} || 0));`;
+
+				const benign: Prompt[] = [];
+				const benignRes = await run(
+					`globalThis.__shop = await openTab(${JSON.stringify(shopUrl)});
+					await globalThis.__shop.click("#more");
+					${count("__shop", "moreClicks")}`,
+					requester(benign),
+				);
+				assert.equal(benignRes.ok, true, `benign click failed: ${JSON.stringify(benignRes)}`);
+				assert.equal(benignRes.output.trim(), "1");
+				assert.equal(benign.length, 0, `benign click must not ask: ${JSON.stringify(benign)}`);
+
+				const risky: Prompt[] = [];
+				const riskyRes = await run(`await globalThis.__shop.click("#pay"); ${count("__shop", "payClicks")}`, requester(risky));
+				assert.equal(riskyRes.ok, true, `approved risky click failed: ${JSON.stringify(riskyRes)}`);
+				assert.equal(riskyRes.output.trim(), "1");
+				assert.equal(risky.length, 1, `risky click must ask exactly once: ${JSON.stringify(risky.map((p) => p.action))}`);
+				assert.equal(risky[0]!.category, "payment");
+				assert.equal(risky[0]!.site, `http://127.0.0.1:${address.port}`);
+				assert.match(risky[0]!.element ?? "", /Pay now/);
+				assert.ok(risky[0]!.image, "risky prompt must carry the element crop");
+
+				const deniedRisky: Prompt[] = [];
+				const deniedRes = await run(`await globalThis.__shop.click("#pay");`, requester(deniedRisky, false));
+				assert.equal(deniedRes.ok, false, "denied risky click must fail the run");
+				const afterDeny = await run(count("__shop", "payClicks"), requester([]));
+				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
+				process.stdout.write("REPL 0.4.2 benign click 0 prompts, risky click 1 prompt with crop, denial passed\n");
+
+				const canvas: Prompt[] = [];
+				const canvasRes = await run(
+					`globalThis.__canvas = await openTab(${JSON.stringify(canvasUrl)});
+					await globalThis.__canvas.mouse.click(40, 40);
+					${count("__canvas", "canvasClicks")}`,
+					requester(canvas),
+				);
+				assert.equal(canvasRes.ok, true, `approved canvas click failed: ${JSON.stringify(canvasRes)}`);
+				assert.equal(canvasRes.output.trim(), "1");
+				assert.equal(canvas.length, 1, `canvas click must ask once: ${JSON.stringify(canvas)}`);
+				assert.ok(["unidentified", "script"].includes(canvas[0]!.category), `canvas category ${canvas[0]!.category}`);
+				process.stdout.write("REPL 0.4.2 canvas mouse.click unidentified approval passed\n");
+
+				// A risky run waits on its prompt; a queued run in "off" mode must not
+				// inherit the first run's mode or reach its approval handler.
+				const first: Prompt[] = [];
+				const second: Prompt[] = [];
+				let releaseFirst!: () => void;
+				const firstGate = new Promise<void>((resolve) => {
+					releaseFirst = resolve;
+				});
+				const firstRun = run(`await globalThis.__shop.click("#pay"); console.log("first");`, {
+					requestApproval: async (prompt: Prompt) => {
+						first.push(prompt);
+						await firstGate;
+						return { approved: true };
+					},
+				});
+				while (first.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+				const shopContents = () => webContents.getAllWebContents().find((contents) => contents.getURL() === shopUrl);
+				const payClicksOnPage = async () =>
+					Number(await shopContents()!.executeJavaScript("window.payClicks || 0"));
+				const payClicksBefore = await payClicksOnPage();
+				const secondRun = run(
+					`await globalThis.__shop.click("#pay"); console.log("second");`,
+					requester(second),
+				);
+				await new Promise((resolve) => setTimeout(resolve, 1_000));
+				assert.equal(second.length, 0, "a queued run must not reach approvals while the first run's prompt is open");
+				assert.equal(
+					await payClicksOnPage(),
+					payClicksBefore,
+					"nothing may act on the page while the first run's approval prompt is open",
+				);
+				releaseFirst();
+				const [firstRes, secondRes] = await Promise.all([firstRun, secondRun]);
+				assert.equal(firstRes.output.trim(), "first");
+				assert.equal(secondRes.output.trim(), "second");
+				assert.equal(first.length, 1);
+				assert.equal(second.length, 1, "the queued risky run prompts with its own context after the first run");
+				assert.equal(second[0]!.category, "payment");
+				assert.equal(await payClicksOnPage(), payClicksBefore + 2);
+				const offPrompts: Prompt[] = [];
+				await run(`await globalThis.__shop.click("#pay");`, requester(offPrompts), "off");
+				assert.equal(offPrompts.length, 0, "an off-mode run never prompts (mode is per run)");
+				process.stdout.write("REPL 0.4.2 queued runs keep their own approval mode and context passed\n");
+
+				await approvalHost.execute(approvalSessionId, "__destroy-session");
+			} finally {
+				approvalHost.destroyAll();
+				await approvalHost.dispose();
+				await approvalRuntime.dispose();
+			}
 		}
 
 		process.stdout.write("browser action postcondition integration passed\n");

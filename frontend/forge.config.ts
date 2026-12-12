@@ -10,13 +10,14 @@ import MakerNSIS from "./makers/maker-nsis";
 import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } from "./makers/maker-dmg";
 import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
 import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+import { resolveBrowserEngine } from "./scripts/resolve-browser-engine.mjs";
 
 // Before anything else: a Node newer than 24 makes `electron-forge package`
 // stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
@@ -59,16 +60,149 @@ const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/better-sqlite3",
 	"/node_modules/bindings",
 	"/node_modules/file-uri-to-path",
+	"/node_modules/quickjs-emscripten-core",
+	"/node_modules/@jitl",
 ];
+
+const QUICKJS_PACKAGE_PREFIXES = [
+	"/node_modules/quickjs-emscripten-core/",
+	"/node_modules/@jitl/",
+];
+
+const QUICKJS_NON_RUNTIME_FILE_PATTERN =
+	/(?:\.map|\.d\.m?ts|\.md|\.browser\.[^/]+|\.cloudflare\.[^/]+)$/;
+
+const PRIVATE_REPL_WORKER_MIN_BYTES = 20_000;
+
+/**
+ * Copy the staged QuickJS runtime (`quickjs-emscripten-core` and `@jitl/quickjs-*`)
+ * into `buildPath/node_modules` after Electron Packager's dependency pruner runs
+ * and before ASAR packing + `verifyPackagedBrowserEngine`.
+ *
+ * Because `@orchestratorinc/browser-engine` is staged into `node_modules` without
+ * modifying `frontend/package.json` or `frontend/package-lock.json`, Electron
+ * Packager's production dependency pruner removes packages absent from the
+ * manifest dependency graph. Copying the runtime packages here preserves them
+ * cleanly without touching public lockfiles, while still excluding non-runtime
+ * files (`.map`, `.d.ts`, `.md`, `.browser.*`, `.cloudflare.*`) and never
+ * shipping the umbrella `quickjs-emscripten` package.
+ */
+export function copyPackagedQuickJSRuntime(
+	sourceRoot: string,
+	buildPath: string,
+	requirePrivateEngine: boolean,
+): void {
+	// Also copy for a local AO_BROWSER_ENGINE_PATH engine, whose QuickJS runtime
+	// lives outside frontend/node_modules and is bundled into the app build.
+	const resolvedEngine = resolveBrowserEngine(sourceRoot);
+	if (!requirePrivateEngine && !resolvedEngine) return;
+	const candidateNodeModules = [
+		path.join(sourceRoot, "node_modules"),
+		...(resolvedEngine?.nodeModulesDir ? [resolvedEngine.nodeModulesDir] : []),
+	];
+	const dstNodeModules = path.join(buildPath, "node_modules");
+	mkdirSync(dstNodeModules, { recursive: true });
+
+	const copyFiltered = (srcDir: string, dstDir: string) => {
+		rmSync(dstDir, { recursive: true, force: true });
+		cpSync(srcDir, dstDir, {
+			recursive: true,
+			dereference: true,
+			filter: (src) => {
+				const rel = path.relative(srcDir, src).replace(/\\/g, "/");
+				return !rel || !QUICKJS_NON_RUNTIME_FILE_PATTERN.test(rel);
+			},
+		});
+	};
+
+	for (const nmRoot of candidateNodeModules) {
+		const coreSrc = path.join(nmRoot, "quickjs-emscripten-core");
+		if (existsSync(coreSrc)) {
+			copyFiltered(coreSrc, path.join(dstNodeModules, "quickjs-emscripten-core"));
+			break;
+		}
+	}
+
+	for (const nmRoot of candidateNodeModules) {
+		const jitlSrc = path.join(nmRoot, "@jitl");
+		if (!existsSync(jitlSrc)) continue;
+		const quickjsEntries = readdirSync(jitlSrc, { withFileTypes: true }).filter(
+			(entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith("quickjs-"),
+		);
+		if (quickjsEntries.length === 0) continue;
+		const jitlDst = path.join(dstNodeModules, "@jitl");
+		mkdirSync(jitlDst, { recursive: true });
+		for (const entry of quickjsEntries) {
+			copyFiltered(path.join(jitlSrc, entry.name), path.join(jitlDst, entry.name));
+		}
+		break;
+	}
+}
+
+export function verifyPackagedBrowserEngine(buildPath: string, requirePrivateEngine: boolean): void {
+	if (!requirePrivateEngine) return;
+
+	const umbrellaPackage = path.join(buildPath, "node_modules", "quickjs-emscripten");
+	if (existsSync(umbrellaPackage)) {
+		throw new Error(`Packaged app must not include umbrella package at ${umbrellaPackage}`);
+	}
+
+	const corePackageJson = path.join(buildPath, "node_modules", "quickjs-emscripten-core", "package.json");
+	if (!existsSync(corePackageJson)) {
+		throw new Error(`Packaged app is missing QuickJS runtime package at ${corePackageJson}`);
+	}
+
+	const wasmModule = path.join(
+		buildPath,
+		"node_modules",
+		"@jitl",
+		"quickjs-wasmfile-release-sync",
+		"dist",
+		"emscripten-module.wasm",
+	);
+	if (!existsSync(wasmModule)) {
+		throw new Error(`Packaged app is missing QuickJS WASM module at ${wasmModule}`);
+	}
+
+	const workerCandidates = [
+		path.join(buildPath, ".vite", "build", "browser-repl-worker.js"),
+		path.join(buildPath, ".vite", "build", "browser-repl-worker.mjs"),
+	];
+	const workerPath = workerCandidates.find((candidate) => existsSync(candidate));
+	if (!workerPath) {
+		throw new Error(
+			`Packaged app is missing bundled REPL worker (.vite/build/browser-repl-worker.{js,mjs}) in ${buildPath}`,
+		);
+	}
+
+	const workerSource = readFileSync(workerPath, "utf8");
+	const workerBytes = Buffer.byteLength(workerSource, "utf8");
+	if (workerBytes <= PRIVATE_REPL_WORKER_MIN_BYTES) {
+		throw new Error(
+			`Packaged REPL worker at ${workerPath} is too small (${workerBytes} bytes <= ${PRIVATE_REPL_WORKER_MIN_BYTES})`,
+		);
+	}
+	if (workerSource.includes("BROWSER_ENGINE_UNAVAILABLE")) {
+		throw new Error(`Packaged REPL worker at ${workerPath} contains BROWSER_ENGINE_UNAVAILABLE stub marker`);
+	}
+}
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	if (file === "/node_modules") return false;
-	return !PACKAGED_EXTERNAL_DEPENDENCIES.some(
-		(dependency) => file === dependency || file.startsWith(`${dependency}/`),
-	);
+	if (
+		!PACKAGED_EXTERNAL_DEPENDENCIES.some(
+			(dependency) => file === dependency || file.startsWith(`${dependency}/`),
+		)
+	) {
+		return true;
+	}
+	if (QUICKJS_PACKAGE_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+		return QUICKJS_NON_RUNTIME_FILE_PATTERN.test(file);
+	}
+	return false;
 }
 
 async function prepareNativeDependencies(platform: NodeJS.Platform, arch: string): Promise<void> {
@@ -192,11 +326,17 @@ function parseReleaseRepo(value: string | undefined): { owner: string; name: str
 
 const config: ForgeConfig = {
 	packagerConfig: {
-		asar: true,
-		// The Vite plugin normally packages only .vite. better-sqlite3 must stay
-		// external so Electron can load its native binary, so include its minimal
-		// runtime dependency tree explicitly; AutoUnpackNativesPlugin then places
-		// the .node binary outside app.asar.
+		// Unpack the QuickJS REPL worker entry and its WASM runtime packages so
+		// Node's worker_threads (which bypasses Electron's main-process asar fs
+		// patch) can load browser-repl-worker.js and emscripten-module.wasm.
+		// AutoUnpackNativesPlugin composes its *.node unpack glob onto this.
+		asar: {
+			unpack: "browser-repl-worker.js",
+			unpackDir: "{node_modules/quickjs-emscripten-core,node_modules/@jitl}",
+		},
+		// The Vite plugin normally packages only .vite. better-sqlite3 and
+		// quickjs-emscripten-core + @jitl stay external so Electron can load
+		// native/WASM binaries directly from node_modules.
 		ignore: ignoreFromVitePackage,
 		appBundleId: "dev.agent-orchestrator.desktop",
 		name: PACKAGER_NAME,
@@ -309,6 +449,11 @@ const config: ForgeConfig = {
 			if (!existsSync(nativeModule)) {
 				throw new Error("Packaged app is missing the better-sqlite3 native runtime");
 			}
+			const requirePrivateEngine =
+				existsSync(path.join(process.cwd(), "node_modules", "@orchestratorinc", "browser-engine")) ||
+				process.env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE === "1";
+			copyPackagedQuickJSRuntime(process.cwd(), buildPath, requirePrivateEngine);
+			verifyPackagedBrowserEngine(buildPath, requirePrivateEngine);
 		},
 		// Assert the native resource survived Electron Packager's copy/asar/sign
 		// pipeline. A source build succeeding is not enough: a missing extraResource
@@ -510,6 +655,7 @@ const config: ForgeConfig = {
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },
+				{ entry: "src/main/browser-host/browser-repl-worker.ts", config: "vite.main.config.ts", target: "main" },
 				{ entry: "src/preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/annotate-preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/privacy-guide-preload.ts", config: "vite.preload.config.ts", target: "preload" },

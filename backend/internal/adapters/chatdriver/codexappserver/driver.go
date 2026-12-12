@@ -405,7 +405,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
-	conv, reconnected, err := d.connectSession(
+	conv, reconnected, liveEnv, err := d.connectSession(
 		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false,
 	)
 	if err != nil {
@@ -438,7 +438,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// thread/start has no top-level effort field either; carry the durable AO
 	// choice as a config override like thread/resume does, so a fresh thread
 	// does not silently fall back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := threadConfig(cfg.Effort, cfg.MCPServers, shouldForwardBrowserCapability(liveEnv)); len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {
@@ -505,7 +505,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
-	conv, reconnected, err := d.connectSession(
+	conv, reconnected, liveEnv, err := d.connectSession(
 		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, cfg.ReconnectOnly,
 	)
 	if err != nil {
@@ -542,7 +542,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	// thread/resume has no top-level effort field. Codex exposes persistent
 	// reasoning effort as a config override, so carry the durable AO choice into
 	// the resumed thread instead of silently falling back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := threadConfig(cfg.Effort, cfg.MCPServers, shouldForwardBrowserCapability(liveEnv)); len(config) > 0 {
 		params["config"] = config
 	}
 	// Developer instructions are launch context, not durable conversation
@@ -612,23 +612,40 @@ func codexThreadMissing(err error) bool {
 		(strings.Contains(message, "rollout") && strings.Contains(message, "is empty"))
 }
 
-// aoToolTimeoutSec is past the daemon's two-minute computer-use call budget,
-// so the daemon's own answer reaches the agent first.
-const aoToolTimeoutSec = 150
+const (
+	// aoToolTimeoutSec exceeds ao-mcp's 10-minute browser_run deadline by 30 s
+	// so the daemon/ao-mcp returns its structured timeout error before Codex
+	// cuts off the tool call. Codex only supports server-level tool_timeout_sec;
+	// other ao-mcp tools still enforce their own tighter HTTP timeouts.
+	aoToolTimeoutSec = 630
 
-// threadConfig is the config override sent with thread/start and
-// thread/resume. Codex layers it above config.toml for this thread only.
+	envBrowserCapability = "AO_BROWSER_CAPABILITY"
+	envAgentBrowserURL   = "AO_AGENT_BROWSER_URL"
+)
+
+func shouldForwardBrowserCapability(env map[string]string) bool {
+	return strings.TrimSpace(env[envBrowserCapability]) != "" &&
+		strings.TrimSpace(env[envAgentBrowserURL]) == ""
+}
+
+// threadConfig is the config override sent with thread/start, thread/resume,
+// and thread/fork. Codex layers it above config.toml for this thread only.
 //
-// AO's own "ao" server (html_preview, html_render) is pre-approved, so its
-// tools raise no mcpServer/elicitation/request.
+// AO's own "ao" server (html_preview, html_render, browser_run, etc.) is
+// pre-approved, so its tools raise no mcpServer/elicitation/request.
 // Verified live on codex-cli 0.160.1: a tool not marked read-only raised that
 // request under on-request and was refused under never/read-only, and
 // default_tools_approval_mode "approve" removed both.
 //
-// Codex gives an MCP tool call 60 s by default, under a computer-use
-// run_steps batch, which may run the driver's full 60 s before its report and
-// closing read; the daemon allows that call two minutes.
-func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
+// Codex gives an MCP tool call 60 s by default, under both computer-use batches
+// and browser_run scripts that pause for user approvals; aoToolTimeoutSec gives
+// the daemon's own timeout time to answer first.
+//
+// For local sessions with a live browser capability, env_vars forwards
+// AO_BROWSER_CAPABILITY from the app-server's own live process environment
+// without embedding the token in thread config payloads or mutating
+// cfg.MCPServers (verified accepted under codex app-server --strict-config).
+func threadConfig(effort string, servers []ports.ChatMCPServerConfig, forwardBrowserCapability bool) map[string]any {
 	config := map[string]any{}
 	if effort != "" {
 		config["model_reasoning_effort"] = effort
@@ -655,6 +672,9 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 			}
 			if len(server.Env) > 0 {
 				entry["env"] = server.Env
+			}
+			if server.Name == "ao" && forwardBrowserCapability {
+				entry["env_vars"] = []string{envBrowserCapability}
 			}
 		}
 		mcpServers[server.Name] = entry
@@ -692,18 +712,18 @@ func (d *Driver) connectSession(
 	prepareEnv func(context.Context) (map[string]string, error),
 	providerScopeID string,
 	reconnectOnly bool,
-) (*conversation, bool, error) {
+) (*conversation, bool, map[string]string, error) {
 	// Injected driver tests intentionally retain the direct pipe launcher. The
 	// shipped driver uses spawnAppServer and therefore the persistent host.
 	if !d.persistent {
 		if reconnectOnly {
-			return nil, false, ports.ErrChatHostNotRunning
+			return nil, false, nil, ports.ErrChatHostNotRunning
 		}
 		if prepareEnv != nil {
 			var err error
 			env, err = prepareEnv(ctx)
 			if err != nil {
-				return nil, false, err
+				return nil, false, nil, err
 			}
 		}
 		conv, err := d.connect(ctx, workdir, env, providerScopeID)
@@ -712,16 +732,17 @@ func (d *Driver) connectSession(
 			conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
 			conv.backgroundObserved.Log = d.log
 		}
-		return conv, false, err
+		return conv, false, env, err
 	}
 	var bin string
 	if !reconnectOnly {
 		var err error
 		bin, err = d.plugin.ResolveBinary(ctx)
 		if err != nil {
-			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			return nil, false, nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
+	liveEnv := env
 	hostConfig := persistenthost.Config{
 		SessionID:     string(sessionID),
 		ReconnectOnly: reconnectOnly,
@@ -736,6 +757,7 @@ func (d *Driver) connectSession(
 			if prepareErr != nil {
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
+			liveEnv = preparedEnv
 			return persistenthost.PreparedProvider{
 				Env: envSlice(preparedEnv), Argv: append([]string{bin}, appServerArgs(preparedEnv)...),
 			}, nil
@@ -744,15 +766,15 @@ func (d *Driver) connectSession(
 	transport, err := d.connectHost(ctx, hostConfig)
 	if err != nil {
 		if errors.Is(err, persistenthost.ErrNotRunning) {
-			return nil, false, ports.ErrChatHostNotRunning
+			return nil, false, nil, ports.ErrChatHostNotRunning
 		}
 		if errors.Is(err, persistenthost.ErrOwnershipInconclusive) ||
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {
-			return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
+			return nil, false, nil, errors.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
-		return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, false, nil, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
 		stdin:         transport.Stdin,
@@ -769,7 +791,7 @@ func (d *Driver) connectSession(
 		},
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
-	conv.codexHome = env["CODEX_HOME"]
+	conv.codexHome = liveEnv["CODEX_HOME"]
 	conv.backgroundObserved.SessionID = string(sessionID)
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
 	conv.backgroundObserved.Log = d.log
@@ -780,19 +802,19 @@ func (d *Driver) connectSession(
 		fresh, err := initializeIfNeeded(ctx, conv.conn)
 		if err != nil {
 			_ = conv.Close()
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if !fresh {
-			return conv, true, nil
+			return conv, true, liveEnv, nil
 		}
 		proc.reconnected = false
-		return conv, false, nil
+		return conv, false, liveEnv, nil
 	}
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Terminate()
-		return nil, false, err
+		return nil, false, nil, err
 	}
-	return conv, false, nil
+	return conv, false, liveEnv, nil
 }
 
 func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
@@ -998,7 +1020,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
-	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
+	conv, reconnected, liveEnv, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1026,7 +1048,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	// Same overrides as thread/start and thread/resume: without the MCP servers
 	// a fresh fork has no AO tools until a restart resumes it.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := threadConfig(cfg.Effort, cfg.MCPServers, shouldForwardBrowserCapability(liveEnv)); len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {

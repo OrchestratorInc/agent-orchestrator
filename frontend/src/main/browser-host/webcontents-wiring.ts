@@ -119,20 +119,82 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
-    if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
+  const isBenignAuxiliaryRedirectURL = (url: string): boolean => {
+    const trimmed = url.trim();
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "about:blank" ||
+      lower.startsWith("about:blank?") ||
+      lower.startsWith("about:blank#")
+    ) {
+      return true;
+    }
+    if (lower.startsWith("blob:")) {
+      if (options.rendererOrigin) {
+        try {
+          const inner = new URL(trimmed.slice("blob:".length));
+          if (inner.origin === options.rendererOrigin) return false;
+        } catch {
+          // Opaque blob origins (e.g. blob:null/...) are safe auxiliary redirects.
+        }
+      }
+      return true;
+    }
+    return false;
+  };
+  const blockUnsafeNavigation = (
+    event: Electron.Event<Electron.WebContentsWillNavigateEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
       event.preventDefault();
-      if (!isCurrent()) return;
+      if (!isCurrent() || !mainFrame) return;
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;
     }
-    if (!isSameAnnotationPage(contents.getURL(), url)) {
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
+      cancelAnnotation(options, entry, "navigation");
+    }
+  };
+  const blockUnsafeRedirect = (
+    event: Electron.Event<Electron.WebContentsWillRedirectEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
+      if ((!mainFrame || entry.isPopup === true) && isBenignAuxiliaryRedirectURL(targetUrl)) {
+        return;
+      }
+      event.preventDefault();
+      if (!isCurrent() || !mainFrame) return;
+      entry.state = { ...entry.state, error: "Unsupported browser URL" };
+      shellContents(options).send("browser:navState", entry.state);
+      return;
+    }
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
       cancelAnnotation(options, entry, "navigation");
     }
   };
   contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-redirect", blockUnsafeRedirect);
 }
 
 export function wireNavEvents(

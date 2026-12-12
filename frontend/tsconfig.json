@@ -21,6 +21,10 @@
 		"noFallthroughCasesInSwitch": true,
 		"paths": {
 			"@/*": ["./src/renderer/*"],
+			"@ao/browser-engine-optional": ["./src/main/browser-host/engine-stub.ts"],
+			"@ao/browser-engine-optional/cdp": ["./src/main/browser-host/engine-stub.ts"],
+			"@ao/browser-engine-optional/repl": ["./src/main/browser-host/engine-stub.ts"],
+			"@ao/browser-engine-optional/repl/worker": ["./src/main/browser-host/engine-stub.ts"],
 			"@aoagents/product-ui": ["../packages/product-ui/src/index.ts"]
 		}
 	},

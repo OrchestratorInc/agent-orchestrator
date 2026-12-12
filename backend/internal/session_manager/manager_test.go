@@ -13992,13 +13992,43 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
 	pointer := m.aoSkillPointer(false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
+	if !strings.Contains(pointer, "read `commands/browser.md` and use `ao browser`") {
+		t.Fatalf("terminal desktop pointer should still direct to browser.md and ao browser:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
+	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
+		"Read `commands/browser.md` only for Chrome mode (`--target chrome`) or the shell `ao browser` fallback",
+		"Do not use a Codex/host in-app browser connector",
+		"Network capture is off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "read `commands/browser.md` and use `ao browser`") {
+		t.Fatalf("chat desktop pointer should not tell chat agents to read browser.md before browser_run:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
 }
 

@@ -143,3 +143,88 @@ func TestInterruptTurnForAQueuedMessageLeavesTheRunningTurnAlone(t *testing.T) {
 		t.Fatalf("turn states = %v, want the running turn running and the message still queued", states)
 	}
 }
+
+func TestInterruptTurnOnInterruptHookRunsOnlyForConfirmedActiveTurn(t *testing.T) {
+	t.Run("active targeted stop invokes hook once and repeated stop does not re-invoke", func(t *testing.T) {
+		conv := newInterruptRecorder()
+		h := newHarnessWithConversation(t, conv)
+		ctx := context.Background()
+
+		turn := startRecordedTurn(t, h, conv, "long job", "provider-turn-1")
+		if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if got := h.interruptHookSessions(); len(got) != 1 || got[0] != testSession {
+			t.Fatalf("OnInterrupt sessions = %v, want [%s]", got, testSession)
+		}
+
+		conv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+			TurnState: domain.TurnStateInterrupted,
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["long job"] == domain.TurnStateInterrupted
+		})
+
+		if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); err != nil {
+			t.Fatalf("repeated Stop: %v", err)
+		}
+		if got := h.interruptHookSessions(); len(got) != 1 {
+			t.Fatalf("repeated Stop invoked OnInterrupt again: %v", got)
+		}
+	})
+
+	t.Run("stale stop for finished turn never cancels newer active turn", func(t *testing.T) {
+		conv := newInterruptRecorder()
+		h := newHarnessWithConversation(t, conv)
+		ctx := context.Background()
+
+		first := startRecordedTurn(t, h, conv, "first", "provider-turn-1")
+		conv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+			TurnState: domain.TurnStateCompleted,
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first"] == domain.TurnStateCompleted
+		})
+		startRecordedTurn(t, h, conv, "second", "provider-turn-2")
+
+		if err := h.svc.InterruptTurn(ctx, testSession, first.ID); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+			t.Fatalf("stale Stop = %v, want ErrNoActiveTurn", err)
+		}
+		if got := h.interruptHookSessions(); len(got) != 0 {
+			t.Fatalf("stale Stop invoked OnInterrupt: %v", got)
+		}
+	})
+
+	t.Run("unknown turn, queued turn, and idle untargeted stop do not invoke hook", func(t *testing.T) {
+		conv := newInterruptRecorder()
+		h := newHarnessWithConversation(t, conv)
+		ctx := context.Background()
+
+		if err := h.svc.Interrupt(ctx, testSession); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+			t.Fatalf("idle Interrupt = %v, want ErrNoActiveTurn", err)
+		}
+		if got := h.interruptHookSessions(); len(got) != 0 {
+			t.Fatalf("idle Interrupt invoked OnInterrupt: %v", got)
+		}
+
+		startRecordedTurn(t, h, conv, "running", "provider-turn-1")
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "queued", ClientMessageID: "client-queued", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil || queued.State != domain.TurnStateQueued {
+			t.Fatalf("queue message: turn=%+v err=%v", queued, err)
+		}
+
+		if err := h.svc.InterruptTurn(ctx, testSession, "unknown-turn"); !errors.Is(err, domain.ErrNoConversationTurn) {
+			t.Fatalf("unknown turn Stop = %v, want ErrNoConversationTurn", err)
+		}
+		if err := h.svc.InterruptTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+			t.Fatalf("queued turn Stop = %v, want ErrNoActiveTurn", err)
+		}
+		if got := h.interruptHookSessions(); len(got) != 0 {
+			t.Fatalf("rejected Stops invoked OnInterrupt: %v", got)
+		}
+	})
+}

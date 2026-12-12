@@ -77,6 +77,7 @@ func newServer(daemon Daemon, version string) *server {
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
 	}
 	s.addCatalogTools()
+	s.addBrowserTools()
 	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
 	// tools/list, or call of a tool that is not one of the HTML tools, tries
@@ -98,7 +99,9 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
+	if IsFixedTool(name) &&
+		(canvasOffered() || !isCanvasTool(name)) &&
+		(browserRunAvailable() || name != browserRunToolName) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -111,12 +114,12 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == browserRunToolName || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of a tool that is not an HTML, catalog or
-// canvas tool.
+// a tools/list, or a tools/call of a tool that is not an HTML, browser,
+// catalog or canvas tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":

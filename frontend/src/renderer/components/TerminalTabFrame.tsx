@@ -30,6 +30,8 @@ type TerminalTabFrameProps = {
 	editingContent?: ReactNode;
 	/** The text being edited; it sizes the field so the tab does not jump. */
 	editingValue?: string;
+	/** Drawn over the tab, in its box. */
+	children?: ReactNode;
 };
 
 /** Shows a tab's hover-only control on hover, keyboard focus or a drag; clickable only while shown. */
@@ -111,6 +113,7 @@ export function TerminalTabFrame({
 	buttonProps,
 	editingContent,
 	editingValue,
+	children,
 }: TerminalTabFrameProps) {
 	const slotted = Boolean(action) && actionInline;
 	const overlaid = Boolean(action) && !actionInline;
@@ -189,6 +192,7 @@ export function TerminalTabFrame({
 					data-testid="active-terminal-tab-indicator"
 				/>
 			) : null}
+			{children}
 		</span>
 	);
 }

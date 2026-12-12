@@ -8090,6 +8090,138 @@ func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
 	}
 }
 
+func mcpStdioEnvMap(servers []acpsdk.McpServer, name string) map[string]string {
+	for _, server := range servers {
+		if server.Stdio != nil && server.Stdio.Name == name {
+			out := make(map[string]string, len(server.Stdio.Env))
+			for _, item := range server.Stdio.Env {
+				out[item.Name] = item.Value
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+func TestACPLiveBrowserCapabilityHandoffStartAndResume(t *testing.T) {
+	newMCPServers := func() []ports.ChatMCPServerConfig {
+		return []ports.ChatMCPServerConfig{
+			{Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"}, Env: map[string]string{"AO_SESSION_ID": "ao-1"}},
+			{Name: "other", Type: "stdio", Command: "/opt/other/mcp", Env: map[string]string{"FOO": "bar"}},
+		}
+	}
+
+	t.Run("Start injects rotated capability into ao only and never mutates cfg.MCPServers", func(t *testing.T) {
+		agent := &fakeAgent{}
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Probe:   func(context.Context) error { return nil },
+			Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+
+		servers := newMCPServers()
+		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+			SessionID:     "ao-1",
+			WorkspacePath: t.TempDir(),
+			Env:           map[string]string{"AO_BROWSER_CAPABILITY": "stale-cap"},
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-cap-1"}, nil
+			},
+			MCPServers: servers,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+
+		if _, leaked := servers[0].Env["AO_BROWSER_CAPABILITY"]; leaked {
+			t.Fatalf("Start mutated cfg.MCPServers[0].Env: %+v", servers[0].Env)
+		}
+		agent.mu.Lock()
+		newServers := agent.newParams.McpServers
+		agent.mu.Unlock()
+		aoEnv := mcpStdioEnvMap(newServers, "ao")
+		if aoEnv["AO_BROWSER_CAPABILITY"] != "rotated-cap-1" || aoEnv["AO_SESSION_ID"] != "ao-1" {
+			t.Fatalf("ao MCP env = %+v, want rotated-cap-1 and ao-1", aoEnv)
+		}
+		if otherEnv := mcpStdioEnvMap(newServers, "other"); otherEnv["AO_BROWSER_CAPABILITY"] != "" {
+			t.Fatalf("other MCP server unexpectedly received capability: %+v", otherEnv)
+		}
+	})
+
+	t.Run("Resume injects rotated capability into ao without mutating cfg.MCPServers", func(t *testing.T) {
+		agent := &fakeAgent{
+			capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
+		}
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Probe:   func(context.Context) error { return nil },
+			Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+
+		servers := newMCPServers()
+		conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID:              "ao-1",
+			ProviderConversationID: "conv-1",
+			WorkspacePath:          t.TempDir(),
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-cap-2"}, nil
+			},
+			MCPServers: servers,
+		})
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+
+		if _, leaked := servers[0].Env["AO_BROWSER_CAPABILITY"]; leaked {
+			t.Fatalf("Resume mutated cfg.MCPServers[0].Env: %+v", servers[0].Env)
+		}
+		agent.mu.Lock()
+		loadServers := agent.loadParams.McpServers
+		agent.mu.Unlock()
+		if got := mcpStdioEnvMap(loadServers, "ao")["AO_BROWSER_CAPABILITY"]; got != "rotated-cap-2" {
+			t.Fatalf("session/load ao AO_BROWSER_CAPABILITY = %q, want rotated-cap-2", got)
+		}
+	})
+
+	t.Run("Remote sessions omit AO_BROWSER_CAPABILITY when AO_AGENT_BROWSER_URL is set", func(t *testing.T) {
+		agent := &fakeAgent{}
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Probe:   func(context.Context) error { return nil },
+			Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+
+		servers := newMCPServers()
+		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+			SessionID:     "ao-1",
+			WorkspacePath: t.TempDir(),
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{
+					"AO_BROWSER_CAPABILITY": "rotated-cap-3",
+					"AO_AGENT_BROWSER_URL":  "http://127.0.0.1:8080",
+				}, nil
+			},
+			MCPServers: servers,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+
+		agent.mu.Lock()
+		newServers := agent.newParams.McpServers
+		agent.mu.Unlock()
+		if got := mcpStdioEnvMap(newServers, "ao")["AO_BROWSER_CAPABILITY"]; got != "" {
+			t.Fatalf("remote session ao MCP server received AO_BROWSER_CAPABILITY=%q, want empty", got)
+		}
+	})
+}
+
 func TestFailureOriginStack(t *testing.T) {
 	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
 	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {

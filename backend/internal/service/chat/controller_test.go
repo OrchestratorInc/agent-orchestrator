@@ -3216,8 +3216,17 @@ type harness struct {
 	reconciled   []domain.SessionID
 	reconcileErr error
 
+	interruptHookMu sync.Mutex
+	interruptHooks  []domain.SessionID
+
 	clockMu sync.Mutex
 	clock   time.Time
+}
+
+func (h *harness) interruptHookSessions() []domain.SessionID {
+	h.interruptHookMu.Lock()
+	defer h.interruptHookMu.Unlock()
+	return append([]domain.SessionID(nil), h.interruptHooks...)
 }
 
 // advance moves the injected clock. Needed where an ordering rule is expressed in
@@ -3333,6 +3342,11 @@ func newHarnessInWorkspace(
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
+		},
+		OnInterrupt: func(id domain.SessionID) {
+			h.interruptHookMu.Lock()
+			h.interruptHooks = append(h.interruptHooks, id)
+			h.interruptHookMu.Unlock()
 		},
 		NewID: func() string {
 			counterMu.Lock()

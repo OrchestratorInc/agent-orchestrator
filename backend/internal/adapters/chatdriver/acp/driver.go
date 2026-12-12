@@ -641,7 +641,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, err
 	}
 	connectStarted := time.Now()
-	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
+	conv, init, live, browserEnv, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	d.logStartStage(cfg.SessionID, "connect", connectStarted, err)
 	if err != nil {
 		return nil, err
@@ -661,7 +661,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServers(withLiveBrowserCapability(cfg.MCPServers, browserEnv), init.AgentCapabilities.McpCapabilities)
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -814,7 +814,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
-	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
+	conv, init, live, browserEnv, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -875,7 +875,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.markSettingsApplied(ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions})
 		return conv, nil
 	}
-	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
+	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID, browserEnv)
 }
 
 func (d *Driver) resumeSession(
@@ -885,6 +885,7 @@ func (d *Driver) resumeSession(
 	launchCfg LaunchConfig,
 	cfg ports.ChatResumeConfig,
 	reportedProviderConversationID string,
+	browserEnv liveBrowserEnv,
 ) (ports.ChatConversation, error) {
 	if !supportsSessionRestore(init) {
 		conv.discard()
@@ -898,7 +899,7 @@ func (d *Driver) resumeSession(
 		}
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServers(withLiveBrowserCapability(cfg.MCPServers, browserEnv), init.AgentCapabilities.McpCapabilities)
 	if err != nil {
 		conv.discard()
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -1020,44 +1021,56 @@ func (d *Driver) connect(
 	ctx context.Context,
 	cfg LaunchConfig,
 	prepareEnv func(context.Context) (map[string]string, error),
-) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
+) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, liveBrowserEnv, error) {
 	if cfg.ReconnectOnly && (cfg.DataDir == "" || cfg.SessionID == "") {
-		return nil, acpsdk.InitializeResponse{}, nil, ports.ErrChatHostNotRunning
+		return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, ports.ErrChatHostNotRunning
+	}
+	liveEnv := cfg.Env
+	wrappedPrepareEnv := prepareEnv
+	if prepareEnv != nil {
+		wrappedPrepareEnv = func(prepareCtx context.Context) (map[string]string, error) {
+			prepared, err := prepareEnv(prepareCtx)
+			if err != nil {
+				return nil, err
+			}
+			liveEnv = prepared
+			return prepared, nil
+		}
 	}
 	processStarted := time.Now()
-	proc, err := d.openProcess(ctx, cfg, prepareEnv)
+	proc, err := d.openProcess(ctx, cfg, wrappedPrepareEnv)
 	d.logStartStage(cfg.SessionID, "process_open", processStarted, err)
 	if err != nil {
-		return nil, acpsdk.InitializeResponse{}, nil, err
+		return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, err
 	}
 	initializeStarted := time.Now()
 	conv, init, state, err := d.initialize(ctx, cfg, proc)
 	d.logStartStage(cfg.SessionID, "initialize", initializeStarted, err)
-	reopen := func(stage string) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
-		proc, err := d.openProcess(ctx, cfg, prepareEnv)
+	reopen := func(stage string) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, liveBrowserEnv, error) {
+		proc, err := d.openProcess(ctx, cfg, wrappedPrepareEnv)
 		if err != nil {
-			return nil, acpsdk.InitializeResponse{}, nil, err
+			return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, err
 		}
 		started := time.Now()
 		conv, init, state, err := d.initialize(ctx, cfg, proc)
 		d.logStartStage(cfg.SessionID, stage, started, err)
-		return conv, init, state, err
+		return conv, init, state, extractLiveBrowserEnv(liveEnv), err
 	}
 	if errors.Is(err, errHostNeverStarted) {
 		// Nothing to recover: stop the host so it does not block every later
 		// start, then start the agent afresh, which reloads the conversation.
 		d.log.Info("chat: ACP host never finished starting; replacing it", "sessionID", cfg.SessionID, "harness", d.cfg.Harness)
 		if stopErr := proc.terminate(); stopErr != nil {
-			return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf(
+			return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, errors.Errorf(
 				"%w: stop ACP host that never finished starting: %w", ports.ErrChatRecoveryInconclusive, stopErr)
 		}
 		if cfg.ReconnectOnly {
-			return nil, acpsdk.InitializeResponse{}, nil, ports.ErrChatHostNotRunning
+			return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, ports.ErrChatHostNotRunning
 		}
 		return reopen("initialize_replaced")
 	}
 	if err == nil || !d.cfg.RetryStartupExit || proc.reconnected || !isACPPeerDisconnected(err) {
-		return conv, init, state, err
+		return conv, init, state, extractLiveBrowserEnv(liveEnv), err
 	}
 	// Some agents exit during a cold first handshake (pi-acp while its
 	// background daemon comes up); a second start finds it running.
@@ -1068,7 +1081,7 @@ func (d *Driver) connect(
 	case <-ctx.Done():
 		// The caller classifies by its context: a retry wait cut short by the
 		// spawn's deadline is a timeout, not the agent's exit.
-		return nil, acpsdk.InitializeResponse{}, nil, errors.Join(ctx.Err(), err)
+		return nil, acpsdk.InitializeResponse{}, nil, liveBrowserEnv{}, errors.Join(ctx.Err(), err)
 	}
 	return reopen("initialize_retry")
 }

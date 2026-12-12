@@ -84,6 +84,59 @@ func TestACPIsolatedForkActivatesChildAndPreservesSettings(t *testing.T) {
 	}
 }
 
+func TestACPForkIntoHostInjectsLiveBrowserCapabilityWithoutMutatingConfig(t *testing.T) {
+	agent := &fakeAgent{forkID: "child", capabilities: &acpsdk.AgentCapabilities{
+		LoadSession: true,
+		SessionCapabilities: acpsdk.SessionCapabilities{
+			Fork:   &acpsdk.SessionForkCapabilities{},
+			Resume: &acpsdk.SessionResumeCapabilities{},
+		},
+	}}
+	driver := forkTestDriver(agent)
+	servers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"}, Env: map[string]string{"AO_SESSION_ID": "side-host"}},
+	}
+	child, err := driver.ForkIntoHost(t.Context(), "owned:parent", "", ports.ChatStartConfig{
+		SessionID:     "side-host",
+		WorkspacePath: t.TempDir(),
+		DataDir:       t.TempDir(),
+		PrepareEnv: func(context.Context) (map[string]string, error) {
+			return map[string]string{"AO_BROWSER_CAPABILITY": "fork-cap-9"}, nil
+		},
+		MCPServers: servers,
+	})
+	if err != nil {
+		t.Fatalf("ForkIntoHost: %v", err)
+	}
+	defer func() { _ = child.Close() }()
+
+	if _, leaked := servers[0].Env["AO_BROWSER_CAPABILITY"]; leaked {
+		t.Fatalf("ForkIntoHost mutated cfg.MCPServers[0].Env: %+v", servers[0].Env)
+	}
+
+	agent.mu.Lock()
+	forkServers := agent.forkParams.McpServers
+	loadServers := agent.loadParams.McpServers
+	agent.mu.Unlock()
+
+	var forkCap string
+	for _, s := range forkServers {
+		if s.Stdio != nil && s.Stdio.Name == "ao" {
+			for _, env := range s.Stdio.Env {
+				if env.Name == "AO_BROWSER_CAPABILITY" {
+					forkCap = env.Value
+				}
+			}
+		}
+	}
+	if forkCap != "fork-cap-9" {
+		t.Fatalf("session/fork ao AO_BROWSER_CAPABILITY = %q, want fork-cap-9", forkCap)
+	}
+	if loadCap := mcpStdioEnvMap(loadServers, "ao")["AO_BROWSER_CAPABILITY"]; loadCap != "fork-cap-9" {
+		t.Fatalf("post-fork session/load ao AO_BROWSER_CAPABILITY = %q, want fork-cap-9", loadCap)
+	}
+}
+
 func TestACPIsolatedForkRejectsMissingCapabilityAndHistoricalAnchor(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := forkTestDriver(agent)
