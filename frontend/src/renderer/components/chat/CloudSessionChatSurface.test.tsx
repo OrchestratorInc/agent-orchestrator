@@ -347,6 +347,27 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("lists the folder a bare @ has open, its folders included, so the menu can open them", async () => {
+		const root = { path: "", truncated: false, entries: [
+			{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 },
+			{ name: "src", path: "src", type: "dir" },
+		] };
+		const src = { path: "src", truncated: false, entries: [
+			{ name: "App.tsx", path: "src/App.tsx", type: "file", status: "unmodified", size: 9 },
+			{ name: "lib", path: "src/lib", type: "dir" },
+		] };
+		cloudMocks.getWorkspaceReviewTree.mockReset().mockImplementation(async (_org: string, _session: string, path?: string) => (path === "src" ? src : root));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+		act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery(""); });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["README.md", "src/"]));
+		act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery("", "src/"); });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["src/App.tsx", "src/lib/"]));
+		expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenLastCalledWith("org-1", session.id, "src", expect.anything());
+		cloudMocks.getWorkspaceReviewTree.mockReset();
+	});
+
 	it("lists the session's agent's models from Cloud's list for the account, not this computer's", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);

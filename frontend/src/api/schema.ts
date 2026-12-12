@@ -3454,6 +3454,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prs/{id}/merge-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the signed-in account may merge a pull request past its branch's rules */
+        get: operations["getPRMergeAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prs/{id}/resolve-comments": {
         parameters: {
             query?: never;
@@ -4055,7 +4072,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a session artifact file */
+        head: operations["headSessionArtifactFile"];
         patch?: never;
         trace?: never;
     };
@@ -5977,7 +5995,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a selected static browser preview file from the session artifact directory */
+        head: operations["headSessionPreviewArtifact"];
         patch?: never;
         trace?: never;
     };
@@ -5994,7 +6013,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a static browser preview file from a session workspace or artifact directory */
+        head: operations["headSessionPreviewFile"];
         patch?: never;
         trace?: never;
     };
@@ -6764,6 +6784,24 @@ export interface paths {
         head?: never;
         /** Turn idle Chat hibernation on or off for this machine */
         patch: operations["updateChatHibernation"];
+        trace?: never;
+    };
+    "/api/v1/settings/claude-in-chrome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Claude in Chrome: the choice, what it gives a chat, Claude's sign-in, restart progress and project overrides */
+        get: operations["getClaudeInChrome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose Claude in Chrome for Claude Code: follow Claude's setting, on, or off */
+        patch: operations["updateClaudeInChrome"];
         trace?: never;
     };
     "/api/v1/settings/commit-attribution": {
@@ -7611,6 +7649,7 @@ export interface components {
             error?: string;
             hasApiKey: boolean;
             model?: string;
+            models?: string[];
             supportsModel: boolean;
         };
         AgentInfo: {
@@ -9326,6 +9365,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            /** @description All projects except these get the connector, including future projects. */
+            excludedProjectIds?: string[];
             /** @description Request headers of the server URL. An empty value keeps the stored one. */
             headers?: {
                 [key: string]: string;
@@ -9336,8 +9377,10 @@ export interface components {
             name?: string;
             /** @description Catalog entry this connector came from. */
             presetId?: string;
-            /** @description Project that gets the connector. Omit for all projects. */
+            /** @description Single project that gets the connector. */
             projectId?: null | string;
+            /** @description Only these projects get the connector. */
+            projectIds?: string[];
             /**
              * @description http for a server URL, stdio for a local command.
              * @enum {string}
@@ -9358,6 +9401,8 @@ export interface components {
             enabled: boolean;
             /** @description Names of the stored environment values. */
             envKeys: string[];
+            /** @description All projects except these get the connector, including future projects. */
+            excludedProjectIds?: string[];
             /** @description Names of the stored headers. */
             headerKeys: string[];
             id: string;
@@ -9365,8 +9410,10 @@ export interface components {
             key: string;
             name: string;
             presetId?: string;
-            /** @description Absent when the connector is for all projects. */
+            /** @description Single project that gets the connector. */
             projectId?: null | string;
+            /** @description Only these projects get the connector. */
+            projectIds?: string[];
             /** @description Whether a sign-in token is stored. */
             signedIn: boolean;
             /** @enum {string} */
@@ -9428,6 +9475,37 @@ export interface components {
             extensionPath: string;
             extensionVersion?: string;
             hostPath: string;
+        };
+        ControllersClaudeInChromeOverrideDTO: {
+            name: string;
+            on: boolean;
+            projectId: string;
+        };
+        ControllersClaudeInChromeProgressDTO: {
+            /** @description Open Claude Code chats as of the last check. */
+            open: number;
+            /** @description Chats restarted since the choice last changed. */
+            restarted: number;
+            /** @description Chats still to restart in the background, such as one in the middle of a reply. */
+            restarting: number;
+        };
+        ControllersClaudeInChromeStatusResponse: {
+            /** @description Whether Claude's own setting (its Enabled by default, or CLAUDE_CODE_ENABLE_CFC in the daemon's environment) turns Claude in Chrome on. */
+            claudeSetting: boolean;
+            /** @description Whether a Claude Code chat in a project that sets nothing gets Claude in Chrome under the current choice. */
+            enabled: boolean;
+            /**
+             * @description The app's choice: follow Claude's own setting, or turn it on or off for every Claude Code launch.
+             * @enum {string}
+             */
+            mode: "follow" | "on" | "off";
+            overrides: components["schemas"]["ControllersClaudeInChromeOverrideDTO"][];
+            progress: components["schemas"]["ControllersClaudeInChromeProgressDTO"];
+            /**
+             * @description How Claude Code is signed in. Claude in Chrome needs a Claude plan (claude).
+             * @enum {string}
+             */
+            signIn: "claude" | "api_key" | "cloud_provider" | "none" | "unknown";
         };
         ControllersConversationTurnArtifactResponse: {
             path: string;
@@ -9792,6 +9870,8 @@ export interface components {
             lastTurnError?: string;
             /** Format: date-time */
             lastUserMessageAt?: null | string;
+            /** @description One plain line of the session's newest transcript text: the agent's latest reply, or the latest prompt before a reply. */
+            latestMessage?: string;
             /** @enum {string} */
             mode: "chat" | "tui";
             model?: string;
@@ -9858,6 +9938,10 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersUpdateClaudeInChromeRequest: {
+            /** @enum {string} */
+            mode: "follow" | "on" | "off";
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -11008,6 +11092,7 @@ export interface components {
             pressureSource: "psi" | "available_pct" | "memorystatus";
         };
         MergePRRequest: {
+            admin?: boolean;
             allowNoChecks?: boolean;
             expectedHeadSha: string;
             /** @enum {string} */
@@ -11249,6 +11334,9 @@ export interface components {
             data: string;
             name: string;
         };
+        PRMergeAccessResponse: {
+            canMergeAsAdmin: boolean;
+        };
         PRPreviewResponse: {
             additions: number;
             author?: string;
@@ -11403,6 +11491,8 @@ export interface components {
             orchestratorRulesFile?: string;
             postCreate?: string[];
             preRemove?: string[];
+            reviewerRules?: string;
+            reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
             symlinks?: string[];
@@ -12486,6 +12576,8 @@ export interface components {
             baseUrl: string;
             /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
             model?: string;
+            /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it. */
+            models?: string[];
         };
         SetAgentMCPServerEnabledRequest: {
             enabled: boolean;
@@ -12623,6 +12715,11 @@ export interface components {
             canvas: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
+            /**
+             * @description Claude in Chrome for every Claude Code launch (Settings, Agents, Claude Code): follow uses Claude's own setting; on and off override it. Open Claude chats restart in the background to apply a change.
+             * @enum {string}
+             */
+            claudeInChrome: "follow" | "on" | "off";
             client: string;
             cloudControlPlaneUrl: string;
             cloudEnabled: boolean;
@@ -26254,6 +26351,50 @@ export interface operations {
             };
         };
     };
+    getPRMergeAccess: {
+        parameters: {
+            query: {
+                /** @description The pull request's URL. */
+                prUrl: string;
+            };
+            header?: never;
+            path: {
+                /** @description PR number. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRMergeAccessResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     resolveComments: {
         parameters: {
             query?: never;
@@ -28759,6 +28900,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+        };
+    };
+    headSessionArtifactFile: {
+        parameters: {
+            query?: {
+                /** @description Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap. */
+                source?: "1" | null;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -36578,6 +36764,48 @@ export interface operations {
             };
         };
     };
+    headSessionPreviewArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getSessionPreviewFile: {
         parameters: {
             query?: {
@@ -36632,6 +36860,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+        };
+    };
+    headSessionPreviewFile: {
+        parameters: {
+            query?: {
+                /** @description File root to serve from. Defaults to the session workspace; artifact selects the session artifact directory. */
+                source?: "workspace" | "artifact";
+                /** @description When true, serve Markdown files as raw source instead of rendering them to HTML for Browser preview. */
+                raw?: boolean;
+                /** @description With source=artifact, serve this saved version of the file instead of its current content. */
+                artifactVersion?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -39581,6 +39858,95 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateChatHibernationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getClaudeInChrome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersClaudeInChromeStatusResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateClaudeInChrome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateClaudeInChromeRequest"];
             };
         };
         responses: {

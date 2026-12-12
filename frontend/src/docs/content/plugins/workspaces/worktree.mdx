@@ -31,6 +31,7 @@ The daemon stores project configuration as validated JSON in SQLite. Relevant fi
 | `postCreate` | Commands run after workspace creation. |
 | `agentRules`, `agentRulesFile` | Standing worker instructions. |
 | `orchestratorRules`, `orchestratorRulesFile` | Standing orchestrator instructions. |
+| `reviewerRules`, `reviewerRulesFile` | Standing native reviewer instructions, read from the default branch. |
 
 A `.worktreeinclude` file at the repository root also copies gitignored files such as `.env` into each new worktree. See [Setup and rules](/configuration/projects#setup-and-rules).
 

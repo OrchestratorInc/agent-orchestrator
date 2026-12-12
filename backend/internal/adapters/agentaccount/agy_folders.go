@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -116,7 +115,7 @@ func readAgySignIn(folder string) (identity domain.AgentAccountIdentityCheck, fo
 			continue
 		}
 		if err != nil {
-			return identity, true, fmt.Errorf("read agy sign-in: %w", err)
+			return identity, true, errors.Errorf("read agy sign-in: %w", err)
 		}
 		var login struct {
 			Token struct {
@@ -175,7 +174,7 @@ func (a *Agy) Prepare(home string) error {
 	if err == nil || errors.Is(err, ports.ErrAgentAccountUnshared) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
+	return errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
 }
 
 func (a *Agy) prepare(home string) error {
@@ -183,7 +182,7 @@ func (a *Agy) prepare(home string) error {
 		return err
 	}
 	if a.DeviceHome == "" {
-		return fmt.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
+		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
 	}
 	errs := []error{shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
 		return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
