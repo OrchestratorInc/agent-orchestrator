@@ -8,6 +8,7 @@ import { appI18n } from "../../i18n";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { connectHost, disconnectHost } from "../../lib/host-clients";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useUiStore } from "../../stores/ui-store";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { TooltipProvider } from "../ui/tooltip";
@@ -45,6 +46,7 @@ beforeEach(() => useUiStore.setState({ developerMode: true, remoteHosts: true })
 afterEach(async () => {
 	useUiStore.setState({ developerMode: false, remoteHosts: false });
 	await disconnectHost("box-a");
+	publishSavedRemoteHosts([]);
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	terminal.createMux = undefined;
@@ -103,6 +105,7 @@ it("routes installer, login, readiness, terminal, and cleanup to the selected ho
 		return Response.json(remoteReadiness);
 	}));
 	await connectHost("http://box-a:3001");
+	publishSavedRemoteHosts([{ hostId: "box-a", label: "Box A", status: "connected" }]);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection hostId="box-a" /></TooltipProvider></QueryClientProvider>);
 	expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Box A");
@@ -127,9 +130,15 @@ it("routes installer, login, readiness, terminal, and cleanup to the selected ho
 	expect(client.getQueryData<AgentReadiness>(agentReadinessQueryKeyForHost("box-a"))?.agents[1].installation.state).toBe("not_installed");
 	const localGetCount = vi.mocked(apiClient.GET).mock.calls.length;
 	const localPostCount = vi.mocked(apiClient.POST).mock.calls.length;
-	await act(async () => { await disconnectHost("box-a"); });
+	await act(async () => {
+		await disconnectHost("box-a");
+		publishSavedRemoteHosts([{ hostId: "box-a", label: "Box A", status: "offline" }]);
+	});
 	expect(screen.getByRole("alert")).toHaveTextContent("Host is offline");
+	expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Box A");
 	expect(screen.queryByText("Codex")).not.toBeInTheDocument();
+	act(() => publishSavedRemoteHosts([]));
+	expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Remote host: box-a");
 	expect(vi.mocked(apiClient.GET).mock.calls).toHaveLength(localGetCount);
 	expect(vi.mocked(apiClient.POST).mock.calls).toHaveLength(localPostCount);
 	view.unmount();

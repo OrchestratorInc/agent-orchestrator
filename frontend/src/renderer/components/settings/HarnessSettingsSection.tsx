@@ -1,10 +1,11 @@
 import { Search } from "@/components/app-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import type { HarnessDiagnosticsRequest } from "../../stores/ui-store";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { LocalHarnessContent } from "./harness/LocalHarnessContent";
@@ -46,6 +47,9 @@ export function HarnessSettingsSection({
 	const [selectedHostId, setSelectedHostId] = useState(hostId ?? LOCAL_HOST);
 	useEffect(() => setSelectedHostId(hostId ?? LOCAL_HOST), [hostId]);
 	const remoteOffline = selectedHostId !== LOCAL_HOST && !connected.includes(selectedHostId);
+	const offlineLabel = useSyncExternalStore(subscribeSavedRemoteHosts, () =>
+		remoteOffline ? savedRemoteHosts().find((host) => host.hostId === selectedHostId)?.label : undefined,
+	);
 	// An open harness page replaces the list, so its search and filters step aside.
 	const [detailOpen, setDetailOpen] = useState(false);
 	const showToolbar = !detailOpen;
@@ -55,7 +59,7 @@ export function HarnessSettingsSection({
 		{ value: LOCAL_HOST, label: t("settings.harness.thisComputer") },
 		...(cloudEnabled ? [{ value: CLOUD_WHERE, label: t("settings.harness.viewCloud") }] : []),
 		...connected.map((id) => ({ value: id, label: labelForHost(id) ?? id, group: t("remote.hosts") })),
-		...(remoteOffline ? [{ value: selectedHostId, label: t("remote.hostLabel", { hostId: selectedHostId }), group: t("remote.hosts") }] : []),
+		...(remoteOffline ? [{ value: selectedHostId, label: offlineLabel || t("remote.hostLabel", { hostId: selectedHostId }), group: t("remote.hosts") }] : []),
 	];
 	const pickWhere = (value: string) => {
 		const next: HarnessView = value === CLOUD_WHERE ? "cloud" : "local";
