@@ -1,5 +1,6 @@
 // @vitest-environment node
 import net from "node:net";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
@@ -95,6 +96,27 @@ describe("browser runtime link", () => {
 				ok: true,
 				result: { text: "button Save [ref=e1]" },
 			}),
+		);
+	});
+
+	it("runs a command whose empty session ID the daemon left out", async () => {
+		const execute = vi.fn(async () => []);
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const handle = connectBrowserRuntime(await listen(server), { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "command", requestId: "r1", action: "__computer-use-tools" })}\n`);
+
+		await vi.waitFor(() =>
+			expect(execute).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: "r1", sessionId: "" }),
+				expect.any(AbortSignal),
+			),
 		);
 	});
 
@@ -622,5 +644,36 @@ describe("browser runtime link", () => {
 
 		await vi.waitFor(() => expect(handle.state).toEqual(CONNECTED));
 		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+	});
+
+	it("dials through a supplied stream, sends rows in the hello, and sends row changes", async () => {
+		const toDaemon = new PassThrough();
+		const fromDaemon = new PassThrough();
+		const lines: unknown[] = [];
+		let inbound = "";
+		toDaemon.on("data", (chunk: Buffer) => {
+			inbound += chunk.toString("utf8");
+			for (let newline = inbound.indexOf("\n"); newline >= 0; newline = inbound.indexOf("\n")) {
+				lines.push(JSON.parse(inbound.slice(0, newline)));
+				inbound = inbound.slice(newline + 1);
+			}
+		});
+		const stream = new Duplex({
+			read() {},
+			write(chunk, _encoding, callback) {
+				toDaemon.write(chunk);
+				callback();
+			},
+		});
+		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
+		const dial = vi.fn(() => stream);
+		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
+		handles.push(handle);
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 3, rows: ["browser"] }));
+		expect(dial).toHaveBeenCalledOnce();
+		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		await handle.sendRows(["browser", "screen"]);
+		expect(lines).toContainEqual({ type: "rows", rows: ["browser", "screen"] });
 	});
 });

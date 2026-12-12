@@ -64,6 +64,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
@@ -265,9 +266,10 @@ func Run(buildVersion string) (retErr error) {
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
 	chrome := newChromeMode(cfg, log)
-	var browserLifecycle sessionmanager.BrowserLifecycle = browserBroker
+	lender := lend.New(cfg.DataDir, log)
+	browserLifecycle := browsersvc.Lifecycle{Panel: browserBroker, Lender: lender}
 	if chrome != nil {
-		browserLifecycle = chrome.lifecycle(browserBroker)
+		browserLifecycle = chrome.lifecycle(browserBroker, lender)
 	}
 	browserStreamBroker := browserstream.New(log, browserRuntimeToken)
 
@@ -1139,6 +1141,10 @@ func Run(buildVersion string) (retErr error) {
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
+	browserService.UseLender(lender)
+	computerUse.UseLender(lender)
+	computerUse.SetHostID(hostIdentity.HostID)
+	go computerUse.RefreshRemoteTarget(ctx)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.
 	var approvals controllers.ApprovalService
@@ -1696,6 +1702,7 @@ func Run(buildVersion string) (retErr error) {
 	// Late-bind: the LAN listener shares the exact loopback router instance so
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
+	lan.SetLender(lender)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
 	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {

@@ -1,7 +1,7 @@
 # 8. Computer use on another of the user's computers
 
 Date: 2026-11-21
-Status: Proposed
+Status: Superseded by 0009
 
 ## Context
 

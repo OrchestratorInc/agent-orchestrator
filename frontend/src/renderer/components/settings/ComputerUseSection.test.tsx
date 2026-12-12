@@ -19,7 +19,9 @@ vi.mock("../../lib/api-client", () => ({
 		typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : fallback,
 }));
 
-vi.mock("../../lib/bridge", () => ({ aoBridge: { app: bridgeMocks } }));
+vi.mock("../../lib/bridge", () => ({
+	aoBridge: { app: bridgeMocks, remotes: { list: async () => [], setLend: vi.fn(), onLendChanged: () => () => undefined } },
+}));
 
 const settingsMocks = vi.hoisted(() => ({ computerUse: false, update: vi.fn(), error: undefined as string | undefined }));
 
@@ -49,7 +51,7 @@ function daemon({ status, job = { target: "cua-driver", status: "idle", command:
 	apiMocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/computer-use/status") return { data: status(), error: undefined };
 		if (path === "/api/v1/system/install/{target}") return { data: typeof job === "function" ? job() : job, error: undefined };
-		if (path === "/api/v1/computer-use/remote") return { data: { allowRemote: false }, error: undefined };
+		if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
 		return { data: undefined, error: { message: `unexpected ${path}` } };
 	});
 }
@@ -485,5 +487,15 @@ describe("ComputerUseSection", () => {
 		renderSection();
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
+	});
+});
+
+describe("Other computers", () => {
+	it("says where computer use runs, read only, with no picker", async () => {
+		daemon({ status: () => ({ ...installed, runsOn: "MacBook Pro" }) });
+		renderSection();
+		expect(await screen.findByText("Computer use runs on MacBook Pro. Change it on MacBook Pro.")).toBeInTheDocument();
+		expect(screen.queryByRole("combobox", { name: "Run computer use on" })).toBeNull();
+		expect(screen.queryByText("Run computer use on")).toBeNull();
 	});
 });

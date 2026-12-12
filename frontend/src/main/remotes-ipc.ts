@@ -10,14 +10,20 @@ import {
 } from "./remotes-store";
 
 // What the renderer is allowed to see. The password stays in the main process.
+export type LendState = "connected" | "unreachable";
+
 export type RemoteHostView = {
 	hostId: string;
 	label: string;
 	url: string;
+	lend?: { browser?: boolean; screen?: boolean; movedTo?: { name: string; at: string }; state?: LendState };
 };
 
-export function toHostViews(entries: RemoteEntry[]): RemoteHostView[] {
-	return entries.map(({ hostId, label, url }) => ({ hostId: hostId ?? "", label, url }));
+export function toHostViews(entries: RemoteEntry[], lendState: (hostId: string) => LendState | undefined = () => undefined): RemoteHostView[] {
+	return entries.map(({ hostId, label, url, lend }) => {
+		const state = lend?.browser || lend?.screen ? lendState(hostId ?? "") : undefined;
+		return { hostId: hostId ?? "", label, url, ...(lend ? { lend: { ...lend, ...(state ? { state } : {}) } } : {}) };
+	});
 }
 
 export async function findRemote(path: string, url: string, hostId?: string): Promise<RemoteEntry> {

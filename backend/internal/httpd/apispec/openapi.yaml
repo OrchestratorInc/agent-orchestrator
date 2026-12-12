@@ -5486,8 +5486,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run one Cua Driver tool, here or on the computer chosen under Run computer
-        use on; screenshots are saved to files and returned as paths
+      summary: Run one Cua Driver tool, here or on the computer computer use runs
+        on; screenshots are saved to files and returned as paths
       tags:
       - computer-use
   /api/v1/computer-use/daemon/start:
@@ -5558,6 +5558,107 @@ paths:
       summary: Run Cua Driver's environment report
       tags:
       - computer-use
+  /api/v1/computer-use/lent/call:
+    post:
+      operationId: callLentComputerUseTool
+      parameters:
+      - description: The computer whose agent made the call.
+        in: query
+        name: hostId
+        schema:
+          description: The computer whose agent made the call.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteComputerUseCallRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteComputerUseCallResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Run one Cua Driver tool for an agent on a computer this desktop lends
+        its screen to; screenshots come back inline
+      tags:
+      - computer-use
+  /api/v1/computer-use/lent/tools:
+    get:
+      operationId: listLentComputerUseAgentTools
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseAgentToolsResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the computer-use tools this desktop offers to the computers it
+        lends its screen to
+      tags:
+      - computer-use
   /api/v1/computer-use/permissions/grant:
     post:
       operationId: grantComputerUsePermissions
@@ -5622,14 +5723,22 @@ paths:
         one's agents run computer use on
       tags:
       - computer-use
-  /api/v1/computer-use/remote/allow:
+  /api/v1/computer-use/remote/devices/{deviceId}:
     put:
-      operationId: setComputerUseRemoteAllow
+      operationId: setComputerUseRemoteDevice
+      parameters:
+      - description: The paired device's ID.
+        in: path
+        name: deviceId
+        required: true
+        schema:
+          description: The paired device's ID.
+          type: string
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateComputerUseRemoteAllowRequest'
+              $ref: '#/components/schemas/UpdateComputerUseRemoteDeviceRequest'
         required: true
       responses:
         "200":
@@ -5644,6 +5753,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
         "409":
           content:
             application/json:
@@ -5662,23 +5777,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Let agents on the user's other computers use this computer's Cua Driver,
-        or stop
+      summary: Let one paired computer's agents use this computer's screen, or stop
       tags:
       - computer-use
   /api/v1/computer-use/remote/target:
     delete:
       operationId: clearComputerUseRemoteTarget
-      parameters:
-      - description: The AO session the change was made from. That session's calls
-          run on this computer from now on, though it started with computer use elsewhere.
-        in: query
-        name: sessionId
-        schema:
-          description: The AO session the change was made from. That session's calls
-            run on this computer from now on, though it started with computer use
-            elsewhere.
-          type: string
       responses:
         "200":
           content:
@@ -5686,12 +5790,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ComputerUseRemoteSettings'
           description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
         "500":
           content:
             application/json:
@@ -5707,13 +5805,13 @@ paths:
       summary: Run this computer's agents' computer use on this computer again
       tags:
       - computer-use
-    put:
-      operationId: setComputerUseRemoteTarget
+    patch:
+      operationId: updateComputerUseRemoteTarget
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SetComputerUseRemoteTargetRequest'
+              $ref: '#/components/schemas/ControllersUpdateComputerUseRemoteTargetRequest'
         required: true
       responses:
         "200":
@@ -5740,8 +5838,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Run this computer's agents' computer use on another computer; the desktop
-        app sends the credential it holds for it
+      summary: Give the stored target a saved host's new address and credential
       tags:
       - computer-use
   /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}:
@@ -9927,6 +10024,13 @@ paths:
   /api/v1/remote-computer-use/agent-tools:
     get:
       operationId: listRemoteComputerUseAgentTools
+      parameters:
+      - description: The calling computer's host ID.
+        in: query
+        name: callerHostId
+        schema:
+          description: The calling computer's host ID.
+          type: string
       responses:
         "200":
           content:
@@ -25617,6 +25721,8 @@ components:
         connectedAt:
           format: date-time
           type: string
+        runsOn:
+          type: string
         sessionId:
           type: string
         target:
@@ -27122,8 +27228,8 @@ components:
           type: string
         target:
           description: 'Where the calling session was told computer use runs: "local"
-            or the remote host ID chosen under Run computer use on. When it no longer
-            matches, the call is refused. Empty skips the check.'
+            or the remote host ID it runs on. When it no longer matches, the call
+            is refused. Empty skips the check.'
           type: string
         tool:
           description: Driver tool name, e.g. list_windows or get_window_state.
@@ -27219,6 +27325,22 @@ components:
       - started
       - lastAt
       type: object
+    ComputerUseRemoteDevice:
+      properties:
+        deviceId:
+          type: string
+        hostId:
+          description: The paired computer's Orchestrator host ID, when it sent one.
+          type: string
+        name:
+          type: string
+        "on":
+          type: boolean
+      required:
+      - deviceId
+      - name
+      - "on"
+      type: object
     ComputerUseRemoteSettings:
       properties:
         activity:
@@ -27227,16 +27349,18 @@ components:
           items:
             $ref: '#/components/schemas/ComputerUseRemoteActivity'
           type: array
-        allowRemote:
-          description: Agents on the user's other computers may use this computer's
-            Cua Driver.
-          type: boolean
+        devices:
+          description: Paired computers that used this computer through an earlier
+            version's setting, each with its own switch.
+          items:
+            $ref: '#/components/schemas/ComputerUseRemoteDevice'
+          type: array
         target:
           $ref: '#/components/schemas/ComputerUseRemoteTarget'
           description: The other computer this computer's agents run computer use
             on; absent runs it here.
       required:
-      - allowRemote
+      - devices
       - activity
       type: object
     ComputerUseRemoteTarget:
@@ -27259,9 +27383,9 @@ components:
       properties:
         target:
           description: 'Where the session''s computer-use calls run: "local" or the
-            remote host ID. A session that started before "Run computer use on" changed
-            keeps its own, unless the user moved it from its panel. Absent when the
-            daemon has not seen the session start or call since it started.'
+            remote host ID. A session that started before computer use moved keeps
+            its own, unless the user moved it from its panel. Absent when the daemon
+            has not seen the session start or call since it started.'
           type: string
       type: object
     ComputerUseStatus:
@@ -27293,6 +27417,10 @@ components:
           type: string
         releaseNotesUrl:
           type: string
+        runsOn:
+          description: The other computer this computer's computer-use steps run on,
+            when one serves it.
+          type: string
         updateAvailable:
           type: boolean
         version:
@@ -27320,8 +27448,8 @@ components:
         ok:
           type: boolean
         ranOn:
-          description: The other computer the call ran on, chosen under Run computer
-            use on; absent when it ran on this computer.
+          description: The other computer the call ran on; absent when it ran on this
+            computer.
           type: string
         screenshots:
           description: Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}.
@@ -28960,6 +29088,19 @@ components:
           type: string
       required:
       - mode
+      type: object
+    ControllersUpdateComputerUseRemoteTargetRequest:
+      properties:
+        credential:
+          type: string
+        hostId:
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - url
+      - credential
       type: object
     ControllersUsageCloudHour:
       properties:
@@ -33528,6 +33669,10 @@ components:
           description: 'Ignored: the paired device whose token authenticated the call
             is its caller, so sessions with the same ID on two computers stay apart.'
           type: string
+        callerHostId:
+          description: The calling computer's Orchestrator host ID, so its row here
+            matches its saved host.
+          type: string
         callerName:
           description: The calling computer's name, shown here while its agents use
             this computer when its paired device has no registered name.
@@ -35792,33 +35937,6 @@ components:
       - viewId
       - active
       type: object
-    SetComputerUseRemoteTargetRequest:
-      properties:
-        callerName:
-          description: This computer's name, shown on the other computer while this
-            computer's agents use it.
-          type: string
-        credential:
-          description: The bearer credential this computer uses for the remote host.
-            Stored with mode 0600 and never returned.
-          type: string
-        hostId:
-          type: string
-        label:
-          type: string
-        sessionId:
-          description: The AO session the computer was chosen from. That session's
-            calls run on it from now on, though the session started with computer
-            use elsewhere; other sessions that started elsewhere are refused.
-          type: string
-        url:
-          type: string
-      required:
-      - hostId
-      - label
-      - url
-      - credential
-      type: object
     SetConversationConfigOptionRequest:
       properties:
         enabled:
@@ -37636,14 +37754,14 @@ components:
       required:
       - enabled
       type: object
-    UpdateComputerUseRemoteAllowRequest:
+    UpdateComputerUseRemoteDeviceRequest:
       properties:
-        enabled:
+        "on":
           type:
           - "null"
           - boolean
       required:
-      - enabled
+      - "on"
       type: object
     UpdateComputerUseRequest:
       properties:

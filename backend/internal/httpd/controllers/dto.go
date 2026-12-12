@@ -1316,6 +1316,8 @@ type BrowserStatusResponse struct {
 	// Client and ClientVersion identify the connected Chrome extension.
 	Client        string `json:"client,omitempty"`
 	ClientVersion string `json:"clientVersion,omitempty"`
+	// RunsOn names the Mac whose Browser panel runs this computer's steps.
+	RunsOn string `json:"runsOn,omitempty"`
 }
 
 // BrowserChromeChannel is Chrome-mode registration for one Chrome channel.
@@ -2824,20 +2826,29 @@ type ComputerUseAgentToolsResponse struct {
 // of every change to it. It never carries the stored credential.
 type ComputerUseRemoteSettings = computeruse.RemoteSettings
 
-// UpdateComputerUseRemoteAllowRequest turns "Let agents on your other
-// computers use this computer" on or off.
-type UpdateComputerUseRemoteAllowRequest struct {
-	Enabled *bool `json:"enabled"`
+// UpdateComputerUseRemoteDeviceRequest turns one paired computer's row in
+// "Other computers" on or off.
+type UpdateComputerUseRemoteDeviceRequest struct {
+	On *bool `json:"on"`
 }
 
-// SetComputerUseRemoteTargetRequest is the body of PUT
-// /api/v1/computer-use/remote/target.
-type SetComputerUseRemoteTargetRequest = computeruse.SetRemoteTargetRequest
+// UpdateComputerUseRemoteTargetRequest is a saved host's new address and
+// credential, applied to the stored target when it names that host.
+type UpdateComputerUseRemoteTargetRequest struct {
+	HostID     string `json:"hostId"`
+	URL        string `json:"url"`
+	Credential string `json:"credential"`
+}
 
-// ClearComputerUseRemoteTargetQuery names the session computer use was moved
-// back to this computer from, for DELETE /api/v1/computer-use/remote/target.
-type ClearComputerUseRemoteTargetQuery struct {
-	SessionID string `query:"sessionId,omitempty" description:"The AO session the change was made from. That session's calls run on this computer from now on, though it started with computer use elsewhere."`
+// ComputerUseRemoteDevicePath names the paired device a row belongs to.
+type ComputerUseRemoteDevicePath struct {
+	DeviceID string `path:"deviceId" description:"The paired device's ID."`
+}
+
+// RemoteComputerUseToolsQuery names the calling computer's host, so its row
+// can be matched to the Mac that lends it a screen.
+type RemoteComputerUseToolsQuery struct {
+	CallerHostID string `query:"callerHostId,omitempty" description:"The calling computer's host ID."`
 }
 
 // RemoteComputerUseOfferResponse is the body of GET
@@ -2862,7 +2873,7 @@ type ComputerUseTimelineResponse struct {
 // ComputerUseSessionTargetResponse is the body of
 // GET /api/v1/computer-use/sessions/{sessionId}/target.
 type ComputerUseSessionTargetResponse struct {
-	Target string `json:"target,omitempty" description:"Where the session's computer-use calls run: \"local\" or the remote host ID. A session that started before \"Run computer use on\" changed keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started."`
+	Target string `json:"target,omitempty" description:"Where the session's computer-use calls run: \"local\" or the remote host ID. A session that started before computer use moved keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started."`
 }
 
 // ComputerUseScreenshotParam names one saved screenshot.
