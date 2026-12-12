@@ -189,7 +189,11 @@ import {
 	BotEraLook,
 	BubbleReplies,
 	ChatHostId,
+	FirstNewMessage,
+	TimeStampedMessages,
 } from "./ChatTimelineItems";
+import { useFirstNewMessageId } from "./chatReadThrough";
+import { timeStampedMessageIds } from "./chatTimeStamps";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -211,6 +215,7 @@ import {
 	spawnedBy,
 	spawnedSessionIds,
 	spawnedWorker,
+	type SpawnedWorker,
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
@@ -3581,7 +3586,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
@@ -5554,6 +5559,42 @@ export function Timeline({
 	// A bot's chat draws bubbles only below the line where its orchestrator became a
 	// bot (Orchestrator V2): the turns above keep the look they had in V1.
 	const bubbleReplies = useContext(BubbleReplies);
+	const { markers: scrollMarkers, current: currentMarker } = scrollbar;
+	const markerTicks = useMemo(
+		() => (minimapEnabled
+			? scrollMarkers.map((marker, index) => {
+								const distance =
+									hoveredMarker === null
+										? Number.POSITIVE_INFINITY
+										: Math.abs(index - hoveredMarker);
+								return (
+									<span
+										key={index}
+										data-chat-scroll-marker=""
+										data-scroll-target={marker.scrollTop}
+										data-marker-index={index}
+										onPointerEnter={() => setHoveredMarker(index)}
+										className="chat-scroll-marker-hit"
+										style={{ top: marker.top }}
+									>
+										<span
+											aria-hidden="true"
+											className={cn(
+												"chat-scroll-marker",
+												index === currentMarker && "chat-scroll-marker-current",
+												distance === 0 && "chat-scroll-marker-active",
+												distance === 1 && "chat-scroll-marker-adjacent",
+												distance === 2 && "chat-scroll-marker-near",
+											)}
+										/>
+									</span>
+								);
+							})
+			: null),
+		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
+	);
+	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
+	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -5838,25 +5879,29 @@ export function Timeline({
 				atEnd,
 			}),
 		};
-		setScrollbar((current) =>
-			current.visible === next.visible &&
-			current.atEnd === next.atEnd &&
-			current.current === next.current &&
-			Math.abs(current.top - next.top) < 0.5 &&
-			Math.abs(current.height - next.height) < 0.5 &&
-			current.percent === next.percent &&
-			current.markers.length === next.markers.length &&
-			current.markers.every((marker, index) => {
-				const candidate = next.markers[index];
-				return (
-					candidate !== undefined &&
-					Math.abs(marker.top - candidate.top) < 0.5 &&
-					Math.abs(marker.scrollTop - candidate.scrollTop) < 0.5
-				);
-			})
-				? current
-				: next,
-		);
+		setScrollbar((current) => {
+			const sameMarkers =
+				current.markers.length === next.markers.length &&
+				current.markers.every((marker, index) => {
+					const candidate = next.markers[index];
+					return (
+						candidate !== undefined &&
+						Math.abs(marker.top - candidate.top) < 0.5 &&
+						Math.abs(marker.scrollTop - candidate.scrollTop) < 0.5
+					);
+				});
+			if (
+				sameMarkers &&
+				current.visible === next.visible &&
+				current.atEnd === next.atEnd &&
+				current.current === next.current &&
+				Math.abs(current.top - next.top) < 0.5 &&
+				Math.abs(current.height - next.height) < 0.5 &&
+				current.percent === next.percent
+			) return current;
+			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
+			return sameMarkers ? { ...next, markers: current.markers } : next;
+		});
 	}, [virtualized, virtualizer, groups]);
 
 	/**
@@ -6826,6 +6871,8 @@ export function Timeline({
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
+		<FirstNewMessage.Provider value={firstNewMessageId}>
+		<TimeStampedMessages.Provider value={timeStamped}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7116,36 +7163,7 @@ export function Timeline({
 				>
 					{/* Kept while crowded: widening the chat reveals the track without a rerender. */}
 					<div className="absolute inset-0 cursor-grab group-active/scroll:cursor-grabbing">
-						{minimapEnabled
-						? scrollbar.markers.map((marker, index) => {
-								const distance =
-									hoveredMarker === null
-										? Number.POSITIVE_INFINITY
-										: Math.abs(index - hoveredMarker);
-								return (
-									<span
-										key={index}
-										data-chat-scroll-marker=""
-										data-scroll-target={marker.scrollTop}
-										data-marker-index={index}
-										onPointerEnter={() => setHoveredMarker(index)}
-										className="chat-scroll-marker-hit"
-										style={{ top: marker.top }}
-									>
-										<span
-											aria-hidden="true"
-											className={cn(
-												"chat-scroll-marker",
-												index === scrollbar.current && "chat-scroll-marker-current",
-												distance === 0 && "chat-scroll-marker-active",
-												distance === 1 && "chat-scroll-marker-adjacent",
-												distance === 2 && "chat-scroll-marker-near",
-											)}
-										/>
-									</span>
-								);
-							})
-						: null}
+						{markerTicks}
 				</div>
 
 				{minimapEnabled &&
@@ -7191,6 +7209,8 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
+		</TimeStampedMessages.Provider>
+		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
@@ -7579,8 +7599,8 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
-			// A bubbles chat with a Subagents panel: the bot says what it started, and a name opens it there.
-			if (bubbleReplies && openSubagent) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
+			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
+			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
 			return (
 				<SubagentTeam
 					key={run.key}
@@ -7778,10 +7798,32 @@ const TurnGroup = memo(function TurnGroup({
 	// The tree goes with its last waiting worker, so the reply keeps no empty space for it.
 	// A bubbles chat (a bot's) hides the workers' reports, so its tree keeps every worker the turn started.
 	const waitingWorkers = bubbleReplies ? waitingSpawns(recordedSpawns, commandSpawns, null) : waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
-	const spawnTree = waitingWorkers.length === 0 ? null
-		// In a bubbles chat the bot says it in a reply bubble of its own, under its reply.
-		: bubbleReplies ? <SpawnedAgentsBubble key="spawned" spawns={waitingWorkers} />
-		: <SpawnedAgents key="spawned" spawns={waitingWorkers} />;
+	const spawnTree = waitingWorkers.length === 0 || bubbleReplies ? null : <SpawnedAgents key="spawned" spawns={waitingWorkers} />;
+	// In a bubbles chat a worker's card sits where the bot started it, so what the bot
+	// says afterwards reads below the card. One with no record of when goes last.
+	let cardsLeft = bubbleReplies ? waitingWorkers : [];
+	const spawnCards = (spawns: readonly SpawnedWorker[]) => <SpawnedAgentsBubble key={`spawned:${spawns[0]!.sessionId}`} spawns={spawns} />;
+	const cardsBefore = (run: TimelineRun): ReactNode[] => {
+		const at = group.items.findIndex((item) => item.id === run.items[0]?.id);
+		const due = cardsLeft.filter((spawn) => {
+			const started = group.items.findIndex((item) => spawnedWorker(item)?.sessionId === spawn.sessionId);
+			return started >= 0 && started < at;
+		});
+		if (due.length === 0) return [];
+		cardsLeft = cardsLeft.filter((spawn) => !due.includes(spawn));
+		return [spawnCards(due)];
+	};
+	const renderRunsWithCards = (list: readonly TimelineRun[]): ReactNode[] => {
+		const out: ReactNode[] = [];
+		let from = 0;
+		list.forEach((run, index) => {
+			const cards = cardsLeft.length > 0 ? cardsBefore(run) : [];
+			if (cards.length === 0) return;
+			out.push(...renderWorkerRuns(list.slice(from, index)), ...cards);
+			from = index;
+		});
+		return [...out, ...renderWorkerRuns(list.slice(from))];
+	};
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
@@ -7819,13 +7861,14 @@ const TurnGroup = memo(function TurnGroup({
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
-	if (!outcome) body.push(...renderWorkerRuns(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || run.kind === "subagents") : workedRuns));
+	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || run.kind === "subagents") : workedRuns));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
-	if (finalRun) body.push(finalReply && spawnTree && !bubbleReplies ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
-	if (spawnTree && (!finalReply || bubbleReplies)) body.push(spawnTree);
+	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
+	if (spawnTree && !finalReply) body.push(spawnTree);
+	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	// A bubbles chat shows one face per response, beside its first bubble. It is picked
 	// from the replies drawn above, so the face always has a bubble to sit beside.
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
@@ -8237,6 +8280,7 @@ function withLocalSwitchMarker(echo: ConversationLocalEcho, items: ConversationI
 }
 
 const NO_TURN_IDS: ReadonlySet<string> = new Set();
+const NO_TIME_STAMPS: ReadonlySet<string> = new Set();
 
 /** Whether a durable row is the one a local echo stands in for. */
 function echoMatchesItem(

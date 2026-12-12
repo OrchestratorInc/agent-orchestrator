@@ -46,14 +46,15 @@ export function BotWorkingBubble({ face, phrase, label }: {
 	label?: string;
 }) {
 	const { t } = useTranslation();
-	const text = label ?? (phrase ? t(`bots.working.${phrase}`) : undefined);
+	// Thinking is shown, not said: the dots are what someone typing looks like.
+	const text = label ?? (phrase && phrase !== "thinking" ? t(`bots.working.${phrase}`) : undefined);
 	const words = useRef<HTMLSpanElement>(null);
 	const [width, setWidth] = useState<number>();
 	useLayoutEffect(() => {
 		if (words.current) setWidth(words.current.offsetWidth);
 	}, [text]);
 	return (
-		<div className="flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
+		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t(phrase === "thinking" ? "bots.working.thinking" : "bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
 			<span aria-hidden="true" className="flex w-5 shrink-0 justify-center">{face}</span>
 			<div className={cn(REPLY_BUBBLE_CLASS, "select-none text-muted-foreground")}>
 				<div className="overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none" style={{ width }}>
@@ -61,10 +62,10 @@ export function BotWorkingBubble({ face, phrase, label }: {
 						{text ? (
 							<span key={text} className="chat-live-label inline-block">{text}</span>
 						) : (
-							<span key="quiet" aria-hidden="true" className="chat-live-label inline-flex h-5 items-center gap-1">
-								<span className="size-1 animate-pulse rounded-full bg-current" />
-								<span className="size-1 animate-pulse rounded-full bg-current [animation-delay:200ms]" />
-								<span className="size-1 animate-pulse rounded-full bg-current [animation-delay:400ms]" />
+							<span key="quiet" aria-hidden="true" className="chat-live-label inline-flex h-5 items-center gap-1.5 px-0.5">
+								<span className="bot-typing-dot" />
+								<span className="bot-typing-dot" />
+								<span className="bot-typing-dot" />
 							</span>
 						)}
 					</span>

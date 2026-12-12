@@ -11,6 +11,7 @@ import { inspectorIsOpen, type InspectorView, useUiStore } from "../../stores/ui
 import type { WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
+import { SessionFileExplorer } from "../SessionFileExplorer";
 import { SessionInspector } from "../SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
@@ -95,6 +96,11 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		panelOpenChange.current(true);
 	}, [uiKey]);
 	const revealSubagents = useCallback(() => openView("subagents"), [openView]);
+	// The chat's Changes card opens Files on what changed.
+	const openFiles = useCallback(() => {
+		useUiStore.getState().setFilesChangedOnly(uiKey, true);
+		openView("files");
+	}, [openView, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
@@ -129,8 +135,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			"data-quick-details-shown": quickDetailsShown ? "" : undefined,
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
-		// For the chat: its subagents and side chats open in the rail's tabs.
-		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange },
+		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
+		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -240,6 +246,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			artifactRequest={artifactRequest}
 			onArtifactRequestConsumed={onArtifactRequestConsumed}
 			onOpenArtifact={onOpenArtifact}
+			filesView={<SessionFileExplorer hostId={hostId} session={home} sessionId={home.id} checkedOutBranch={home.branch} />}
 			sideChatView={sideChatView}
 			subagentsView={subagentsView}
 			summaryTab={summaryTab}
