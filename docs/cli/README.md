@@ -207,6 +207,7 @@ $ ao call session.get --input '{"sessionId":"notes-app-1"}'
 | Message a session and wait for its reply | `ao send --session <id> --message "<text>" --wait --json` |
 | List sessions | `ao session ls -p P` |
 | Read a session | `ao session get <id>`, `ao session history <id>` |
+| Read or answer what a session asks | `ao session answer <id>` |
 | Read a chat session's transcript | `ao session get <id> --transcript N` |
 
 `ao task start` prints a task id. It is the session id, or `<session-id>:<turn-id>`
@@ -239,10 +240,51 @@ in the middle of a turn, it sends nothing and exits `1`: run
 `ao session wait <id>`, then send again. A Chat session also takes `--steer`,
 which steers the running turn; a terminal session does not.
 
+### Start a subagent from a script
+
+A subagent is a helper for one session, on any installed agent. It works in
+that session's folder and within its permissions, and shows in its Subagents
+tab. Name the session; the result comes back to the script, not to the
+session's agent:
+
+```sh
+ao subagent start "Review the last commit for bugs" --agent codex --session notes-app-1 --wait
+```
+
+Standard output holds only the result, so it can be piped; `--json` prints
+`{sessionId, parentSessionId, name, agent, state, result}`. The exit codes are
+those of `ao session wait`. To run several at once, start each without
+`--wait` and collect them by id:
+
+```sh
+a=$(ao subagent start "Review src/ for bugs" --agent codex --session notes-app-1 --json | jq -r .sessionId)
+b=$(ao subagent start "Which tests are missing?" --agent claude-code --session notes-app-1 --json | jq -r .sessionId)
+ao subagent wait "$a" "$b"
+```
+
+With no session to name, start one first. It needs no task of its own:
+
+```sh
+session=$(ao spawn --project notes-app --name "Nightly checks" --agent claude-code --mode chat --json | jq -r .session.id)
+```
+
+Over the API, with a token of level `operate`:
+
+```sh
+curl -X POST http://127.0.0.1:3001/api/v1/sessions \
+  -H "Authorization: Bearer $AO_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"kind":"subagent","parentSessionId":"notes-app-1","projectId":"notes-app","harness":"codex","prompt":"Review the last commit for bugs"}'
+
+curl http://127.0.0.1:3001/api/v1/sessions/notes-app-2/subagent-result -H "Authorization: Bearer $AO_TOKEN"
+```
+
+The second call answers `working` until the subagent finishes, then `done`
+with its `result`; also `needs_input`, `failed` or `stopped`.
+
 ### Check before you act: `--dry-run`
 
 `--dry-run` asks whether this caller may run a command and changes nothing. It
-works on the commands that take `--host`: `task`, `session`, `project`, `send`,
+works on the commands that take `--host`: `task`, `session`, `subagent`, `project`, `send`,
 `orchestrator`, `pr`, `review`, `automation` and `search`. `ao spawn`, `ao call`
 and `ao token` do not take it.
 
@@ -352,8 +394,8 @@ User:
 [via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
 ```
 
-A token cannot send as a session or start a child of a session: the daemon
-drops those fields from its calls. Without a token, `ao send` from a terminal
+A token cannot send as a session or start a child of a session, other than a
+subagent: the daemon drops those fields from its calls. Without a token, `ao send` from a terminal
 labels the message `[via ao send]`, or with the name of the agent CLI it runs
 in. A message sent from inside a session is labelled `[from <session-id>]`.
 
@@ -364,7 +406,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -394,16 +436,18 @@ claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
 codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
 ```
 
-For an agent that reads a JSON config:
+For an agent that reads a JSON config, such as Claude Desktop. A desktop app may
+not find `ao` by name; give its full path, from `which ao`:
 
 ```json
 { "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
 ```
 
-Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
-Orchestrator session acts as that session. The tools reach the Orchestrator on
-this machine, which must be running. They include `session_spawn`,
-`session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
+Without `AO_TOKEN` the agent can look, but the tools that start or change
+sessions refuse. An agent inside an Orchestrator session acts as that session.
+The tools reach the Orchestrator on this machine, which must be running. They
+include `session_spawn`, `subagent_start` (which takes the `sessionId` it works
+for), `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
 and `call` for the catalog actions that have no tool of their own. Tools that
 act on the calling session, such as `html_render`, `report` and
 `connector_propose`, are listed only inside a session. Every tool goes through the same catalog and grant check as
@@ -412,6 +456,9 @@ act on the calling session, such as `html_render`, `report` and
 ```text
 project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED)
 ```
+
+This works for an agent on the same machine. A web app that connects to MCP
+servers from its own cloud, such as Claude.ai, cannot reach `ao mcp`.
 
 `ao skills install` gives the same agent the `using-ao` skill, the guide to the
 `ao` commands that sessions started by the app already have. It writes
@@ -561,7 +608,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
@@ -673,6 +720,10 @@ the report. Re-running skips rows that already exist.
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
+| `ao session answer <id> [<answer>...]` | `GET /api/v1/sessions/{id}/conversation`, then `POST .../conversation/approvals/{requestId}/resolve` or `.../inputs/{requestId}/resolve` |
+| `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
+| `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
+| `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |

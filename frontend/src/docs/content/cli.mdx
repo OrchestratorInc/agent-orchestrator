@@ -338,6 +338,7 @@ A terminal (TUI) session is judged by the turns its agent records, as `ao sessio
 | `ao session ls` | List active worker sessions. Use `--all` for orchestrators and `--include-terminated` for history. |
 | `ao session get <id>` | Show one session. |
 | `ao session kill <id>` | Terminate a session. Dirty workspaces are preserved. |
+| `ao session answer <id>` | Show the approvals and questions a Chat session waits on. Add an answer to answer it, with `--request <id>` for an approval. |
 | `ao session restore <id>` | Relaunch a terminated session when recovery is supported. |
 | `ao session exit-agent <id>` | Stop the controller while retaining the session. |
 | `ao session resume-agent <id>` | Start the controller again in that session. Also retries a session that failed to start. |
@@ -349,6 +350,26 @@ A terminal (TUI) session is judged by the turns its agent records, as `ao sessio
 Most lookup commands accept `--project` to disambiguate a session ID.
 
 Claiming a PR records ownership and starts observation. It does not check out the PR branch, so prepare the right branch or worktree separately. **Archive** ends the session. Exit and resume stop or start only its controller. Closing a view does neither.
+
+### `ao subagent`
+
+A subagent is a helper a session starts. It can run any installed agent, works in that session's folder, and shows in that session's Subagents tab instead of the sidebar.
+
+| Command | Purpose |
+| --- | --- |
+| `ao subagent start "<brief>"` | Start one, for the session it runs in or the one `--session` names. An agent is woken with the result; a script gets it with `--wait`, which prints only the result. Flags: `--agent`, `--model`, `--effort`, `--permission`, `--name`, `--worktree`, `--session`, `--timeout`, `--json`. |
+| `ao subagent ls [session-id]` | List a session's subagents, or every session's when run outside one. |
+| `ao subagent wait [id]...` | Wait until subagents finish and print their results. With no id, all of this session's that are working. |
+
+```bash
+# An agent, inside its session
+ao subagent start "Review the uncommitted changes for bugs" --agent codex
+
+# A script, anywhere
+ao subagent start "Review the last commit for bugs" --agent codex --session my-app-1 --wait
+```
+
+`ao send` and the `ao session` commands take a subagent's id too.
 
 ### `ao send`
 
@@ -466,7 +487,7 @@ Sign in to your Orchestrator account, run commands on any of its machines, and l
 | --- | --- |
 | `ao login` | Sign in to your Orchestrator account from this machine: it prints a sign-in link and a QR code, and waits up to 5 minutes for you to sign in from any device. It does not add this machine to the account; `ao remote on` does. `--no-qr` prints only the link. |
 | `ao logout` | Forget this machine's sign-in. The machine stays on the account. |
-| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` to run it on one of them. |
+| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` to run it on one of them. |
 | `ao remote` | Show the host ID, addresses, and whether the address is fixed. Add `--show-password` to also print the pairing password; treat that output as a credential. |
 | `ao remote on\|off` | Turn remote access on or off. `on` serves it through a Cloudflare tunnel, signs in first when needed, and adds this machine to your account, so it gets a fixed address and appears on every device signed in to it. `--lan` keeps a LAN listener too; `--lan-only` serves only the LAN and needs no account. `--label` sets its name (default: the name the account already has for it, else the hostname); `--no-qr` prints only the sign-in link. Turning it off keeps sessions running. |
 | `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |

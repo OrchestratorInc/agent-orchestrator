@@ -11025,15 +11025,16 @@ paths:
           - "null"
           - boolean
       - description: Session kind filter. worker keeps every session that is not an
-          orchestrator.
+          orchestrator. Subagents are listed only with subagent.
         in: query
         name: kind
         schema:
           description: Session kind filter. worker keeps every session that is not
-            an orchestrator.
+            an orchestrator. Subagents are listed only with subagent.
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
       - description: Page size. When set, sessions are ordered pinned first, then
           most recently updated, and nextCursor resumes the list. When omitted, every
@@ -19684,6 +19685,53 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Stop an active turn without ending the session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/subagent-result:
+    get:
+      operationId: getSubagentResult
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The session reading it. When that is the one that started the
+          subagent, the result is not delivered to it again.
+        in: query
+        name: callerSessionId
+        schema:
+          description: The session reading it. When that is the one that started the
+            subagent, the result is not delivered to it again.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubagentResultResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a subagent's result
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
@@ -36682,6 +36730,8 @@ components:
           - 1m
           - "off"
           type: string
+        awaitResult:
+          type: boolean
         baseBranch:
           maxLength: 255
           type: string
@@ -36747,12 +36797,18 @@ components:
           - open-interpreter
           - tau
           type: string
+        isolation:
+          enum:
+          - shared
+          - worktree
+          type: string
         issueId:
           type: string
         kind:
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
         mode:
           enum:
@@ -36773,6 +36829,8 @@ components:
           enum:
           - artifact
           - onboarding
+          type: string
+        senderSessionId:
           type: string
         terminateOnPrMerge:
           type:
@@ -37074,6 +37132,26 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    SubagentResultResponse:
+      properties:
+        delivered:
+          type: boolean
+        result:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - working
+          - needs_input
+          - done
+          - stopped
+          - failed
+          type: string
+      required:
+      - sessionId
+      - state
       type: object
     SubmitAgentUILoginCodeRequest:
       properties:

@@ -179,8 +179,7 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"Freeform task, or one the orchestrator requested without an issue",
 		"Before changing an existing PR/MR, attach it",
 		"do not invent issue, PR, or MR requirements",
-		"Do not use the agent runtime's built-in subagent or task-delegation tools",
-		"continue serially and tell the human more workers are needed",
+		"## Subagents",
 		"## Project Instructions",
 		`to view, add, edit, or clear "rules" or "instructions", they mean Orchestrator's project instructions`,
 		"project_instructions_get",
@@ -226,20 +225,6 @@ func TestBuildSystemPrompt_WorkerDoesNotClaimReviewOnlyPR(t *testing.T) {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("worker prompt retained blanket PR claim rule %q:\n%s", forbidden, got)
 		}
-	}
-}
-
-func TestBuildSystemPrompt_WorkerWithOrchestratorUsesOrchestratorParallelHandoff(t *testing.T) {
-	got := buildSystemPromptText(systemPromptConfig{
-		Role:                  sessionPromptRoleWorker,
-		Project:               promptProject{ID: "mer", Name: "Mercury", Repo: "https://github.com/acme/mercury"},
-		OrchestratorSessionID: "mer-orchestrator",
-	})
-	if !strings.Contains(got, "ask the orchestrator to spawn additional worker sessions") {
-		t.Fatalf("worker prompt missing orchestrator handoff guidance:\n%s", got)
-	}
-	if strings.Contains(got, "continue serially") {
-		t.Fatalf("worker prompt should not include standalone fallback when orchestrator is attached:\n%s", got)
 	}
 }
 

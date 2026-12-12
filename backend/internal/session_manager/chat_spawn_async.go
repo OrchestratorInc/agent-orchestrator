@@ -68,7 +68,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
 	}
 	if in.prompt != "" {
-		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, ""); err != nil {
 			rollback()
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}

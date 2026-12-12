@@ -103,6 +103,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
@@ -427,7 +428,14 @@ func Run(buildVersion string) (retErr error) {
 	})
 	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
 	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
-	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry})
+	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry, Owner: func(ctx context.Context, id domain.SessionID) (domain.SessionID, string) {
+		rec, ok, err := store.GetSession(ctx, id)
+		for err == nil && ok && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			rec, ok, err = store.GetSession(ctx, id)
+		}
+		return id, rec.DisplayName
+	}})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -1018,10 +1026,19 @@ func Run(buildVersion string) (retErr error) {
 	}
 	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
+	if !ok {
+		return errors.New("wire subagents: session manager cannot end them")
+	}
+	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
+	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
+	subagentsDone := subagents.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
+		unsubscribeSubagents()
 		stop()
 		<-reportDeliveryDone
+		<-subagentsDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1579,7 +1596,7 @@ func Run(buildVersion string) (retErr error) {
 		}),
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
-		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
+		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
 		ClaudeInChrome:     chromeStatus,
@@ -1811,10 +1828,11 @@ func Run(buildVersion string) (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if !settingsSvc.ChatHibernationEnabled() {
-						continue
+					sweep := sessMgr.HibernateIdleSubagents
+					if settingsSvc.ChatHibernationEnabled() {
+						sweep = sessMgr.HibernateIdleChats
 					}
-					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
+					if err := sweep(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
 				}
@@ -2053,13 +2071,55 @@ type reportSemanticSession interface {
 // conversation interrupt keeps its Chat-only contract.
 type sessionConversationService struct {
 	*chatsvc.Service
-	sessions sessionLifecycle
+	sessions  sessionLifecycle
+	subagents *subagentsvc.Watcher
+}
+
+// Interrupt stops a chat's turn and the subagents working for it.
+func (s sessionConversationService) Interrupt(ctx context.Context, id domain.SessionID) error {
+	return s.withSubagents(ctx, id, s.Service.Interrupt(ctx, id))
+}
+
+// InterruptTurn leaves the subagents alone when the turn had already ended: a newer turn may have started them.
+func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	err := s.Service.InterruptTurn(ctx, id, turnID)
+	switch {
+	case errors.Is(err, chatsvc.ErrTurnAlreadyStopped):
+		return nil
+	case err != nil:
+		return err
+	}
+	return s.withSubagents(ctx, id, nil)
+}
+
+// withSubagents stops the subagents of a chat whose own turn was stopped, or had already ended.
+func (s sessionConversationService) withSubagents(ctx context.Context, id domain.SessionID, err error) error {
+	idle := errors.Is(err, chatsvc.ErrNoActiveTurn) || errors.Is(err, sessionmanager.ErrNoActiveTurn)
+	if s.subagents == nil || (err != nil && !idle) {
+		return err
+	}
+	running, stopErr := s.subagents.StopTree(ctx, id)
+	if stopErr == nil && idle && !running {
+		return err
+	}
+	return stopErr
+}
+
+func (s sessionConversationService) SubagentResult(ctx context.Context, id, reader domain.SessionID) (subagentsvc.Result, error) {
+	if s.subagents == nil {
+		return subagentsvc.Result{}, subagentsvc.ErrNotSubagent
+	}
+	result, err := s.subagents.Result(ctx, id, reader)
+	if errors.Is(err, subagentsvc.ErrNotSubagent) {
+		err = apierr.NotFound("SUBAGENT_NOT_FOUND", "there is no subagent with that session id")
+	}
+	return result, err
 }
 
 func (s sessionConversationService) StopTurn(ctx context.Context, id domain.SessionID) error {
 	err := s.Interrupt(ctx, id)
 	if errors.Is(err, chatsvc.ErrNotChatMode) {
-		err = s.sessions.StopTUITurn(ctx, id)
+		err = s.withSubagents(ctx, id, s.sessions.StopTUITurn(ctx, id))
 		switch {
 		case errors.Is(err, sessionmanager.ErrNotFound):
 			return apierr.NotFound("SESSION_NOT_FOUND", "session not found")

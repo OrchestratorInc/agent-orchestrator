@@ -24,6 +24,7 @@ import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShort
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
+import { useSubagentSessions } from "../../hooks/useSubagentSessions";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
@@ -225,7 +226,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
-import { ChatLinkProvider } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -244,7 +245,7 @@ import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, sta
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, partitionSubagentSteps, readSubagent, withLaunchHarness, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
@@ -283,6 +284,8 @@ import {
 	type ChatEditOutcome,
 	type ConversationActivity,
 	type ConversationBranchPoint,
+	latestPendingInteraction,
+	providerLive,
 	type ConversationContentSummary,
 	type ConversationItem,
 	type ConversationMessage,
@@ -295,42 +298,6 @@ import {
 } from "../../types/conversation";
 
 const NO_SKILLS: ChatSkill[] = [];
-
-/** A request asked between turns is answerable only while the agent's process is. */
-function providerLive(snapshot: ConversationSnapshot): boolean {
-	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
-}
-
-/**
- * The newest pending approval or question the live turn is waiting on.
- *
- * A request with no turn id belongs to the session rather than a turn, so a
- * turn-scoped one always wins; between equals the later sequence is the live one.
- * It still shows when no turn is running, as long as the agent's process is
- * alive: an agent woken by its own background work (a CI watch, a timer) asks
- * between AO turns. Once the process is gone the request cannot be answered, and
- * it stays pending only until the next start closes it.
- */
-function latestPendingInteraction(
-	items: ConversationItem[],
-	activityKind: "approval" | "user_input",
-	turn: ConversationTurn | undefined,
-	live: boolean,
-): ConversationActivity | undefined {
-	return items.reduce<ConversationActivity | undefined>((latest, item) => {
-		if (
-			item.kind !== "activity" ||
-			item.activityKind !== activityKind ||
-			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
-		) {
-			return latest;
-		}
-		if (latest?.turnId && !item.turnId) return latest;
-		if (item.turnId && !latest?.turnId) return item;
-		return !latest || item.sequence > latest.sequence ? item : latest;
-	}, undefined);
-}
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
 
@@ -4274,7 +4241,7 @@ export function Timeline({
 		let count = 0;
 		for (const [key, value] of disclosureOverrideEntries) {
 			let belongs = key === turn.key || key.startsWith(prefix);
-			if (!belongs && workerUpdates) {
+			if (!belongs) {
 				if (!itemPrefixes) {
 					itemPrefixes = new Set(turn.items.map(itemKey));
 				}
@@ -5273,10 +5240,11 @@ export function Timeline({
 		prevBatchedReports.current = next;
 		return next;
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
-	const workerUpdateIndex = useWorkerUpdateIndex(workerUpdates ? snapshot.items : undefined);
+	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(workerUpdates ? snapshot.items : undefined);
-	const childReports = useWorkerUpdateIndex(workerUpdates ? undefined : snapshot.items);
 	const workingChildren = useWorkingSpawns(workerUpdates ? undefined : snapshot.items);
+	const [subagentSessions, setSubagentSessions] = useState(NO_SUBAGENT_SESSIONS);
+	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const developerMode = useUiStore((state) => state.developerMode);
 	const grouped = useMemo(() => {
@@ -5288,7 +5256,8 @@ export function Timeline({
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
-		const items = withLaunchHarness(childReports ? withSpawnedSessions(carried, workingChildren, childReports.latest) : carried, find.gapBeforeSequence);
+		const reports = workerUpdateIndex?.latest;
+		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, workerUpdates ? undefined : workingChildren, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
 		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
@@ -5322,14 +5291,18 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, childReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
+	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
+	const unloaded = useMemo(
+		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
+		[snapshot.items, subagentSessions, workerUpdateIndex],
+	);
 	const subagents = useMemo(
-		() => (subagentPanelEnabled ? conversationSubagents(groups.flatMap(turnsIn)) : NO_SUBAGENTS),
-		[groups, subagentPanelEnabled],
+		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
+		[groups, subagentPanelEnabled, unloaded],
 	);
 	const [openSubagentId, setOpenSubagentId] = useState<string>();
 	const closeSubagent = useCallback(() => setOpenSubagentId(undefined), []);
@@ -5350,6 +5323,12 @@ export function Timeline({
 			: undefined,
 		[revealSubagents],
 	);
+	const openSubagentSession = useLatestCallback((sessionId: string) => {
+		const launch = subagents.find((ref) => launchedSession(ref.launch) === sessionId)?.launch;
+		if (!launch || !openSubagent) return false;
+		openSubagent(launch.id);
+		return true;
+	});
 	// Whether the reader opened a step from the live row, kept for the step's own row
 	// (LiveStepChoices). Read once, when that row mounts, so nothing re-renders on it.
 	const [liveStepChoices] = useState(() => new Map<string, boolean>());
@@ -6790,12 +6769,15 @@ export function Timeline({
 
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
+		<ChatSubagentLinks open={openSubagentSession}>
+		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
 		{subagentPanel?.container ? createPortal(
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
 			<RevealedChatActivity.Provider value={revealedActivity}>
 			<SubagentPanel
 				subagents={subagents}
+				sessions={subagentSessions}
 				openId={openSubagentId}
 				onOpen={setOpenSubagentId}
 				onBack={closeSubagent}
@@ -7174,6 +7156,7 @@ export function Timeline({
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
+		</ChatSubagentLinks>
 		</OpenSubagentContext.Provider>
 	);
 }
@@ -7500,14 +7483,10 @@ const TurnGroup = memo(function TurnGroup({
 	// Questions, errors, and system warnings stay readable after the turn settles, and
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
-	// So does a subagent team while a child still works past the turn; once every
-	// child is done, the team folds into "Worked for" with the rest of the work.
-	const teamWorking = (run: TimelineRun) =>
-		run.kind === "subagents" &&
-		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
+	// So does a subagent team, which says who did the work and opens each of them.
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7658,8 +7637,9 @@ const TurnGroup = memo(function TurnGroup({
 	);
 	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
-		if (!workerUpdates || !item) return renderRun(run);
-		const updates = workerUpdatesOf(item);
+		const updates = item ? workerUpdatesOf(item) : [];
+		// Any chat draws its subagents' results as that line.
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
 			const rows = <WorkerUpdateRows key={run.key} updates={updates} />;
@@ -8340,7 +8320,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 			? group.outcome ?? (queued?.has(group.turnId) || !known.has(group.turnId) ? { state: "completed" as const } : undefined)
 			: undefined;
 		const { steps, live, stopped } = groupSubagents(group);
-		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped).state === "working");
+		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && isUnfinished(readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped)));
 		// A turn stays in view while a worker it spawned has not answered, as one does while
 		// a subagent it launched works: the worker's line is under the reply until then. One
 		// that ended before it answered keeps it until the next turn, since that line is where
@@ -8643,6 +8623,16 @@ function groupSubagents(group: TimelineGroup): { steps: ReadonlyMap<string, Conv
 		live: group.subagents?.live ?? NO_LIVE_SUBAGENTS,
 		stopped: group.subagents?.stopped ?? false,
 	};
+}
+
+const NO_SUBAGENT_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
+const NO_REPORTS: ReadonlyMap<string, SessionReport> = new Map();
+
+/** Reads the chat's subagent sessions. Mounted only for a chat that has some, or history that may. */
+function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession>) => void }) {
+	const sessions = useSubagentSessions(sessionId, useContext(ChatHostId));
+	useEffect(() => onSessions(sessions), [onSessions, sessions]);
+	return null;
 }
 
 /**

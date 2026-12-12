@@ -1122,6 +1122,46 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 	return items, nil
 }
 
+const listLiveSubagents = `-- name: ListLiveSubagents :many
+SELECT id, parent_session_id, activity_state, provision_state FROM sessions
+WHERE kind = 'subagent' AND is_terminated = 0
+`
+
+type ListLiveSubagentsRow struct {
+	ID              domain.SessionID
+	ParentSessionID *domain.SessionID
+	ActivityState   domain.ActivityState
+	ProvisionState  domain.SessionProvisionState
+}
+
+func (q *Queries) ListLiveSubagents(ctx context.Context) ([]ListLiveSubagentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveSubagents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveSubagentsRow{}
+	for rows.Next() {
+		var i ListLiveSubagentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentSessionID,
+			&i.ActivityState,
+			&i.ProvisionState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPreviewSessions = `-- name: ListPreviewSessions :many
 SELECT id, workspace_path, preview_url, preview_revision
 FROM sessions

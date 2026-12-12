@@ -1137,6 +1137,7 @@ SELECT id, COALESCE(project_id, ''), harness, kind, display_name, prompt, latest
        workspace_path, branch, session_mode, is_terminated, hibernated_at IS NOT NULL, created_at,
        agent_session_id, native_transcript_path
 FROM sessions
+WHERE kind <> 'subagent'
 ORDER BY created_at, id`)
 	if err != nil {
 		return nil, errors.Errorf("list session search targets: %w", err)

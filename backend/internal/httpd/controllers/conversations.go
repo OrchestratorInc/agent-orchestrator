@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -151,6 +152,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
+	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
 	r.Post("/sessions/{sessionId}/conversation/steer", c.steer)
 	r.Post("/sessions/{sessionId}/conversation/steer-or-send", c.steerOrSend)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/steer", c.promoteQueuedTurn)
@@ -1370,6 +1372,27 @@ func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) subagentResult(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SubagentResult(ctx context.Context, id, caller domain.SessionID) (subagentsvc.Result, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/subagent-result")
+		return
+	}
+	id := domain.SessionID(chi.URLParam(r, "sessionId"))
+	caller := domain.SessionID(r.URL.Query().Get("callerSessionId"))
+	if _, token := relayed(r, ""); token {
+		caller = ""
+	}
+	result, err := svc.SubagentResult(r.Context(), id, caller)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SubagentResultResponse{SessionID: string(id), State: result.State, Result: result.Text, Delivered: result.Delivered})
 }
 
 func (c *ConversationsController) interrupt(w http.ResponseWriter, r *http.Request) {

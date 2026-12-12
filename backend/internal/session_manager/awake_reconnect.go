@@ -43,6 +43,10 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 	if m.isBotSession(rec) {
 		return m.reconnectBot(ctx, "awake reconnect", rec, &target)
 	}
+	if rec.BorrowsWorkspace() {
+		_, err := m.resumeSubagent(ctx, "awake reconnect", rec, false, true, "", target)
+		return err
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return err

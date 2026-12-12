@@ -838,6 +838,8 @@ func approvalSettings(mode ports.PermissionMode) (policy, sandbox string) {
 		// on-request lets the provider decide when to ask; workspace-write keeps
 		// edits inside the worktree.
 		return "on-request", "workspace-write"
+	case ports.PermissionModeAsk:
+		return "on-request", "read-only"
 	default:
 		return "never", "danger-full-access"
 	}

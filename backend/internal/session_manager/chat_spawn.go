@@ -57,7 +57,8 @@ type ChatLauncher interface {
 	// QueueChatPrompt records the opening prompt as a queued turn instead of
 	// sending it. An asynchronous spawn has no controller yet; DrainChatQueue
 	// delivers this turn, and anything the user typed after it, in order.
-	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error)
+	// sender is the session whose agent wrote it, or empty.
+	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error)
 	// DrainChatQueue dispatches what accumulated while the session had no
 	// controller.
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
@@ -607,7 +608,11 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	}
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
-	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, rec, project, ws.Path)
+	folderOwner := rec
+	if rec.BorrowsWorkspace() {
+		folderOwner.ID = ws.SessionID
+	}
+	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, folderOwner, project, ws.Path)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace roots", errors.Errorf("%s %s: workspace roots: %w", operation, rec.ID, err))
 	}
@@ -768,8 +773,10 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				metadata.ImportSource = &adopted
 			}
 
-			metadata.WorkspacePath = ws.Path
-			metadata.WorkspaceRepoPath = ws.RepoPath
+			if !rec.BorrowsWorkspace() {
+				metadata.WorkspacePath = ws.Path
+				metadata.WorkspaceRepoPath = ws.RepoPath
+			}
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}
