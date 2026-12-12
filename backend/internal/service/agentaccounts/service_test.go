@@ -1430,10 +1430,10 @@ func (c *checkedCombinedCLI) ReadAccount(ctx context.Context, home string) ports
 }
 
 func (c *checkedCombinedCLI) ReadAccountChecked(_ context.Context, _ string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) ports.AgentAccountProbe {
-	probe := ports.AgentAccountProbe{Identity: c.identity}
+	probe := ports.AgentAccountProbe{Identity: c.identity, Limits: &domain.AgentAccountLimits{FetchedAt: time.Now().UTC()}}
 	if acceptIdentity == nil || acceptIdentity(c.identity) {
 		c.usageReads++
-		probe.Limits = &domain.AgentAccountLimits{FetchedAt: time.Now().UTC()}
+		probe.Limits.Activity = &domain.AgentAccountActivity{}
 	}
 	return probe
 }

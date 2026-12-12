@@ -393,7 +393,9 @@ func TestCodexReadAccountCheckedSkipsUsage(t *testing.T) {
 	client := &limitsAccountClient{
 		account: ports.CodexAccountObservation{Authentication: domain.AgentAuthenticationAuthorized,
 			Method: domain.CodexAuthMethodChatGPT, Email: &email, WorkspaceID: "ws-2"},
-		capacity: ports.CodexCapacityObservation{Plan: &plan},
+		capacity: ports.CodexCapacityObservation{Plan: &plan, Overall: &domain.CodexCapacityBucket{
+			Primary: &domain.CodexCapacityWindow{UsedPercent: 42},
+		}},
 	}
 	factory := &limitsAccountFactory{client: client}
 	cli := &Codex{Accounts: factory}
@@ -405,8 +407,11 @@ func TestCodexReadAccountCheckedSkipsUsage(t *testing.T) {
 		}
 		return false
 	})
-	if !checked || probe.IdentityErr != nil || probe.LimitsErr != nil || probe.Limits != nil || !probe.Identity.SignedIn {
+	if !checked || probe.IdentityErr != nil || probe.LimitsErr != nil || probe.Limits == nil || !probe.Identity.SignedIn {
 		t.Fatalf("checked = %v, probe = %+v", checked, probe)
+	}
+	if len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 42 || probe.Limits.Activity != nil {
+		t.Fatalf("expected capacity without activity, got %+v", probe.Limits)
 	}
 	if factory.opens != 1 || client.reads != 1 || client.capacities != 1 || client.usages != 0 || client.closes != 1 {
 		t.Fatalf("factory = %+v, client = %+v", factory, client)

@@ -154,10 +154,8 @@ func (c *Codex) ReadAccountChecked(ctx context.Context, home string, acceptIdent
 	if capacity.Plan != nil {
 		out.Identity.Plan = *capacity.Plan
 	}
-	if acceptIdentity != nil && !acceptIdentity(out.Identity) {
-		return out
-	}
-	limits := codexLimits(ctx, client, capacity)
+	includeActivity := acceptIdentity == nil || acceptIdentity(out.Identity)
+	limits := codexLimits(ctx, client, capacity, includeActivity)
 	out.Limits = &limits
 	return out
 }
@@ -173,10 +171,10 @@ func (c *Codex) Limits(ctx context.Context, home string) (domain.AgentAccountLim
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
 	}
-	return codexLimits(ctx, client, capacity), nil
+	return codexLimits(ctx, client, capacity, true), nil
 }
 
-func codexLimits(ctx context.Context, client ports.CodexAccountClient, capacity ports.CodexCapacityObservation) domain.AgentAccountLimits {
+func codexLimits(ctx context.Context, client ports.CodexAccountClient, capacity ports.CodexCapacityObservation, includeActivity bool) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{
 		Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: time.Now().UTC(),
 		AutoResumeResetsAt: capacity.AutoResumeResetsAt, Incomplete: capacity.Partial || capacity.DroppedBucket,
@@ -220,6 +218,9 @@ func codexLimits(ctx context.Context, client ports.CodexAccountClient, capacity 
 	if capacity.ResetCredits != nil {
 		n := capacity.ResetCredits.AvailableCount
 		out.ResetCredits = &n
+	}
+	if !includeActivity {
+		return out
 	}
 	if usage, err := client.ReadUsage(ctx); err == nil {
 		out.Activity = &domain.AgentAccountActivity{
