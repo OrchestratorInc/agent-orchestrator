@@ -3051,6 +3051,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				SenderDisplayName: row.SenderDisplayName,
 			})
 		}
+		domain.TypedFirst(batch)
 		if dispatch && len(batch) > 0 {
 			rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
 			if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {

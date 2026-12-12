@@ -128,14 +128,17 @@ func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 }
 
 // KickFeedback flushes id's waiting PR feedback, if any: its agent changed
-// state, or its Chat draft was sent or cleared.
+// state, or its Chat draft was sent or cleared. It waits the batch window
+// first, so a draft cleared by Send lets the user's message, which may land a
+// moment later, carry the parked feedback instead of a release racing it.
 func (m *Manager) KickFeedback(id domain.SessionID) {
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	waiting := sb != nil && (len(sb.prs) > 0 || sb.parked)
+	window := m.batch.window
 	m.batch.mu.Unlock()
 	if waiting {
-		m.scheduleFlush(id, 0)
+		m.scheduleFlush(id, window)
 	}
 }
 
