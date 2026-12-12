@@ -1,7 +1,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_UNVERIFIED_CATALOG_REFRESH_MS, UNVERIFIED_CATALOG_REFRESH_MS, useCloudModelCatalog } from "./useCloudModelCatalog";
+import { MAX_UNVERIFIED_CATALOG_REFRESH_MS, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, UNVERIFIED_CATALOG_REFRESH_MS, useCloudModelCatalog } from "./useCloudModelCatalog";
 
 const listUserAgentModels = vi.hoisted(() => vi.fn());
 vi.mock("./useCloudCp", () => ({
@@ -10,6 +10,11 @@ vi.mock("./useCloudCp", () => ({
 vi.mock("./useProviderConnections", () => ({
 	useProviderConnections: () => ({ data: [{ id: "c1", provider: "codex", label: "default", validationState: "valid", updatedAt: "t" }], isError: false }),
 }));
+
+function ReadAgainProbe() {
+	useCloudModelCatalog({ orgId: "org-1", agent: "codex", enabled: true, readAgainAfterMs: REFRESHED_CATALOG_READS_AFTER_OPEN_MS });
+	return null;
+}
 
 function Probe({ onState }: { onState: (source: string | undefined) => void }) {
 	const { catalog } = useCloudModelCatalog({ orgId: "org-1", agent: "codex", enabled: true });
@@ -91,5 +96,26 @@ describe("useCloudModelCatalog", () => {
 		// Reads at 0, 15s, 45s and 105s: one per interval, not one per picker.
 		await after(105_000 - 10_000 + 50);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(4);
+	});
+
+	it("reads the account's own list again at each delay after opening, and not after closing", async () => {
+		listUserAgentModels.mockResolvedValue({ source: "worker", cliVersion: "0.165.0", models: [{ id: "gpt-6.1-sol", displayName: "Sol", default: true }] });
+		const view = render(<QueryClientProvider client={new QueryClient()}><ReadAgainProbe /></QueryClientProvider>);
+		await after(10);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(1);
+		await after(10_000);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(2);
+		await after(20_000);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(3);
+		await after(60_000);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(3);
+		view.unmount();
+
+		listUserAgentModels.mockClear();
+		const closed = render(<QueryClientProvider client={new QueryClient()}><ReadAgainProbe /></QueryClientProvider>);
+		await after(10);
+		closed.unmount();
+		await after(40_000);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(1);
 	});
 });
