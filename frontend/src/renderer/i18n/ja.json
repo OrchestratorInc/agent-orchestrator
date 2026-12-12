@@ -2755,6 +2755,8 @@
 	"artifacts.unavailable": "このファイルは利用できなくなりました。",
 	"artifacts.accessError": "このセッションのアーティファクトを読み込めませんでした。もう一度お試しください。",
 	"artifacts.back": "アーティファクトに戻る",
+	"artifacts.sourceTooLarge": "このページのソースは大きすぎて表示できません（{{size}}）。",
+	"artifacts.sourceTooLargeUnsized": "このページのソースは大きすぎて表示できません。",
 	"artifacts.showIn": "{{name}}で表示",
 	"artifacts.zoom": "ズーム",
 	"artifacts.zoomIn": "拡大",

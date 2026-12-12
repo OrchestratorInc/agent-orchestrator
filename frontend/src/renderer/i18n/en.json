@@ -3221,6 +3221,8 @@
 	"artifacts.unavailable": "This file is no longer available.",
 	"artifacts.accessError": "Couldn’t load this session’s artifacts. Try again.",
 	"artifacts.back": "Back to artifacts",
+	"artifacts.sourceTooLarge": "This page's source is too large to show ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "This page's source is too large to show.",
 	"artifacts.showIn": "Show in {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Zoom in",

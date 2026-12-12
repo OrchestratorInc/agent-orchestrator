@@ -2811,6 +2811,8 @@
 	"artifacts.unavailable": "Ce fichier n’est plus disponible.",
 	"artifacts.accessError": "Impossible de charger les artefacts de cette session. Réessayez.",
 	"artifacts.back": "Retour aux artefacts",
+	"artifacts.sourceTooLarge": "La source de cette page est trop volumineuse pour être affichée ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "La source de cette page est trop volumineuse pour être affichée.",
 	"artifacts.showIn": "Afficher dans {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Zoom avant",

@@ -2739,6 +2739,8 @@
 	"artifacts.unavailable": "此文件已不可用。",
 	"artifacts.accessError": "无法加载此会话的产物，请重试。",
 	"artifacts.back": "返回产物",
+	"artifacts.sourceTooLarge": "此页面的源代码过大，无法显示（{{size}}）。",
+	"artifacts.sourceTooLargeUnsized": "此页面的源代码过大，无法显示。",
 	"artifacts.showIn": "在 {{name}} 中显示",
 	"artifacts.zoom": "缩放",
 	"artifacts.zoomIn": "放大",
