@@ -55,7 +55,7 @@ export function coerceKeybindingOverrides(raw: unknown, isMac = process.platform
 async function readUnlocked(stateDir: string): Promise<KeybindingOverrides> {
 	try {
 		const raw = await readFile(path.join(stateDir, KEYBINDING_SETTINGS_FILE_NAME), "utf8");
-		return coerceKeybindingOverrides(JSON.parse(raw));
+		return coerceKeybindingOverrides(JSON.parse(raw.replace(/^\uFEFF/, "")));
 	} catch {
 		return {};
 	}
