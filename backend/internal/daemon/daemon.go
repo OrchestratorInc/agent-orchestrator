@@ -140,6 +140,44 @@ const workspaceCleanupSweepTick = 10 * time.Minute
 // backs those up.
 const usageLimitIdleRescan = 30 * time.Second
 
+// usageLimitBackfillMarker records that the one pass arming prompts limited
+// before limited prompts were armed as they failed has started.
+const usageLimitBackfillMarker = "usage-limit-auto-resume-armed"
+
+// codexTextBackfillMarker records the same for the prompts whose reset only
+// Codex's text gives, which a later build learned to read.
+const codexTextBackfillMarker = "usage-limit-auto-resume-armed-codex-text"
+
+// usageLimitResumeErr marks the refusals that start nothing and pass (another
+// operation holds the session, its harness is being installed) as
+// chatsvc.ErrAgentStartDeferred, so a scheduled resume tries again instead of
+// stopping for good.
+func usageLimitResumeErr(err error) error {
+	if errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) ||
+		errors.Is(err, sessionmanager.ErrHarnessInstallActive) {
+		return errors.Errorf("%w: %w", chatsvc.ErrAgentStartDeferred, err)
+	}
+	return err
+}
+
+// armUsageLimitedTurnsOnce runs arm at most once per data dir. The marker is
+// written first: a pass that stops part way is not run again, because it
+// would arm again a prompt a person cancelled in between. A prompt it missed
+// is left as it was before arming was automatic, for a person to schedule.
+func armUsageLimitedTurnsOnce(ctx context.Context, dataDir, markerName string, arm func(context.Context) error, log *slog.Logger) {
+	marker := filepath.Join(dataDir, markerName)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		log.Warn("record usage-limit resume scheduling; not scheduling earlier limited prompts", "err", err)
+		return
+	}
+	if err := arm(ctx); err != nil {
+		log.Warn("schedule resumes for usage-limited sessions", "err", err)
+	}
+}
+
 // sentryEnvironment maps the daemon's app version to a Sentry environment so a
 // nightly/edge build's issues do not mix with stable release health.
 func sentryEnvironment(version string) string {
@@ -906,6 +944,13 @@ func Run(buildVersion string) (retErr error) {
 			}
 			_, err := resume.ResumeAgentWithMode(ctx, id)
 			return err
+		})
+	}
+	if auto, ok := sessMgr.(interface {
+		WakeChatAutomatically(context.Context, domain.SessionID) error
+	}); ok {
+		chatSvc.SetAutoResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+			return usageLimitResumeErr(auto.WakeChatAutomatically(ctx, id))
 		})
 	}
 	if cold, ok := sessMgr.(interface {
@@ -1883,6 +1928,8 @@ func Run(buildVersion string) (retErr error) {
 			case <-ctx.Done():
 				return
 			}
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, usageLimitBackfillMarker, chatSvc.ArmUsageLimitedTurns, log)
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, codexTextBackfillMarker, chatSvc.ArmCodexTextLimitedTurns, log)
 			// Every second while a turn is armed or resuming, an account handoff
 			// is in flight, or handoff is on; otherwise every usageLimitIdleRescan.
 			// Arming a turn or turning handoff on wakes the loop at once.

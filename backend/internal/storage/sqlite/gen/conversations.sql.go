@@ -697,6 +697,20 @@ func (q *Queries) DetachSessionConversation(ctx context.Context, arg DetachSessi
 	return err
 }
 
+const disarmSessionConversationTurnAutoResume = `-- name: DisarmSessionConversationTurnAutoResume :execrows
+UPDATE conversation_turns SET usage_limit_auto_resume = 0
+WHERE handled_by_session_id = ?1 AND usage_limit_auto_resume = 1
+`
+
+// A person stopping a session's agent takes back every resume scheduled for it.
+func (q *Queries) DisarmSessionConversationTurnAutoResume(ctx context.Context, sessionID domain.SessionID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disarmSessionConversationTurnAutoResume, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const dropQueuedConversationTurns = `-- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'cancelled', completed_at = ?
@@ -1784,9 +1798,21 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       CAST(COALESCE(conversation_turns.state = 'failed', 0) AS INTEGER) AS latest_failed,
+       CAST(COALESCE(conversation_turns.error_message, '') AS TEXT) AS error_message,
+       conversation_turns.completed_at AS latest_completed_at,
+       conversation_turns.usage_limit_resets_at AS latest_resets_at,
+       armed.usage_limit_resets_at
 FROM session_conversation
-JOIN conversation_turns ON conversation_turns.id = (
+LEFT JOIN conversation_turns AS armed ON armed.id = (
+    SELECT scheduled.id FROM conversation_turns AS scheduled
+    WHERE scheduled.conversation_id = session_conversation.conversation_id
+      AND scheduled.usage_limit_auto_resume = 1
+      AND scheduled.rolled_back_at IS NULL
+    ORDER BY scheduled.usage_limit_resets_at, scheduled.id
+    LIMIT 1
+)
+LEFT JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
     JOIN active_path AS path
       ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
@@ -1808,19 +1834,26 @@ JOIN conversation_turns ON conversation_turns.id = (
     ORDER BY latest.requested_at DESC, latest.rowid DESC
     LIMIT 1
 )
-WHERE conversation_turns.state = 'failed'
+WHERE conversation_turns.state = 'failed' OR armed.id IS NOT NULL
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID    string
-	ErrorMessage string
+	SessionID          string
+	LatestFailed       int64
+	ErrorMessage       string
+	LatestCompletedAt  sql.NullTime
+	LatestResetsAt     sql.NullTime
+	UsageLimitResetsAt sql.NullTime
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
-// error. The conversation is the one SelectConversationBySession picks, and the
-// latest turn is SelectLatestConversationTurn's: on the active branch lineage,
-// not rolled back or promoted. A withdrawn queued turn never counts, so any
-// newer real turn (completed, working, queued) clears the failure.
+// error, or that have a usage-limit resume scheduled. The conversation is the
+// one SelectConversationBySession picks, and the latest turn is
+// SelectLatestConversationTurn's: on the active branch lineage, not rolled back
+// or promoted. A withdrawn queued turn never counts, so any newer real turn
+// (completed, working, queued) clears the failure. A scheduled resume is read
+// whatever the latest turn is: a message queued behind the limited prompt
+// waits for that resume.
 func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{}) ([]ListFailedLatestTurnsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFailedLatestTurns, jsonEach)
 	if err != nil {
@@ -1830,7 +1863,14 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 	items := []ListFailedLatestTurnsRow{}
 	for rows.Next() {
 		var i ListFailedLatestTurnsRow
-		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.LatestFailed,
+			&i.ErrorMessage,
+			&i.LatestCompletedAt,
+			&i.LatestResetsAt,
+			&i.UsageLimitResetsAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5604,6 +5644,70 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	var i SelectSupersededArmedEventTurnRow
 	err := row.Scan(&i.ID, &i.UsageLimitResetsAt)
 	return i, err
+}
+
+const selectUnarmedFailedConversationTurnsSince = `-- name: SelectUnarmedFailedConversationTurnsSince :many
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json FROM conversation_turns
+WHERE state = 'failed' AND handled_by_review_id IS NULL AND rolled_back_at IS NULL
+  AND usage_limit_auto_resume = 0 AND usage_limit_resume_error = ''
+  AND error_message <> '' AND completed_at >= ?1
+ORDER BY completed_at, id
+`
+
+// Failed session prompts since a cutoff that hold no resume decision yet, for
+// the one-time arming of prompts limited before arming was automatic.
+func (q *Queries) SelectUnarmedFailedConversationTurnsSince(ctx context.Context, since sql.NullTime) ([]ConversationTurn, error) {
+	rows, err := q.db.QueryContext(ctx, selectUnarmedFailedConversationTurnsSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationTurn{}
+	for rows.Next() {
+		var i ConversationTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.HandledBySessionID,
+			&i.ProviderTurnID,
+			&i.ControllerGeneration,
+			&i.State,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DiffJson,
+			&i.RolledBackAt,
+			&i.PlanJson,
+			&i.BranchID,
+			&i.PromotionStartedAt,
+			&i.PromotedToTurnID,
+			&i.RetryOfTurnID,
+			&i.HandledByReviewID,
+			&i.UsageLimitResetsAt,
+			&i.UsageLimitAutoResume,
+			&i.UsageLimitResumeError,
+			&i.BatchedInput,
+			&i.ProviderInputText,
+			&i.FailureCode,
+			&i.BatchDeliveryKind,
+			&i.BatchDeliverySteerID,
+			&i.ArtifactsJson,
+			&i.ReleasedAfterSequence,
+			&i.ReleasedRank,
+			&i.ProviderSwitchJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectVerifiedAuthenticationTurn = `-- name: SelectVerifiedAuthenticationTurn :one

@@ -3505,6 +3505,7 @@
 	"displayStatus.exited": "종료됨",
 	"displayStatus.noSignal": "신호 없음",
 	"displayStatus.interrupted": "중단됨",
+	"displayStatus.usageLimit": "사용 한도",
 	"displayStatus.idle": "유휴",
 	"displayStatus.fixingCiFailures": "CI 오류 수정 중",
 	"displayStatus.addressingComments": "코멘트 처리 중",

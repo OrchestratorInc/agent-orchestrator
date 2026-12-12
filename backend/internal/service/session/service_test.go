@@ -248,11 +248,11 @@ type failedTurnStore struct {
 	failed map[domain.SessionID]string
 }
 
-func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
-	out := map[domain.SessionID]string{}
+func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
 	for _, id := range ids {
 		if message, ok := f.failed[id]; ok {
-			out[id] = message
+			out[id] = domain.LatestTurnFacts{Failed: true, Error: message}
 		}
 	}
 	return out, nil
@@ -295,6 +295,43 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		if err != nil || sess.LastTurnError != want[id] {
 			t.Fatalf("get %s lastTurnError = %q, %v", id, sess.LastTurnError, err)
 		}
+	}
+}
+
+type limitTurnStore struct {
+	*fakeStore
+	facts map[domain.SessionID]domain.LatestTurnFacts
+}
+
+func (f limitTurnStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
+	for id, facts := range f.facts {
+		out[id] = facts
+	}
+	return out, nil
+}
+
+// immybot-448 kept reading Dec 4's "resets 8pm" days after that limit reset: a
+// limit that has reset since says so, and one still in force reads as before.
+func TestLastTurnErrorSaysWhenItsLimitHasReset(t *testing.T) {
+	now := time.Date(2026, 12, 9, 21, 0, 0, 0, time.UTC)
+	st := newFakeStore()
+	for _, id := range []domain.SessionID{"mer-1", "mer-2"} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
+	}
+	reset := time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC)
+	limit := "You've hit your weekly limit · resets 8pm (America/Chicago)"
+	svc := &Service{clock: func() time.Time { return now }, store: limitTurnStore{fakeStore: st, facts: map[domain.SessionID]domain.LatestTurnFacts{
+		"mer-1": {Failed: true, Error: limit, LimitResetAt: reset},
+		"mer-2": {Failed: true, Error: limit, LimitResetAt: now.Add(time.Hour)},
+	}}}
+	past, err := svc.Get(context.Background(), "mer-1")
+	if err != nil || past.LastTurnError != limit+" (that limit reset "+reset.Local().Format("Jan 2 15:04")+")" {
+		t.Fatalf("lastTurnError = %q, %v, want it to say the limit has reset", past.LastTurnError, err)
+	}
+	current, err := svc.Get(context.Background(), "mer-2")
+	if err != nil || current.LastTurnError != limit {
+		t.Fatalf("lastTurnError = %q, %v, want the limit as it is", current.LastTurnError, err)
 	}
 }
 
@@ -4430,8 +4467,36 @@ func TestResumeAgentMapsManagerModeToServiceView(t *testing.T) {
 	}
 }
 
+type disarmingStore struct {
+	*fakeStore
+	disarmed []domain.SessionID
+	err      error
+}
+
+func (s *disarmingStore) DisarmSessionAutoResume(_ context.Context, id domain.SessionID) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.disarmed = append(s.disarmed, id)
+	return nil
+}
+
+// A stop that cannot cancel the scheduled usage-limit resume fails before it
+// stops the agent, so sending it again cancels it.
+func TestExitAgentFailsWhenItCannotCancelTheScheduledResume(t *testing.T) {
+	st := &disarmingStore{fakeStore: newFakeStore(), err: errors.New("database is locked")}
+	fc := &fakeCommander{restoreResult: sessionmanager.RestoreResult{Session: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}}}
+	svc := &Service{manager: fc, store: st}
+	if _, err := svc.ExitAgent(context.Background(), "mer-1"); err == nil {
+		t.Fatal("ExitAgent succeeded without cancelling the scheduled resume")
+	}
+	if len(fc.exited) != 0 {
+		t.Fatalf("exit calls = %v, want the agent left running", fc.exited)
+	}
+}
+
 func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {
-	st := newFakeStore()
+	st := &disarmingStore{fakeStore: newFakeStore()}
 	rec := domain.SessionRecord{
 		ID:        "mer-1",
 		ProjectID: "mer",
@@ -4451,6 +4516,12 @@ func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {
 	}
 	if len(fc.exited) != 1 || fc.exited[0] != "mer-1" {
 		t.Fatalf("exit calls = %v", fc.exited)
+	}
+	// A person stopped the agent, so a usage-limit resume must not start it again.
+	// Before the stop, and again once the agent is down for a turn that
+	// failed on its limit meanwhile.
+	if len(st.disarmed) != 2 || st.disarmed[0] != "mer-1" || st.disarmed[1] != "mer-1" {
+		t.Fatalf("scheduled resumes cancelled for %v, want mer-1 twice", st.disarmed)
 	}
 }
 
@@ -6164,7 +6235,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, time.Time{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6222,7 +6293,7 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, time.Time{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}

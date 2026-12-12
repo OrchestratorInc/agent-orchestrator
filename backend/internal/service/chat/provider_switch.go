@@ -157,6 +157,9 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return result, err
 	}
+	if request.ResumeTurnID != "" {
+		s.endScheduledResume(ctx, id, request.ResumeTurnID)
+	}
 	// Read the position before another switch can commit. A metadata read failure
 	// cannot change the outcome of a message the daemon has already accepted.
 	record, sessionErr := s.requireChatSession(ctx, id)
@@ -170,6 +173,24 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		}
 	}
 	return result, nil
+}
+
+// endScheduledResume cancels the usage-limit resume scheduled for a request
+// another agent has now taken over. The schedule is left alone until then, so
+// a switch that fails has nothing to put back, and cannot undo a person's own
+// choice. A cancellation that fails is safe: the message just sent is newer
+// than the request, so its resume stops before it sends anything.
+func (s *Service) endScheduledResume(ctx context.Context, id domain.SessionID, turnID string) {
+	// The message is accepted, so a request cancelled since does not stop this.
+	ctx = context.WithoutCancel(ctx)
+	store, ok := s.store.(usageLimitStore)
+	source, err := s.store.TurnByID(ctx, turnID)
+	if !ok || err != nil || source.UsageLimit == nil || !source.UsageLimit.AutoResume {
+		return
+	}
+	if err := store.SetTurnAutoResume(ctx, source.ConversationID, turnID, nil, false, ""); err != nil {
+		s.log.Warn("cancel the scheduled resume of a request resumed on another agent", "session", id, "turn", turnID, "error", err)
+	}
 }
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
@@ -474,6 +495,18 @@ func (s *Service) lockProviderSwitch(ctx context.Context, id domain.SessionID) (
 		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// tryLockProviderSwitch takes the session's switch lock only if no switch holds it.
+func (s *Service) tryLockProviderSwitch(id domain.SessionID) (func(), bool) {
+	value, _ := s.providerSwitches.LoadOrStore(id, make(chan struct{}, 1))
+	slot, _ := value.(chan struct{})
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	default:
+		return nil, false
 	}
 }
 

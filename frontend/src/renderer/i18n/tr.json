@@ -4096,6 +4096,7 @@
 	"displayStatus.exited": "Sona erdi",
 	"displayStatus.noSignal": "Sinyal yok",
 	"displayStatus.interrupted": "Kesintiye uğradı",
+	"displayStatus.usageLimit": "Kullanım sınırı",
 	"displayStatus.idle": "Boşta",
 	"displayStatus.fixingCiFailures": "CI hataları düzeltiliyor",
 	"displayStatus.addressingComments": "Yorumlar ele alınıyor",

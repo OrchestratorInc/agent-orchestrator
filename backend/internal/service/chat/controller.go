@@ -3842,11 +3842,31 @@ func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
 // projectEvent archives one normalized provider event and applies its durable
 // projection in the same SQLite transaction.
 func (c *Controller) projectEvent(ctx context.Context, event ports.ChatEvent) (bool, bool, error) {
-	projected, err := c.archive(ctx, event, func(txCtx context.Context) error { return c.apply(txCtx, event) })
+	limited, resetsAt := "", time.Time{}
+	projected, err := c.archive(ctx, event, func(txCtx context.Context) error {
+		var err error
+		if limited, resetsAt, err = c.firstUsageLimitFailure(txCtx, event); err != nil {
+			return err
+		}
+		if err := c.apply(txCtx, event); err != nil {
+			return err
+		}
+		// Scheduled with the failure itself, so a crash after the commit cannot
+		// lose it; confirmUsageLimitResume takes it back when the prompt cannot
+		// resume.
+		if armer, ok := c.store.(usageLimitArmer); ok && limited != "" {
+			return armer.ArmUsageLimitedTurn(txCtx, c.conversation.ID, limited, resetsAt)
+		}
+		return nil
+	})
 	if err != nil || !projected {
 		return projected, false, err
 	}
-	return true, c.applyCommittedTurnLifecycle(event), nil
+	lifecycle := c.applyCommittedTurnLifecycle(event)
+	if limited != "" {
+		c.confirmUsageLimitResume(ctx, limited)
+	}
+	return true, lifecycle, nil
 }
 
 // archive records event in the provider archive and runs project in the same

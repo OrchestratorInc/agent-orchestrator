@@ -3505,6 +3505,7 @@
 	"displayStatus.exited": "終了済み",
 	"displayStatus.noSignal": "シグナルなし",
 	"displayStatus.interrupted": "中断",
+	"displayStatus.usageLimit": "利用上限",
 	"displayStatus.idle": "アイドル",
 	"displayStatus.fixingCiFailures": "CIエラーを修正中",
 	"displayStatus.addressingComments": "コメント対応中",

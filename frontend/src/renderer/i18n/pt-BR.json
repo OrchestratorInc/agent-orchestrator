@@ -3582,6 +3582,7 @@
 	"displayStatus.exited": "Encerrado",
 	"displayStatus.noSignal": "Sem sinal",
 	"displayStatus.interrupted": "Interrompido",
+	"displayStatus.usageLimit": "Limite de uso",
 	"displayStatus.idle": "Ocioso",
 	"displayStatus.fixingCiFailures": "Corrigindo falhas de CI",
 	"displayStatus.addressingComments": "Respondendo comentários",

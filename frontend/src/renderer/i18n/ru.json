@@ -4170,6 +4170,7 @@
 	"displayStatus.exited": "Завершено",
 	"displayStatus.noSignal": "Нет сигнала",
 	"displayStatus.interrupted": "Прервано",
+	"displayStatus.usageLimit": "Лимит использования",
 	"displayStatus.idle": "Бездействует",
 	"displayStatus.fixingCiFailures": "Исправление ошибок CI",
 	"displayStatus.addressingComments": "Работа с комментариями",
