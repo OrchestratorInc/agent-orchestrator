@@ -4686,12 +4686,16 @@ function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) 
 	const { t } = useTranslation();
 	const kit = useMenuKit();
 	const connected = useConnectedHosts();
-	const local = useWorkspaceQuery().data ?? [];
-	const remote = useRemoteWorkspaces().data ?? [];
+	const localQuery = useWorkspaceQuery();
+	const remoteQuery = useRemoteWorkspaces();
+	const local = localQuery.data ?? [];
+	const remote = remoteQuery.data ?? [];
 	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
 	if (!workspace.repoKey || !workspace.repo) return null;
 	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
-	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host));
+	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
+		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
+	));
 	if (candidates.length === 0) return null;
 	const repo = workspace.repo;
 	return (

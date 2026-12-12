@@ -22,6 +22,9 @@ func TestTransferRepoKey(t *testing.T) {
 }
 
 func TestCloneURLDropsSecrets(t *testing.T) {
+	if raw := "https://user:part/other@github.com/acme/web"; CloneURL(raw) != "" || TransferRepoKey(raw) != "" {
+		t.Fatal("ambiguous userinfo must be omitted")
+	}
 	for _, tc := range []struct{ in, want string }{
 		{"https://me:secret@github.com/acme/web.git", "https://github.com/acme/web.git"},
 		{"https://secret@github.com:8443/acme/web.git?token=secret#secret", "https://github.com:8443/acme/web.git"},

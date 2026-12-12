@@ -118,6 +118,9 @@ func CloneURL(origin string) string {
 		rest = rest[:i]
 	}
 	authority, path, hasPath := strings.Cut(rest, "/")
+	if at := strings.LastIndexByte(path, '@'); at > 0 && !strings.HasPrefix(path, "@") && !strings.EqualFold(scheme, "file") {
+		return ""
+	}
 	if i := strings.LastIndex(authority, "@"); i >= 0 {
 		user, _, _ := strings.Cut(authority[:i], ":")
 		authority = authority[i+1:]

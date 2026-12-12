@@ -107,11 +107,20 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 		if (step === "receive" && (error instanceof Unreachable || code === "TRANSFER_UNCONFIRMED")) throw new MoveError(message, step, false, "RECEIVE_UNCONFIRMED", transferId);
 		// Another app moving this session may have delivered it while this copy failed.
 		const delivered = step === "copy" && transfer
-			? await receiveUnlessNotCopied(target.client, target.projectId, transfer, target.label).catch((recoveryError: unknown) => {
-				throw new MoveError(recoveryError instanceof Error ? recoveryError.message : message, "receive", false, "RECEIVE_UNCONFIRMED", transferId);
+			? await receiveUnlessNotCopied(target.client, target.projectId, transfer, target.label).catch(async (recoveryError: unknown) => {
+				const refusal = recoveryError instanceof Error ? apiErrorCode(recoveryError.cause) : undefined;
+				const detail = recoveryError instanceof Error ? recoveryError.message : message;
+				if (!refusal || refusal === "TRANSFER_UNCONFIRMED" || recoveryError instanceof Unreachable) {
+					throw new MoveError(detail, "receive", false, "RECEIVE_UNCONFIRMED", transferId);
+				}
+				const outcome = await cancelMove(source, transferId, target);
+				throw new MoveError(detail, "receive", outcome === "running", outcome === "pending" ? "RECEIVE_UNCONFIRMED" : refusal, transferId);
 			})
 			: undefined;
-		if (!delivered) throw new MoveError(message, step, await cancelMove(source, transferId), code, transferId);
+		if (!delivered) {
+			const outcome = await cancelMove(source, transferId, transfer ? target : undefined);
+			throw new MoveError(message, step, outcome === "running", transfer && outcome === "pending" ? "RECEIVE_UNCONFIRMED" : code, transferId);
+		}
 		({ sessionId, warnings, resumed } = delivered);
 	}
 	input.onStep?.("commit");
@@ -130,7 +139,8 @@ async function checkDestinationAgent(target: MoveInput["target"], agent: string 
 	if (!agent) return undefined;
 	const res = await target.client.POST("/api/v1/agents/readiness/ensure", { body: { purpose: "launch", agentIds: [agent] } }).catch(() => undefined);
 	const ready = res?.data?.agents?.find((snapshot) => snapshot.id === agent);
-	const name = ready?.label || agent;
+	if (!ready) throw new MoveError(`Could not check ${agent} on ${target.label}. Try again.`, "prepare", true);
+	const name = ready.label || agent;
 	if (ready?.installation?.state === "not_installed") throw new MoveError(`${name} is not installed on ${target.label}. Install it there, then move the session.`, "prepare", true, "AGENT_NOT_INSTALLED");
 	if (ready?.authentication?.state === "unauthorized") throw new MoveError(notSignedIn(name, target.label), "prepare", true, "AGENT_AUTH_REQUIRED");
 	return name;
@@ -160,12 +170,24 @@ async function recordedDestination(target: MoveInput["target"]): Promise<Destina
 	return { hostId: identity.data.hostId, label: name || target.label, projectId: target.projectId };
 }
 
-/** Forgets the move on the source and resumes its agent. True when the agent runs there again. */
-export async function cancelMove(source: MoveInput["source"], transferId: string): Promise<boolean> {
-	const path = { params: { path: { sessionId: source.sessionId } } };
-	await source.client.POST("/api/v1/sessions/{sessionId}/transfer/cancel", { ...path, body: { transferId } }).catch(() => undefined);
-	return source.client.POST("/api/v1/sessions/{sessionId}/resume-agent", path).then(
-		// A refusal before the agent stopped leaves it running.
+export async function cancelMove(source: MoveInput["source"], transferId: string, target?: MoveInput["target"]) {
+	try {
+		if (target) {
+			const blocked = await target.client.POST("/api/v1/sessions/transfer/{transferId}/cancel", { params: { path: { transferId } } });
+			if (blocked.error) return "pending";
+		}
+		const cancelled = await source.client.POST("/api/v1/sessions/{sessionId}/transfer/cancel", {
+			params: { path: { sessionId: source.sessionId } }, body: { transferId },
+		});
+		if (cancelled.error) return "pending";
+	} catch {
+		return "pending";
+	}
+	return await resumeSource(source) ? "running" : "stopped";
+}
+
+export async function resumeSource(source: MoveInput["source"]): Promise<boolean> {
+	return source.client.POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: source.sessionId } } }).then(
 		(res) => !res.error || apiErrorCode(res.error) === "AGENT_NOT_EXITED",
 		() => false,
 	);
