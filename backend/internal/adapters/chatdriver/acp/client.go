@@ -1469,7 +1469,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	// re-sends in full on every update.
 	output, outputCut := commanddetail.TailChars(output, commanddetail.MaxOutputChars)
 	var content any = contentWithoutImageData(tool.content)
-	wsQuery, wsURLs := webSearchActionDetail(tool.rawOutput)
+	wsQuery, wsURLs := webSearchActionDetail(tool.kind, tool.rawOutput)
 	if len(tool.content) == 0 && len(wsURLs) > 0 {
 		content = []map[string]any{{
 			"type":    "content",
@@ -1797,10 +1797,15 @@ func toolOutputText(raw any) string {
 }
 
 const maxWebSearchURLs = 20
+const maxWebSearchQueryBytes = 1024
+const maxWebSearchURLBytes = 2048
 
 // webSearchActionDetail extracts the search query and bounded deduplicated
 // source URLs from an ACP tool's rawOutput.action object (used by Grok web search).
-func webSearchActionDetail(raw any) (string, []string) {
+func webSearchActionDetail(toolKind acpsdk.ToolKind, raw any) (string, []string) {
+	if toolKind != acpsdk.ToolKindFetch && toolKind != acpsdk.ToolKindSearch {
+		return "", nil
+	}
 	rawMap, ok := raw.(map[string]any)
 	if !ok {
 		return "", nil
@@ -1809,37 +1814,34 @@ func webSearchActionDetail(raw any) (string, []string) {
 	if action == nil {
 		return "", nil
 	}
-	if kind, _ := action["type"].(string); kind != "" {
-		switch strings.ToLower(kind) {
-		case "search", "web_search", "websearch", "open_page", "openpage", "find_in_page", "findinpage":
-		default:
-			return "", nil
-		}
+	kind, ok := action["type"].(string)
+	if !ok {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "search", "web_search", "websearch":
+	default:
+		return "", nil
 	}
 	var query string
 	if q, ok := action["query"].(string); ok {
-		query = strings.TrimSpace(q)
+		query = cappedWebSearchQuery(q)
 	}
 	if query == "" {
 		if queries, ok := action["queries"].([]any); ok {
 			for _, item := range queries {
 				if q, ok := item.(string); ok && strings.TrimSpace(q) != "" {
-					query = strings.TrimSpace(q)
+					query = cappedWebSearchQuery(q)
 					break
 				}
 			}
-		}
-	}
-	if query == "" {
-		if u, ok := action["url"].(string); ok {
-			query = strings.TrimSpace(u)
 		}
 	}
 	seen := make(map[string]struct{})
 	var urls []string
 	addURL := func(rawURL string) {
 		u := strings.TrimSpace(rawURL)
-		if u == "" || len(urls) >= maxWebSearchURLs {
+		if u == "" || len(urls) >= maxWebSearchURLs || len(u) > maxWebSearchURLBytes {
 			return
 		}
 		lower := strings.ToLower(u)
@@ -1878,6 +1880,14 @@ func webSearchActionDetail(raw any) (string, []string) {
 		addURL(u)
 	}
 	return query, urls
+}
+
+func cappedWebSearchQuery(query string) string {
+	query = strings.TrimSpace(query)
+	if len(query) <= maxWebSearchQueryBytes {
+		return query
+	}
+	return commanddetail.Head(query, maxWebSearchQueryBytes-3) + "..."
 }
 
 // rawCommandFromInput extracts the verbatim shell command from a tool's
