@@ -42,10 +42,19 @@ func startMCPTestClient(t *testing.T) func(string) string {
 		if _, err := io.WriteString(inW, line+"\n"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		if !replies.Scan() {
-			t.Fatalf("no reply to %s: %v", line, replies.Err())
+		for replies.Scan() {
+			var reply struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal(replies.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.ID != nil {
+				return replies.Text()
+			}
 		}
-		return replies.Text()
+		t.Fatalf("no reply to %s: %v", line, replies.Err())
+		return ""
 	}
 
 	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`)
@@ -72,7 +81,7 @@ func TestComputerUsesSessionBindingAndDriverArguments(t *testing.T) {
 		case "/api/v1/computer-use/agent-tools":
 			_, _ = io.WriteString(w, `{"tools":[{"name":"run_steps","inputSchema":{"type":"object"}}]}`)
 		case "/api/v1/computer-use/sessions/ao-1/target":
-			_, _ = io.WriteString(w, `{"target":"h_mac"}`)
+			_, _ = io.WriteString(w, `{"target":"h_moved"}`)
 		case "/api/v1/computer-use/call":
 			var got struct {
 				SessionID, Tool, Target string

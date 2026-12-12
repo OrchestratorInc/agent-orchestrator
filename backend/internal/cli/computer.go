@@ -3,11 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 )
 
 func newComputerCommand(c *commandContext) *cobra.Command {
@@ -20,8 +19,7 @@ func newComputerCommand(c *commandContext) *cobra.Command {
   ao computer get_window_state --input '{"pid":123,"window_id":456}'`,
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			session := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-			if session == "" {
+			if callerSession() == "" {
 				return usageError{errors.New("ao computer requires an Orchestrator session")}
 			}
 			ctx := cmd.Context()
@@ -38,13 +36,7 @@ func newComputerCommand(c *commandContext) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				var binding struct {
-					Target string `json:"target"`
-				}
-				if err := c.getJSON(ctx, "computer-use/sessions/"+url.PathEscape(session)+"/target", &binding); err != nil {
-					return err
-				}
-				request := map[string]any{"tool": args[0], "arguments": fields, "sessionId": session, "target": binding.Target}
+				request := mcpserver.ComputerCall(args[0], fields)
 				if err := c.postJSON(ctx, "computer-use/call", request, &out); err != nil {
 					return err
 				}
