@@ -18,7 +18,9 @@ import (
 // transferCommander moves sessions between machines. Production delegates to
 // Session Manager; focused fakes need not implement it.
 type transferCommander interface {
+	ConfirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
+	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
 	StoreTransferArchive(transferID string, r io.Reader) error
@@ -113,6 +115,15 @@ func (s *Service) CancelTransfer(ctx context.Context, id domain.SessionID, trans
 	return transferError(tc.CancelTransfer(ctx, id, transferID))
 }
 
+// CancelReceive blocks a late receive before the source resumes.
+func (s *Service) CancelReceive(ctx context.Context, transferID string) error {
+	tc, err := s.transfers()
+	if err != nil {
+		return err
+	}
+	return transferError(tc.CancelReceive(ctx, transferID))
+}
+
 // TransferArchivePath is the file session id's prepared transfer carries.
 func (s *Service) TransferArchivePath(id domain.SessionID, transferID string) (string, error) {
 	tc, err := s.transfers()
@@ -143,19 +154,23 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	}
 	orchestrator, _, err := tc.ProjectOrchestrator(ctx, projectID)
 	if err != nil {
-		return domain.Session{}, false, nil, err
+		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 	}
 	// Starting an orchestrator holds this lock too, so the project gets only one.
 	unlock := func() {}
 	if t.Kind == domain.KindOrchestrator {
 		unlock = s.lockOrchestratorProject(projectID)
 	}
-	rec, err := tc.ReceiveTransfer(ctx, projectID, t, transferResumeNote(t, orchestrator))
+	prompt := transferResumeNote(t, orchestrator)
+	rec, err := tc.ReceiveTransfer(ctx, projectID, t, prompt)
 	unlock()
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
 	}
 	resumed = t.Native != nil && rec.Metadata.AgentSessionID == t.Native.NativeID
+	if resumed && rec.Harness == domain.HarnessClaudeCode && !tc.ConfirmClaudeResume(ctx, rec, prompt) {
+		return domain.Session{}, false, nil, transferError(sessionmanager.ErrTransferUnconfirmed)
+	}
 	// A carried conversation resumes in the terminal; a session that was in Chat goes back to Chat.
 	if t.Mode == domain.SessionModeChat && t.Native != nil {
 		if err := s.switchMovedSessionToChat(ctx, rec.ID); err != nil {

@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -256,6 +257,17 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 	}
 }
 
+func TestCancelReceivePreventsLateLaunch(t *testing.T) {
+	m, _, _, _ := newMoveManager(t)
+	if err := m.CancelReceive(ctx, "trfirst00"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.ReceiveTransfer(ctx, "web", domain.SessionTransfer{TransferID: "trfirst00", HeadSHA: strings.Repeat("a", 40)}, "")
+	if !errors.Is(err, ErrTransferUnsupported) || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("late receive: %v", err)
+	}
+}
+
 func TestCommitAfterKeepItHereLeavesTheSessionRunning(t *testing.T) {
 	m, store, ws, rt := newMoveManager(t)
 	if _, err := m.PrepareTransfer(ctx, "mer-1", "trfirst00", toB, false); err != nil {
@@ -375,7 +387,8 @@ func TestLockTransferWaitsItsTurn(t *testing.T) {
 }
 
 func TestReceiveTransferWithoutAConversationStartsFromTheNote(t *testing.T) {
-	m, store, _, _ := newMoveManager(t)
+	m, store, ws, _ := newMoveManager(t)
+	ws.head = strings.Repeat("a", 40)
 	agent := &recordingAgent{}
 	m.agents = singleAgent{agent: agent}
 	origin := "https://github.com/o/r"
@@ -386,6 +399,9 @@ func TestReceiveTransferWithoutAConversationStartsFromTheNote(t *testing.T) {
 	}, "resume where you stopped")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := m.CancelReceive(ctx, "trrecv001"); !errors.Is(err, ErrTransferUnconfirmed) {
+		t.Fatalf("cancel after receive: %v", err)
 	}
 	if rec.Harness != domain.HarnessCodex || agent.lastLaunch.Prompt != "NOTE" {
 		t.Fatalf("received %s with prompt %q; want codex with the handoff note", rec.Harness, agent.lastLaunch.Prompt)
@@ -455,11 +471,15 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(side, "subagents"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		line, err := json.Marshal(map[string]string{"cwd": folder})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.PrepareTransfer(ctx, "mer-1", "trmoved00", toB, false); err != nil {
+		if err := os.WriteFile(transcript, line, 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if transfer, err := m.PrepareTransfer(ctx, "mer-1", "trmoved00", toB, false); err != nil || transfer.Native == nil {
+			t.Fatalf("missing native export: %v", err)
 		}
 		done := toB
 		done.SessionID, done.Resumed = "web-9", resumed
@@ -531,5 +551,33 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	// No conversation came, so Chat starts from the handoff note.
 	if !slices.Contains(chat.turns, "NOTE") {
 		t.Fatalf("chat turns = %q; want the handoff note", chat.turns)
+	}
+}
+
+func TestTransferTranscriptCleanupIsBoundToExport(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "abc.jsonl")
+	other := filepath.Join(t.TempDir(), "abc.jsonl")
+	for _, p := range []string{path, other} {
+		if err := os.WriteFile(p, []byte(`{"type":"user","sessionId":"abc","timestamp":"2026-01-01T10:00:00Z","message":{"content":"resume here"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hasTransferPrompt(path, "abc", "resume here", time.Time{}) || hasTransferPrompt(path, "abc", "resume here", time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
+		t.Fatal("must confirm only new resume turns")
+	}
+	if err := recordExportedTranscript(filepath.Join(dir, "archive"), nativetransfer.Manifest{SourceProjectDir: dir, NativeID: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := removeMovedConversation(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("export still present: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal(err)
 	}
 }

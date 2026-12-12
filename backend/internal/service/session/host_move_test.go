@@ -101,6 +101,8 @@ func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/transfer/") && strings.HasSuffix(r.URL.Path, "/cancel"):
+		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/api/v1/sessions/transfer/receive":
 		var in struct {
 			ProjectID string `json:"projectId"`

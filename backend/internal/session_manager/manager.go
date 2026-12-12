@@ -1179,6 +1179,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
 		// A moved conversation resumes in its CLI's terminal.
 		cfg.RequestedMode = domain.SessionModeTUI
+	} else if cfg.Transfer != nil && cfg.Transfer.FallbackPrompt != "" {
+		cfg.Prompt = cfg.Transfer.FallbackPrompt
 	}
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
@@ -1710,6 +1712,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.cleanupArtifactDir(id)
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	if cfg.Transfer != nil && cfg.Transfer.ExpectedHead != "" {
+		git, ok := m.workspace.(ports.WorkspaceTransfer)
+		var tip string
+		if ok {
+			tip, err = git.RevParse(ctx, ws.Path, "HEAD")
+		}
+		if err != nil || tip != cfg.Transfer.ExpectedHead {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, errors.Join(ports.ErrTransferBranchDiverged, err))
+		}
 	}
 	if cfg.Transfer != nil {
 		// A moved session's work goes into this worktree next. Recording it keeps

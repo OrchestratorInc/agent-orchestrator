@@ -72,16 +72,13 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if !ok {
 			continue
 		}
-		_, name, _ = strings.Cut(name, "\t")
+		link, name, _ := strings.Cut(name, "\t")
+		staged, _, _ := strings.Cut(link, " ")
 		dir := filepath.Join(path, filepath.FromSlash(name))
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 			continue // Not checked out.
 		}
 		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--ignore-submodules=none")
-		if err != nil {
-			return err
-		}
-		unpushed, err := w.run(ctx, w.binary, "-C", dir, "rev-list", "--max-count=1", "HEAD", "--not", "--remotes")
 		if err != nil {
 			return err
 		}
@@ -91,8 +88,14 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		}
 		// A shallow clone lists the commits it fetched, which no remote branch here may hold.
 		fetched, _ := os.ReadFile(filepath.Join(strings.TrimSpace(string(gitDir)), "shallow"))
-		if len(status) > 0 || !strings.Contains(string(fetched), strings.TrimSpace(string(unpushed))) {
+		if len(status) > 0 {
 			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+		}
+		for _, tip := range []string{"HEAD", staged} {
+			unpushed, err := w.run(ctx, w.binary, "-C", dir, "rev-list", "--max-count=1", tip, "--not", "--remotes")
+			if err != nil || (len(unpushed) > 0 && !bytes.Contains(fetched, bytes.TrimSpace(unpushed))) {
+				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+			}
 		}
 		if err := w.checkSubmodules(ctx, dir); err != nil {
 			return err
@@ -348,9 +351,17 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 			return errors.Errorf("%w: %s", ports.ErrTransferBranchDiverged, branch)
 		}
 	}
-	// Refuses a branch checked out in a worktree, which a spawn could not use anyway.
-	_, err = w.run(ctx, w.binary, "-C", repo, "branch", "--force", "--no-track", branch, head)
-	return err
+	records, err := w.listRecords(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if conflict, ok := findWorktreeByBranch(records, branch); ok {
+		return errors.Errorf("%w: %q is checked out at %q", ErrBranchCheckedOutElsewhere, branch, conflict.Path)
+	}
+	if _, err = w.run(ctx, w.binary, "-C", repo, "update-ref", local, head, current); err != nil {
+		return errors.Errorf("%w: %s: %w", ports.ErrTransferBranchDiverged, branch, err)
+	}
+	return nil
 }
 
 // RevParse resolves a ref in the repository.

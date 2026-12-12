@@ -117,3 +117,9 @@ func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (*receivingCommander) CancelReceive(context.Context, string) error { return nil }
+
+func (*receivingCommander) ConfirmClaudeResume(context.Context, domain.SessionRecord, string) bool {
+	return true
+}

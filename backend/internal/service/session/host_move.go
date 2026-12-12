@@ -51,9 +51,10 @@ type HostMoveStatus struct {
 }
 
 type hostMoveRun struct {
-	mu     sync.Mutex
-	status HostMoveStatus
-	cancel chan struct{}
+	mu          sync.Mutex
+	status      HostMoveStatus
+	cancel      chan struct{}
+	pendingHost hostcall.Host
 }
 
 func (r *hostMoveRun) get() HostMoveStatus {
@@ -151,9 +152,27 @@ func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error
 	if !found || !moved.Pending() {
 		return apierr.NotFound("NO_MOVE", "This session has no unfinished move.")
 	}
+	value, ok := s.hostMoves.Load(id)
+	if !ok {
+		return apierr.Unavailable("RECEIVE_UNCONFIRMED", "Run the move again to reconnect to the destination.")
+	}
+	run, _ := value.(*hostMoveRun)
+	run.mu.Lock()
+	host, tid := run.pendingHost, run.status.TransferID
+	run.mu.Unlock()
+	if host.HostID != moved.HostID || tid != moved.TransferID {
+		return apierr.Unavailable("RECEIVE_UNCONFIRMED", "Run the move again to verify the destination.")
+	}
+	mover := hostMover{in: HostMoveRequest{Destination: host}, client: hostcall.NewClient(http.DefaultClient, 0)}
+	if err := mover.blockReceive(ctx, tid); err != nil {
+		return err
+	}
 	if err := s.CancelTransfer(ctx, id, moved.TransferID); err != nil {
 		return err
 	}
+	run.mu.Lock()
+	run.pendingHost = hostcall.Host{}
+	run.mu.Unlock()
 	if _, err := s.ResumeAgent(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
 		return err
 	}
@@ -168,7 +187,12 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 	m := hostMover{s: s, id: id, in: in, run: run, client: hostcall.NewClient(http.DefaultClient, 0)}
 	fail := func(err error) {
 		message, code := err.Error(), apiCode(err)
-		run.set(func(st *HostMoveStatus) { st.State, st.Error, st.Code = "failed", message, code })
+		run.set(func(st *HostMoveStatus) {
+			st.State, st.Error, st.Code = "failed", message, code
+			if code == "RECEIVE_UNCONFIRMED" {
+				run.pendingHost = in.Destination
+			}
+		})
 		logger.Warn("host move failed", "session", id, "destination", in.Destination.Label, "code", code, "error", message)
 	}
 	for {
@@ -268,7 +292,7 @@ func (m *hostMover) move(ctx context.Context) error {
 				var recoveryErr error
 				received, recoveryErr = m.receiveUnlessNotCopied(ctx, t)
 				if recoveryErr != nil {
-					return apierr.Unavailable("RECEIVE_UNCONFIRMED", recoveryErr.Error())
+					err = recoveryErr
 				}
 			}
 		}
@@ -280,6 +304,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	if received == nil {
 		if apiCode(err) == "RECEIVE_UNCONFIRMED" {
 			return err
+		}
+		if blockErr := m.blockReceive(ctx, t.TransferID); blockErr != nil {
+			return blockErr
 		}
 		return m.cancelAndResume(ctx, t.TransferID, m.describe(err, agentName))
 	}
@@ -313,9 +340,18 @@ func notSignedIn(agent, host string) string {
 	return agent + " isn't signed in on " + host + ". Sign in there, then move the session."
 }
 
+func (m *hostMover) blockReceive(ctx context.Context, transferID string) error {
+	if err := m.call(ctx, http.MethodPost, "/api/v1/sessions/transfer/"+transferID+"/cancel", nil, nil, time.Minute); err != nil {
+		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
+	}
+	return nil
+}
+
 // cancelAndResume forgets the move here and resumes the agent, so nothing is lost.
 func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, cause error) error {
-	_ = m.s.CancelTransfer(ctx, m.id, transferID)
+	if err := m.s.CancelTransfer(ctx, m.id, transferID); err != nil {
+		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
+	}
 	_, err := m.s.ResumeAgent(ctx, m.id)
 	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"
 	m.run.set(func(st *HostMoveStatus) { st.SourceRunning = running })
@@ -354,9 +390,8 @@ func (m *hostMover) checkAgent(ctx context.Context, agent string) (string, error
 		} `json:"agents"`
 	}
 	body := map[string]any{"purpose": "launch", "agentIds": []string{agent}}
-	// An older AO without this check still gets the move; receive refuses an agent it cannot run.
 	if err := m.call(ctx, http.MethodPost, "/api/v1/agents/readiness/ensure", body, &out, time.Minute); err != nil {
-		return agent, nil //nolint:nilerr // the check is best effort, as in the app
+		return agent, err
 	}
 	for _, ready := range out.Agents {
 		if ready.ID != agent {
@@ -374,7 +409,7 @@ func (m *hostMover) checkAgent(ctx context.Context, agent string) (string, error
 		}
 		return name, nil
 	}
-	return agent, nil
+	return agent, apierr.Unavailable("TRANSFER_UNAVAILABLE", "Could not verify "+agent+" on "+m.label()+".")
 }
 
 func (m *hostMover) copyArchive(ctx context.Context, transferID string) error {

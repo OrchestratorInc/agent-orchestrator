@@ -21,6 +21,7 @@ import (
 // focused SessionService fakes need not implement it.
 type sessionTransferService interface {
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
+	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
 	StoreTransferArchive(transferID string, r io.Reader) error
@@ -204,6 +205,18 @@ func (c *SessionsController) putTransferArchive(w http.ResponseWriter, r *http.R
 	}
 	body := http.MaxBytesReader(w, r.Body, sessionmanager.MaxTransferArchiveBytes)
 	if err := svc.StoreTransferArchive(chi.URLParam(r, "transferId"), body); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *SessionsController) cancelReceive(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.transferService(w, r, "POST", "/api/v1/sessions/transfer/{transferId}/cancel")
+	if !ok {
+		return
+	}
+	if err := svc.CancelReceive(r.Context(), chi.URLParam(r, "transferId")); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}

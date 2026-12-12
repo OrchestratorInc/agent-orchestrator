@@ -312,6 +312,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
 	r.Put("/sessions/transfer/{transferId}/archive", c.putTransferArchive)
+	r.Post("/sessions/transfer/{transferId}/cancel", c.cancelReceive)
 	r.Post("/sessions/transfer/receive", c.receiveTransfer)
 	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
 	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)

@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -388,6 +389,9 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 		}
 		write = func(w io.Writer) (domain.SessionTransferNative, error) {
 			manifest, err := nativetransfer.ExportClaude(ctx, w, opts)
+			if err == nil {
+				err = recordExportedTranscript(archive, manifest)
+			}
 			return domain.SessionTransferNative{NativeID: manifest.NativeID, SourceCwd: manifest.SourceCwd, CLIVersion: manifest.CLIVersion}, err
 		}
 	case domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessCursor:
@@ -435,25 +439,104 @@ func (m *Manager) claudeConversation(ctx context.Context, rec domain.SessionReco
 	return nativetransfer.ClaudeExportOptions{ConfigDir: configDir, NativeID: nativeID, Cwd: rec.Metadata.WorkspacePath}, nil
 }
 
-// removeMovedConversation deletes this computer's copy of a conversation the
-// destination resumed: the transcript and its side folder.
-func (m *Manager) removeMovedConversation(ctx context.Context, rec domain.SessionRecord) {
-	if rec.Harness != domain.HarnessClaudeCode {
-		return
+type exportedTranscript struct {
+	Path     string
+	Size     int64
+	Modified time.Time
+}
+
+func recordExportedTranscript(archive string, manifest nativetransfer.Manifest) error {
+	path := filepath.Join(manifest.SourceProjectDir, manifest.NativeID+".jsonl")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
-	if err == nil {
-		var opts nativetransfer.ClaudeExportOptions
-		if opts, err = m.claudeConversation(ctx, rec, project); err == nil {
-			var path string
-			if path, _, _, err = nativetransfer.ClaudeTranscript(ctx, opts); err == nil {
-				err = errors.Join(os.RemoveAll(strings.TrimSuffix(path, ".jsonl")), os.Remove(path))
-			}
-		}
+	return writeFileAtomic(filepath.Join(filepath.Dir(archive), "transcript.json"), exportedTranscript{Path: path, Size: info.Size(), Modified: info.ModTime()})
+}
+
+func removeMovedConversation(dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, "transcript.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	if err != nil {
-		m.logger.Warn("transfer: could not remove the moved conversation here", "sessionID", rec.ID, "error", err)
+		return err
 	}
+	var saved exportedTranscript
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	info, err := os.Lstat(saved.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !strings.HasSuffix(saved.Path, ".jsonl") || info.Size() != saved.Size || !info.ModTime().Equal(saved.Modified) {
+		return errors.New("the exported transcript changed")
+	}
+	if err := os.RemoveAll(strings.TrimSuffix(saved.Path, ".jsonl")); err != nil {
+		return err
+	}
+	return os.Remove(saved.Path)
+}
+
+// ConfirmClaudeResume waits for the moved prompt in this worktree's transcript.
+func (m *Manager) ConfirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool {
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return false
+	}
+	opts, err := m.claudeConversation(ctx, rec, project)
+	if err != nil || !filepath.IsLocal(opts.NativeID) || filepath.Base(opts.NativeID) != opts.NativeID {
+		return false
+	}
+	name, err := nativetransfer.ClaudeProjectDirName(opts.Cwd)
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(opts.ConfigDir, "projects", name, opts.NativeID+".jsonl")
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	var checked int64
+	for {
+		if info, err := os.Stat(path); err == nil && info.Size() != checked {
+			checked = info.Size()
+			if hasTransferPrompt(path, opts.NativeID, prompt, rec.CreatedAt) {
+				return true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+func hasTransferPrompt(path, nativeID, prompt string, since time.Time) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	scan := bufio.NewScanner(f)
+	scan.Buffer(nil, int(MaxTransferArchiveBytes))
+	for scan.Scan() {
+		var event struct {
+			Type      string
+			SessionID string
+			Timestamp time.Time
+			Message   struct{ Content string }
+		}
+		if json.Unmarshal(scan.Bytes(), &event) == nil && event.Type == "user" && event.SessionID == nativeID && !event.Timestamp.Before(since) && strings.Contains(event.Message.Content, prompt) {
+			return true
+		}
+	}
+	return false
 }
 
 // archiveMovedWorktree removes a worktree Kill kept for its uncommitted work.
@@ -555,10 +638,38 @@ func (m *Manager) openTransferArchive(transferID string, archive domain.SessionT
 	return unpackTransfer(f, dir)
 }
 
-// ReceiveTransfer starts a session here that continues a transfer prepared
-// on another machine. prompt is the first turn of the resumed conversation.
-// A retry with the same transfer id waits for a running attempt and returns the
-// session it started; an attempt that was cut off is ended and done again.
+// CancelReceive serializes the refusal with receive, including retries after a restart.
+func (m *Manager) CancelReceive(ctx context.Context, transferID string) error {
+	if _, err := m.transferDir(transferID); err != nil {
+		return err
+	}
+	unlock, err := m.lockTransfer(ctx, "receive "+transferID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	requestID := "transfer-" + transferID
+	for attempt := 2; ; attempt++ {
+		rec, found, err := m.store.GetSessionByClientRequestID(ctx, requestID)
+		if err != nil {
+			return errors.Join(ErrTransferUnconfirmed, err)
+		}
+		if !found {
+			break
+		}
+		if rec.ClientRequestCommitted || !rec.IsTerminated {
+			return ErrTransferUnconfirmed
+		}
+		requestID = fmt.Sprintf("transfer-%s-%d", transferID, attempt)
+	}
+	dir := filepath.Join(m.dataDir, "cancelled-receives")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, transferID), nil, 0o600)
+}
+
+// ReceiveTransfer starts one destination session and replays its receipt on retry.
 func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectID, t domain.SessionTransfer, prompt string) (rec domain.SessionRecord, err error) {
 	dir, err := m.transferDir(t.TransferID)
 	if err != nil {
@@ -569,6 +680,12 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.SessionRecord{}, err
 	}
 	defer unlock()
+	if _, err := os.Stat(filepath.Join(m.dataDir, "cancelled-receives", t.TransferID)); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return domain.SessionRecord{}, errors.Join(ErrTransferUnconfirmed, err)
+		}
+		return domain.SessionRecord{}, errors.Errorf("%w: the move was cancelled", ErrTransferUnsupported)
+	}
 	defer func() {
 		// A cut off receive is retried with the same upload.
 		if err != nil && ctx.Err() == nil && !errors.Is(err, ErrTransferUnconfirmed) {
@@ -622,6 +739,12 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if !ok {
 		return domain.SessionRecord{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
+	releaseBranch, err := m.lockTransfer(ctx, "branch "+project.Path+"\x00"+t.Branch)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	defer releaseBranch()
+	expectedHead := t.HeadSHA
 	kind := domain.KindWorker
 	if t.Kind == domain.KindOrchestrator {
 		if t.Bundle || t.PreservedRef != "" {
@@ -633,6 +756,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 			return domain.SessionRecord{}, ErrTransferOrchestratorExists
 		}
 		kind = domain.KindOrchestrator
+		expectedHead = ""
 	} else {
 		if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
 			return domain.SessionRecord{}, err
@@ -646,11 +770,6 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 				return domain.SessionRecord{}, ErrTransferPreservedMismatch
 			}
 		}
-	}
-	// Without a conversation to resume, the agent starts from the handoff note
-	// in Chat too; only the terminal launch falls back to it by itself.
-	if conversation == "" {
-		prompt = nativetransfer.FillCloudHomeText(t.HandoffNote)
 	}
 	rec, _, _, err = m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: projectID,
@@ -670,6 +789,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		ClientRequestID:   clientRequestID,
 		ClientRequestHash: transferRequestHash(t),
 		Transfer: &ports.SpawnTransfer{
+			ExpectedHead:  expectedHead,
 			PreservedRef:  t.PreservedRef,
 			NativeArchive: conversation,
 			// The note writes paths under the home folder with a placeholder.
@@ -826,8 +946,10 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
-	if dest.Resumed {
-		m.removeMovedConversation(ctx, rec)
+	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
+		if err := removeMovedConversation(dir); err != nil {
+			m.logger.Warn("transfer: kept the source conversation", "sessionID", id, "error", err)
+		}
 	}
 	if !rec.IsTerminated {
 		cleanup := cleanupNow

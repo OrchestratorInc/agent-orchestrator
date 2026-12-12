@@ -5613,6 +5613,17 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/transfer/{transferId}/cancel", id: "cancelSessionReceive", tag: "sessions",
+			summary:    "Block a pending transfer on the destination before resuming its source",
+			pathParams: []any{controllers.TransferIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, ""},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/transfer/receive", id: "receiveSessionTransfer", tag: "sessions",
 			summary: "Start a session here that continues one moved from another machine",
 			reqBody: controllers.ReceiveTransferRequest{},
