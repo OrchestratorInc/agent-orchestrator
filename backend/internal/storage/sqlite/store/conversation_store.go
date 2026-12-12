@@ -1289,17 +1289,15 @@ func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversat
 }
 
 // HasDispatchedConversationTurn reports whether the active branch lineage keeps
-// a turn AO handed to the provider, one not rolled back, queued or cancelled.
-// A queued turn has not reached the provider, so it is no history of its own.
+// a turn the provider accepted: one not rolled back that it gave an id. A turn
+// still queued, cancelled, or failed before it reached the provider is no
+// history of the provider's.
 func (s *Store) HasDispatchedConversationTurn(ctx context.Context, conversationID string) (bool, error) {
-	_, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	dispatched, err := s.conversationReader(ctx).HasDispatchedConversationTurn(ctx, conversationID)
 	if err != nil {
-		return false, errors.Errorf("select latest dispatched turn of %s: %w", conversationID, err)
+		return false, errors.Errorf("check dispatched turns of %s: %w", conversationID, err)
 	}
-	return true, nil
+	return dispatched, nil
 }
 
 // TurnByProviderID is the conversation's turn the provider knows as

@@ -2996,8 +2996,9 @@ func withHandoffNote(systemPrompt, note string) string {
 // everyTurnRolledBack reports a conversation that had turns and has none left
 // on its active branch that reached the agent: each was rolled back, so the
 // agent holds no history either, and the next prompt is its first and must
-// carry the standing instructions again. A prompt queued since, such as one
-// sent while the session slept, has not reached the agent and does not count.
+// carry the standing instructions again. A prompt since that has not reached
+// the agent, such as one queued while the session slept or one that failed
+// before it was sent, does not count.
 // The sequence only grows, so it cannot tell this apart from a conversation
 // that still has turns. False when it cannot be read.
 func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string) bool {

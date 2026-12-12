@@ -338,12 +338,18 @@ func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
 		name        string
 		rollBack    string
 		queueBefore bool
+		failBefore  bool
+		keptFailed  bool
 		wantPrior   bool
 	}{
-		{"every turn rolled back", "turn-1", false, false},
-		{"first turn kept", "turn-2", false, true},
-		{"every turn rolled back, a prompt queued before resume", "turn-1", true, false},
-		{"first turn kept, a prompt queued before resume", "turn-2", true, true},
+		{"every turn rolled back", "turn-1", false, false, false, false},
+		{"first turn kept", "turn-2", false, false, false, true},
+		{"every turn rolled back, a prompt queued before resume", "turn-1", true, false, false, false},
+		{"first turn kept, a prompt queued before resume", "turn-2", true, false, false, true},
+		{"every turn rolled back, a prompt failed before it was sent", "turn-1", false, true, false, false},
+		{"first turn kept, a prompt failed before it was sent", "turn-2", false, true, false, true},
+		// A turn the agent took and then failed is still its history.
+		{"first turn kept, failed after the agent took it", "turn-2", false, false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -395,6 +401,22 @@ func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
 			}
 			if _, err := st.RollbackTurns(ctx, conversation.ID, tc.rollBack, time.Now()); err != nil {
 				t.Fatalf("RollbackTurns: %v", err)
+			}
+			if tc.keptFailed {
+				if err := st.SettleTurnByID(ctx, "turn-1", domain.TurnStateFailed, "the agent stopped", time.Now()); err != nil {
+					t.Fatalf("SettleTurnByID: %v", err)
+				}
+			}
+			if tc.failBefore {
+				// A prompt AO recorded, then failed before the provider took it.
+				if _, err := st.AppendUserMessage(ctx, conversation.ID, created.ID, session.Metadata.ControllerGeneration,
+					domain.ConversationMessage{ID: "message-unsent", Origin: domain.MessageOriginHuman, Text: "unsent prompt"},
+					"turn-unsent", time.Now()); err != nil {
+					t.Fatalf("AppendUserMessage: %v", err)
+				}
+				if err := st.SettleTurnByID(ctx, "turn-unsent", domain.TurnStateFailed, "provider input could not be recorded", time.Now()); err != nil {
+					t.Fatalf("SettleTurnByID: %v", err)
+				}
 			}
 			if tc.queueBefore {
 				// A prompt sent while the session sleeps is queued before it resumes.
