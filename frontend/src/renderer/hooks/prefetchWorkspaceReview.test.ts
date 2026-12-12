@@ -223,7 +223,7 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock.mock.calls.map((call) => call[1]?.body.paths.length)).toEqual([24, 6]);
 	});
 
-	it("finishes a shared read but stops warming obsolete batches when the workspace changes", async () => {
+	it.each([true, false])("finishes a shared read but stops obsolete batches after an edit (empty %s)", async (empty) => {
 		const queryClient = new QueryClient();
 		const sessionId = "review-edit";
 		const files = Array.from({ length: 30 }, (_, index) => file(`src/file-${index}.ts`));
@@ -233,11 +233,11 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		}));
 		const pending = prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
 		await vi.waitFor(() => expect(release).toBeDefined());
-		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace([file("README.md")], { workspaceVersion: "workspace-2" }));
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(empty ? [] : [file("README.md")], { workspaceVersion: "workspace-2" }));
 		release();
 		await pending;
 		const queries = queryClient.getQueryCache().findAll({ queryKey: ["session-workspace-diffs", sessionId] });
-		expect(queries.map((query) => query.queryKey.at(-1))).toEqual(["workspace-1", "workspace-2"]);
+		expect(queries.map((query) => query.queryKey.at(-1))).toEqual(empty ? ["workspace-1"] : ["workspace-1", "workspace-2"]);
 		expect(queries.every((query) => query.state.status === "success")).toBe(true);
 	});
 

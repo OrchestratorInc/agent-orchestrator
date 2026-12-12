@@ -1107,7 +1107,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 			const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
 			if (data) void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
 		};
-		if (!prefetchedReviews.get(queryClient)?.has(key)) return warm();
+		if (!prefetchedReviews.get(queryClient)?.has(key) || query.data === 0) return warm();
 		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
 		return () => clearTimeout(timer);
 	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
@@ -1140,7 +1140,10 @@ export function defaultWorkspaceReviewTarget(data: WorkspaceFilesResponse): Revi
 export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClient, sessionId: string, data: WorkspaceFilesResponse, hostId?: string) {
 	// The Files tab count can be seeded from a files array alone. Prefetch only
 	// runs against a full workspace response.
-	if (!data.sections) return;
+	if (!data.sections) {
+		prefetchedReviews.get(queryClient)?.delete(sessionUiKey(sessionId, hostId));
+		return;
+	}
 	await prefetchReviewTargetDiffs(queryClient, { sessionId, hostId, target: defaultWorkspaceReviewTarget(data), cacheKey: sessionUiKey(sessionId, hostId) });
 }
 
@@ -1159,7 +1162,6 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	target: ReviewTarget;
 }) {
 	const files = (target.files ?? []).slice(0, WORKSPACE_REVIEW_PAGE_SIZE).filter((file) => !isDeferredReviewFile(file));
-	if (files.length === 0) return;
 	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${ignoreWhitespace}:${files.map((file) => file.path).join("\n")}`;
 
 	let reviews = prefetchedReviews.get(queryClient);
@@ -1167,19 +1169,24 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 		reviews = new Map();
 		prefetchedReviews.set(queryClient, reviews);
 	}
-	const request = { token };
+	if (files.length === 0 && !reviews.has(cacheKey)) return;
+	const previous = reviews.get(cacheKey);
+	let request = previous?.token === token ? previous : { token };
+	reviews.set(cacheKey, request);
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
 		const { parsePatchFiles } = await import("@pierre/diffs");
+		if (reviews.get(cacheKey) !== request) return;
 		const batches: WorkspaceFileSummary[][] = [];
 		for (let index = 0; index < files.length; index += WORKSPACE_REVIEW_BATCH_SIZE) batches.push(files.slice(index, index + WORKSPACE_REVIEW_BATCH_SIZE));
 		// An existing entry can be invalidated by a file edit without its summary
 		// version changing. Skip only if every batch is still present and fresh.
-		if (reviews.get(cacheKey)?.token === token && batches.every((batch) => {
+		if (files.length && previous === request && batches.every((batch) => {
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
+		request = { token };
 		reviews.set(cacheKey, request);
 		const owner = hostId ? [hostId, sessionId] : [sessionId];
 		for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
