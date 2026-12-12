@@ -1784,6 +1784,8 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 		{"a clean draft", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Draft: true}, "Draft, mark it ready when it is done"},
 		{"only a person's approval left", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}, "Waiting on a human approval"},
 		{"a clean pr stacked on an open one", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, StackParent: 11484}, "Waiting on #11484 to land"},
+		{"a clean pr stacked on another session's pr", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing,
+			StackParent: 11991, StackParentURL: "pr/11991", StackParentSession: "immybot-497"}, "Waiting on #11991 (immybot-497) to land"},
 		// immybot-467's draft #11960 waits on immybot-459's #11855, which only
 		// needs a person's approval: that, not the draft's own state, is why
 		// it sits there.
@@ -1798,6 +1800,10 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 			p.StackParent, p.FollowUpsExhausted = 11484, true
 			p.ParentSettling = contract.KanbanParentSettling{Number: 11484, Reason: "CI running"}
 		}), "Waiting on #11484 to settle (CI running), then rebase"},
+		{"a stacked pr whose other session's parent is still moving", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.StackParent = 11484
+			p.ParentSettling = contract.KanbanParentSettling{Number: 11484, URL: "pr/11484", Session: "immybot-347", Reason: "just pushed"}
+		}), "Waiting on #11484 (immybot-347) to settle (just pushed), then rebase"},
 		// #10011 waits on #9550, but its conflict with main is its own: the
 		// card says the follow-up the sweep has scheduled for it.
 		{"a waiting pr followed up for its conflict", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityExited }), withPR(func(p *contract.KanbanPRFacts) {
@@ -1848,8 +1854,8 @@ func TestDeriveKanbanPresentationSaysWhatAPRBlocks(t *testing.T) {
 	waiting := contract.KanbanPRFacts{URL: "pr/11960", CI: contract.CIPassing,
 		WaitingOn: []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}}
 	got = contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{waiting}, now, testGrace)
-	if !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "#11855", URL: "pr/11855"}}) {
-		t.Fatalf("links = %+v, want #11855 linked", got.NextStepLinks)
+	if !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "#11855", URL: "pr/11855"}, {Text: "immybot-459", Session: "immybot-459"}}) {
+		t.Fatalf("links = %+v, want #11855 and its session linked", got.NextStepLinks)
 	}
 }
 
@@ -2256,5 +2262,40 @@ func TestDeriveKanbanPresentationAQuestionForTheOrchestratorWaitsOnIt(t *testing
 	answered := ask(10*time.Minute, func(q *contract.KanbanReport) { q.Answered = true })
 	if got := contract.DeriveKanbanPresentation(answered, nil, now, time.Minute); got.DisplayStatus == contract.DisplayWaitingOnOrchestrator || got.DisplayStatus == contract.DisplayNeedsInput {
 		t.Fatalf("answered question still held: %+v", got)
+	}
+}
+
+// A card links each PR its next step names and the session that owns one it
+// waits on, and nothing it does not name: a follow-up step that blocks #11991
+// does not link #1199, which it only waits on.
+func TestDeriveKanbanPresentationLinksWhatTheCardWaitsOn(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local)
+	session := sessionAt(contract.ActivityIdle)
+	session.AutoInjectCI, session.AutoInjectReview = true, true
+	for _, tc := range []struct {
+		name  string
+		pr    contract.KanbanPRFacts
+		live  []contract.KanbanPRFacts
+		links []contract.KanbanLink
+	}{
+		{name: "stack parent", pr: contract.KanbanPRFacts{URL: "pr/11992", CI: contract.CIPassing, Mergeability: contract.MergeMergeable,
+			StackParent: 11991, StackParentURL: "pr/11991", StackParentSession: "immybot-497"},
+			links: []contract.KanbanLink{{Text: "#11991", URL: "pr/11991"}, {Text: "immybot-497", Session: "immybot-497"}}},
+		{name: "dependency", pr: contract.KanbanPRFacts{URL: "pr/11960", CI: contract.CIPassing, Mergeability: contract.MergeBlocked,
+			WaitingOn: []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}},
+			links: []contract.KanbanLink{{Text: "#11855", URL: "pr/11855"}, {Text: "immybot-459", Session: "immybot-459"}}},
+		{name: "a number it does not name", pr: contract.KanbanPRFacts{URL: "pr/2", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
+			FollowUpDueAt: now, Blocks: []contract.KanbanPRRef{{Number: 11991, URL: "pr/11991"}},
+			WaitingOn: []contract.KanbanDependency{{Number: 1199, URL: "pr/1199", Session: "immybot-400"}}},
+			links: []contract.KanbanLink{{Text: "#11991", URL: "pr/11991"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{tc.pr}, now, testGrace)
+			if !reflect.DeepEqual(got.NextStepLinks, tc.links) {
+				t.Fatalf("next step %q links %+v, want %+v", got.NextStep, got.NextStepLinks, tc.links)
+			}
+		})
 	}
 }

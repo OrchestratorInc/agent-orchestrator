@@ -61,11 +61,12 @@ type FollowUpPlan struct {
 }
 
 // ParentSettling is a stacked PR's parent that is still moving: its number,
-// URL, and why ("CI running", "just pushed").
+// URL, the session that owns it, and why ("CI running", "just pushed").
 type ParentSettling struct {
-	Number int
-	URL    string
-	Reason string
+	Number    int
+	URL       string
+	SessionID SessionID
+	Reason    string
 }
 
 // BaseFailure is a PR's CI failure that its base branch's current head fails

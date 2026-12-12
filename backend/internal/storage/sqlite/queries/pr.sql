@@ -466,8 +466,9 @@ SELECT
           WHERE current_request.pr_url = pr.url
             AND (current_request.target_sha = '' OR current_request.target_sha = pr.head_sha)
       )) AS INTEGER) AS stale_changes_requested,
-    -- The open PR whose source branch this PR targets, in any session, so a
-    -- PR stacked on it is not read as ready to merge. A PR whose source and
+    -- The open PR whose source branch this PR targets, in any session, as
+    -- {"number","url","session"} JSON ('' when none), so a PR stacked on it is
+    -- not read as ready to merge and its card can link the PR and its session. A PR whose source and
     -- target branch are the same (a fork PR opened from its own main) can
     -- never be a parent, and neither can one whose head is a fork's branch
     -- (its name says nothing about this repository's branches) or the
@@ -476,7 +477,7 @@ SELECT
     -- counts: an archived session's or project's PR keeps whatever state it
     -- had when polling stopped, so its "open" may be long stale.
     CAST(COALESCE((
-        SELECT parent.number
+        SELECT json_object('number', parent.number, 'url', parent.url, 'session', parent.session_id)
         FROM pr parent
         JOIN sessions parent_session ON parent_session.id = parent.session_id
         JOIN projects parent_project ON parent_project.id = parent_session.project_id
@@ -494,7 +495,7 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), '') AS TEXT) AS stack_parent
 FROM pr
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
     -- The newest review by provider submission time, so re-fetching a review
@@ -701,8 +702,9 @@ SELECT
           WHERE current_request.pr_url = pr.url
             AND (current_request.target_sha = '' OR current_request.target_sha = pr.head_sha)
       )) AS INTEGER) AS stale_changes_requested,
-    -- The open PR whose source branch this PR targets, in any session, so a
-    -- PR stacked on it is not read as ready to merge. A PR whose source and
+    -- The open PR whose source branch this PR targets, in any session, as
+    -- {"number","url","session"} JSON ('' when none), so a PR stacked on it is
+    -- not read as ready to merge and its card can link the PR and its session. A PR whose source and
     -- target branch are the same (a fork PR opened from its own main) can
     -- never be a parent, and neither can one whose head is a fork's branch
     -- (its name says nothing about this repository's branches) or the
@@ -711,7 +713,7 @@ SELECT
     -- counts: an archived session's or project's PR keeps whatever state it
     -- had when polling stopped, so its "open" may be long stale.
     CAST(COALESCE((
-        SELECT parent.number
+        SELECT json_object('number', parent.number, 'url', parent.url, 'session', parent.session_id)
         FROM pr parent
         JOIN sessions parent_session ON parent_session.id = parent.session_id
         JOIN projects parent_project ON parent_project.id = parent_session.project_id
@@ -729,7 +731,7 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), '') AS TEXT) AS stack_parent
 FROM pr
 JOIN wanted_session ON wanted_session.session_id = pr.session_id
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url

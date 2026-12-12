@@ -8,7 +8,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
-// NextStepLink is a PR a card's next step names: its "#N" and URL.
+// NextStepLink is something a card's next step names: a PR, by "#N" and URL,
+// or a session, by its id.
 type NextStepLink = contract.KanbanLink
 
 // PRDependency is an unmerged PR another PR waits on: its number and URL,

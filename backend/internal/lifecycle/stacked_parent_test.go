@@ -59,7 +59,7 @@ func TestSweepPRFollowUpsWaitsForAStackedPRsParentToSettle(t *testing.T) {
 		t.Fatalf("msgs = %v, want no rebase follow-up while the parent's CI runs", f.msg.msgs)
 	}
 	plan, _ := f.m.FollowUpPlan(childURL)
-	if plan.ParentSettling != (domain.ParentSettling{Number: 11484, URL: parentURL, Reason: "CI running"}) {
+	if plan.ParentSettling != (domain.ParentSettling{Number: 11484, URL: parentURL, SessionID: "immybot-347", Reason: "CI running"}) {
 		t.Fatalf("plan = %+v, want it waiting on #11484 to settle", plan)
 	}
 	log := domain.ParseNudgeLog(f.st.signatures[childURL])

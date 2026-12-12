@@ -340,7 +340,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		var settling domain.ParentSettling
 		if parent, stacked := parents[pr.URL]; stacked && pr.Mergeability == domain.MergeConflicting {
 			if reason := m.parentMoving(parent, now); reason != "" {
-				settling = domain.ParentSettling{Number: parent.Number, URL: parent.URL, Reason: reason}
+				settling = domain.ParentSettling{Number: parent.Number, URL: parent.URL, SessionID: parent.SessionID, Reason: reason}
 				if err := m.forgetConflictRaised(ctx, pr.URL); err != nil {
 					return err
 				}
