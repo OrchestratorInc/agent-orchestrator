@@ -21,6 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeMallocEnv,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
@@ -529,6 +530,18 @@ describe("patchClaudeBackgroundTasks output", () => {
 		execFileSync("mkfifo", [fifo]);
 		launch(h, { taskId: "fifo", toolUseId: "toolu_6", command: "make", file: fifo });
 		await expect(h.output("fifo")).rejects.toThrow("is gone");
+	});
+});
+
+describe("patchClaudeMallocEnv", () => {
+	it("drops AO's default after the imports and keeps a project's value", () => {
+		const entryPath = join(temporaryDirectory(), "index.js");
+		writeFileSync(entryPath, 'import { join } from "node:path";\nreturn process.env;\n');
+		expect(patchClaudeMallocEnv(entryPath)).toBe(true);
+		expect(patchClaudeMallocEnv(entryPath)).toBe(false);
+		const run = (env) => new Function("process", readFileSync(entryPath, "utf8").split("\n").slice(1).join("\n"))({ env });
+		expect(run({ MallocSpaceEfficient: "1", AO_MALLOC_DEFAULT: "1", HOME: "/h" })).toEqual({ HOME: "/h" });
+		expect(run({ MallocSpaceEfficient: "1" })).toEqual({ MallocSpaceEfficient: "1" });
 	});
 });
 
