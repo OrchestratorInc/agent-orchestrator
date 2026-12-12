@@ -6052,9 +6052,8 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	cfg := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale"},
+		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale", "AO_COMPUTER_USE_TARGET": "host-mac"},
 		PrepareControllerEnv: prepare,
-		MCPServers:           []ports.ChatMCPServerConfig{{Name: "ao", Env: map[string]string{"AO_COMPUTER_USE_TARGET": "host-mac"}}},
 	}
 	type startResult struct {
 		controller *chatsvc.Controller

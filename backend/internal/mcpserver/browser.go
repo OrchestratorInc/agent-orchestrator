@@ -73,8 +73,12 @@ func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput
 		return nil, nil, err
 	}
 	content := []mcp.Content{image}
-	if _, annotations, ok := strings.Cut(string(out), "\n"); ok && strings.TrimSpace(annotations) != "" {
-		content = append(content, mcpText(annotations))
+	text := string(out)
+	if strings.HasPrefix(text, "Saved ") {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	if strings.TrimSpace(text) != "" {
+		content = append(content, mcpText(text))
 	}
 	return &mcp.CallToolResult{Content: content}, nil, nil
 }

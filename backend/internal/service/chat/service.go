@@ -1069,23 +1069,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 	}
 
-	var computerTarget string
-	for _, server := range cfg.MCPServers {
-		if server.Name == "ao" {
-			computerTarget = server.Env[aoconfig.EnvComputerUseTarget]
-			break
-		}
-	}
-	withComputerTarget := func(env map[string]string) map[string]string {
-		if computerTarget == "" {
-			return env
-		}
-		launch := make(map[string]string, len(env)+1)
-		maps.Copy(launch, env)
-		launch[aoconfig.EnvComputerUseTarget] = computerTarget
-		return launch
-	}
-	cfg.Env = withComputerTarget(cfg.Env)
 	var prepareEnv func(context.Context) (map[string]string, error)
 	if cfg.PrepareControllerEnv != nil {
 		prepareEnv = func(prepareCtx context.Context) (map[string]string, error) {
@@ -1093,7 +1076,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			if prepareErr != nil {
 				return nil, errors.Errorf("prepare chat controller environment: %w", prepareErr)
 			}
-			env = withComputerTarget(env)
+			if target := cfg.Env[aoconfig.EnvComputerUseTarget]; target != "" {
+				launch := make(map[string]string, len(env)+1)
+				maps.Copy(launch, env)
+				launch[aoconfig.EnvComputerUseTarget] = target
+				env = launch
+			}
 			if compactionOff {
 				return withOpenCodeAutoCompactOff(env)
 			}

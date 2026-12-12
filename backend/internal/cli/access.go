@@ -397,9 +397,13 @@ func callTimeout(action string) time.Duration {
 func commandInput(cmd *cobra.Command, input string) (map[string]any, error) {
 	raw := []byte(input)
 	if input == "-" {
+		const maxInput = 32 << 20
 		var err error
-		if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 32<<20)); err != nil {
+		if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxInput+1)); err != nil {
 			return nil, err
+		}
+		if len(raw) > maxInput {
+			return nil, usageError{errors.New("--input exceeds 32 MiB")}
 		}
 	}
 	fields := map[string]any{}
