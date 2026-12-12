@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -715,9 +716,22 @@ func git(ctx context.Context, dir string, env []string, stdin io.Reader, args ..
 		"-c", "splitIndex.sharedIndexExpire=never",
 	}, args...)
 	cmd := aoprocess.CommandContext(ctx, "git", full...)
+	// Honor the explicit exclusions used for plain folders and the literal
+	// paths used to restore the index, independent of the daemon's Git defaults.
+	inherited := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		switch key {
+		case "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
+			return true
+		}
+		return false
+	})
 	// A plain folder's commands run against its detached store; the caller's
 	// env comes last, so an override such as GIT_INDEX_FILE wins.
-	cmd.Env = append(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"), detachedEnv(ctx, dir)...), env...)
+	cmd.Env = append(append(append(inherited, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"), detachedEnv(ctx, dir)...), env...)
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
