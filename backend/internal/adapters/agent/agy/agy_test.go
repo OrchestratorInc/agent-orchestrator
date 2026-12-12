@@ -18,6 +18,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// TestMain clears an ambient GEMINI_HOME: launches and resumes pass the
+// daemon's folder as a flag, so the argv these tests expect would depend on
+// the developer's shell. Tests that need one set it with t.Setenv.
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv(GeminiHomeEnv)
+	os.Exit(m.Run())
+}
+
 func TestManifest(t *testing.T) {
 	plugin := New()
 	manifest := plugin.Manifest()
@@ -94,31 +102,51 @@ func TestGetLaunchCommandNoModel(t *testing.T) {
 
 // TestLaunchAndRestorePassTheSessionFolder: agy reads its folder from
 // its --gemini_dir= flag only, so a session's GEMINI_HOME (an Antigravity account's
-// folder) is passed as the flag on launch and on resume.
+// folder), else the daemon's own, is passed as the flag on launch and on
+// resume: Chat and the Chat-to-Terminal handoff keep the conversation there.
 func TestLaunchAndRestorePassTheSessionFolder(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "agy"}
-	env := map[string]string{"GEMINI_HOME": "/accounts/a1"}
+	t.Setenv("GEMINI_HOME", "/srv/daemon-gemini")
 
-	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: "/tmp/ws", Env: env})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"agy", "--gemini_dir=/accounts/a1", "--add-dir", "/tmp/ws"}; !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("launch = %#v, want %#v", cmd, want)
-	}
-
-	cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Env: env,
-		Session: ports.SessionRef{
-			Metadata:      map[string]string{ports.MetadataKeyAgentSessionID: "native-id-123"},
-			WorkspacePath: "/tmp/ws",
+	for _, tc := range []struct {
+		name   string
+		env    map[string]string
+		folder string
+	}{
+		{
+			name:   "session folder wins over the daemon's",
+			env:    map[string]string{"GEMINI_HOME": "/accounts/a1"},
+			folder: "/accounts/a1",
 		},
-	})
-	if err != nil || !ok {
-		t.Fatalf("restore ok=%v err=%v", ok, err)
-	}
-	if want := []string{"agy", "--gemini_dir=/accounts/a1", "--add-dir", "/tmp/ws", "--conversation", "native-id-123"}; !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("restore = %#v, want %#v", cmd, want)
+		{
+			name:   "daemon folder when the session names none",
+			env:    map[string]string{"AO_SESSION_ID": "s-1"},
+			folder: "/srv/daemon-gemini",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: "/tmp/ws", Env: tc.env})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"agy", "--gemini_dir=" + tc.folder, "--add-dir", "/tmp/ws"}; !reflect.DeepEqual(cmd, want) {
+				t.Fatalf("launch = %#v, want %#v", cmd, want)
+			}
+
+			cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+				Env: tc.env,
+				Session: ports.SessionRef{
+					Metadata:      map[string]string{ports.MetadataKeyAgentSessionID: "native-id-123"},
+					WorkspacePath: "/tmp/ws",
+				},
+			})
+			if err != nil || !ok {
+				t.Fatalf("restore ok=%v err=%v", ok, err)
+			}
+			if want := []string{"agy", "--gemini_dir=" + tc.folder, "--add-dir", "/tmp/ws", "--conversation", "native-id-123"}; !reflect.DeepEqual(cmd, want) {
+				t.Fatalf("restore = %#v, want %#v", cmd, want)
+			}
+		})
 	}
 }
 
