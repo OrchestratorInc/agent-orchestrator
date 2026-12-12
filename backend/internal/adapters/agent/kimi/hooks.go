@@ -157,12 +157,18 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 }
 
 // ShareCredentials gives the Kimi home AO runs Kimi chats in the user's own
-// Kimi login, as a terminal session's hooks do.
+// Kimi login, as a terminal session's hooks do. It also seeds the provider
+// tables that point at the shared credential, so Kimi can resolve the login
+// AO's scoped credential file holds.
 func ShareCredentials(dataDir string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil
 	}
-	return seedKimiCredentials(kimiCodeHomeDir(dataDir))
+	targetHome := kimiCodeHomeDir(dataDir)
+	if err := seedKimiCredentials(targetHome); err != nil {
+		return err
+	}
+	return seedKimiProviderConfig(targetHome)
 }
 
 func seedKimiCredentials(targetHome string) error {
