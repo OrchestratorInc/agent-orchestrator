@@ -19,9 +19,26 @@ import (
 )
 
 // This is the CLI/schema pair whose metadata-only preparation was verified
-// with actual run_command output. Reopens validate prepared native state so a
-// later CLI update does not lock users out of their already imported sessions.
+// with actual run_command output. Every import proof records it and the private
+// root's name hashes the proof, so it stays fixed for imports prepared before.
+// Reopens validate prepared native state so a later CLI update does not lock
+// users out of their already imported sessions.
 const supportedImportVersion = "1.5.13"
+
+// New imports accept supportedImportVersion and later 1.5 releases. Agy
+// updates often, and ReadImportArchive audits the native schema itself (user
+// version, tables, step format, workspace metadata), so a 1.5 release that
+// changed its storage is refused there. 1.5.27 was checked the same way.
+var (
+	minImportVersion   = [3]int{1, 5, 13}
+	nextImportSeries   = [3]int{1, 6, 0}
+	importVersionRange = "1.5.13 or a later 1.5 release"
+)
+
+func importVersionSupported(version string) bool {
+	return versionAtLeast(version, minImportVersion) && !versionAtLeast(version, nextImportSeries)
+}
+
 const importProofName = ".ao-import.json"
 
 var errImportSelectionChanged = errors.New("agy: selected source changed after import; terminate this import, then import the conversation again")
@@ -59,8 +76,8 @@ func (p *Plugin) checkImportVersion(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if version != supportedImportVersion {
-		return errors.New("agy: native import requires the verified CLI version 1.5.13")
+	if !importVersionSupported(version) {
+		return errors.Errorf("agy: native import requires Agy CLI %s; this machine has %q", importVersionRange, version)
 	}
 	return nil
 }
