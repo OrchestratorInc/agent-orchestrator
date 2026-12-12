@@ -237,8 +237,9 @@ export async function sendReviewerConversationMessage(
 ): Promise<SendMessageResult> {
 	const res = await apiRequest(cfg, reviewConversationPath(reviewId, "/messages"), {
 		method: "POST",
+		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	});
+	}, ...uploadOptions(input.attachments));
 	return (await res.json()) as SendMessageResult;
 }
 
