@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,6 +103,14 @@ func TestChildWorkFilesUnderItsLaunch(t *testing.T) {
 	if result := second[0].ToolCallUpdate; result == nil || result.ToolCallId != call.ToolCallId || parentOf(t, result.Meta) != "0:call_2" ||
 		*result.Status != acpsdk.ToolCallStatusCompleted || result.RawOutput != "README.md\n" {
 		t.Fatalf("result = %+v", second[0])
+	}
+	// The result, read later than its call, restates it: one filed on a later
+	// turn has no call to update.
+	result := second[0].ToolCallUpdate
+	resultMeta, _ := result.Meta["claudeCode"].(map[string]any)
+	if result.Title == nil || *result.Title != "List files" || result.Kind == nil || *result.Kind != acpsdk.ToolKindExecute ||
+		resultMeta["toolName"] != "Bash" || !reflect.DeepEqual(result.RawInput, call.RawInput) {
+		t.Fatalf("result = %+v; want its call's title, kind, tool and input", result)
 	}
 	message := second[1].AgentMessageChunk
 	if message == nil || *message.MessageId != "subagent-message:agent-0:s2" || parentOf(t, message.Meta) != "0:call_2" ||
@@ -501,5 +511,45 @@ func TestAChildJournalScanThatCannotReadIsRetried(t *testing.T) {
 		if want := []string{"call subagent-tool:agent-0:call_6 under 1:call_3"}; !slices.Equal(got, want) {
 			t.Fatalf("%s fails: updates = %q; want only this turn's run, %q", fail.name, got, want)
 		}
+	}
+}
+
+func TestARunEndReadStopsWhenItsContextEnds(t *testing.T) {
+	defer func(batch int64, open func(string) (*os.File, error)) { wireBatch, openWire = batch, open }(wireBatch, openWire)
+	j := newJournal(t)
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned)
+	j.write("agent-0", childPrompt)
+	reader := j.reader()
+	reader.Read(context.Background())
+	// Each step is shorter than a batch; the run's end reads many.
+	wireBatch = 300
+	call := func(id string) string { return strings.Replace(childCall, `"call_4"`, `"`+id+`"`, 1) }
+	var want []string
+	for i := range 20 {
+		j.write("agent-0", call("c"+strconv.Itoa(i)))
+		want = append(want, "call subagent-tool:agent-0:c"+strconv.Itoa(i)+" under 0:call_2")
+	}
+	j.write("agent-0", childEnd)
+	j.write("main", wireDone)
+	want = append(want, "call subagent-handback:agent-0:1 under 0:call_2")
+	// The deadline passes as the run's end opens the child's second batch.
+	ctx, cancel := context.WithCancel(context.Background())
+	child, opened := filepath.Join(j.dir("agent-0"), "wire.jsonl"), 0
+	openWire = func(name string) (*os.File, error) {
+		if name == child {
+			if opened++; opened == 2 {
+				cancel()
+			}
+		}
+		return os.Open(name)
+	}
+	got := summarize(t, reader.Read(ctx))
+	if len(got) == 0 || len(got) >= len(want) {
+		t.Fatalf("read past its deadline = %q; want the first batch only, held short of the hand-back", got)
+	}
+	openWire = os.Open
+	got = append(got, summarize(t, reader.Read(context.Background()))...)
+	if !slices.Equal(got, want) {
+		t.Fatalf("updates = %q; want %q", got, want)
 	}
 }
