@@ -157,8 +157,8 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* A running local worker moves to Orchestrator Cloud in one click. */}
-			{session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
+			{/* A running worker, on this computer or a remote host, moves to Orchestrator Cloud in one click. */}
+			{session && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's

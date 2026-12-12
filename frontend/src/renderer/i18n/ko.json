@@ -6738,6 +6738,7 @@
 	"move.branch": "브랜치",
 	"move.noCloudProject": "Orchestrator Cloud에 이 저장소의 프로젝트가 없습니다.",
 	"move.signedOut": "이 세션을 이동하려면 Orchestrator Cloud에 로그인하세요.",
+	"move.originAuthOnHost": "origin이 {{host}}의 Git 자격 증명을 거부했습니다. {{host}}에서 저장소를 fetch하고 push할 수 있는지 확인한 다음 다시 시도하세요.",
 	"move.cloudNeedsUpdate": "최신 Orchestrator Cloud가 필요합니다.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud는 {{agent}}를 실행하지 않습니다.",
 	"move.branchInUse": "Cloud 세션 {{session}}이(가) 이미 {{branch}}에 있습니다. 먼저 보관하세요.",

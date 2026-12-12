@@ -71,6 +71,26 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 	return err
 }
 
+// CheckPushAccess asks origin whether this machine can push c to its branch,
+// without writing anything: git push --dry-run signs in to origin and reads
+// its branches but sends no commits. Missing or refused credentials, an
+// unreachable origin and a branch origin has moved past fail here with the
+// refusal PushBranch would give, before a move stops the agent. Rules origin
+// applies only on a real push, such as a protected branch, still surface
+// then.
+func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
+	ref := "refs/heads/" + c.Branch
+	out, err := runGit(ctx, worktree, nil, nil, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
+	if err == nil {
+		return nil
+	}
+	err = remoteError(err, out)
+	if errors.Is(err, ErrRemoteAhead) {
+		return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
+	}
+	return err
+}
+
 // ReleaseBranch detaches the worktree's HEAD where it stands, so the branch a
 // move handed to AO Cloud is no longer checked out here. Files the move left
 // behind, such as an untracked .env, stay as they are; the archive then keeps

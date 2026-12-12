@@ -6945,6 +6945,7 @@
 	"move.branch": "Branche",
 	"move.noCloudProject": "Orchestrator Cloud n'a aucun projet pour ce dépôt.",
 	"move.signedOut": "Connectez-vous à Orchestrator Cloud pour déplacer cette session.",
+	"move.originAuthOnHost": "Origin a refusé les identifiants Git de {{host}}. Vérifie que tu peux faire un fetch et un push du dépôt sur {{host}}, puis réessaie.",
 	"move.cloudNeedsUpdate": "Nécessite une version plus récente d'Orchestrator Cloud.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud n'exécute pas {{agent}}.",
 	"move.branchInUse": "La session Cloud {{session}} est déjà sur {{branch}}. Archivez-la d'abord.",

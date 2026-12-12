@@ -6738,6 +6738,7 @@
 	"move.branch": "ブランチ",
 	"move.noCloudProject": "Orchestrator Cloud にこのリポジトリのプロジェクトはありません。",
 	"move.signedOut": "このセッションを移動するには Orchestrator Cloud にサインインしてください。",
+	"move.originAuthOnHost": "origin が {{host}} の Git 認証情報を拒否しました。{{host}} でリポジトリを fetch と push できることを確認してから、もう一度お試しください。",
 	"move.cloudNeedsUpdate": "新しい Orchestrator Cloud が必要です。",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud は {{agent}} を実行できません。",
 	"move.branchInUse": "Cloud セッション {{session}} がすでに {{branch}} を使っています。先にアーカイブしてください。",
