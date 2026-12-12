@@ -325,6 +325,10 @@ func seedKimiProviderConfig(targetHome string) error {
 	if err != nil || body == string(existing) {
 		return nil //nolint:nilerr // The shared login still works without the provider seed.
 	}
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(body), &parsed); err != nil {
+		return nil //nolint:nilerr // Do not persist TOML that does not parse.
+	}
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
 	}
@@ -447,13 +451,25 @@ func stripKimiProviderSections(existing string, providers map[string]any) string
 	lines := strings.Split(existing, "\n")
 	kept := make([]string, 0, len(lines))
 	skip := false
+	inString := false
+	var stringDelim string
 	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			skip = isManagedProviderHeader(trimmed, providers)
-		}
-		if trimmed == kimiHooksSentinelStart {
-			skip = false
+		if inString {
+			if strings.Contains(line, stringDelim) {
+				inString = false
+			}
+		} else {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") {
+				skip = isManagedProviderHeader(trimmed, providers)
+			}
+			if trimmed == kimiHooksSentinelStart {
+				skip = false
+			}
+			if delim, open := kimiMultilineStringStart(line); open {
+				inString = true
+				stringDelim = delim
+			}
 		}
 		if skip {
 			continue
@@ -461,6 +477,25 @@ func stripKimiProviderSections(existing string, providers map[string]any) string
 		kept = append(kept, line)
 	}
 	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
+}
+
+// kimiMultilineStringStart reports whether line opens a TOML multiline string
+// that does not close on the same line.
+func kimiMultilineStringStart(line string) (string, bool) {
+	best := -1
+	var delim string
+	for _, candidate := range []string{`"""`, `'''`} {
+		idx := strings.Index(line, candidate)
+		if idx < 0 || (best >= 0 && idx >= best) {
+			continue
+		}
+		if strings.Contains(line[idx+len(candidate):], candidate) {
+			continue
+		}
+		best = idx
+		delim = candidate
+	}
+	return delim, delim != ""
 }
 
 func isManagedProviderHeader(header string, providers map[string]any) bool {
