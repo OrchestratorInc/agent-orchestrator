@@ -600,7 +600,18 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		probeErr   error
 	)
 	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
-		probe := reader.ReadAccount(ctx, account.Home)
+		var probe ports.AgentAccountProbe
+		if checked, ok := reader.(ports.AgentAccountCheckedCombinedReader); ok {
+			probe = checked.ReadAccountChecked(ctx, account.Home, func(identity domain.AgentAccountIdentityCheck) bool {
+				s.mu.Lock()
+				known := s.lastOrg[account.ID]
+				s.mu.Unlock()
+				return identity.SignedIn && !account.PerToken() && (account.Device() ||
+					((account.Email == "" || strings.EqualFold(identity.Email, account.Email)) && sameOrg(known.id, identity.OrgID)))
+			})
+		} else {
+			probe = reader.ReadAccount(ctx, account.Home)
+		}
 		identity, err = probe.Identity, probe.IdentityErr
 		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
 	} else {
