@@ -14,6 +14,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
 import { useUiStore } from "../stores/ui-store";
 import {
@@ -431,7 +432,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		editable,
 		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
-		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
+		mediaVersion: media || officeKind(path) ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,
 		sessionId,
 		size,
@@ -481,7 +482,7 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
+export async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
 	if (!response.body) {
 		const buffer = await response.arrayBuffer();
 		const bytes = new Uint8Array(buffer);

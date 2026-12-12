@@ -29,6 +29,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
+import { officeKind } from "../lib/office-files";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -43,8 +44,9 @@ import {
 	RetryButton,
 	type FileAnnotationModel,
 } from "./WorkspaceDiffView";
-import { ReadOnlyFileView } from "./ReadOnlyFileView";
+import { BinaryArtifactPreview, ReadOnlyFileView } from "./ReadOnlyFileView";
 import { FileMediaPreview } from "./FileMediaPreview";
+import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { AoDiffFile } from "./diffs/AoDiffFile";
 import { AO_PIERRE_FILES_REVIEW_CSS } from "./diffs/pierreTheme";
@@ -455,7 +457,8 @@ export function FileContentPane({
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
 			? "file"
 			: mode;
-	const mediaPreview = mediaKind && !editing && effectiveMode === "file";
+	const officePreview = source.kind === "artifact" && detail.binary && officeKind(path) !== undefined;
+	const mediaPreview = (mediaKind || officePreview) && !editing && effectiveMode === "file";
 	const fileView = (
 		<>
 			{source.kind === "snapshot" && detail.deleted ? (
@@ -735,6 +738,11 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),
 		enabled: needsRevision,
 	});
+	const office = source.kind === "artifact" && detail.binary && !editing ? officeKind(detail.path) : undefined;
+	if (office && source.kind === "artifact") {
+		const local = !hostId && !source.cloud;
+		return <OfficePreview fallback={<BinaryArtifactPreview local={local} path={detail.path} sessionId={sessionId} />} key={`${sessionId}:${detail.path}`} kind={office} local={local} path={detail.path} sessionId={sessionId} size={detail.size} source={source} version={version} />;
+	}
 	if (mediaKind && !editing) return <FileMediaPreview active={active} hostId={hostId} kind={mediaKind} mediaUrl={detail.mediaUrl} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	const retryRevision = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void revision.refetch({ cancelRefetch: false })} /></span>;

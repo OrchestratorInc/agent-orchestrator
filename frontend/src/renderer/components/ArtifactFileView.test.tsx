@@ -27,7 +27,9 @@ vi.mock("./MarkdownEditor", () => ({
 	),
 }));
 vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
+vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
 vi.mock("./ReadOnlyFileView", () => ({
+	BinaryArtifactPreview: () => null,
 	ReadOnlyFileView: ({ detail }: { detail: { binary: boolean; content: string; contentTruncated: boolean; size: number } }) => (
 		<div>
 			<code>{detail.content}</code>
@@ -268,6 +270,15 @@ describe("ArtifactFileView", () => {
 		await waitFor(() => expect(screen.getByTestId("artifact-binary")).toHaveTextContent("true"));
 		expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("false");
 		expect(document.querySelector("code")).toHaveTextContent("");
+	});
+
+	it.each(["docx", "xlsx", "pptx"])("draws a .%s artifact, by its current version", async (extension) => {
+		fetchMock.mockResolvedValue(new Response("PK  ", { status: 200, headers: { etag: "v7" } }));
+		const name = `report.${extension}`;
+		renderWithQuery(<ArtifactFileView artifactName={name} path={name} rawUrl={RAW_URL} sessionId="sess-1" />);
+		expect(await screen.findByTestId("office-preview")).toHaveTextContent(`${extension} v7`);
+		// The view scrolls itself: its place is the one remembered.
+		expect(document.querySelector("[data-artifact-selection-scope]")).not.toHaveAttribute("data-artifact-scroll");
 	});
 
 	it("bounds oversized artifact reads and marks the content truncated", async () => {
