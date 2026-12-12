@@ -183,6 +183,7 @@ import {
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -2427,7 +2428,8 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
-	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
+	// A worker the daemon recorded starting reads as it does under a reply: its row, not the record's details.
+	else if (activity.activityKind === "ao_action") content = spawnedWorker(activity) ? <SpawnedStepRow activity={activity} /> : <AOActionRow activity={activity} />;
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;
 	else if (activity.detail?.event === "auth.reauth_required") content = <ReauthRow activity={activity} />;
@@ -2497,6 +2499,13 @@ export function ActivityTransition({
 			{children}
 		</MotionElement>
 	);
+}
+
+/** A recorded spawn among a turn's steps: the worker's row, with its own arrow only where no thread curves into it. */
+function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
+	const insideRail = useContext(InsideActivityRail);
+	const spawn = spawnedWorker(activity);
+	return spawn ? <SpawnedAgentRow spawn={spawn} step={insideRail} /> : null;
 }
 
 function AOActionRow({ activity }: { activity: ConversationActivity }) {

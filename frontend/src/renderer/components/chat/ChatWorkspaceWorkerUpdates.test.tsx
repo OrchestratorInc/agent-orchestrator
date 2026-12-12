@@ -683,7 +683,13 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ })[0]!);
-		expect(await screen.findByText("Spawned an agent")).toBeInTheDocument();
+		// The same row it had under the reply, not the record's name, harness and status.
+		const row = await screen.findByTestId("spawned-agent");
+		expect(within(row).getByRole("link", { name: /Fix CI/ })).toBeInTheDocument();
+		expect(within(row).getByText("Terminated")).toBeInTheDocument();
+		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
+		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Open session" })).not.toBeInTheDocument();
 	});
 
 	it("keeps an ended worker's row while its turn is still the last", () => {
