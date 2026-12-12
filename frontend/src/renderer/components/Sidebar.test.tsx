@@ -2102,6 +2102,9 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [own], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 		const user = userEvent.setup();
+		expect(await screen.findByRole("menuitem", { name: "Move to this computer…" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Move to" })).toBeNull();
+		act(() => useUiStore.setState({ developerMode: true }));
 		await user.click(await screen.findByRole("menuitem", { name: "Move to" }));
 		const here = await screen.findByRole("menuitem", { name: "This computer" });
 		expect(screen.queryByRole("menuitem", { name: "Orchestrator Cloud" })).toBeNull();
@@ -3135,7 +3138,7 @@ describe("Sidebar", () => {
 			["Rename", "R"],
 			["Pin session", "P"],
 			["Fork session", "F"],
-			["Move to", null],
+			["Move to cloud…", null],
 			["Copy session link", null],
 			["Archive session", "A"],
 		]);
