@@ -195,7 +195,7 @@ function SessionRetentionRow() {
 	const choices = SESSION_RETENTION_DAYS.includes(days) || days === 0 ? SESSION_RETENTION_DAYS : [...SESSION_RETENTION_DAYS, days].sort((a, b) => a - b);
 	const options: SettingsOption<string>[] = [
 		{ value: "0", label: t("settings.sessionRetention.never") },
-		...choices.map((choice) => ({ value: String(choice), label: t("settings.sessionRetention.afterDays", { days: choice }) })),
+		...choices.map((choice) => ({ value: String(choice), label: t("settings.sessionRetention.afterDays", { count: choice }) })),
 	];
 	return (
 		<SettingsRow
