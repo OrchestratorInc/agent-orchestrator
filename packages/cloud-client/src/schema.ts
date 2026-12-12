@@ -8472,10 +8472,10 @@ export interface components {
             /** @description Empty resets to the session's model. */
             model?: string;
             /**
-             * @description Empty resets to the model's default.
+             * @description Omitted alongside model, the side chat uses the model's default effort.
              * @enum {string}
              */
-            reasoningEffort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
         };
         SideChatMessageInput: {
             /** @description What the agent receives. It may be empty only when attachmentIds names at least one file. */

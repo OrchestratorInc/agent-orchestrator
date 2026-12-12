@@ -279,7 +279,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		compact: unsupported,
 		resolveApproval: (sessionId, sideId, requestId, decisionId) => attempt(() => client.decideSideChatApproval(orgId, sessionId, sideId, requestId, decisionId)),
 		resolveInput: unsupported,
-		settings: (sessionId, sideId, model, effort) => attempt(() => client.updateSideChat(orgId, sessionId, sideId, { model, reasoningEffort: effort })),
+		settings: (sessionId, sideId, model, effort) => attempt(() => client.updateSideChat(orgId, sessionId, sideId, { model, ...(effort ? { reasoningEffort: effort } : {}) })),
 		retry: unsupported,
 		recover: unsupported,
 		cancelTurn: (sessionId, sideId, turnId) => attempt(() => client.cancelSideChatTurn(orgId, sessionId, sideId, turnId)),
