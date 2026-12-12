@@ -853,6 +853,15 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 		conv.liveState = live
 		conv.hasDurableTurns = cfg.HasPriorTurns
+		// The host opened the session for an earlier daemon. Record how, as the
+		// cold-resume path does, so a rollback can reopen it in place rather than
+		// stopping the provider.
+		if params, paramsErr := d.resumeSessionParams(launchCfg, cfg, init); paramsErr == nil {
+			conv.rememberSession(params)
+		} else {
+			d.log.Warn("chat: ACP session parameters unknown after reattach; a rollback will restart the provider",
+				"sessionID", launchCfg.SessionID, "error", paramsErr)
+		}
 		// The adapter announced its commands once, to the controller that set
 		// the session up. Without the host's copy a reattached chat has no
 		// slash commands until the provider happens to send a new catalog.
@@ -882,6 +891,28 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return conv, nil
 	}
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
+}
+
+// resumeSessionParams is how a resumed session is opened: the same directories,
+// MCP servers and metadata resumeSession sends.
+func (d *Driver) resumeSessionParams(
+	launchCfg LaunchConfig,
+	cfg ports.ChatResumeConfig,
+	init acpsdk.InitializeResponse,
+) (sessionParams, error) {
+	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	var meta map[string]any
+	if d.cfg.SessionMeta != nil {
+		meta = d.cfg.SessionMeta(launchCfg)
+	}
+	return sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta}, nil
 }
 
 func (d *Driver) resumeSession(
