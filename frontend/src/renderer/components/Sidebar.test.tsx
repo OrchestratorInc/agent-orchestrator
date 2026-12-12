@@ -4009,7 +4009,7 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
-	it("still opens a PR from the preview card in the browser on a modified click", async () => {
+	it.each(["metaKey", "shiftKey"])("opens a PR from the preview card in the system browser on click with %s", async (modifier) => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderSidebar({
@@ -4022,7 +4022,7 @@ describe("Sidebar", () => {
 		await user.hover(screen.getByLabelText("Open pr task"));
 		const card = await screen.findByTestId("board-session-card");
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
-		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
+		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { [modifier]: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
 		expect(tabs.result.current.open).toEqual([]);

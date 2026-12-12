@@ -471,8 +471,9 @@ describe("ChatMarkdown", () => {
 		const link = screen.getByRole("link", { name: "preview" });
 		fireEvent.click(link);
 		fireEvent.click(link, { metaKey: true });
+		fireEvent.click(link, { shiftKey: true });
 		fireEvent(link, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
-		expect(onLinkOpen.mock.calls).toEqual([["http://localhost:5173/app"], ["http://localhost:5173/app"], ["http://localhost:5173/app"]]);
+		expect(onLinkOpen.mock.calls).toEqual(Array(4).fill(["http://localhost:5173/app"]));
 
 		fireEvent.contextMenu(link);
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
@@ -687,11 +688,11 @@ describe("ChatMarkdown", () => {
 			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
 		});
 
-		it("leaves a modified click to the system browser", () => {
+		it.each(["metaKey", "shiftKey"])("leaves a click with %s to the system browser", (modifier) => {
 			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 			const onPullRequestOpen = vi.fn(() => true);
 			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
-			fireEvent.click(link, { metaKey: true });
+			fireEvent.click(link, { [modifier]: true });
 			expect(onPullRequestOpen).not.toHaveBeenCalled();
 			expect(onLinkOpen).not.toHaveBeenCalled();
 			expect(openExternal).toHaveBeenCalledWith(prUrl);
@@ -1159,36 +1160,12 @@ describe("ChatMarkdown", () => {
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 	});
 
-	it("opens a web link in the system browser on Option/Alt-click", () => {
+	it.each(["altKey", "metaKey", "ctrlKey", "shiftKey"])("opens a web link in the system browser on click with %s", (modifier) => {
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [the issue](https://example.com/i/1)", onLinkOpen);
 
-		fireEvent.click(screen.getByRole("link", { name: "the issue" }), { altKey: true });
-
-		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
-		expect(onLinkOpen).not.toHaveBeenCalled();
-		openExternal.mockRestore();
-	});
-
-	it("opens a web link in the system browser on Cmd-click", () => {
-		const onLinkOpen = vi.fn();
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		renderWithLinkHandler("see [the issue](https://example.com/i/1)", onLinkOpen);
-
-		fireEvent.click(screen.getByRole("link", { name: "the issue" }), { metaKey: true });
-
-		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
-		expect(onLinkOpen).not.toHaveBeenCalled();
-		openExternal.mockRestore();
-	});
-
-	it("opens a web link in the system browser on Ctrl-click", () => {
-		const onLinkOpen = vi.fn();
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		renderWithLinkHandler("see [the issue](https://example.com/i/1)", onLinkOpen);
-
-		fireEvent.click(screen.getByRole("link", { name: "the issue" }), { ctrlKey: true });
+		fireEvent.click(screen.getByRole("link", { name: "the issue" }), { [modifier]: true });
 
 		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
 		expect(onLinkOpen).not.toHaveBeenCalled();

@@ -1,6 +1,10 @@
 import { aoBridge } from "./bridge";
 import { decodePath } from "./workspace-file-path";
 
+export function isModifiedLinkClick(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
+	return event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+}
+
 export function isWebLink(url: string): boolean {
 	try {
 		const { protocol } = new URL(url);
