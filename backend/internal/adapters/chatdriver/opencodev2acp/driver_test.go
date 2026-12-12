@@ -172,6 +172,7 @@ exec "$AO_TEST_OPENCODE_V2_ACP_BINARY" -test.run=TestOpenCodeV2ACPProviderHelper
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	t.Setenv("AO_TEST_OPENCODE_SKIP_WELL_KNOWN_PATHS", "1")
 	t.Setenv("AO_TEST_OPENCODE_VERSION", version)
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_BINARY", os.Args[0])
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_PROVIDER", "1")
@@ -311,9 +312,14 @@ func TestWrongOpenCodeMajorIsRejectedBeforeACPProcessLaunch(t *testing.T) {
 			_, calls := writeOpenCodeACPExecutable(t, test.version)
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("XDG_DATA_HOME", t.TempDir())
-			_, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
+			conversation, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
 				SessionID: "wrong-major", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 			})
+			// A leak here outlives the test: the chat host is detached, so it would
+			// keep running this fixture's binary (or the machine's real OpenCode).
+			if terminator, ok := conversation.(ports.ChatProviderTerminator); ok {
+				t.Cleanup(func() { _ = terminator.Terminate() })
+			}
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Start error = %v, want %q", err, test.want)
 			}

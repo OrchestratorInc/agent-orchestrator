@@ -33,13 +33,65 @@ func versionBinary(t *testing.T, script string) string {
 	return path
 }
 
-// Keep system Homebrew binaries out of tests that require only their fixture.
+// Keep system Homebrew binaries and this machine's own OpenCode installs out of
+// tests that require only their fixture: the well-known paths are hard-coded,
+// and the OpenCode 2 data home is derived from HOME/XDG_DATA_HOME.
 func isolateVersionResolver(t *testing.T) {
 	t.Helper()
 	oldPaths, oldPrefixes := opencodeUnixPaths, homebrewDefaultPrefixes
 	opencodeUnixPaths, homebrewDefaultPrefixes = nil, nil
 	t.Cleanup(func() { opencodeUnixPaths, homebrewDefaultPrefixes = oldPaths, oldPrefixes })
 	t.Setenv("HOMEBREW_PREFIX", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+}
+
+// TestBinaryCandidatesCanSkipWellKnownPathsForTests guards the seam the
+// cross-package fixtures use: with the override set, only the fixture on PATH is
+// a candidate, even when a well-known location holds an executable. Without it,
+// a developer's real OpenCode install stands in for a deliberate wrong-major
+// fixture.
+func TestBinaryCandidatesCanSkipWellKnownPathsForTests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	dir := t.TempDir()
+	fixture := filepath.Join(dir, "opencode")
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wellKnown := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(wellKnown, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPaths := opencodeUnixPaths
+	opencodeUnixPaths = []string{wellKnown}
+	t.Cleanup(func() { opencodeUnixPaths = oldPaths })
+
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("HOMEBREW_PREFIX", "")
+
+	t.Run("override drops well-known paths", func(t *testing.T) {
+		t.Setenv(testSkipWellKnownPathsEnv, "1")
+		got, err := BinaryCandidates(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0] != fixture {
+			t.Fatalf("candidates = %v, want only the fixture %q", got, fixture)
+		}
+	})
+	t.Run("default keeps well-known paths", func(t *testing.T) {
+		got, err := BinaryCandidates(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(got, wellKnown) {
+			t.Fatalf("candidates = %v, want the well-known path %q", got, wellKnown)
+		}
+	})
 }
 
 func TestResolveBinaryForMajor(t *testing.T) {
