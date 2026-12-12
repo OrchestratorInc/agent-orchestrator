@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { memo, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -10,10 +10,12 @@ import { useSessionMenuEntries } from "./SessionContextMenuItems";
 import { TooltipProvider } from "./ui/tooltip";
 import { queryShown } from "../lib/dom-selectors";
 
-const { getMock, postMock, navigateMock, remote } = vi.hoisted(() => ({
+const { getMock, postMock, navigateMock, remote, cloud } = vi.hoisted(() => ({
 	getMock: vi.fn(),
 	postMock: vi.fn(),
 	navigateMock: vi.fn(),
+	// A Cloud control plane: what it offers and its fork calls.
+	cloud: { features: ["session-fork"], client: { getSessionForkOptions: vi.fn(), forkSession: vi.fn() } },
 	// The remote "flaky" host, which a test connects and disconnects.
 	remote: { online: false, listeners: new Set<() => void>(), host: { hostId: "flaky", label: "flaky", url: "https://flaky", base: "https://flaky/api" } },
 }));
@@ -31,12 +33,20 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 		return () => remote.listeners.delete(listener);
 	},
 }));
+vi.mock("../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ ready: true, client: cloud.client, baseUrl: "https://cp.test", userId: "u-1" }),
+}));
+vi.mock("../hooks/useCloudOffering", () => ({
+	useCloudOffering: () => ({ ready: true, features: cloud.features }),
+}));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	useNavigate: () => navigateMock,
 }));
 
 const session = { id: "p-1", workspaceId: "p", title: "Fix login", status: "idle" } as unknown as WorkspaceSession;
+
+const cloudSession = { ...session, id: "c-1", mode: "chat", cloud: { orgId: "org-1" } } as unknown as WorkspaceSession;
 
 /** Fork on a session's latest finished turn. */
 function latestTurnFork(s: WorkspaceSession) {
@@ -158,6 +168,106 @@ describe("session fork controls", () => {
 		fireEvent.click(button);
 		await waitFor(() => expect(postMock).toHaveBeenCalled());
 		expect(postMock.mock.calls[0][1].body).toMatchObject({ turnId: "t-2" });
+	});
+
+	it("forks a Cloud session through its control plane and opens the fork", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({ allowed: true, anyTurn: false, turnIds: ["t-4"], forks: [], sourcePRs: [] });
+		cloud.client.forkSession.mockResolvedValue({ session: { id: "c-9" }, textHandoff: false });
+		renderControls(latestTurnFork(cloudSession));
+		const button = await screen.findByRole("button", { name: "Fork" });
+		await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+		fireEvent.click(button);
+		await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+		expect(cloud.client.getSessionForkOptions).toHaveBeenCalledWith("org-1", "c-1", expect.anything());
+		expect(cloud.client.forkSession).toHaveBeenCalledWith("org-1", "c-1", { turnId: "t-4" }, { idempotencyKey: expect.any(String) });
+		expect(JSON.stringify(navigateMock.mock.calls[0][0])).toContain("c-9");
+		expect(getMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("offers Fork on a Cloud session's older turns only where its control plane lists them", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({ allowed: true, anyTurn: true, turnIds: ["t-4", "t-3"], forks: [], sourcePRs: [] });
+		renderControls(
+			<ForkSessionContext.Provider value={cloudSession}>
+				<LatestForkTurnContext.Provider value="t-4">
+					<div data-testid="t-3"><ForkableTurnContext.Provider value="t-3"><TurnForkButton /></ForkableTurnContext.Provider></div>
+					<div data-testid="t-2"><ForkableTurnContext.Provider value="t-2"><TurnForkButton /></ForkableTurnContext.Provider></div>
+				</LatestForkTurnContext.Provider>
+			</ForkSessionContext.Provider>,
+		);
+		expect(await within(screen.getByTestId("t-3")).findByRole("button", { name: "Fork" })).toBeInTheDocument();
+		expect(within(screen.getByTestId("t-2")).queryByRole("button", { name: "Fork" })).toBeNull();
+	});
+
+	it("offers no Fork on a teammate's Cloud session", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({
+			allowed: false, anyTurn: false, turnIds: [], forks: [], sourcePRs: [],
+			refusal: { code: "FORK_NOT_ALLOWED", message: "Only the person who started this session can fork it." },
+		});
+		renderControls(latestTurnFork(cloudSession));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalled());
+		await act(async () => {});
+		expect(screen.queryByRole("button", { name: "Fork" })).toBeNull();
+	});
+
+	it("asks a Cloud session's fork options again once a newer turn finishes", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({ allowed: true, anyTurn: false, turnIds: ["t-4"], forks: [], sourcePRs: [] });
+		const view = (latest: string) => (
+			<ForkSessionContext.Provider value={cloudSession}>
+				<LatestForkTurnContext.Provider value={latest}>
+					<ForkableTurnContext.Provider value={latest}><TurnForkButton /></ForkableTurnContext.Provider>
+				</LatestForkTurnContext.Provider>
+			</ForkSessionContext.Provider>
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrap = (ui: ReactNode) => <QueryClientProvider client={client}><TooltipProvider>{ui}</TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(wrap(view("t-4")));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalledTimes(1));
+		rerender(wrap(view("t-5")));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalledTimes(2));
+	});
+
+	it("offers no Fork on a Cloud session until its control plane offers forks", async () => {
+		cloud.features = [];
+		try {
+			renderControls(latestTurnFork(cloudSession));
+			await act(async () => {});
+			expect(screen.queryByRole("button", { name: "Fork" })).toBeNull();
+			expect(cloud.client.getSessionForkOptions).not.toHaveBeenCalled();
+		} finally {
+			cloud.features = ["session-fork"];
+		}
+	});
+
+	it("shows a Cloud refusal from the session menu as a toast", async () => {
+		cloud.client.forkSession.mockRejectedValue(new Error("Wait for the agent to go idle to fork this session."));
+		const toast = vi.fn();
+		useUiStore.setState({ showGlobalToast: toast } as never);
+		const client = new QueryClient();
+		const { result } = renderHook(() => useForkSessionFromMenu(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		result.current(cloudSession);
+		await waitFor(() => expect(toast).toHaveBeenCalled());
+		expect(cloud.client.forkSession).toHaveBeenCalledWith("org-1", "c-1", {}, { idempotencyKey: expect.any(String) });
+		expect(String(toast.mock.calls[0][1])).toContain("Wait for the agent to go idle");
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("sends a lost menu request's id again when the same session is forked again", async () => {
+		cloud.client.forkSession.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ session: { id: "c-9" }, textHandoff: false });
+		useUiStore.setState({ showGlobalToast: vi.fn() } as never);
+		const client = new QueryClient();
+		const { result } = renderHook(() => useForkSessionFromMenu(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		result.current(cloudSession);
+		await waitFor(() => expect(cloud.client.forkSession).toHaveBeenCalledTimes(1));
+		await act(async () => {});
+		result.current(cloudSession);
+		await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+		const keys = cloud.client.forkSession.mock.calls.map((call) => call[3].idempotencyKey);
+		expect(keys[1]).toBe(keys[0]);
 	});
 
 	it("forks from the session menu and opens the fork", async () => {

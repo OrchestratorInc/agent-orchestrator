@@ -1415,6 +1415,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the session can be forked now, and from which of its finished turns (turnIds), with the reason when it cannot; the session it was forked from; the forks made from it; and, for a fork, its original's pull requests. Offered when offering.features lists session-fork. */
+        get: operations["getSessionForkOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a new session from this one at one of its finished turns, the latest when turnId is omitted. Only the person who started the session may fork it (FORK_NOT_ALLOWED otherwise), so a fork never runs on another person's agent account. The fork runs in the same project, on the same compute, with the same agent, model, mode and interface, and on the agent account the session is bound to (the caller's default when it has none or that account was removed; FORK_AGENT_ACCOUNT_UNUSABLE while it is signed out), and is named "Fork of <title>" ("Fork N of <title>" after the first, and a fork of a fork counts against the first original). It starts with the conversation up to that turn and the session's branch, commits and uncommitted files; its own branch is new. The agent resumes its own copy of the conversation when it can (the latest turn of a Claude Code or Codex session) and is given it as text otherwise (textHandoff). The fork's chat holds that turn and the one before it at once; the older messages follow within moments, and a page read before they do (listSessionChatEvents with before) waits for them. An older turn can be forked only when no later turn changed files (Cloud keeps the session's latest files only). The session's latest files and conversation are saved first; FORK_SOURCE_SAVING while they cannot be yet. 409 with a FORK_* code when the session cannot be forked; getSessionForkOptions says why first. Reusing the Idempotency-Key returns the fork the first request made. Offered when offering.features lists session-fork. */
+        post: operations["forkSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin": {
         parameters: {
             query?: never;
@@ -4897,7 +4937,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7329,6 +7369,61 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        ForkSessionInput: {
+            /**
+             * Format: uuid
+             * @description The finished turn the fork starts after, one of SessionForkOptions.turnIds. Omitted forks the latest finished turn.
+             */
+            turnId?: string;
+        };
+        /** @description Why a session cannot be forked; message is worded for people. */
+        SessionForkRefusal: {
+            /** @description FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY, FORK_SOURCE_SAVING, FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED, FORK_TURN_FILES_MISSING, FORK_OLDER_TURN_UNSUPPORTED, FORK_WORKSPACE_PROJECT, FORK_NOT_GIT, FORK_NOT_ALLOWED or FORK_AGENT_ACCOUNT_UNUSABLE. A client shows message and treats an unknown code the same way. */
+            code: string;
+            message: string;
+        };
+        /** @description The session a fork was made from. */
+        SessionForkOrigin: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description The original's name when the fork was made. */
+            title: string;
+            /** @description The original's turn the fork started after. */
+            turnId: string;
+            /** @description False once the original was deleted. */
+            sourceExists: boolean;
+            /** @description The fork's agent was given the conversation as text. */
+            textHandoff: boolean;
+        };
+        SessionForkSummary: {
+            /** Format: uuid */
+            sessionId: string;
+            title: string;
+            /** @description False once the fork was deleted. */
+            exists: boolean;
+        };
+        SessionForkSourcePR: {
+            url: string;
+            number: number;
+            merged: boolean;
+            closed: boolean;
+        };
+        SessionForkOptions: {
+            /** @description The latest finished turn can be forked now. */
+            allowed: boolean;
+            refusal?: components["schemas"]["SessionForkRefusal"];
+            /** @description The name the next fork gets. */
+            suggestedName?: string;
+            /** @description Turns before the latest finished one can be forked too (turnIds lists them). */
+            anyTurn: boolean;
+            /** @description The finished turns a fork can start after, newest first; empty when the session cannot be forked. An older turn is listed only when no later turn changed files. */
+            turnIds: string[];
+            forkedFrom?: components["schemas"]["SessionForkOrigin"];
+            /** @description The forks made from this session, oldest first. */
+            forks: components["schemas"]["SessionForkSummary"][];
+            /** @description For a fork, its original's pull requests, which belong to the original. */
+            sourcePRs: components["schemas"]["SessionForkSourcePR"][];
         };
         /**
          * @description The deliverable a session was created for. artifact asks the agent for a file in its artifact directory instead of a pull request.
@@ -12599,6 +12694,103 @@ export interface operations {
             };
             /** @description SESSION_CONTENT_EXPIRED. The session is older than its creator's data retention period (GET /me/data-retention), so its content is being deleted, and it cannot be restored. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionForkOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's fork options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionForkOptions"];
+                };
+            };
+            /** @description not_found. No such session, or one the caller cannot see. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    forkSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkSessionInput"];
+            };
+        };
+        responses: {
+            /** @description The fork was created; its sandbox is being provisioned. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session: components["schemas"]["Session"];
+                        /** @description The fork's agent is given the conversation as text instead of resuming its own copy. */
+                        textHandoff: boolean;
+                    };
+                };
+            };
+            /** @description CREDITS_REQUIRED, as for createSession: the fork would run on the organization's own compute, or past the plan's usage limit on credits, and its usage credits cannot cover it. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description not_found. No such session, or one the caller cannot see. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The session cannot be forked now; code is one of SessionForkRefusal's and message says why. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
