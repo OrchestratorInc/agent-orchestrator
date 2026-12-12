@@ -473,7 +473,7 @@ describe("SessionFileExplorer", () => {
 		expect(onOpenFile).toHaveBeenCalledWith("README.md", { mode: "rendered" });
 	});
 
-	it("edits a review file in place when maximized instead of the hidden center", async () => {
+	it("preserves the maximized review editor when its file is reselected", async () => {
 		const onOpenFile = vi.fn();
 		renderWithQuery(<SessionFileExplorer isMaximized onOpenFile={onOpenFile} sessionId="sess-review-edit-maximized" />);
 
@@ -482,6 +482,8 @@ describe("SessionFileExplorer", () => {
 		expect(pane).toHaveTextContent("src/App.tsx");
 		expect(pane).toHaveAttribute("data-editing", "true");
 		expect(pane).toHaveAttribute("data-mode", "file");
+		await userEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(screen.getByTestId("content-pane")).toHaveAttribute("data-editing", "true");
 		expect(onOpenFile).not.toHaveBeenCalled();
 	});
 

@@ -580,6 +580,18 @@ function PierreTreeSurface({
 	return (
 		<div className="flex min-h-0 flex-1 flex-col" ref={hostRef}>
 			<PierreFileTree
+				onClickCapture={(event) => {
+					if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+					const selectedPaths = model.getSelectedPaths();
+					const [path] = selectedPaths;
+					if (selectedPaths.length !== 1 || !path) return;
+					const entry = entriesByPath.get(path);
+					if (entry?.type !== "file") return;
+					const clickedSelectedRow = event.nativeEvent.composedPath().some(
+						(target) => target instanceof HTMLElement && target.dataset.itemPath === path,
+					);
+					if (clickedSelectedRow) onSelectPath(entry);
+				}}
 				onPointerMove={prefetch}
 				onFocusCapture={prefetch}
 				aria-label={t("files.explorer.tree")}

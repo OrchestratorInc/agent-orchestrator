@@ -156,7 +156,7 @@ describe("FileTree", () => {
 		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search", { params: { path: { sessionId: "sess-1" }, query: { query: "target", limit: 100 } }, signal: expect.any(AbortSignal) });
 	});
 
-	it("calls onSelectPath when a file row is activated", async () => {
+	it("calls onSelectPath on each click of a file row", async () => {
 		getMock.mockResolvedValue(treeResponse("", [{ name: "README.md", path: "README.md", type: "file", status: "modified" }]));
 		const onSelectPath = vi.fn();
 
@@ -164,8 +164,12 @@ describe("FileTree", () => {
 			<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={onSelectPath} selectedPath={null} sessionId="sess-1" filterText="" />,
 		);
 
-		await userEvent.click(await findTreeRow("workspace-file-tree", "README.md"));
-		expect(onSelectPath).toHaveBeenCalledWith(expect.objectContaining({ path: "README.md", type: "file" }));
+		const row = await findTreeRow("workspace-file-tree", "README.md");
+		await userEvent.click(row);
+		expect(onSelectPath).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "README.md", type: "file" }));
+		await userEvent.click(row);
+		expect(onSelectPath).toHaveBeenCalledTimes(2);
+		expect(onSelectPath).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", type: "file" }));
 	});
 
 	it("uses the bounded path-search endpoint instead of recursively loading directories", async () => {
