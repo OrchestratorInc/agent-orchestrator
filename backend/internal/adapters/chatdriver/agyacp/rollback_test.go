@@ -430,6 +430,11 @@ func TestLanguageServerPortSurvivesALongLog(t *testing.T) {
 	}{
 		{"startup line far from the end", listening("46649") + filler, 46649},
 		{"restarted server logged near the end", listening("46649") + filler + listening("51234") + "tail\n", 51234},
+		// In a log under twice the bound, the head window ends inside the line.
+		{"restart line cut by the head window", straddling(listening("46649"), listening("51234"), 20) + filler[:maxLogScan/4], 51234},
+		{"https line cut right after \"for HTTP\"", straddling(listening("46649"),
+			"I1207 16:52:12.492135 66 server.go:1407] Language server listening on random port at 41117 for HTTPS (gRPC)\n",
+			len(" for HTTPS (gRPC)\n")-len(" for HTTP")) + filler[:maxLogScan/4], 46649},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), rollbackLogName)
@@ -445,6 +450,22 @@ func TestLanguageServerPortSurvivesALongLog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// straddling is head, filler, then line placed so the first window of the log
+// ends tail bytes before the end of line.
+func straddling(head, line string, tail int) string {
+	fillerLine := "I1207 16:52:13.000000 66 planner.go:1] working on the turn\n"
+	pad := maxLogScan - (len(line) - tail) - len(head)
+	var b strings.Builder
+	b.WriteString(head)
+	for pad > len(fillerLine)+80 {
+		b.WriteString(fillerLine)
+		pad -= len(fillerLine)
+	}
+	b.WriteString(strings.Repeat("x", pad-1) + "\n")
+	b.WriteString(line)
+	return b.String()
 }
 
 // testRewinder confirms without waiting between reads.

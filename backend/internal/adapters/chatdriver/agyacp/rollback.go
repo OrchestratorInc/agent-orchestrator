@@ -80,6 +80,9 @@ const (
 	rollbackTimeout   = 30 * time.Second
 	// maxLogScan bounds how much of agy's log is read for the port line.
 	maxLogScan = 8 << 20
+	// logOverlap is how far the log's two windows overlap, longer than a
+	// listening line, so one cut by the first is whole in the second.
+	logOverlap = 64 << 10
 )
 
 // listeningPattern matches agy's line for the language server's HTTP port, e.g.
@@ -617,7 +620,9 @@ func (r *rewinder) call(ctx context.Context, base, method string, body, out any)
 // port when its language server starts, near the top of a log AO clears at each
 // launch, so a long session can push it far from the end: the log's start and
 // its end are read, each bounded, and a port at the end, logged by a restarted
-// server, wins.
+// server, wins. The two windows overlap, so a line cut by the first is read
+// whole by the second, and only whole lines count: a cut line could end in
+// "for HTTP" while naming another port.
 func languageServerPort(path string) (int, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -628,15 +633,13 @@ func languageServerPort(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	port, err := lastLoggedPort(io.LimitReader(file, maxLogScan))
+	size := info.Size()
+	port, err := lastLoggedPort(file, 0, min(size, maxLogScan), size)
 	if err != nil {
 		return 0, err
 	}
-	if info.Size() > maxLogScan {
-		if _, err := file.Seek(max(info.Size()-maxLogScan, maxLogScan), io.SeekStart); err != nil {
-			return 0, err
-		}
-		later, err := lastLoggedPort(file)
+	if size > maxLogScan {
+		later, err := lastLoggedPort(file, max(size-maxLogScan, maxLogScan-logOverlap), size, size)
 		if err != nil {
 			return 0, err
 		}
@@ -650,24 +653,37 @@ func languageServerPort(path string) (int, error) {
 	return port, nil
 }
 
-// lastLoggedPort is the last language server HTTP port in r, or 0.
-func lastLoggedPort(r io.Reader) (int, error) {
+// lastLoggedPort is the last language server HTTP port logged on a whole line
+// within [from, to) of a file of size bytes, or 0. A line the window cuts at
+// either end is skipped.
+func lastLoggedPort(file io.ReaderAt, from, to, size int64) (int, error) {
 	port := 0
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.Contains(line, "for HTTP") {
-			continue
+	reader := bufio.NewReaderSize(io.NewSectionReader(file, from, to-from), 64<<10)
+	// The window's first line is cut unless the window starts a line.
+	first := from > 0
+	if first {
+		previous := make([]byte, 1)
+		if _, err := file.ReadAt(previous, from-1); err != nil {
+			return 0, err
 		}
-		if match := listeningPattern.FindStringSubmatch(line); match != nil {
-			if parsed, err := strconv.Atoi(match[1]); err == nil && parsed > 0 && parsed < 65536 {
-				port = parsed
+		first = previous[0] != '\n'
+	}
+	for {
+		line, err := reader.ReadString('\n')
+		whole := strings.HasSuffix(line, "\n") || to == size
+		if line != "" && whole && !first && strings.Contains(line, "for HTTP") {
+			if match := listeningPattern.FindStringSubmatch(strings.TrimRight(line, "\r\n")); match != nil {
+				if parsed, convErr := strconv.Atoi(match[1]); convErr == nil && parsed > 0 && parsed < 65536 {
+					port = parsed
+				}
 			}
 		}
+		first = false
+		if errors.Is(err, io.EOF) {
+			return port, nil
+		}
+		if err != nil {
+			return 0, err
+		}
 	}
-	if err := scanner.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
-		return 0, err
-	}
-	return port, nil
 }
