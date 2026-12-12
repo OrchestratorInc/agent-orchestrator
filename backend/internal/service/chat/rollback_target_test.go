@@ -485,3 +485,28 @@ func TestSendIsRefusedBeforeItIsRecordedWhileARollbackIsUnsettled(t *testing.T) 
 		t.Fatalf("retry of a recorded message refused: %v", err)
 	}
 }
+
+// A send refused for a pending rollback names the turn to roll back, so a
+// client that did not start that rollback can act on it.
+func TestRefusedSendNamesThePendingRollbackTurn(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	recorder.block(&ports.ChatRollbackPending{
+		Target: ports.ChatRollbackTarget{ProviderTurnID: "provider-turn-1", ClientMessageID: "client-1", UserMessages: []string{"first"}},
+		Err:    fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed),
+	})
+	_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "next", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	})
+	var pending *chatsvc.RollbackPendingError
+	if !errors.As(err, &pending) || !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("Send err = %v, want the pending rollback named", err)
+	}
+	if pending.TurnID != first || pending.Text != "first" {
+		t.Fatalf("pending = %+v, want turn %s beginning \"first\"", pending, first)
+	}
+}

@@ -163,3 +163,43 @@ func steerText(activity domain.ConversationActivity) (string, bool) {
 	}
 	return detail.Text, true
 }
+
+// RollbackPendingError names, by AO's turn, the rollback a provider has not
+// settled or that left its history apart from AO's. A client that did not
+// start that rollback, or reopened the chat since, learns from it which turn
+// to roll back again. It wraps the provider's error.
+type RollbackPendingError struct {
+	TurnID string
+	// Text is the turn's opening message, to name the turn to a person.
+	Text string
+	Err  error
+}
+
+func (e *RollbackPendingError) Error() string { return e.Err.Error() }
+func (e *RollbackPendingError) Unwrap() error { return e.Err }
+
+// withPendingRollback names the turn of a pending rollback err carries, when
+// AO can find it; err is returned unchanged otherwise.
+func (c *Controller) withPendingRollback(ctx context.Context, err error) error {
+	var pending *ports.ChatRollbackPending
+	if !errors.As(err, &pending) {
+		return err
+	}
+	target := pending.Target
+	if target.ClientMessageID != "" {
+		message, found, lookupErr := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, target.ClientMessageID)
+		if lookupErr == nil && found && message.TurnID != "" {
+			return &RollbackPendingError{TurnID: message.TurnID, Text: message.Text, Err: err}
+		}
+	}
+	if target.ProviderTurnID != "" {
+		if turn, lookupErr := c.store.TurnByProviderID(ctx, c.conversation.ID, target.ProviderTurnID); lookupErr == nil {
+			text := ""
+			if len(target.UserMessages) > 0 {
+				text = target.UserMessages[0]
+			}
+			return &RollbackPendingError{TurnID: turn.ID, Text: text, Err: err}
+		}
+	}
+	return err
+}

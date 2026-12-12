@@ -1605,14 +1605,16 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	// Checked before ErrProviderRefused: a prompt refused while a rollback is
 	// unsettled is a refusal too, but the way out is to roll back again.
 	case errors.Is(err, ports.ErrChatRollbackDiverged):
+		details, turn := rollbackPendingDetails(err)
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_DIVERGED",
-			"the agent's history no longer matches this chat; roll back to an earlier turn to bring them back in line", nil)
+			"the agent's history no longer matches this chat; roll back to "+orEarlier(turn, "an earlier turn")+" to bring them back in line", details)
 
 	case errors.Is(err, ports.ErrChatRollbackUnconfirmed):
+		details, turn := rollbackPendingDetails(err)
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_UNCONFIRMED",
-			"the agent may have discarded this turn, but AO could not confirm it; roll back the same turn again to finish", nil)
+			"the agent may have discarded this turn, but AO could not confirm it; roll back "+orSame(turn)+" again to finish", details)
 
 	case errors.Is(err, chatsvc.ErrProviderRefused):
 		// The provider declined and the conversation is fine. Its own explanation is
@@ -2209,4 +2211,38 @@ func (c *ConversationsController) createSideChat(w http.ResponseWriter, r *http.
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, CreateConversationSideChatResponse{Side: side})
+}
+
+// rollbackPendingDetails names the turn a pending rollback is for: its id for
+// a client to act on, and how it begins for a person. Both are empty when AO
+// could not find it.
+func rollbackPendingDetails(err error) (map[string]any, string) {
+	var pending *chatsvc.RollbackPendingError
+	if !errors.As(err, &pending) || pending.TurnID == "" {
+		return nil, ""
+	}
+	details := map[string]any{"turnId": pending.TurnID}
+	text := strings.Join(strings.Fields(pending.Text), " ")
+	if text == "" {
+		return details, ""
+	}
+	if runes := []rune(text); len(runes) > 60 {
+		text = string(runes[:60]) + "…"
+	}
+	return details, "the turn that begins \u201c" + text + "\u201d"
+}
+
+func orSame(turn string) string {
+	if turn == "" {
+		return "the same turn"
+	}
+	return turn
+}
+
+// orEarlier names the pending turn as the latest a rollback may go back to.
+func orEarlier(turn, fallback string) string {
+	if turn == "" {
+		return fallback
+	}
+	return turn + " or an earlier one"
 }

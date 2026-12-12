@@ -166,9 +166,12 @@ type pendingRewind struct {
 	// Before and Keep are agy's step counts before the revert and after it.
 	Before int `json:"before"`
 	Keep   int `json:"keep"`
-	// Messages and MaybeUndelivered are the target the revert was for.
+	// Messages and MaybeUndelivered are the target the revert was for, and
+	// ProviderTurnID and ClientMessageID name its turn to the user.
 	Messages         []string `json:"messages"`
 	MaybeUndelivered []bool   `json:"maybeUndelivered,omitempty"`
+	ProviderTurnID   string   `json:"providerTurnId,omitempty"`
+	ClientMessageID  string   `json:"clientMessageId,omitempty"`
 	// Inputs is the text of every user input agy held before the revert, so a
 	// history the revert left diverged can be lined up with AO's again.
 	Inputs []string `json:"inputs,omitempty"`
@@ -177,6 +180,19 @@ type pendingRewind struct {
 	// Diverged records a revert that left agy holding neither Before nor Keep
 	// steps, nor its user inputs up to the turn.
 	Diverged bool `json:"diverged,omitempty"`
+}
+
+// target is the rollback the record is for, as the chat names it.
+func (p pendingRewind) target() ports.ChatRollbackTarget {
+	return ports.ChatRollbackTarget{
+		ProviderTurnID: p.ProviderTurnID, ClientMessageID: p.ClientMessageID,
+		UserMessages: p.Messages, MaybeUndelivered: p.MaybeUndelivered,
+	}
+}
+
+// pendingError names the record's turn on an unconfirmed or diverged error.
+func (p pendingRewind) pendingError(err error) error {
+	return &ports.ChatRollbackPending{Target: p.target(), Err: err}
 }
 
 func (p pendingRewind) sameTarget(target ports.ChatRollbackTarget) bool {
@@ -246,9 +262,9 @@ func unsettledRewind(cfg acpdriver.LaunchConfig, sessionID string) error {
 		return nil
 	}
 	if pending.Diverged {
-		return errors.Errorf("%w: roll back to an earlier turn to bring them back in line before sending", ports.ErrChatRollbackDiverged)
+		return pending.pendingError(errors.Errorf("%w: roll back to an earlier turn to bring them back in line before sending", ports.ErrChatRollbackDiverged))
 	}
-	return errors.Errorf("%w: roll back the same turn again to finish the earlier rollback before sending", ports.ErrChatRollbackUnconfirmed)
+	return pending.pendingError(errors.Errorf("%w: roll back the same turn again to finish the earlier rollback before sending", ports.ErrChatRollbackUnconfirmed))
 }
 
 // recorded drops the journal once AO has recorded the rollback it was for.
@@ -264,7 +280,22 @@ func recorded(cfg acpdriver.LaunchConfig, sessionID string, target ports.ChatRol
 	_ = clearPendingRewind(path)
 }
 
+// run rolls back, and names the pending turn on an error that leaves one: the
+// journal's, which is the turn a later rollback must finish or go back past.
 func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
+	result, err := r.rewind(ctx, req)
+	var named *ports.ChatRollbackPending
+	if err == nil || errors.As(err, &named) ||
+		!errors.Is(err, ports.ErrChatRollbackUnconfirmed) && !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		return result, err
+	}
+	if pending, readErr := readPendingRewind(pendingRewindPath(req.Launch)); readErr == nil && pending != nil && pending.CascadeID == req.SessionID {
+		return result, pending.pendingError(err)
+	}
+	return result, &ports.ChatRollbackPending{Target: req.Target, Err: err}
+}
+
+func (r *rewinder) rewind(ctx context.Context, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
 	if len(req.Target.UserMessages) == 0 {
 		return acpdriver.RollbackResult{}, refuse("this turn has no message agy can find it by, so it cannot be rolled back")
 	}
@@ -323,6 +354,7 @@ func (r *rewinder) revert(ctx context.Context, base, journal string, steps []tra
 	record := pendingRewind{
 		CascadeID: req.SessionID, Before: len(steps), Keep: target,
 		Messages: req.Target.UserMessages, MaybeUndelivered: req.Target.MaybeUndelivered,
+		ProviderTurnID: req.Target.ProviderTurnID, ClientMessageID: req.Target.ClientMessageID,
 		Inputs: inputTexts(steps), InputSteps: inputIndexes(steps),
 	}
 	if err := writePendingRewind(journal, record); err != nil {
@@ -404,6 +436,7 @@ func (r *rewinder) reconcile(ctx context.Context, base, journal string, pending 
 		pending.Diverged = false
 		pending.Before, pending.Keep = -1, len(steps)
 		pending.Messages, pending.MaybeUndelivered = req.Target.UserMessages, req.Target.MaybeUndelivered
+		pending.ProviderTurnID, pending.ClientMessageID = req.Target.ProviderTurnID, req.Target.ClientMessageID
 		pending.Inputs, pending.InputSteps = held, inputIndexes(steps)
 		if err := writePendingRewind(journal, pending); err != nil {
 			return acpdriver.RollbackResult{}, errors.Errorf("%w: update the rollback record: %w", ports.ErrChatRollbackDiverged, err)

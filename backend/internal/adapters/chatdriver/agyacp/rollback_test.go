@@ -128,7 +128,7 @@ func startRollback(t *testing.T, server *fakeLanguageServer, sent ...string) acp
 	}
 	return acpdriver.RollbackRequest{
 		Launch: launch, SessionID: server.cascade,
-		Target: ports.ChatRollbackTarget{ProviderTurnID: "provider-turn", UserMessages: sent},
+		Target: ports.ChatRollbackTarget{ProviderTurnID: "provider-turn", ClientMessageID: "client-turn", UserMessages: sent},
 	}
 }
 
@@ -492,9 +492,13 @@ func TestUnconfirmedRollbackIsFinishedNotRepeated(t *testing.T) {
 	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
 		t.Fatalf("err = %v, want unconfirmed", err)
 	}
-	if err := unsettledRewind(req.Launch, req.SessionID); err == nil {
+	requirePendingTurn(t, err, req.Target)
+	blocked := unsettledRewind(req.Launch, req.SessionID)
+	if blocked == nil {
 		t.Fatal("prompts are not blocked while the rollback is unconfirmed")
 	}
+	// Another client, or a reopened chat, learns which turn to roll back.
+	requirePendingTurn(t, blocked, req.Target)
 	if err := unsettledRewind(req.Launch, "another-cascade"); err != nil {
 		t.Fatalf("another provider conversation is blocked: %v", err)
 	}
@@ -636,9 +640,11 @@ func TestDivergedRollbackBlocksPromptsUntilAnEarlierTurnIsRolledBack(t *testing.
 	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
 		t.Fatalf("err = %v, want diverged", err)
 	}
-	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackDiverged) {
-		t.Fatalf("unsettled = %v, want prompts blocked as diverged", err)
+	blocked := unsettledRewind(req.Launch, req.SessionID)
+	if !errors.Is(blocked, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("unsettled = %v, want prompts blocked as diverged", blocked)
 	}
+	requirePendingTurn(t, blocked, req.Target)
 	recorded(req.Launch, req.SessionID, req.Target)
 	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackDiverged) {
 		t.Fatalf("a diverged history was released by AO's record: %v", err)
@@ -718,5 +724,17 @@ func TestEmptyTrajectoryWithoutStepsConfirmsAnEmptiedChat(t *testing.T) {
 	result, err := testRewinder().run(context.Background(), req)
 	if err != nil || !result.Emptied {
 		t.Fatalf("result = %+v, err = %v; want an emptied chat", result, err)
+	}
+}
+
+func requirePendingTurn(t *testing.T, err error, want ports.ChatRollbackTarget) {
+	t.Helper()
+	var pending *ports.ChatRollbackPending
+	if !errors.As(err, &pending) {
+		t.Fatalf("err = %v names no pending turn", err)
+	}
+	if pending.Target.ProviderTurnID != want.ProviderTurnID || pending.Target.ClientMessageID != want.ClientMessageID ||
+		!slices.Equal(pending.Target.UserMessages, want.UserMessages) {
+		t.Fatalf("pending target = %+v, want %+v", pending.Target, want)
 	}
 }

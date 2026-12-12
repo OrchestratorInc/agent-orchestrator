@@ -849,6 +849,18 @@ type ChatRollbackTarget struct {
 	MaybeUndelivered []bool
 }
 
+// ChatRollbackPending names the turn of a rollback the provider has not
+// settled, or that left its history apart from AO's, so a client that did not
+// start it can tell which turn to roll back again. It wraps
+// ErrChatRollbackUnconfirmed or ErrChatRollbackDiverged.
+type ChatRollbackPending struct {
+	Target ChatRollbackTarget
+	Err    error
+}
+
+func (e *ChatRollbackPending) Error() string { return e.Err.Error() }
+func (e *ChatRollbackPending) Unwrap() error { return e.Err }
+
 // SupportsRollback reports whether conv can discard history. A ChatRollbacker
 // can. A ChatMessageRollbacker can only while it advertises the capability: a
 // shared transport implements that interface for every agent it carries, and

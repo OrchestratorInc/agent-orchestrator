@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -639,5 +640,30 @@ func TestConversationHistoryRoutesStubWithoutAService(t *testing.T) {
 		body, status, headers := doRequest(t, srv, tc.method, tc.path, tc.body)
 		assertJSON(t, headers)
 		assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
+	}
+}
+
+// A pending rollback names its turn, so a client that did not start it, or a
+// reopened chat, can tell which turn to roll back again.
+func TestPendingRollbackRefusalNamesItsTurn(t *testing.T) {
+	err := &chatsvc.RollbackPendingError{
+		TurnID: "turn-7", Text: "Remember the word\n  CHERRY",
+		Err: fmt.Errorf("roll back: %w", ports.ErrChatRollbackUnconfirmed),
+	}
+	srv := newChatTestServer(t, &fakeChatService{rollback: err})
+	body, status, headers := doRequest(t, srv, "POST",
+		"/api/v1/sessions/ao-1/conversation/turns/turn-1/rollback", "")
+	assertJSON(t, headers)
+	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED")
+	var got struct {
+		Message string         `json:"message"`
+		Details map[string]any `json:"details"`
+	}
+	mustJSON(t, body, &got)
+	if got.Details["turnId"] != "turn-7" {
+		t.Fatalf("details = %v, want turnId turn-7; body=%s", got.Details, body)
+	}
+	if !strings.Contains(got.Message, "“Remember the word CHERRY”") {
+		t.Fatalf("message = %q, want it to name the turn", got.Message)
 	}
 }
