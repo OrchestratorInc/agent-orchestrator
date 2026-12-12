@@ -403,7 +403,7 @@ func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.B
 	if m.terminateOnPRMergeDefault != nil {
 		return *m.terminateOnPRMergeDefault
 	}
-	return false
+	return true
 }
 
 // mergedRepoEnv merges the repos' setup env in order; a later repo wins.

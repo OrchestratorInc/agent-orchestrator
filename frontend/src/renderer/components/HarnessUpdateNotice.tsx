@@ -82,6 +82,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
 	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
+	const archiveOnMergeNoticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen);
 	// AO Cloud is one more place a harness runs: its update joins that
 	// harness's entry, for someone who may change it, never a card of its own.
 	const cloud = useCloudHarnessVersions(enabled);
@@ -196,7 +197,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 
 	// Settings and the one-time project-click notice are modals that block
 	// pointer and focus outside them; keep this notice hidden underneath.
-	if (settingsOpen || projectClickNoticeOpen || !readinessComplete || readiness.isError) return null;
+	if (settingsOpen || projectClickNoticeOpen || archiveOnMergeNoticeOpen || !readinessComplete || readiness.isError) return null;
 	// Only advertise updates AO can run without a login or manual maintenance.
 	// Wait for these checks so ineligible harnesses never flash in the stack. A
 	// failed background refetch keeps the cached data, so an update in flight

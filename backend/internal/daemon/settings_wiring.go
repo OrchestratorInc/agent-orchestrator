@@ -40,6 +40,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: row.SessionRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
+		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -66,6 +67,10 @@ func (s settingsStore) SetClaudeInChrome(ctx context.Context, mode domain.Claude
 
 func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetCommitAttribution(ctx, enabled, now)
+}
+
+func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetArchiveOnMerge(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {

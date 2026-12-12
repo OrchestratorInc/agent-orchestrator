@@ -35,6 +35,7 @@ type Store interface {
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
+	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
 
 // Snapshot is the current preference set.
@@ -71,7 +72,10 @@ type Snapshot struct {
 	// default, keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// ArchiveOnMerge archives a worker session once all its pull requests
+	// merge (Settings, General). On by default; off keeps sessions open.
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -260,6 +264,22 @@ func (s *Service) CommitAttributionEnabled(ctx context.Context) bool {
 // already running keep what they started with.
 func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetCommitAttribution(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ArchiveOnMergeEnabled reports whether merged worker sessions are archived. It
+// is read at each merge; a read failure counts as off, so nothing is archived
+// on an unreadable setting.
+func (s *Service) ArchiveOnMergeEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.ArchiveOnMerge
+}
+
+// SetArchiveOnMerge switches archive on merge for open and future worker sessions.
+func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetArchiveOnMerge(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -1440,35 +1440,6 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	const [stoppedTurn, setStoppedTurn] = useState<string>();
 	const turnKey = JSON.stringify([hostId, session.id, session.activity?.state, session.activity?.lastActivityAt, session.lastUserMessageAt, session.lastInteractionAt]);
 	const terminate = useTerminateSession();
-	const { client: cloudClient } = useCloudCp();
-	const policy = useMutation({
-		mutationFn: async (terminateOnPrMerge: boolean) => {
-			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionMergePolicy(session.cloud.orgId, session.id, terminateOnPrMerge);
-				return;
-			}
-			const { error, response } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/merge-policy", {
-				params: { path: { sessionId: session.id } },
-				body: { terminateOnPrMerge },
-			});
-			if (error) throw apiErrorException(error, `Failed to update merge policy (${response.status})`);
-		},
-		onMutate: async (terminateOnPrMerge) => {
-			await queryClient.cancelQueries({ queryKey: workspaceKey });
-			const previous = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey);
-			queryClient.setQueryData<WorkspaceSummary[]>(workspaceKey, (current) =>
-				updateSessionMergePolicy(current, session.id, terminateOnPrMerge),
-			);
-			return { previous };
-		},
-		onError: (_error, _next, context) => {
-			if (context?.previous) queryClient.setQueryData(workspaceKey, context.previous);
-		},
-		onSettled: () => {
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
-		},
-	});
 	const interrupt = useMutation({
 		mutationFn: async (_turn: string) => {
 			if (usePreviewData) return;
@@ -1487,7 +1458,6 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
-	const policyError = policy.error instanceof Error ? policy.error.message : null;
 	const canTerminateNow = session.status === "merged";
 	// Its project has no board to return to, and no policies apart from Archive.
 	const isStandaloneSession = scratchpad;
@@ -1571,42 +1541,9 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
-			{session.kind === "orchestrator" ? null : canTerminateNow ? (
-				terminateAction
-			) : (
-				<>
-					<InspectorPolicyRow
-						ariaLabel={t("inspector.terminateOnMerge")}
-						checked={Boolean(session.terminateOnPrMerge)}
-						description={t("inspector.terminateOnMergeDescription")}
-						disabled={policy.isPending}
-						id={`merge-policy-${sessionUiKey(session.id, hostId)}`}
-						label={t("inspector.terminateOnMergeShort")}
-						onCheckedChange={(checked) => policy.mutate(checked)}
-						tooltipClassName="max-w-60"
-					/>
-					{policyError ? (
-						<p className="mt-1 text-xs leading-normal text-error" role="status">
-							{policyError}
-						</p>
-					) : null}
-				</>
-			)}
+			{session.kind === "orchestrator" ? null : canTerminateNow ? terminateAction : null}
 		</Section>
 	);
-}
-
-function updateSessionMergePolicy(
-	workspaces: WorkspaceSummary[] | undefined,
-	sessionId: string,
-	terminateOnPrMerge: boolean,
-): WorkspaceSummary[] | undefined {
-	return workspaces?.map((workspace) => ({
-		...workspace,
-		sessions: workspace.sessions.map((candidate) =>
-			candidate.id === sessionId ? { ...candidate, terminateOnPrMerge } : candidate,
-		),
-	}));
 }
 
 /** The PR each session's card shows, once the person picked one; outlives the card's unmount. */

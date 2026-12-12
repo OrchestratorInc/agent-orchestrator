@@ -43,6 +43,8 @@ export interface Settings {
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** A worker session is archived once all its pull requests merge. */
+	archiveOnMerge?: boolean;
 	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
 	canvas?: boolean;
 	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
@@ -96,6 +98,8 @@ export function settingsQueryOptions(hostId?: string) {
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				// Absent on a daemon that predates the setting, which hides the row.
+				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
 				// A daemon that predates bots has none to show.
@@ -289,6 +293,27 @@ export function useUpdateSkillSharing() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches archiving worker sessions once all their pull requests merge. */
+export function useUpdateArchiveOnMerge() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/archive-on-merge", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

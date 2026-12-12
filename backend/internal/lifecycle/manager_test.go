@@ -3676,6 +3676,118 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	}
 }
 
+func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.IsTerminated = true
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	restored := st.sessions["mer-1"]
+	if restored.IsTerminated {
+		t.Fatal("restored session must be live")
+	}
+	if restored.TerminateOnPRMerge {
+		t.Fatal("restoring a session whose PRs are already merged must disarm auto-archive")
+	}
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, LaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls after unarchive = %d, want 0", terminator.calls)
+	}
+}
+
+func TestMarkSpawned_RestoringOpenPRSessionKeepsAutoArchive(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.IsTerminated = true
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1"}}
+
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if !st.sessions["mer-1"].TerminateOnPRMerge {
+		t.Fatal("restoring a session with an open PR must keep auto-archive armed")
+	}
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls once open PR merges = %d, want 1", terminator.calls)
+	}
+}
+
+func TestPRObservation_ArchiveOnMergeSettingOffKeepsWorkerOpen(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	enabled := false
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return enabled })
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	merged := ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", merged); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls with the setting off = %d, want 0", terminator.calls)
+	}
+	enabled = true
+	if err := m.ApplyPRObservation(ctx, "mer-1", merged); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls after turning the setting on = %d, want 1", terminator.calls)
+	}
+}
+
+func TestPRObservation_OrchestratorNeverAutoArchivesOnMerge(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-orch")
+	rec.Kind = domain.KindOrchestrator
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-orch"] = rec
+	st.prs["mer-orch"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	if err := m.ApplyPRObservation(ctx, "mer-orch", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("orchestrator terminator calls = %d, want 0", terminator.calls)
+	}
+}
+
 // A PR stacked on an open parent (its target branch is the parent's source
 // branch) is exempt from the merge-conflict nudge: conflicts there are expected
 // until the parent merges.

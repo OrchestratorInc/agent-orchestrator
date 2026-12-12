@@ -2634,9 +2634,6 @@ describe("SessionInspector PR section", () => {
         .closest("[data-slot='inspector-policy-row']") as HTMLElement;
     const ciRow = policyRow("Automatically fix CI failures");
     const reviewRow = policyRow("Automatically fix review comments");
-    const terminateRow = policyRow(
-      "Archive session when pull requests merge",
-    );
     const prCard = prSection("Pull request")
       .getByText("PR #7")
       .closest("section") as HTMLElement;
@@ -2647,8 +2644,7 @@ describe("SessionInspector PR section", () => {
       );
 
     expect(appearsBefore(prCard, ciRow)).toBe(true);
-    expect(ciRow.className).toBe(terminateRow.className);
-    expect(reviewRow.className).toBe(terminateRow.className);
+    expect(ciRow.className).toBe(reviewRow.className);
     expect(ciRow.parentElement).not.toHaveClass(
       "rounded-lg",
       "border",
@@ -2659,7 +2655,6 @@ describe("SessionInspector PR section", () => {
     for (const name of [
       "Automatically fix CI failures",
       "Automatically fix review comments",
-      "Archive session when pull requests merge",
     ]) {
       const toggle = screen.getByRole("switch", { name });
       expect(toggle).toHaveClass("h-4", "w-8", "rounded-full");
@@ -2671,11 +2666,6 @@ describe("SessionInspector PR section", () => {
     expect(
       screen.getByRole("button", {
         name: "Sends CI failures and merge conflicts to the worker for this session's PRs.",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", {
-        name: "When disabled, Orchestrator keeps this session open after all pull requests merge.",
       }),
     ).toBeInTheDocument();
 
@@ -3139,24 +3129,14 @@ describe("SessionInspector usage", () => {
 });
 
 describe("SessionInspector completion controls", () => {
-  it("persists the terminate-on-merge preference", async () => {
+  it("does not render an archive-on-merge switch for an active worker session", async () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
 
-    await userEvent.click(
-      screen.getByRole("switch", {
+    expect(
+      screen.queryByRole("switch", {
         name: "Archive session when pull requests merge",
       }),
-    );
-
-    await waitFor(() =>
-      expect(patchMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/merge-policy",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { terminateOnPrMerge: true },
-        },
-      ),
-    );
+    ).not.toBeInTheDocument();
   });
 
   it("terminates a live merged session and returns to its orchestrator immediately", async () => {

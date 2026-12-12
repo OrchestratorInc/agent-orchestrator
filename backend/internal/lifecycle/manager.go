@@ -262,6 +262,8 @@ type Manager struct {
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]bool
+	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
+	archiveOnMerge func(context.Context) bool
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -356,6 +358,14 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.completionTerminator = terminator
+}
+
+// SetArchiveOnMergeEnabled wires the Archive on merge setting. When it reads
+// off, a merge leaves the session open.
+func (m *Manager) SetArchiveOnMergeEnabled(enabled func(context.Context) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.archiveOnMerge = enabled
 }
 
 // SetReviewThreadReader wires the provider read that re-checks review threads
@@ -510,7 +520,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
-			exitedWithMergePolicy = cur.TerminateOnPRMerge && m.completionTerminator != nil
+			exitedWithMergePolicy = canAutoArchiveOnPRMerge(cur) && m.completionTerminator != nil
 			return next, true
 		}
 		// AO destroyed this launch's terminal on purpose and kept the session
@@ -1227,7 +1237,7 @@ retryProjection:
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
 		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
-		!next.IsTerminated && next.TerminateOnPRMerge && m.completionTerminator != nil
+		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1281,7 +1291,7 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	if err != nil {
 		return false, true
 	}
-	if !ok || rec.IsTerminated || !rec.TerminateOnPRMerge {
+	if !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 		return false, false
 	}
 	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
@@ -1866,6 +1876,16 @@ func (m *Manager) markSpawned(
 				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
+			delete(m.teardownAdmitted, id)
+			if rec.TerminateOnPRMerge {
+				done, err := m.sessionComplete(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				if done {
+					rec.TerminateOnPRMerge = false
+				}
+			}
 		}
 		rec.IsTerminated = false
 		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
