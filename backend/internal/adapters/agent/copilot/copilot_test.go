@@ -44,6 +44,40 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	}
 }
 
+func TestGetLaunchCommandPassesReasoningEffortBeforePrompt(t *testing.T) {
+	plugin := &Plugin{resolvedBinary: "copilot"}
+
+	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		Permissions: ports.PermissionModeBypassPermissions,
+		Prompt:      "-fix this",
+		Config:      ports.AgentConfig{Model: "gpt-5.2", Effort: " high "},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"copilot", "--no-auto-update", "--allow-all", "--model", "gpt-5.2", "--reasoning-effort", "high", "--interactive", "-fix this"}
+	if !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
+	}
+}
+
+func TestGetLaunchCommandOmitsReasoningEffortWhenEmpty(t *testing.T) {
+	for _, effort := range []string{"", "  "} {
+		plugin := &Plugin{resolvedBinary: "copilot"}
+		cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+			Prompt: "-fix this",
+			Config: ports.AgentConfig{Effort: effort},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contains(cmd, "--reasoning-effort") {
+			t.Fatalf("effort %q: command %#v unexpectedly contains --reasoning-effort", effort, cmd)
+		}
+	}
+}
+
 func TestGetLaunchCommandUsesSessionCustomAgentForSystemPrompt(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "copilot"}
 	promptFile := filepath.Join(t.TempDir(), "system.md")

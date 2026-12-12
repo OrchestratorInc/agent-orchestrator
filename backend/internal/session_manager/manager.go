@@ -2111,6 +2111,14 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
+	if cfg.Harness == domain.HarnessCopilot && cfg.RequestedMode == domain.SessionModeTUI {
+		// Copilot's Terminal takes --reasoning-effort, but publishes no
+		// per-model levels to validate against: forward the level the request
+		// carries for the CLI to judge. Project/role effort may be tuned for
+		// another harness, so an omitted level keeps Copilot's own default.
+		resolved.Effort = strings.TrimSpace(requested.Effort)
+		return resolved, nil
+	}
 	if !harnessTakesEffort(cfg.Harness) {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
