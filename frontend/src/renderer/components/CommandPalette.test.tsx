@@ -935,6 +935,12 @@ describe("CommandPalette drill-in + Enter", () => {
 		});
 		expect(Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"))).toEqual(orderBeforeArrow);
 
+		for (const key of ["Home", "End"]) {
+			expect(fireEvent.keyDown(input, { key })).toBe(true);
+			expect(fireEvent.keyDown(input, { key, shiftKey: true })).toBe(true);
+		}
+		expect(document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value")).toBe(orderBeforeArrow[1]);
+
 		fireEvent.keyDown(input, { key: "ArrowUp" });
 		await waitFor(() => {
 			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
