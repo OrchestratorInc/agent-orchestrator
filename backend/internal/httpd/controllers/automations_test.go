@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 type fakeAutomationService struct {
@@ -78,7 +79,7 @@ func TestHookCallStatusAndBodyLimit(t *testing.T) {
 	}{
 		{automationsvc.CallResult{Status: domain.AutomationCallAccepted, RunID: "automation-run-1"}, `{"a":1}`, http.StatusAccepted},
 		{automationsvc.CallResult{Status: domain.AutomationCallIgnored}, `{"a":1}`, http.StatusOK},
-		{automationsvc.CallResult{}, strings.Repeat("x", maxHookBodyBytes+1), http.StatusRequestEntityTooLarge},
+		{automationsvc.CallResult{}, strings.Repeat("x", hookcall.MaxBodyBytes+1), http.StatusRequestEntityTooLarge},
 	} {
 		service.result = tc.result
 		rec := httptest.NewRecorder()
