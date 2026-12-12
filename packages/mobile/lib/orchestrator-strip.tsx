@@ -11,7 +11,6 @@ import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
 import { Dot } from "./ui";
-import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
@@ -318,20 +317,13 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		shownScope.current = scope;
 		if (shown) keys.forEach((key) => seenSquares.add(key));
 		if (rescoped) setFading(reduceMotion ? null : leaving);
-		lastRow.current = shown ? { scope, count: keys.length, squares, scroll: 0 } : null;
+		lastRow.current = shown ? { scope, squares, scroll: 0 } : null;
 	});
 	const gone = useCallback(() => setFading(null), []);
 
 	if (!shown) return null;
 	return (
 		<View style={styles.strip} accessibilityRole="toolbar" accessibilityLabel="Orchestrators">
-			{/* A divider with its name set in the middle, so the squares read as
-			    each project's orchestrator rather than more workers. */}
-			<View style={styles.divider} accessibilityRole="header" accessible accessibilityLabel="Orchestrators">
-				<View style={styles.rule} />
-				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.dividerLabel}>Orchestrators</Text>
-				<View style={styles.rule} />
-			</View>
 			<Animated.ScrollView
 				ref={scrollRef}
 				horizontal
@@ -353,10 +345,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 						<ScopeRow
 							key={`scope:${leaving.scope ?? ""}`}
 							phase="leaving"
-							count={leaving.count}
 							shift={-leaving.scroll}
-							windowWidth={windowWidth}
-							viewWidth={viewWidth}
 							onGone={gone}
 						>
 							{leaving.squares}
@@ -365,10 +354,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 					<ScopeRow
 						key={`scope:${scope ?? ""}`}
 						phase={drawn.current && !reduceMotion ? "entering" : "shown"}
-						count={keys.length}
 						shift={0}
-						windowWidth={windowWidth}
-						viewWidth={viewWidth}
 					>
 						{squares}
 					</ScopeRow>
@@ -379,49 +365,21 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 });
 
 /** A scope's row as last drawn: kept to fade out over the next scope's. */
-type ShownRow = { scope?: string; count: number; squares: ReactNode; scroll: number };
+type ShownRow = { scope?: string; squares: ReactNode; scroll: number };
 
 /**
- * One scope's row of squares: centred while they fit, fading in when another
+ * One scope's row of squares, from the board's gutter, fading in when another
  * scope's chip brought it and out when the next one replaces it.
  */
-function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, children }: {
+function ScopeRow({ phase, shift, onGone, children }: {
 	/** "shown" draws at once (the strip's first frame); "leaving" fades out over the new row. */
 	phase: "shown" | "entering" | "leaving";
-	count: number;
 	/** Where the row sat against the strip's start, for a leaving row the strip scrolled. */
 	shift: number;
-	windowWidth: number;
-	viewWidth: SharedValue<number>;
 	onGone?: () => void;
 	children: ReactNode;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	// Centred while the squares fit. The layout places the row at its centre
-	// from the first frame (the strip spans the window): waiting for the UI
-	// thread to place it left the row empty for a few hundred milliseconds at
-	// launch. After that the layout keeps that first place and only the
-	// transform moves the row, sliding it to the new centre as a square comes
-	// or goes: a layout move lands a frame before the transform that would
-	// hold it, and the row jumped for that frame. The right margin takes the
-	// first place back off the row's width, so the strip scrolls no further
-	// than the squares.
-	const fitOffset = Math.max(0, (windowWidth - 2 * ROW_INSET - count * SLOT) / 2);
-	const [placed] = useState(fitOffset);
-	const counted = useSharedValue(count);
-	useLayoutEffect(() => { counted.value = count; }, [count, counted]);
-	const centre = useSharedValue(-1);
-	useAnimatedReaction(
-		() => (viewWidth.value > 0 ? Math.max(0, (viewWidth.value - 2 * ROW_INSET - counted.value * SLOT) / 2) : -1),
-		(target) => {
-			if (target < 0) return;
-			centre.value = centre.value < 0 ? target : withSpring(target, SETTLE);
-		},
-	);
-	const slide = useAnimatedStyle(() => ({
-		transform: [{ translateX: (centre.value < 0 ? fitOffset : centre.value) - placed }],
-	}));
-
 	// Both fades step together, so a row brought back while it was leaving
 	// turns round from where it was.
 	const leaving = phase === "leaving";
@@ -476,9 +434,9 @@ function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, childre
 				pointerEvents={leaving ? "none" : "auto"}
 				importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
 				accessibilityElementsHidden={leaving}
-				style={[{ marginLeft: placed + shift, marginRight: -placed }, leaving && styles.leavingRow, look]}
+				style={[{ marginLeft: shift }, leaving && styles.leavingRow, look]}
 			>
-				<Animated.View style={[styles.row, slide]}>{children}</Animated.View>
+				<View style={styles.row}>{children}</View>
 			</Animated.View>
 		</LeavingRow.Provider>
 	);
@@ -663,14 +621,10 @@ function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onM
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		strip: { flexGrow: 0 },
-		divider: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: gutter, paddingTop: space.xs, paddingBottom: space.sm },
-		rule: { flex: 1, height: rowDividerWidth, backgroundColor: t.borderDefault },
-		dividerLabel: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", color: t.textTertiary },
 		// The squares line up with the board's gutter (ROW_INSET); the tile's
 		// own side room (SLOT - SQUARE) holds the name under each.
-		// Once the squares overflow, the content outgrows the view and scrolls
-		// from the start; while they fit, the row's offset centres them.
-		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.xxs, paddingBottom: space.md },
+		// Once the squares overflow, the content outgrows the view and scrolls.
+		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.sm, paddingBottom: space.md },
 		row: { flexDirection: "row" },
 		leavingRow: { position: "absolute", top: 0, left: 0 },
 		tile: { width: SLOT, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
