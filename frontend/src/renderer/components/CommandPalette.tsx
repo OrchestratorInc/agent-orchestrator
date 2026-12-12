@@ -160,6 +160,11 @@ function sameSearchTarget(previous: readonly unknown[] | undefined, current: rea
 	return queryAt >= 0 && previous.every((part, index) => index === queryAt || part === current[index]);
 }
 
+function isQueryBoundaryKey(event: React.KeyboardEvent): boolean {
+	return !isMac && (event.key === "Home" || event.key === "End")
+		&& !event.ctrlKey && !event.altKey && !event.metaKey;
+}
+
 /** Keys cmdk moves the selection with: arrows, Home/End and its Ctrl+N/J/P/K. */
 function isRowNavigationKey(event: { key: string; ctrlKey: boolean }): boolean {
 	return ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)
@@ -1496,6 +1501,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						else if (next !== value) setValueResync((on) => !on);
 					},
 					onKeyDownCapture: (event) => {
+						if (event.target === inputRef.current && isQueryBoundaryKey(event)) return;
 						if (isRowNavigationKey(event)) userPickRef.current = true;
 					},
 						onPointerMoveCapture: (event) => {
@@ -1532,6 +1538,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 											: t("command.searchEverywherePlaceholder")
 							}
 							onKeyDown={(event) => {
+								if (isQueryBoundaryKey(event)) {
+									event.stopPropagation();
+									return;
+								}
 								if (event.nativeEvent.isComposing) return;
 								// ⌘↵ (or → at the end of the query) opens the selected row's
 								// alternative, such as a session's actions.
