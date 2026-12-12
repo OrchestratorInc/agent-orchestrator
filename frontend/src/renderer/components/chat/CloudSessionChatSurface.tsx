@@ -1170,9 +1170,7 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
-/** Another conversation branch is shown: the chat reads its branches again. */
 const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
-/** The agent's context was reclaimed: drawn as a compaction. */
 const CHAT_COMPACTED_EVENT = "chat.compacted";
 
 /** A Cloud chat's conversation branches (getChatBranches), and whether its answered messages can be edited and run again. */
