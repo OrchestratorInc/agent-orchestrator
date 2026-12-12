@@ -64,6 +64,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
@@ -125,6 +126,10 @@ const usageReconcileTick = 3 * time.Minute
 const previewIdlePollInterval = 5 * time.Second
 
 const chatHibernateSweepTick = 30 * time.Second
+
+// claudeInChromeCheckTick is how often a change to Claude's own Claude in
+// Chrome setting is looked for.
+const claudeInChromeCheckTick = 15 * time.Second
 
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
@@ -261,9 +266,10 @@ func Run(buildVersion string) (retErr error) {
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
 	chrome := newChromeMode(cfg, log)
-	var browserLifecycle sessionmanager.BrowserLifecycle = browserBroker
+	lender := lend.New(cfg.DataDir, log)
+	browserLifecycle := browsersvc.Lifecycle{Panel: browserBroker, Lender: lender}
 	if chrome != nil {
-		browserLifecycle = chrome.lifecycle(browserBroker)
+		browserLifecycle = chrome.lifecycle(browserBroker, lender)
 	}
 	browserStreamBroker := browserstream.New(log, browserRuntimeToken)
 
@@ -472,6 +478,7 @@ func Run(buildVersion string) (retErr error) {
 	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
 		return botKeyActive(ctx, hostClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, keyID, mobilebridge.Path(cfg.DataDir))
 	})
+	notificationWriter.OnRepeatedQuestion(webhooks.QuestionRepeated)
 	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
@@ -530,6 +537,7 @@ func Run(buildVersion string) (retErr error) {
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		PRCreated:           createdPRs.ClaimCreatedPRs,
+		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
 		Renders:             attachmentstore.New(cfg.DataDir),
@@ -939,6 +947,30 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	// Claude in Chrome applies to every Claude Code launch; a change restarts
+	// open Claude chats in the background.
+	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
+		claudecodeagent.New().ApplyClaudeInChrome(env, mode)
+		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
+	}
+	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
+	chromeStatus := claudeInChromeStatus{
+		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,
+		progress: sessMgr.ClaudeInChromeProgress, projects: store.ListProjects, signIn: claudeSignIn,
+	}
+	// Record the choice before any change can be saved, so the first change
+	// is compared with it. Restarts wait for boot reconciliation.
+	sessMgr.RefreshClaudeInChrome(ctx)
+	claudeInChromeReady := make(chan struct{})
+	settingsSvc.SetClaudeInChromeObserver(func() {
+		go func() {
+			select {
+			case <-claudeInChromeReady:
+				sessMgr.RefreshClaudeInChrome(ctx)
+			case <-ctx.Done():
+			}
+		}()
+	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
@@ -1109,6 +1141,10 @@ func Run(buildVersion string) (retErr error) {
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
+	browserService.UseLender(lender)
+	computerUse.UseLender(lender)
+	computerUse.SetHostID(hostIdentity.HostID)
+	go computerUse.RefreshRemoteTarget(ctx)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.
 	var approvals controllers.ApprovalService
@@ -1287,7 +1323,7 @@ func Run(buildVersion string) (retErr error) {
 			wired.SetUsageFlusher(usagePipeline)
 		}
 	}
-	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, log)
+	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, log)
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	// A nil service leaves the route answering 501, so chat PR links fall
@@ -1315,6 +1351,7 @@ func Run(buildVersion string) (retErr error) {
 			Stacker:       prReader,
 			HeadChecks:    prReader,
 			Queuer:        prReader,
+			AdminMerge:    prReader,
 			Details:       store,
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
@@ -1551,6 +1588,7 @@ func Run(buildVersion string) (retErr error) {
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
+		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
@@ -1566,6 +1604,7 @@ func Run(buildVersion string) (retErr error) {
 		UsagePrices:        usagePrices(usagePricing),
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
+		LatestMessages:     store,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,
@@ -1663,6 +1702,7 @@ func Run(buildVersion string) (retErr error) {
 	// Late-bind: the LAN listener shares the exact loopback router instance so
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
+	lan.SetLender(lender)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
 	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
@@ -1784,6 +1824,27 @@ func Run(buildVersion string) (retErr error) {
 					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
+				}
+			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			// After boot reconciliation, so reattached providers are not
+			// restarted; then a change to Claude's own setting is picked up.
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			close(claudeInChromeReady)
+			ticker := time.NewTicker(claudeInChromeCheckTick)
+			defer ticker.Stop()
+			for {
+				sessMgr.RefreshClaudeInChrome(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
 				}
 			}
 		}()

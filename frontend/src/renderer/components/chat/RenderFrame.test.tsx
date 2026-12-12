@@ -175,6 +175,27 @@ describe("render activity", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(frame().tagName).toBe("IFRAME");
+		expect(frame().getAttribute("allow")).toBe("clipboard-write *");
+	});
+
+	it("handles guarded ao/clipboard-write requests from a framed render", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ActivityRow activity={renderActivity()} />);
+			const inline = frame();
+			const reply = vi.spyOn(inline.contentWindow!, "postMessage");
+
+			post({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "blocked" } }, inline.contentWindow);
+			expect(writeText).not.toHaveBeenCalled();
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+
+			act(() => inline.focus());
+			post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "copied" } }, inline.contentWindow);
+			await waitFor(() => expect(writeText).toHaveBeenCalledWith("copied"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+		}
 	});
 
 	it("fits the page's reported height, clamped, and ignores other windows", () => {

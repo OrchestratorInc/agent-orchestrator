@@ -289,6 +289,14 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
+A failed command prints its error on stderr. When the error is a mistyped
+command, subcommand or flag, `Did you mean this?` follows with the closest
+names, and when the next step is known a last `hint:` line names the command to
+run: `ao start` when the daemon is down, `ao login` when not signed in,
+`ao session ls` or `ao project ls` for an unknown id, `ao whoami` for a refused
+grant. A mistyped subcommand (`ao session lst`) is wrong usage and exits `2`,
+as `ao task strat` does, instead of printing help.
+
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
 failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
 `SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
@@ -298,12 +306,24 @@ submitted and may still be running.
 A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
 [`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
-These commands print JSON with `--json`: `ao task start|status|wait`,
-`ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
-`ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`,
-`ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
-`ao actions show` always prints JSON, and `ao call` prints it whenever the
-action answers with a body.
+Every command takes `--json`, a flag of `ao` itself. A command that succeeds
+prints one JSON value on stdout, except `ao serve --foreground`, which can run
+the daemon itself and then exits with no result (use `ao serve --json` for one); a command with no data of its own prints a
+small object that says what it did, such as `{"key": "github", "removed": true}`
+for `ao connector remove`. Text meant for a person, such as a sign-in link or a
+warning, goes to stderr. A command that fails prints one object on one line of
+stderr, and the exit code stays as in the table above. `code` and `requestId`
+come from the daemon's error and are left out when it sent none:
+
+```json
+{"error": {"message": "Unknown session (SESSION_NOT_FOUND) [request r-1]", "code": "SESSION_NOT_FOUND", "requestId": "r-1", "exitCode": 1, "hint": "list session ids with `ao session ls`", "suggestions": []}}
+```
+
+A few commands refuse `--json` with exit `2`: the command groups `ao task`,
+`ao artifact` and `ao service` (run one of their subcommands), `ao help`,
+`ao completion`, `ao mcp`, `ao update`, `ao triage`, and the internal processes
+Orchestrator starts itself. `ao actions show` always prints JSON, and `ao call`
+prints the action's JSON answer, or `{"action", "done"}` when it has none.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
   `ao task start` adds `agent`, `model` and `effort`, each `{value, source}`,
@@ -313,8 +333,11 @@ action answers with a body.
   `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
   When the agent's turn failed, `wait.state` is `turn_failed` and the error is
   on stderr.
-- `ao session delete` and `ao session cleanup` ask a question, so `--json`
+- `ao session delete`, `ao session cleanup`, `ao project rm`,
+  `ao automation delete` and `ao bot delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `--dry-run --json` prints the verdict as one object:
+  `{action, level, grant, target, allowed, message}`.
 
 ### How the person sees a token's messages
 
@@ -530,6 +553,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
 | `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
 | `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
 | `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
@@ -667,7 +691,7 @@ the report. Re-running skips rows that already exist.
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
-| `ao dev import-projects`            | `POST /api/v1/dev/import-projects`             |
+| `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |
 | `ao browser chrome status\|setup\|remove` | `GET`, `POST`, `DELETE /api/v1/browser/chrome` |
 | `ao hooks <agent> <event>`          | `POST /api/v1/sessions/{id}/activity` (hidden) |
@@ -719,7 +743,7 @@ Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
 `branchChanged: false` renders as `checkout: not performed; workspace unchanged`
 without asserting that HEAD matches the provider PR. `ao session claim-pr --json`
-preserves that field; `spawn` has no JSON mode. Verify the branch and HEAD before
+keeps that field; `ao spawn --json` leaves it out when it is false. Verify the branch and HEAD before
 editing or pushing. Automatic checkout is deferred until exact-head verification,
 takeover, concurrent provider changes, and worktree preservation can be handled
 together.

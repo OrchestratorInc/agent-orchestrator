@@ -371,6 +371,23 @@ func (m *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 	return reader.HeadChecks(ctx, repo, sha)
 }
 
+// CanMergeAsAdmin delegates to the sub-provider matching pr.Repo.Provider when
+// that provider can tell whether the account may bypass branch rules.
+func (m *Provider) CanMergeAsAdmin(ctx context.Context, pr ports.SCMPRRef) (bool, error) {
+	if m == nil {
+		return false, errors.Errorf("%w: admin merge provider is unavailable", ports.ErrSCMUnsupported)
+	}
+	p, err := m.resolve(pr.Repo.Provider)
+	if err != nil {
+		return false, err
+	}
+	checker, ok := p.(ports.SCMAdminMergeChecker)
+	if !ok {
+		return false, errors.Errorf("%w: admin merge for provider %q", ports.ErrSCMUnsupported, pr.Repo.Provider)
+	}
+	return checker.CanMergeAsAdmin(ctx, pr)
+}
+
 // PostComment delegates to the sub-provider matching request.PR.Repo.Provider
 // when that provider supports posting comments.
 func (m *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequest) (ports.SCMCommentResult, error) {

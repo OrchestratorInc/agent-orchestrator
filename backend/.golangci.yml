@@ -145,6 +145,7 @@ linters:
             - "**/internal/skillbridge/*.go"
             - "**/internal/tmuxbin/*.go"
             - "**/internal/webhook/*.go"
+            - "**/internal/adapters/**/*.go"
             - "**/pkg/agentcreds/*.go"
             - "**/pkg/agentruntime/*.go"
             - "!$test"
@@ -168,7 +169,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: (internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?|nativetransfer|sessionmove|procmem|providerkeys|config|harnessendpoint|canvas|agentlaunch|approval|artifactversions|access|datadirlock|gitdefault|attribution|notify|cdc|devices|devimport|hostupdate|legacyimport|preview|previewserver|push|runfile|sessionartifacts|sessionguard|skillassets|skillbridge|tmuxbin|webhook)/[\w.-]+$)|pkg/(agentcreds|agentruntime)/[\w.-]+$)
+      - path-except: (internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?|nativetransfer|sessionmove|procmem|providerkeys|config|harnessendpoint|canvas|agentlaunch|approval|artifactversions|access|datadirlock|gitdefault|attribution|notify|cdc|devices|devimport|hostupdate|legacyimport|preview|previewserver|push|runfile|sessionartifacts|sessionguard|skillassets|skillbridge|tmuxbin|webhook|adapters(/[\w.-]+)*)/[\w.-]+$)|pkg/(agentcreds|agentruntime)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,

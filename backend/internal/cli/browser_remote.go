@@ -41,9 +41,14 @@ type remoteBrowserConfig struct {
 // environment names a remote browser incompletely and the command must fail
 // rather than silently fall back to the desktop bridge.
 func remoteBrowserForward(getenv func(string) string, args []string) (*remoteBrowserConfig, []string, error) {
-	if len(args) == 0 || args[0] != "browser" {
+	lead := 0
+	for lead < len(args) && (args[lead] == "--json" || strings.HasPrefix(args[lead], "--json=")) {
+		lead++
+	}
+	if len(args) == lead || args[lead] != "browser" {
 		return nil, nil, nil
 	}
+	args = append(append([]string{"browser"}, args[:lead]...), args[lead+1:]...)
 	// The remote service has no batch command: AO runs the batch itself and
 	// forwards each step on its own.
 	for _, arg := range args[1:] {
@@ -144,9 +149,6 @@ func relayRemoteBrowserResponse(deps Deps, out remoteBrowserResponse) error {
 		}
 	}
 	if out.Error != "" {
-		if _, err := fmt.Fprintln(deps.Err, out.Error); err != nil {
-			return err
-		}
 		return errors.New(out.Error)
 	}
 	return nil
