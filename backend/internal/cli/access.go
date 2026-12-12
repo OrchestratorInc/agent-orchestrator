@@ -394,6 +394,28 @@ func callTimeout(action string) time.Duration {
 	return commandTimeout
 }
 
+func commandInput(cmd *cobra.Command, input string) (map[string]any, error) {
+	raw := []byte(input)
+	if input == "-" {
+		var err error
+		if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 32<<20)); err != nil {
+			return nil, err
+		}
+	}
+	fields := map[string]any{}
+	if text := strings.TrimSpace(string(raw)); text != "" {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err := decoder.Decode(&fields); err != nil {
+			return nil, usageError{fmt.Errorf("--input must be one JSON object: %w", err)}
+		}
+		if _, err := decoder.Token(); fields == nil || !errors.Is(err, io.EOF) {
+			return nil, usageError{errors.New("--input must be one JSON object, with nothing after it")}
+		}
+	}
+	return fields, nil
+}
+
 func newCallCommand(ctx *commandContext) *cobra.Command {
 	var input string
 	cmd := &cobra.Command{
@@ -413,23 +435,9 @@ the token, 1 any other failure.`,
   echo '{"sessionId":"api-3","message":"Run the tests"}' | ao call session.send --input -`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw := []byte(input)
-			if input == "-" {
-				var err error
-				if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 32<<20)); err != nil {
-					return err
-				}
-			}
-			fields := map[string]any{}
-			if text := strings.TrimSpace(string(raw)); text != "" {
-				decoder := json.NewDecoder(strings.NewReader(text))
-				decoder.UseNumber()
-				if err := decoder.Decode(&fields); err != nil {
-					return usageError{fmt.Errorf("--input must be one JSON object: %w", err)}
-				}
-				if _, err := decoder.Token(); fields == nil || !errors.Is(err, io.EOF) {
-					return usageError{errors.New("--input must be one JSON object, with nothing after it")}
-				}
+			fields, err := commandInput(cmd, input)
+			if err != nil {
+				return err
 			}
 			action, err := ctx.catalogAction(cmd.Context(), args[0])
 			if err != nil {

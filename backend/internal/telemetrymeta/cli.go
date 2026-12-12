@@ -147,6 +147,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao browser uncheck":                        {},
 	"ao browser unhighlight":                    {},
 	"ao browser wait":                           {},
+	"ao computer":                               {},
 	"ao connector":                              {},
 	"ao connector add":                          {},
 	"ao connector connect":                      {},
