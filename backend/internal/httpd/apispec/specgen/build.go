@@ -850,6 +850,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPostPRCommentResponse":      "PostPRCommentResponse",
 	"ControllersPRCommentAttachment":        "PRCommentAttachment",
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
+	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
@@ -2146,6 +2147,26 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/canvas", id: "updateCanvas", tag: "settings",
 			summary: "Turn the design canvas (Developer mode) on or off for new chat sessions",
 			reqBody: controllers.UpdateCanvasRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/settings/claude-in-chrome", id: "getClaudeInChrome", tag: "settings",
+			summary: "Read Claude in Chrome: the choice, what it gives a chat, Claude's sign-in, restart progress and project overrides",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ClaudeInChromeStatusResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/claude-in-chrome", id: "updateClaudeInChrome", tag: "settings",
+			summary: "Choose Claude in Chrome for Claude Code: follow Claude's setting, on, or off",
+			reqBody: controllers.UpdateClaudeInChromeRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -4663,6 +4684,17 @@ func sessionOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
 		},
 		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/preview/files/*", id: "headSessionPreviewFile", tag: "sessions",
+			summary:    "Read the headers of a static browser preview file from a session workspace or artifact directory",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.PreviewFileQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/preview/artifacts/*", id: "getSessionPreviewArtifact", tag: "sessions",
 			summary:    "Serve a selected static browser preview file from the session artifact directory",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -4675,6 +4707,17 @@ func sessionOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
 		},
 		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/preview/artifacts/*", id: "headSessionPreviewArtifact", tag: "sessions",
+			summary:    "Read the headers of a selected static browser preview file from the session artifact directory",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "getSessionArtifactFile", tag: "sessions",
 			summary:    "Serve a session artifact file sandboxed, an HTML page with the render theme bootstrap",
 			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
@@ -4685,6 +4728,17 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
+		},
+		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "headSessionArtifactFile", tag: "sessions",
+			summary:    "Read the headers of a session artifact file",
+			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/kept-artifacts", id: "listKeptArtifacts", tag: "sessions",
@@ -5966,6 +6020,16 @@ func prOperations() []operation {
 			resps: []respUnit{
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusOK, controllers.PRAttachmentAccessResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/prs/{id}/merge-access", id: "getPRMergeAccess", tag: "prs",
+			summary:    "Whether the signed-in account may merge a pull request past its branch's rules",
+			pathParams: []any{controllers.PRIDParam{}, controllers.PRMergeAccessQuery{}},
+			resps: []respUnit{
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusOK, controllers.PRMergeAccessResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 			},
 		},
