@@ -21,7 +21,6 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
-import { CreditsSection } from "./CreditsSection";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
@@ -361,8 +360,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
 				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
 			</SettingsSection>
-			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
-			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 		</>
 	);
 }

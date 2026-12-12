@@ -1,8 +1,8 @@
 /**
  * The Usage page's AO Cloud plan usage, above the Cloud token report: the
  * plan, one status banner, the rolling window and the week as rings, session
- * hours per day, and how many session slots are taken. Plans are bought in
- * Settings → Upgrade; every Upgrade button here opens it.
+ * hours per day, how many session slots are taken, and the usage credits.
+ * Plans are bought in Settings → Upgrade; every Upgrade button here opens it.
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -37,11 +37,13 @@ import {
 } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { CreditsSection } from "../settings/CreditsSection";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
 const CHART_RANGES = [7, 30] as const;
+const CREDIT_POLL_WINDOW_MS = 3 * 60_000;
 type ChartRange = (typeof CHART_RANGES)[number];
 
 /** Amber, filled: upgrading is the fix. */
@@ -50,16 +52,29 @@ const CAUTION_FILLED = "border-transparent bg-caution text-caution-foreground ho
 const CAUTION_OUTLINE = "border-caution/60 text-caution hover:bg-caution/10 dark:hover:bg-caution/10";
 
 export function CloudPlanUsage({ now, className }: { now: Date; className?: string }) {
-	const billing = useCloudBilling({ refreshMs: 60_000 });
+	const [pollUntil, setPollUntil] = useState(0);
+	const billing = useCloudBilling({ refreshMs: 60_000, pollUntil });
 	const summary = billing.data;
 	if (!billing.offering.selfServeBilling || !summary || !plansApply(summary)) return null;
-	return <PlanUsage summary={summary} orgId={billing.orgId} canManage={billing.offering.canManageBilling} now={now} className={className} />;
+	return (
+		<PlanUsage
+			summary={summary}
+			orgId={billing.orgId}
+			canManage={billing.offering.canManageBilling}
+			canChangeOverflow={billing.offering.org?.role === undefined || billing.offering.canManageBilling}
+			onCheckoutOpened={() => setPollUntil(Date.now() + CREDIT_POLL_WINDOW_MS)}
+			now={now}
+			className={className}
+		/>
+	);
 }
 
-function PlanUsage({ summary, orgId, canManage, now, className }: {
+function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpened, now, className }: {
 	summary: CloudCpBillingSummary;
 	orgId: string;
 	canManage: boolean;
+	canChangeOverflow: boolean;
+	onCheckoutOpened: () => void;
 	now: Date;
 	className?: string;
 }) {
@@ -186,6 +201,11 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 					</div>
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
+			) : null}
+			{summary.credits?.enabled ? (
+				<div className="mt-6">
+					<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={canChangeOverflow} onCheckoutOpened={onCheckoutOpened} />
+				</div>
 			) : null}
 			<ConfirmDialog
 				open={confirmReset}

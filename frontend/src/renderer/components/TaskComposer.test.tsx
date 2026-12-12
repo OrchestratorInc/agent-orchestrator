@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+	routerNavigate: vi.fn(),
 	realPermissionDiscovery: false,
 	delete: vi.fn(),
 	get: vi.fn(),
@@ -114,6 +115,10 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useRouter: () => ({ navigate: h.routerNavigate }),
+}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -5365,7 +5370,7 @@ describe("useTaskLaunch compute refusals", () => {
 		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { view: "aoCloud" } });
 	});
 
 	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.

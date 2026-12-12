@@ -90,9 +90,9 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getByText(/^Pro · Yearly · renews /)).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// Usage owns the session meters; credit purchases remain in Billing.
-		expect(screen.queryByRole("heading", { name: "Usage credits", level: 2 })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Usage credits", level: 2 })).toBeInTheDocument();
+		expect(screen.getByText("10 credits")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Top up" })).toBeInTheDocument();
 		const window = screen.getByRole("meter", { name: "Last 6 hours" });
 		expect(window).toHaveAttribute("aria-valuenow", String(31 * 60));
 		expect(screen.getByRole("meter", { name: "This week" })).toHaveAttribute("aria-valuenow", String(100 * 60));
