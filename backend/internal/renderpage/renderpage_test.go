@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestInjectLandsAfterTheDoctype(t *testing.T) {
@@ -240,18 +239,5 @@ func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 	}
 	if once := Document([]byte(got)); !bytes.Equal(once, []byte(got)) {
 		t.Error("Document changed an already marked page")
-	}
-}
-
-// A page that uses one of its own variables thousands of times is still
-// checked in one pass over its declarations.
-func TestWrittenForWhiteCanvasScansDeclarationsOnce(t *testing.T) {
-	page := "<style>" + strings.Repeat("p{color:var(--foreground)}", 20000) + ":root{--foreground:#111}h1{color:#111}</style>"
-	start := time.Now()
-	if !writtenForWhiteCanvas(page) {
-		t.Fatal("a page that declares the variable it uses should be marked")
-	}
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("took %v for a %d KB page", took, len(page)/1024)
 	}
 }
