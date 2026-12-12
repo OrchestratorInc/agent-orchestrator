@@ -86,8 +86,10 @@ func TestCIFailureDeliveryReportsWhereTheTimeWent(t *testing.T) {
 	if err := m.ApplySCMObservation(ctx, "mer-1", failedCI(checkDone, checkDone.Add(40*time.Second), ports.SCMTriggerTick)); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.clientIDs[0], "scm-feedback:") {
-		t.Fatalf("want one CI nudge carrying an scm-feedback client id, got %v %v", msg.msgs, msg.clientIDs)
+	// A CI nudge is a PR reaction, so it carries the pr-nudge id that names
+	// its reaction key; the pickup report is keyed by that same id.
+	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.clientIDs[0], prNudgeClientIDPrefix) {
+		t.Fatalf("want one CI nudge carrying a pr-nudge client id, got %v %v", msg.msgs, msg.clientIDs)
 	}
 	got := sink.named("ao.pr_feedback.delivered")
 	if len(got) != 1 {
