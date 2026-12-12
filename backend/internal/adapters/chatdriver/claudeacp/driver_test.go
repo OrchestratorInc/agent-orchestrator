@@ -1,9 +1,11 @@
 package claudeacp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -587,12 +589,62 @@ func TestRuntimeCommandOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AO_CLAUDE_ACP_COMMAND", executable)
-	launch, err := resolveRuntime(context.Background())
+	launch, err := resolveRuntime(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("resolveRuntime: %v", err)
 	}
 	if launch.command != executable || len(launch.args) != 0 {
 		t.Fatalf("runtime = %#v", launch)
+	}
+}
+
+// writeFakeRuntime lays out an ACP runtime around a stand-in Node script.
+func writeFakeRuntime(t *testing.T, nodeScript string) string {
+	t.Helper()
+	runtimeDir := t.TempDir()
+	node := filepath.Join(runtimeDir, "node", "bin", "node")
+	entry := filepath.Join(runtimeDir, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js")
+	for _, dir := range []string{filepath.Dir(node), filepath.Dir(entry)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(node, []byte(nodeScript), 0o755); err != nil { //nolint:gosec // Test executable.
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, nil, 0o644); err != nil { //nolint:gosec // Test file.
+		t.Fatal(err)
+	}
+	return runtimeDir
+}
+
+func TestResolveRuntimeJITRepairLogLines(t *testing.T) {
+	withIntelMac(t, fixingCodesign)
+	runtimeDir := writeFakeRuntime(t, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo v22.23.5; exit 0; fi\nexit 0\n")
+	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
+	t.Setenv("AO_ACP_RUNTIME_DIR", runtimeDir)
+
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if _, err := resolveRuntime(context.Background(), log); err != nil {
+		t.Fatalf("resolveRuntime: %v", err)
+	}
+	for _, want := range []string{
+		`level=DEBUG msg="Claude checking packaged Node for JIT repair"`,
+		`level=INFO msg="Claude packaged Node needs no JIT repair"`,
+	} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, logged.String())
+		}
+	}
+
+	// A caller that needs the runtime alone can leave the logger out.
+	logged.Reset()
+	if _, err := resolveRuntime(context.Background()); err != nil {
+		t.Fatalf("resolveRuntime without a logger: %v", err)
+	}
+	if logged.Len() != 0 {
+		t.Errorf("call without a logger logged %q", logged.String())
 	}
 }
 
