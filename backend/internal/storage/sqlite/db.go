@@ -1556,6 +1556,12 @@ func repairRenumberedProviderSwitchingMigrationHistory(db *sql.DB) error {
 // upgraded schema. Version 0052 now belongs to model usage on main; if that
 // physical schema is absent, release the burned ledger entry so goose can apply
 // the real 0052 migration below.
+//
+// The schema, not the version range, tells the two apart: main's own 0052-0065
+// include 0052's model usage table, which no branch database recorded under
+// those numbers has. Goose commits each migration on its own, so an upgrade
+// interrupted inside 0066-0079 leaves main's 0052-0065 beside part of the Chat
+// schema; recording 0066-0079 then would skip the rest for good.
 func repairRenumberedChatMigrationHistory(db *sql.DB) error {
 	// Probe on a read-only query first. A fresh database (the common import
 	// path and the cli import test) has no goose_db_version table yet, so there
@@ -1607,6 +1613,16 @@ WHERE is_applied = 1
 		return err
 	}
 
+	var modelUsageTable int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'model_usage_events'`,
+	).Scan(&modelUsageTable); err != nil {
+		return err
+	}
+	if modelUsageTable != 0 {
+		return tx.Commit()
+	}
+
 	legacyApplied := false
 	for oldVersion := int64(52); oldVersion <= 65; oldVersion++ {
 		var applied int
@@ -1642,17 +1658,8 @@ SELECT COALESCE((
 	if !legacyApplied {
 		return tx.Commit()
 	}
-
-	var modelUsageTable int
-	if err := tx.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'model_usage_events'`,
-	).Scan(&modelUsageTable); err != nil {
+	if _, err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = 52`); err != nil {
 		return err
-	}
-	if modelUsageTable == 0 {
-		if _, err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = 52`); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
