@@ -1067,6 +1067,16 @@ func Run(buildVersion string) (retErr error) {
 		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
+	sessMgr.SetOrchestratorMode(settingsSvc.OrchestratorMode)
+	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
+		go func() {
+			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := sessMgr.RefreshOrchestratorPrompts(refreshCtx, ""); err != nil {
+				log.Warn("refresh orchestrator prompts after a mode switch", "err", err)
+			}
+		}()
+	})
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
 	// A restored chat keeps the computer its history names.
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)

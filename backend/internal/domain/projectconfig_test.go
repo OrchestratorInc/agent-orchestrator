@@ -1,6 +1,11 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
 
 func TestProjectConfigValidate(t *testing.T) {
 	tests := []struct {
@@ -226,5 +231,130 @@ func TestProjectConfigIsZero(t *testing.T) {
 	tTrue := true
 	if (ProjectConfig{TerminateOnPRMerge: &tTrue}).IsZero() {
 		t.Fatal("config with terminateOnPrMerge enabled should not be zero")
+	}
+}
+
+func TestOrchestratorIdentityYAMLUsesStoredNames(t *testing.T) {
+	on := true
+	project := ProjectRecord{
+		ID:            "shop",
+		Path:          "/Users/someone/shop",
+		DisplayName:   "shop-web",
+		RepoOriginURL: "https://github.com/acme/shop-web",
+		Kind:          ProjectKindWorkspace,
+		RootManaged:   true,
+		Config: ProjectConfig{
+			Env:               map[string]string{"TOKEN": "secret-value", "API_URL": "https://x"},
+			OrchestratorRules: "Treat checkout blockers as urgent.\nAsk before merging.",
+			AgentRules:        "true",
+			Identity:          &OrchestratorIdentity{Name: "Release Bot", Color: "violet", Objective: "Land the checkout PRs."},
+			Orchestrator:      RoleOverride{Harness: "claude-code", AgentConfig: AgentConfig{Model: "opus"}},
+			Worker:            RoleOverride{Harness: "codex"},
+			AutoReview:        true,
+			AutoInjectCI:      &on,
+		},
+	}
+	repos := []WorkspaceRepoRecord{{
+		Name: "shop-web", RelativePath: "shop-web", RepoOriginURL: "https://github.com/acme/shop-web",
+		DefaultBranch: "main", SourcePath: "/elsewhere/shop-web", Origin: WorkspaceRepoOriginAdded,
+		Setup: WorkspaceRepoSetup{Env: map[string]string{"DB": "pw"}, PostCreate: []string{"npm ci"}},
+	}}
+
+	out, err := OrchestratorIdentityYAML(project, repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, leaked := range []string{"secret-value", "https://x", "pw", "/Users/someone", "/elsewhere", "root_managed", "registered_at"} {
+		if strings.Contains(text, leaked) {
+			t.Errorf("identity contains %q:\n%s", leaked, text)
+		}
+	}
+	if !strings.Contains(text, "orchestratorRules: |-\n") {
+		t.Errorf("multi-line rules should be a literal block:\n%s", text)
+	}
+
+	var got struct {
+		Version           int      `yaml:"version"`
+		ID                string   `yaml:"id"`
+		DisplayName       string   `yaml:"display_name"`
+		Kind              string   `yaml:"kind"`
+		Env               []string `yaml:"env"`
+		OrchestratorRules string   `yaml:"orchestratorRules"`
+		AgentRules        string   `yaml:"agentRules"`
+		Identity          struct {
+			Name      string `yaml:"name"`
+			Objective string `yaml:"objective"`
+		} `yaml:"identity"`
+		Orchestrator struct {
+			Agent       string `yaml:"agent"`
+			AgentConfig struct {
+				Model string `yaml:"model"`
+			} `yaml:"agentConfig"`
+		} `yaml:"orchestrator"`
+		AutoReview     bool  `yaml:"autoReview"`
+		AutoInjectCI   *bool `yaml:"autoInjectCI"`
+		WorkspaceRepos []struct {
+			Name          string `yaml:"name"`
+			RelativePath  string `yaml:"relative_path"`
+			DefaultBranch string `yaml:"default_branch"`
+			Origin        string `yaml:"origin"`
+			Setup         struct {
+				Env        []string `yaml:"env"`
+				PostCreate []string `yaml:"postCreate"`
+			} `yaml:"setup"`
+		} `yaml:"workspace_repos"`
+	}
+	if err := yaml.Unmarshal(out, &got); err != nil {
+		t.Fatalf("identity is not valid YAML: %v\n%s", err, text)
+	}
+	if got.Version != OrchestratorIdentityVersion || got.ID != "shop" || got.DisplayName != "shop-web" || got.Kind != "workspace" {
+		t.Errorf("header = %+v", got)
+	}
+	if strings.Join(got.Env, ",") != "API_URL,TOKEN" {
+		t.Errorf("env = %v, want sorted names", got.Env)
+	}
+	if got.AgentRules != "true" {
+		t.Errorf("agentRules = %q, want the string kept as a string", got.AgentRules)
+	}
+	if got.OrchestratorRules != project.Config.OrchestratorRules {
+		t.Errorf("orchestratorRules = %q", got.OrchestratorRules)
+	}
+	if got.Identity.Name != "Release Bot" || got.Identity.Objective != "Land the checkout PRs." {
+		t.Errorf("identity = %+v", got.Identity)
+	}
+	if got.Orchestrator.Agent != "claude-code" || got.Orchestrator.AgentConfig.Model != "opus" {
+		t.Errorf("orchestrator = %+v", got.Orchestrator)
+	}
+	if !got.AutoReview || got.AutoInjectCI == nil || !*got.AutoInjectCI {
+		t.Errorf("autoReview/autoInjectCI = %v/%v", got.AutoReview, got.AutoInjectCI)
+	}
+	if len(got.WorkspaceRepos) != 1 {
+		t.Fatalf("workspace_repos = %+v", got.WorkspaceRepos)
+	}
+	repo := got.WorkspaceRepos[0]
+	if repo.Name != "shop-web" || repo.RelativePath != "shop-web" || repo.DefaultBranch != "main" || repo.Origin != "added" ||
+		strings.Join(repo.Setup.Env, ",") != "DB" || strings.Join(repo.Setup.PostCreate, ",") != "npm ci" {
+		t.Errorf("repo = %+v", repo)
+	}
+}
+
+func TestOrchestratorIdentityYAMLIsStable(t *testing.T) {
+	project := ProjectRecord{ID: "p", Config: ProjectConfig{Env: map[string]string{"B": "1", "A": "2", "C": "3"}}}
+	first, err := OrchestratorIdentityYAML(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		again, err := OrchestratorIdentityYAML(project, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(again) != string(first) {
+			t.Fatalf("output changed between runs:\n%s\n---\n%s", first, again)
+		}
+	}
+	if strings.Contains(string(first), "workspace_repos") {
+		t.Errorf("no repos should leave workspace_repos out:\n%s", first)
 	}
 }

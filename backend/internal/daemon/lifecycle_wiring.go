@@ -289,6 +289,8 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode)
+	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
@@ -953,6 +955,10 @@ func (c chatLauncher) HibernateChat(ctx context.Context, id domain.SessionID) (b
 
 func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.SessionID, minIdle time.Duration) (bool, error) {
 	return c.svc.SwitchToInstalledRelease(ctx, id, minIdle)
+}
+
+func (c chatLauncher) RestartForNewPrompt(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForNewPrompt(ctx, id)
 }
 
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
