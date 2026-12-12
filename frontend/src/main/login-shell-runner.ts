@@ -58,15 +58,14 @@ export function createLoginShellRunner(timeoutMs: number, options: LoginShellRun
 				finish(null);
 			}, timeoutMs);
 			let stdout = "";
-			// stdout may be typed Readable | null under this stdio config; guard it.
-			child.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString("utf8");
+			child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+				stdout += chunk;
 			});
 			child.once("error", () => {
 				clearTimeout(timer);
 				finish(null);
 			});
-			child.once("exit", (code) => {
+			child.once("close", (code) => {
 				clearTimeout(timer);
 				finish(code === 0 ? stdout : null);
 			});
