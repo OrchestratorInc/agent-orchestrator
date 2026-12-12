@@ -21,6 +21,7 @@ import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadlin
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
+import { isSubagentLaunch, partitionSubagentSteps, readSubagent } from "./subagent-team";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
 
 const cloudMocks = vi.hoisted(() => ({
@@ -3329,6 +3330,42 @@ describe("CloudSessionChatSurface", () => {
 		const merged = appendCloudEvents(existing, [event(500), event(501)]);
 		expect(merged.map((item) => item.sequence)).toEqual([1, 500, 501]);
 		expect(merged.at(-1)?.sequence).toBe(501);
+	});
+
+	it("reads the worker's subagent rows as local Chat's: a launch, its steps, its words and its report", () => {
+		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
+			payload: { turnId: "turn-1", attempt: 1, activity: value },
+		});
+		const parent = { parentProviderItemId: "agent-1" };
+		const snapshot = toSnapshot(session, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			activity(2, { id: "agent-1", kind: "reasoning", status: "running", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" } } }),
+			activity(3, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "Reading " } }),
+			activity(4, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "the parser." } }),
+			activity(5, { id: "acp-subagent-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { ...parent, nestedAgent: true } }),
+			activity(6, { id: "grep-1", kind: "command", status: "completed", summary: "grep parse", detail: { ...parent, command: "grep parse" } }),
+			activity(7, { id: "agent-1", kind: "reasoning", status: "completed", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" }, output: "It is in parse.go." } }),
+		]);
+		const { items, steps } = partitionSubagentSteps(snapshot.items);
+		const launch = items.find(isSubagentLaunch);
+		expect(launch).toBeDefined();
+		const agent = readSubagent(launch!, steps.get(launch!.id) ?? [], true);
+		expect(agent).toMatchObject({ title: "Find the bug", agentType: "Explore", state: "done", report: "It is in parse.go." });
+		expect(agent.steps.map((step) => step.detail?.text ?? step.detail?.command)).toEqual(["Reading the parser.", "grep parse"]);
+		expect(items.some((item) => item.kind === "message")).toBe(false);
+	});
+
+	it("gives the chat the inspector's Subagents tab and reports whether it has any", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
+		const container = document.createElement("div");
+		const reveal = vi.fn();
+		const report = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
+			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {
