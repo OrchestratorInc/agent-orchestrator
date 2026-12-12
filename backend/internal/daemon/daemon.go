@@ -1819,6 +1819,10 @@ func Run(buildVersion string) (retErr error) {
 				}
 			}
 		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runProviderEventRetention(ctx, done, store, log)
+		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {
