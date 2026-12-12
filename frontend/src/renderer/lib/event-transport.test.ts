@@ -100,6 +100,7 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 		getQueryCache: () => ({
 			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
 			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: () => () => undefined,
 		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
@@ -1531,6 +1532,135 @@ describe("local chat tail refresh", () => {
 		} finally {
 			disconnect();
 			unsubscribe();
+			client.clear();
+		}
+	});
+});
+
+describe("board PR summaries and kept artifacts", () => {
+	const scmCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls
+			.map(([filters]) => JSON.stringify(filters?.queryKey))
+			.filter((key) => key?.startsWith('["session-scm-summary"'));
+	const keptCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+	const emitLocal = (type: string, event: Record<string, unknown>) =>
+		cdcSources()[0].emit(type, JSON.stringify({ seq: 1, type, createdAt: "2026-11-29T00:00:00Z", ...event }));
+
+	// A PR check on one session used to refetch every board card's PR summary.
+	it("refreshes only the PR summary of the session a PR event names", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_check_recorded", { projectId: "proj-1", sessionId: "worker-1", payload: { pr: "https://github.com/o/r/pull/1", name: "ci", status: "in_progress" } });
+			vi.advanceTimersByTime(200);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes both sessions when a PR moves from one to another", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_session_changed", { projectId: "proj-1", sessionId: "worker-2", payload: { url: "https://github.com/o/r/pull/1", fromSession: "worker-1", toSession: "worker-2" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client).sort()).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept for an event that names no session", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_updated", { projectId: "proj-1", payload: { url: "https://github.com/o/r/pull/1" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept when the stream reopens", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			cdcSources()[0].onopen?.();
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes no PR summary and nothing kept for an id-only session update", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1" } });
+			vi.advanceTimersByTime(6_000);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
+			expect(scmCalls(client)).toEqual([]);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes the PR summary of the session that reported a PR", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1", reportedPR: "https://github.com/o/r/pull/5" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes what is kept when a session leaves the list or a project leaves or returns, and PR summaries when a project leaves", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const kept = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+		const allSummaries = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["session-scm-summary"]').length;
+		const list = (projects: Array<[string, string[]]>) => projects.map(([id, sessions]) => ({ id, name: id, sessions: sessions.map((sessionId) => ({ id: sessionId })) }));
+		// A key gets one refresh in flight and one queued catch-up; let each settle.
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		client.setQueryData(["workspaces"], list([["p1", ["a", "b"]], ["p2", ["c"]]]));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			client.setQueryData(["workspaces"], list([["p1", ["a", "b", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(1);
+			expect(allSummaries()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
+			await settle();
+			expect(kept()).toBe(2);
+			expect(allSummaries()).toBe(1);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(3);
+			expect(allSummaries()).toBe(1);
+		} finally {
+			disconnect();
 			client.clear();
 		}
 	});
