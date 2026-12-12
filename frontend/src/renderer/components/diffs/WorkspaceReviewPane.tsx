@@ -26,6 +26,7 @@ import {
 import { cn } from "../../lib/utils";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE, WORKSPACE_REVIEW_INITIAL_BATCHES, WORKSPACE_REVIEW_BATCH_WAVE } from "../../lib/workspace-review";
 import { statusLabel, statusTone } from "../../lib/workspace-file-status";
+import { workspacePathSearchKey } from "../../lib/workspace-file-path";
 import { useUiStore } from "../../stores/ui-store";
 import { type FileOpenOptions } from "../FileContentPane";
 import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, type FileAnnotationModel } from "../WorkspaceDiffView";
@@ -287,9 +288,9 @@ export function WorkspaceReviewPane({
 	const filesKnown = target.files !== undefined;
 	const reviewSelectionKey = target.key;
 	const viewedSessionKey = sessionUiKey(sessionId, hostId);
-	const normalizedFilter = filter.trim().toLowerCase();
+	const normalizedFilter = workspacePathSearchKey(filter.trim());
 	const filteredFiles = useMemo(
-		() => (normalizedFilter ? allFiles.filter((file) => `${file.path} ${file.previousPath ?? ""}`.toLowerCase().includes(normalizedFilter)) : allFiles),
+		() => (normalizedFilter ? allFiles.filter((file) => workspacePathSearchKey(`${file.path} ${file.previousPath ?? ""}`).includes(normalizedFilter)) : allFiles),
 		[allFiles, normalizedFilter],
 	);
 	// A fresh target/filter starts on its first page in the same render, so it

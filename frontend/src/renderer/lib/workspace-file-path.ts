@@ -1,5 +1,10 @@
 import type { WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 
+/** For substring comparisons only: keep the original spelling when opening or keying a file. */
+export function workspacePathSearchKey(value: string): string {
+	return value.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
 function normalizeWorkspacePath(path: string): string {
 	return path.trim().replace(/^\.\//, "").replace(/\\/g, "/");
 }
