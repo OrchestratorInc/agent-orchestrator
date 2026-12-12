@@ -496,14 +496,14 @@ func TestSendOnceDropsAConflictNudgeForAHeadThePRLeft(t *testing.T) {
 	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
 	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-2")}
 	stale := mergeConflictSignature(domain.MergeConflicting, "head-1")
-	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), stale, "rebase", 0, true); err != nil {
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), stale, "rebase", 0, true, feedbackFacts{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 || m.seenSig(mergeConflictKey("pr1")) != "" {
 		t.Fatalf("stale conflict sent: msgs=%v seen=%q", msg.msgs, m.seenSig(mergeConflictKey("pr1")))
 	}
 	current := mergeConflictSignature(domain.MergeConflicting, "head-2")
-	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), current, "rebase", 0, true); err != nil {
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), current, "rebase", 0, true, feedbackFacts{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -713,7 +713,7 @@ func TestSendOnceRecordsTheHeadItChecked(t *testing.T) {
 	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
 	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
 	sig := mergeConflictSignature(domain.MergeConflicting, "head-1")
-	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), sig, "rebase", 0, true); err != nil {
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), sig, "rebase", 0, true, feedbackFacts{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.sentHead(mergeConflictKey("pr1")); got != "head-1" {
