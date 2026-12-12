@@ -95,7 +95,7 @@ import {
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
-import { MAX_SUGGESTIONS, moveHighlight, rankFiles, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
+import { MAX_SUGGESTIONS, moveHighlight, rankFiles, skillSearchKey, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
 import { composerFeatures } from "./composerFeatures";
 import {
 	FILES_GROUP,
@@ -2195,9 +2195,9 @@ export const ChatComposer = memo(function ChatComposer({
 		// A recalled message is shown, not typed: moving the caret through its `/skill`
 		// must not rewrite it, which would also make it the saved draft.
 		if (historyBrowse.current) return;
-		const query = trigger.query.toLowerCase();
+		const query = skillSearchKey(trigger.query);
 		if (!query) return;
-		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === query);
+		const exact = slashCommands.find((skill) => skillSearchKey(skill.name) === query);
 		if (!exact) return;
 		// /model runs on Enter, like a sent command; typing its name only selects it.
 		if (offersModelCommand && exact.name === MODEL_COMMAND) return;
@@ -2205,9 +2205,10 @@ export const ChatComposer = memo(function ChatComposer({
 		// Do not eagerly accept a skill whose full name is also the start of another
 		// skill. The user must still be able to type `/review-pr` when `/review`
 		// exists; Enter remains available to accept the shorter exact match.
+		const rawQuery = trigger.query.toLowerCase();
 		const hasLongerPrefix = slashCommands.some((skill) => {
-			const name = skill.name.toLowerCase();
-			return name.length > query.length && name.startsWith(query);
+			const name = skillSearchKey(skill.name);
+			return name !== query && (name.startsWith(query) || skill.name.toLowerCase().startsWith(rawQuery));
 		});
 		if (!hasLongerPrefix) pick(exact.name);
 	}, [dismissedKey, isComposing, offersModelCommand, pick, slashCommands, trigger]);
