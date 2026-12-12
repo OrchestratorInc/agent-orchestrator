@@ -1597,6 +1597,20 @@ func (s *Store) ConversationMessages(ctx context.Context, conversationID string)
 	return messages, nil
 }
 
+// ConversationActivities is the conversation's activities the agent still
+// holds: the active branch's, without rolled-back turns, like ConversationMessages.
+func (s *Store) ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error) {
+	rows, err := s.qr.SelectConversationActivities(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	activities := make([]domain.ConversationActivity, 0, len(rows))
+	for _, row := range rows {
+		activities = append(activities, activityToDomain(row))
+	}
+	return activities, nil
+}
+
 // AdoptProviderTurn records a turn the provider started that AO never dispatched.
 //
 // A compaction runs as its own provider turn, and so does work the provider

@@ -35,6 +35,12 @@ func (m *messageRollbackRecorder) RollbackToMessage(_ context.Context, target po
 	return nil
 }
 
+// Steer lands guidance on the running turn; only a recorder that advertises
+// steering is asked to.
+func (m *messageRollbackRecorder) Steer(_ context.Context, providerTurnID string, _ ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+}
+
 func (m *messageRollbackRecorder) rollbackTargets() []ports.ChatRollbackTarget {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -225,5 +231,63 @@ func TestMessageAnchoredRollbackMarksAFailedTurnsMessageAsMaybeUndelivered(t *te
 	}
 	if want := []bool{false, true}; !reflect.DeepEqual(targets[0].MaybeUndelivered, want) {
 		t.Fatalf("maybe undelivered = %v, want %v", targets[0].MaybeUndelivered, want)
+	}
+}
+
+func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
+	caps := rollbackCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	recorder := newMessageRollbackRecorder(caps)
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "second", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"})
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+		Text: "use the other file", Origin: domain.MessageOriginHuman, ClientMessageID: "steer-1",
+	}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{
+			Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-2",
+			ProviderItemID: "msg-provider-turn-2", Text: "done",
+		},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	second := ""
+	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-2" {
+				second = turn.ID
+			}
+		}
+		return len(s.Messages) == 6
+	})
+
+	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"second", "use the other file", "third"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	// The agent may record the steer as an input of its own or fold it in.
+	if want := []bool{false, true, false}; !reflect.DeepEqual(targets[0].MaybeUndelivered, want) {
+		t.Fatalf("maybe undelivered = %v, want %v", targets[0].MaybeUndelivered, want)
+	}
+	if targets[0].ClientMessageID != "client-2" {
+		t.Fatalf("target = %+v, want the second turn's opening message", targets[0])
 	}
 }
