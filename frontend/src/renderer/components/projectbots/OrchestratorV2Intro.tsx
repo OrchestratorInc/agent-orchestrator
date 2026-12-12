@@ -1,4 +1,4 @@
-import { Ellipsis, Folder, PanelLeft, PanelRight, Plus, Search, X } from "@/components/app-icons";
+import { ArrowUp, Ellipsis, Folder, PanelLeft, PanelRight, Plus, Search, X } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { AOMascot } from "../AOMascot";
 import { BotMascot } from "../bots/BotMascot";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
+import { DEFAULT_CHAT_PLACEHOLDER } from "../chat/ChatComposer";
 import { humanBubbleClass } from "../chat/ChatTimelineItems";
 import { Button } from "../ui/button";
 import {
@@ -147,7 +148,7 @@ function BotPagePreview() {
 						<div className={humanBubbleClass()}>{t("projectBots.intro.demo.ask")}</div>
 					</Appear>
 					<Appear show={beat >= 2} reduce={reduce} className="flex items-start gap-2">
-						<span className="flex w-5 shrink-0 justify-center pt-2.5">
+						<span className="flex w-5 shrink-0 justify-center self-end pb-2.5">
 							<BotMascot color={SAMPLE.look} size="sm" />
 						</span>
 						<div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -157,6 +158,16 @@ function BotPagePreview() {
 							</Appear>
 						</div>
 					</Appear>
+					{/* The composer, as the chat draws it: its box, the + and Send */}
+					<div className="cursor-chat-composer mt-auto mb-3 flex flex-col gap-3 px-3 py-3">
+						<span className="px-1 text-sm text-muted-foreground">{DEFAULT_CHAT_PLACEHOLDER}</span>
+						<span className="flex items-center">
+							<Plus className="size-icon-md text-muted-foreground" />
+							<span className="ml-auto inline-flex size-7 items-center justify-center rounded-lg bg-interactive-active text-muted-foreground">
+								<ArrowUp className="size-icon-sm" />
+							</span>
+						</span>
+					</div>
 				</div>
 
 				{/* The bot's panel, as BotPanel draws it */}
