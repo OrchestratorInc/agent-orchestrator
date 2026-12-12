@@ -1,3 +1,4 @@
+import { isOrchestratorSession as isSharedOrchestratorSession } from "../../../../packages/shared/artifacts/library";
 import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
@@ -509,8 +510,9 @@ export function sessionDeliverables(session: WorkspaceSession): Deliverable<Sess
 	return deliverableArtifacts(sessionArtifacts(session));
 }
 
+/** By kind, or by the id older rows carry; the rule the phone's Artifacts page reads too. */
 export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "kind">): boolean {
-	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
+	return isSharedOrchestratorSession(session);
 }
 
 /**
