@@ -2296,17 +2296,14 @@ export interface CloudCpEditQueuedMessageResponse {
 	event: CloudCpClientEvent;
 }
 
-/** GET /orgs/{orgId}/sessions/{sessionId}/chat-branches (offering feature message-rerun). */
 export interface CloudCpChatBranches {
-	/** The branch shown; main until a message is edited. */
+	/** "main" until a message is edited. */
 	activeBranchId: string;
-	/** Turns of the branches not shown, whose events the conversation leaves out. */
+	/** The conversation leaves these turns' events out. */
 	hiddenTurnIds: string[];
-	/** Messages of the shown conversation with other versions. */
 	branchPoints: Array<{ turnId: string; position: number; total: number; previousBranchId?: string; nextBranchId?: string }>;
 }
 
-/** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/rerun: the edited message, on its new branch. */
 export interface CloudCpRerunEditedMessageResponse {
 	event: CloudCpClientEvent;
 	branchId: string;

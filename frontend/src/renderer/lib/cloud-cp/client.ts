@@ -716,15 +716,12 @@ export interface CloudCpClient {
 		body: { composerEpoch?: number },
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSteerTurnResponse>;
-	/** Send a failed turn's message again as a new turn (offering turn-retry); a second retry answers the first. */
+	/** A second retry of the same turn answers the first. */
 	retryTurn(orgId: string, sessionId: string, turnId: string, body: { composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<{ event: CloudCpClientEvent }>;
-	/** Edit an answered message and run it again on a new conversation branch (offering message-rerun). */
 	rerunEditedMessage(orgId: string, sessionId: string, turnId: string, body: { text: string; composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<CloudCpRerunEditedMessageResponse>;
-	/** The session's conversation branches (offering message-rerun). */
 	getChatBranches(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatBranches>;
-	/** Show another conversation branch (offering message-rerun). */
 	activateChatBranch(orgId: string, sessionId: string, branchId: string, options?: CloudCpRequestOptions): Promise<{ branchId: string; event?: CloudCpClientEvent }>;
-	/** Reclaim the agent's context: its next turn starts from a condensed record (offering chat-compact). */
+	/** The agent's next turn starts from a condensed record of the conversation. */
 	compactChat(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ event: CloudCpClientEvent }>;
 	/** Take back a message still queued, never stopping a turn that left the queue; 409 TURN_NOT_QUEUED once it has (offering queued-delete). */
 	deleteQueuedMessage(
