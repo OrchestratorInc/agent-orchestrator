@@ -515,6 +515,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
 	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles" | "approvals">("root");
 	const [controlsOpen, setControlsOpen] = useState(false);
+	const focusProfilesBackItem = useCallback((item: HTMLDivElement | null) => {
+		item?.focus({ preventScroll: true });
+	}, []);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
 	const [profilesLoading, setProfilesLoading] = useState(false);
@@ -1585,7 +1588,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</BrowserControlTooltip>
 					<DropdownMenuContent
 						align="end"
-						className={controlsView === "root" ? "w-56" : "w-64"}
+						className={cn(
+							controlsView === "root" ? "w-56" : "w-64",
+							controlsView === "profiles" && "board-scrollbar max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto [&>*]:shrink-0",
+						)}
 						data-browser-native-overlay="true"
 					>
 						{controlsView === "devices" ? (
@@ -1672,6 +1678,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							<>
 								<DropdownMenuItem
 									className="gap-1.5"
+									ref={focusProfilesBackItem}
 									onSelect={(event) => {
 										event.preventDefault();
 										setControlsView("root");
