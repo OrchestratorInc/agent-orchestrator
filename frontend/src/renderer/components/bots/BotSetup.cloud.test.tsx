@@ -1,0 +1,91 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BotSetupRecord } from "../../lib/bot-setup";
+import type { BotView } from "./bot-ops";
+
+const { saveRepos, sources } = vi.hoisted(() => ({
+	saveRepos: vi.fn(),
+	sources: { current: {} as Record<string, unknown> },
+}));
+
+vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: [] }) }));
+vi.mock("./BotRepoAdder", () => ({ useBotRepoAdding: () => ({ openFolder: vi.fn(), openClone: vi.fn(), elements: null }) }));
+vi.mock("./bot-ops", () => ({
+	useBotOps: () => ({ repoKind: "github", cloudOrgId: "org-1", saveRepos, savingRepos: false, recentRepos: [] }),
+}));
+vi.mock("./CloudRepoSources", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./CloudRepoSources")>()),
+	useCloudRepoSources: () => sources.current,
+}));
+
+import { TooltipProvider } from "../ui/tooltip";
+import { BotSetup } from "./BotSetup";
+
+const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
+const repo = (fullName: string) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: true });
+const connected = (extra: Record<string, unknown> = {}) => ({
+	granted: [repo("acme/api"), repo("acme/web")],
+	account: undefined,
+	connected: true,
+	connecting: false,
+	connect: vi.fn(),
+	openFolder: vi.fn(),
+	busy: false,
+	progress: undefined,
+	element: null,
+	...extra,
+});
+
+function Harness() {
+	const [record, setRecord] = useState<BotSetupRecord>({});
+	return <TooltipProvider><BotSetup bot={bot} record={record} onRecord={setRecord} /></TooltipProvider>;
+}
+const card = () => screen.getByRole("group", { name: "Which repos should I coordinate?" });
+
+describe("BotSetup for a cloud orchestrator", () => {
+	beforeEach(() => {
+		saveRepos.mockReset().mockResolvedValue(undefined);
+	});
+
+	it("picks repos from a dropdown and lists the picked ones under it", async () => {
+		sources.current = connected();
+		const user = userEvent.setup();
+		render(<Harness />);
+		// No repo is a row until it is picked.
+		expect(within(card()).queryByText("acme/api")).toBeNull();
+		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+
+		const picker = within(card()).getByRole("combobox", { name: "Select a repository" });
+		await user.click(picker);
+		await user.click(await screen.findByRole("option", { name: /acme\/api/ }));
+
+		const row = within(card()).getByRole("button", { name: /acme\/api/, pressed: true });
+		// The picked repo sits below the dropdown, which stays where it was.
+		expect(picker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(card()).getByRole("button", { name: "Give access to more" })).toBeInTheDocument();
+
+		await user.click(within(card()).getByRole("button", { name: "Continue" }));
+		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api"]);
+	});
+
+	it("shows only the ways forward until GitHub is connected", () => {
+		sources.current = connected({ granted: [], connected: false });
+		render(<Harness />);
+		expect(within(card()).queryByRole("combobox")).toBeNull();
+		expect(within(card()).queryByText("Pick one or more.")).toBeNull();
+		expect(within(card()).queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(within(card()).getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Connect GitHub" })).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Add later" })).toBeInTheDocument();
+	});
+
+	it("shows a folder being uploaded on a row of its own, and holds Continue until it is in", () => {
+		sources.current = connected({ busy: true, progress: { path: "/src/notes", folder: "notes", text: "Uploading notes to GitHub…" } });
+		render(<Harness />);
+		expect(within(card()).getByText("Uploading notes to GitHub…")).toHaveAttribute("role", "status");
+		expect(within(card()).getByRole("button", { name: /notes/ })).toBeDisabled();
+		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+	});
+});
