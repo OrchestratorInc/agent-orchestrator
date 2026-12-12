@@ -6651,17 +6651,6 @@ export interface components {
              */
             composerEpoch?: number;
         };
-        /** @description A worker's report: free-form text, or a state with its note. Either may list artifacts. A control plane that predates states takes only text. */
-        ReportToParentInput: {
-            /** @description Free-form report. Not with state. */
-            text?: string;
-            /** @enum {string} */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done";
-            /** @description Required with state, and only with it. */
-            note?: string;
-            /** @description Paths in the worker's own artifact directory the report delivers. */
-            artifacts?: string[];
-        };
         /** @description Guidance for the running turn. SendMessageInput with the mentions a message may carry. */
         SteerTurnInput: {
             text: string;
@@ -8547,13 +8536,6 @@ export interface components {
                 senderProjectId?: string;
                 /** @description With senderSessionId, that session's name when the message was sent. */
                 senderDisplayName?: string;
-                /**
-                 * @description A worker's report with a state (see ReportToParentInput). Absent for a free-form report.
-                 * @enum {string}
-                 */
-                reportState?: "checkpoint" | "needs_input" | "stuck" | "done";
-                /** @description The artifact paths a worker's report delivered, in the worker's own artifacts. */
-                reportArtifacts?: string[];
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 automation?: components["schemas"]["ChatAutomation"];
@@ -16565,7 +16547,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReportToParentInput"];
+                "application/json": components["schemas"]["SendMessageInput"];
             };
         };
         responses: {

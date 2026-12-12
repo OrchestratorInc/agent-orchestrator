@@ -7129,7 +7129,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReportToParentInput"
+              $ref: "#/components/schemas/SendMessageInput"
       responses:
         "202":
           description: The message was durably appended to the parent orchestrator.
@@ -13820,33 +13820,6 @@ components:
           format: int64
           minimum: 0
           description: The composer lease grant the sender holds (see composerAcquire). Omitted or 0, the request succeeds only while nobody holds the lease and nobody is waiting; otherwise it fails with 409 COMPOSER_LOCKED. Succeeding releases the lease to the next person in line.
-    ReportToParentInput:
-      type: object
-      additionalProperties: false
-      description: >-
-        A worker's report: free-form text, or a state with its note. Either
-        may list artifacts. A control plane that predates states takes only
-        text.
-      properties:
-        text:
-          type: string
-          maxLength: 65536
-          description: Free-form report. Not with state.
-        state:
-          type: string
-          enum: [checkpoint, needs_input, stuck, done]
-        note:
-          type: string
-          minLength: 1
-          maxLength: 65536
-          description: Required with state, and only with it.
-        artifacts:
-          type: array
-          maxItems: 20
-          description: Paths in the worker's own artifact directory the report delivers.
-          items:
-            type: string
-            minLength: 1
     SteerTurnInput:
       type: object
       additionalProperties: false
@@ -17925,15 +17898,6 @@ components:
             senderDisplayName:
               type: string
               description: With senderSessionId, that session's name when the message was sent.
-            reportState:
-              type: string
-              enum: [checkpoint, needs_input, stuck, done]
-              description: A worker's report with a state (see ReportToParentInput). Absent for a free-form report.
-            reportArtifacts:
-              type: array
-              description: The artifact paths a worker's report delivered, in the worker's own artifacts.
-              items:
-                type: string
             displayText:
               type: string
               description: >-
