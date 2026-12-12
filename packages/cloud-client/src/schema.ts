@@ -4327,9 +4327,11 @@ export interface components {
             };
             credits?: components["schemas"]["CreditSummary"];
         };
-        /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
+        /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit buys minutesPerCredit minutes of a running session; amounts are in minutes, and balance is balanceMinutes in credits at that rate. */
         CreditSummary: {
             enabled: boolean;
+            /** @description Minutes of one running session one credit buys at this deployment's current rate. Balances are kept in minutes, so a rate change keeps the runtime already bought. Absent from older control planes, which use 60. */
+            minutesPerCredit?: number;
             /** @description balanceMinutes in credits. */
             balance: number;
             /**
