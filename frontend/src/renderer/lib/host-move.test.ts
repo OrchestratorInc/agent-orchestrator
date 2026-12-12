@@ -79,6 +79,16 @@ describe("moveSession", () => {
 		}
 	});
 
+	it("checks the destination after a lost prepare reply", async () => {
+		const { input, target, source } = hosts();
+		(source.client as unknown as { POST: () => Promise<unknown> }).POST = vi.fn().mockRejectedValue(new TypeError("offline"));
+		const client = target.client as unknown as { POST: (path: string, options?: unknown) => Promise<unknown> };
+		const post = client.POST;
+		client.POST = (path, options) => path.endsWith("/cancel") ? Promise.resolve({ error: { code: "TRANSFER_UNCONFIRMED" } }) : post(path, options);
+		await expect(moveSession(input)).rejects.toMatchObject({ code: "RECEIVE_UNCONFIRMED" });
+		expect((source.client as unknown as { POST: unknown }).POST).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps the source stopped if the destination cannot rule out a receive", async () => {
 		const { input, source, target } = hosts();
 		(target.client as unknown as { POST: () => Promise<unknown> }).POST = async () => ({ error: { code: "TRANSFER_UNCONFIRMED" } });

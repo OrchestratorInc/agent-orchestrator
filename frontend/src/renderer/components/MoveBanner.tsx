@@ -71,7 +71,7 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 		return (
 			<Row alert icon={alert} title={t("moveSession.unconfirmed", { host })}>
 				<Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => actions.keepHere(error.transferId))}>{t("moveSession.keepHere")}</Button>
-				<Button size="sm" variant="secondary" onClick={() => actions.retry()}>{t("moveSession.retry")}</Button>
+				<Button size="sm" variant="secondary" disabled={busy} onClick={() => actions.retry()}>{t("moveSession.retry")}</Button>
 			</Row>
 		);
 	}

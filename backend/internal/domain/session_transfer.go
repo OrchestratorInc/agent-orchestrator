@@ -36,6 +36,7 @@ type SessionTransfer struct {
 	Kind            SessionKind     `json:"kind,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	Effort          string          `json:"effort,omitempty"`
+	EffortPinned    bool            `json:"effortPinned,omitempty"`
 	Permissions     PermissionMode  `json:"permissions,omitempty"`
 	DisplayName     string          `json:"displayName,omitempty"`
 	IssueID         IssueID         `json:"issueId,omitempty"`
@@ -90,6 +91,10 @@ func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
 // provider repository, such as a local path or a git:// path on the network.
 func TransferRepoKey(origin string) string {
 	clone := CloneURL(origin)
+	if u, err := url.Parse(clone); err == nil && u.Scheme == "https" && u.Port() == "443" {
+		u.Host = strings.TrimSuffix(u.Host, ":443")
+		clone = u.String()
+	}
 	if id, err := ParseRepositoryIdentity(clone); err == nil {
 		// Only GitHub's public endpoints are known aliases across hosts and ports.
 		u, _ := url.Parse(clone)
@@ -118,7 +123,7 @@ func CloneURL(origin string) string {
 		rest = rest[:i]
 	}
 	authority, path, hasPath := strings.Cut(rest, "/")
-	if at := strings.LastIndexByte(path, '@'); at > 0 && !strings.HasPrefix(path, "@") && !strings.EqualFold(scheme, "file") {
+	if strings.Contains(path, "@") && !strings.EqualFold(scheme, "file") && (strings.Contains(authority, ":") || strings.Contains(authority, "@") || !strings.Contains(path, "/") && !strings.HasPrefix(path, "@")) {
 		return ""
 	}
 	if i := strings.LastIndex(authority, "@"); i >= 0 {

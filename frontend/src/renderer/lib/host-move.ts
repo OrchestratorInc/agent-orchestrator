@@ -123,8 +123,8 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 			})
 			: undefined;
 		if (!delivered) {
-			const outcome = await cancelMove(source, transferId, transfer ? target : undefined);
-			throw new MoveError(message, step, outcome === "running", transfer && outcome === "pending" ? "RECEIVE_UNCONFIRMED" : code, transferId);
+			const outcome = await cancelMove(source, transferId, target);
+			throw new MoveError(message, step, outcome === "running", outcome === "pending" ? "RECEIVE_UNCONFIRMED" : code, transferId);
 		}
 		({ sessionId, warnings, resumed } = delivered);
 	}
@@ -212,12 +212,10 @@ async function recordedDestination(target: MoveInput["target"]): Promise<Destina
 	return { hostId: identity.data.hostId, label: name || target.label, projectId: target.projectId };
 }
 
-export async function cancelMove(source: MoveInput["source"], transferId: string, target?: MoveInput["target"]) {
+export async function cancelMove(source: MoveInput["source"], transferId: string, target: MoveInput["target"]) {
 	try {
-		if (target) {
-			const blocked = await target.client.POST("/api/v1/sessions/transfer/{transferId}/cancel", { params: { path: { transferId } } });
-			if (blocked.error) return "pending";
-		}
+		const blocked = await target.client.POST("/api/v1/sessions/transfer/{transferId}/cancel", { params: { path: { transferId } } });
+		if (blocked.error) return "pending";
 		const cancelled = await source.client.POST("/api/v1/sessions/{sessionId}/transfer/cancel", {
 			params: { path: { sessionId: source.sessionId } }, body: { transferId },
 		});

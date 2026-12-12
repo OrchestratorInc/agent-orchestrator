@@ -12791,6 +12791,7 @@ export interface components {
             bundle?: boolean;
             displayName?: string;
             effort?: string;
+            effortPinned?: boolean;
             handoffNote: string;
             harness: string;
             headSha: string;

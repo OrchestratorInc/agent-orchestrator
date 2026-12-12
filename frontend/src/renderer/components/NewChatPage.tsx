@@ -113,6 +113,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// computer that staged them and stay behind.
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const switchHost = (nextHost: string | undefined, nextProject: string) => {
+		if (composerRef.current?.hasUnsavedText?.()) {
+			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+			return;
+		}
 		const { text, attachments } = readChatSessionDraft(draftScope).composer;
 		const nextScope = newChatDraftScope(nextHost);
 		const waiting = readChatSessionDraft(nextScope).composer.text;

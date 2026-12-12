@@ -537,14 +537,16 @@ export function CreateProjectFlow({
 	const lastSourceNonce = useRef(sourceSignal?.nonce);
 	useEffect(() => {
 		if (!sourceSignal || sourceSignal.nonce === lastSourceNonce.current) return;
+		const occupied = isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null;
+		if (occupied && sourceSignal.remoteUrl) return;
 		lastSourceNonce.current = sourceSignal.nonce;
-		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
+		if (occupied) return;
 		if (sourceSignal.source === "cloud") {
 			if (cloudEnabled) startFlow(undefined, "cloud");
 			return;
 		}
 		void selectSource(sourceSignal.source, sourceSignal.remoteUrl);
-	}, [sourceSignal]);
+	}, [sourceSignal, isBusy, modePickerOpen, cloneDialogOpen, folderPickerOpen, selectedPath]);
 
 	const createProject = async (setup: CreateProjectSetup) => {
 		if (!selectedPath || isCreating || isInitializing) return;

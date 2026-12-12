@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -75,20 +75,29 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	const machineId = useMachineId(Boolean(pending));
 	const move = useMoveSession(session);
 	const [keeping, setKeeping] = useState(false);
+	const cancelling = useRef(false);
 	// The banner already shows this session's move, with its own way to finish it.
 	const inBanner = useMoveStore((store) => Boolean(session && store.moves[moveKey(session.hostId, session.id)]));
 	if (!pending || !session || session.isTerminated || inBanner) return undefined;
 	const target = targets.find((each) => (each.hostId === LOCAL_HOST ? machineId : each.hostId) === pending.hostId && each.projectId === pending.projectId);
 	return {
 		label: pending.label,
-		keeping,
-		finish: target && move ? () => move.start(target) : undefined,
+		keeping: keeping || (!target && !machineId),
+		finish: !keeping && target && move ? () => {
+			if (!cancelling.current) move.start(target);
+		} : undefined,
 		keepHere: async () => {
+			if (cancelling.current || (!target && !machineId) || useMoveStore.getState().moves[moveKey(session.hostId, session.id)]) return;
+			cancelling.current = true;
 			setKeeping(true);
 			try {
-				if (target) await move?.keepHere(pending.transferId, target);
-				else await move?.keepHere(pending.transferId, { hostId: pending.hostId, label: pending.label, projectId: pending.projectId });
+				await move?.keepHere(pending.transferId, target ?? {
+					hostId: machineId === pending.hostId ? LOCAL_HOST : pending.hostId,
+					label: pending.label,
+					projectId: pending.projectId,
+				});
 			} finally {
+				cancelling.current = false;
 				setKeeping(false);
 				void queryClient.invalidateQueries({ queryKey: ["session-moved-to"] });
 			}

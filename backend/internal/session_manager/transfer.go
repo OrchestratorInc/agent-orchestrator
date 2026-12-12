@@ -288,6 +288,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		Kind:            rec.Kind,
 		Model:           rec.Metadata.Model,
 		Effort:          rec.Metadata.Effort,
+		EffortPinned:    true,
 		Permissions:     rec.Metadata.Permissions,
 		DisplayName:     rec.DisplayName,
 		IssueID:         rec.IssueID,
@@ -482,8 +483,52 @@ func removeMovedConversation(dir string) error {
 	return os.Remove(saved.Path)
 }
 
-// ConfirmClaudeResume waits for the moved prompt in this worktree's transcript.
-func (m *Manager) ConfirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool {
+type receiveReceipt struct {
+	Prompt    string
+	SessionID domain.SessionID
+	Resumed   bool
+}
+
+func (m *Manager) receiptPath(transferID string) string {
+	return filepath.Join(m.dataDir, "transfer-receipts", transferID+".json")
+}
+
+// ConfirmReceive settles a launch once so a retry cannot take PRs back from later owners.
+func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (resumed, first bool, err error) {
+	if t.Native == nil && len(t.PullRequests) == 0 {
+		return false, true, nil
+	}
+	unlock, err := m.lockTransfer(ctx, "receive "+t.TransferID)
+	if err != nil {
+		return false, false, err
+	}
+	defer unlock()
+	path := m.receiptPath(t.TransferID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, false, err
+	}
+	var receipt receiveReceipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return false, false, err
+	}
+	if receipt.SessionID != "" {
+		if receipt.SessionID != rec.ID {
+			return false, false, ErrTransferUnconfirmed
+		}
+		return receipt.Resumed, false, nil
+	}
+	resumed = t.Native != nil && t.Native.NativeID != "" && rec.Metadata.AgentSessionID == t.Native.NativeID
+	if resumed && rec.Harness == domain.HarnessClaudeCode && (receipt.Prompt == "" || !m.confirmClaudeResume(ctx, rec, receipt.Prompt)) {
+		return false, false, ErrTransferUnconfirmed
+	}
+	if err := writeFileAtomic(path, receiveReceipt{SessionID: rec.ID, Resumed: resumed}); err != nil {
+		return false, false, err
+	}
+	return resumed, true, nil
+}
+
+func (m *Manager) confirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool {
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return false
@@ -541,7 +586,7 @@ func hasTransferPrompt(path, nativeID, prompt string, since time.Time) bool {
 
 // archiveMovedWorktree removes a worktree Kill kept for its uncommitted work.
 // That work moved too; here it stays only in git, at the session's preserved ref.
-func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRecord) error {
+func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRecord, departure string) error {
 	release, err := m.beginShellTerminalTeardown(ctx, rec.ID)
 	if err != nil {
 		return err
@@ -562,7 +607,7 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return m.releaseTransferBranch(ctx, rec)
+	return m.releaseTransferBranch(ctx, rec, departure)
 }
 
 // TransferArchivePath is the file session id's prepared transfer carries.
@@ -657,8 +702,14 @@ func (m *Manager) CancelReceive(ctx context.Context, transferID string) error {
 		if !found {
 			break
 		}
-		if rec.ClientRequestCommitted || !rec.IsTerminated {
+		if !rec.IsTerminated {
 			return ErrTransferUnconfirmed
+		}
+		if rec.ClientRequestCommitted && rec.Metadata.RuntimeHandleID != "" {
+			alive, err := m.runtime.IsAlive(ctx, runtimeHandle(rec.Metadata))
+			if err != nil || alive {
+				return errors.Join(ErrTransferUnconfirmed, err)
+			}
 		}
 		requestID = fmt.Sprintf("transfer-%s-%d", transferID, attempt)
 	}
@@ -771,6 +822,15 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 			}
 		}
 	}
+	if t.Native != nil || len(t.PullRequests) > 0 {
+		path := m.receiptPath(t.TransferID)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if err := writeFileAtomic(path, receiveReceipt{Prompt: prompt}); err != nil {
+			return domain.SessionRecord{}, err
+		}
+	}
 	rec, _, _, err = m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: projectID,
 		IssueID:   t.IssueID,
@@ -785,7 +845,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		KeepDisplayName:   t.DisplayName != "",
 		RequestedOutput:   t.RequestedOutput,
 		AgentConfig:       ports.AgentConfig{Model: t.Model, Effort: t.Effort, Permissions: t.Permissions},
-		EffortOverride:    t.Effort != "",
+		EffortOverride:    t.EffortPinned || t.Effort != "",
 		ClientRequestID:   clientRequestID,
 		ClientRequestHash: transferRequestHash(t),
 		Transfer: &ports.SpawnTransfer{
@@ -839,7 +899,7 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 				return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
 			}
 		}
-		if err := m.releaseTransferBranch(ctx, rec); err != nil {
+		if err := m.releaseTransferBranch(ctx, rec, ""); err != nil {
 			return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
 		}
 		requestID = fmt.Sprintf("transfer-%s-%d", t.TransferID, attempt)
@@ -848,9 +908,9 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 
 // releaseTransferBranch frees the branch an ended session's worktree still
 // holds and records the commit it left at.
-func (m *Manager) releaseTransferBranch(ctx context.Context, rec domain.SessionRecord) error {
+func (m *Manager) releaseTransferBranch(ctx context.Context, rec domain.SessionRecord, departure string) error {
 	if git, ok := m.workspace.(ports.WorkspaceTransfer); ok {
-		return git.ReleaseTransferBranch(ctx, workspaceInfo(rec))
+		return git.ReleaseTransferBranch(ctx, workspaceInfo(rec), departure)
 	}
 	return nil
 }
@@ -968,7 +1028,11 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		}
 	}
 	if rec.Kind != domain.KindOrchestrator {
-		if err := m.archiveMovedWorktree(ctx, rec); err != nil {
+		payload, _, err := m.readTransferPayload(id, transferID)
+		if err != nil {
+			return moved, err
+		}
+		if err := m.archiveMovedWorktree(ctx, rec, payload.HeadSHA); err != nil {
 			return moved, errors.Errorf("commit transfer %s: clean up worktree: %w", id, err)
 		}
 	}
