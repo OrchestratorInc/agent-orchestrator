@@ -1,6 +1,6 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, Mic, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -32,6 +32,12 @@ import { TeamsSection } from "./TeamsSection";
 const MemoryDiagnostics = lazy(async () => {
 	const module = await import("../SessionMemoryPanel");
 	return { default: module.MemoryDiagnostics };
+});
+
+/** Loaded when opened: it brings the speech-to-text worker and model cache code. */
+const VoiceSettingsSection = lazy(async () => {
+	const module = await import("./VoiceSettingsSection");
+	return { default: module.VoiceSettingsSection };
 });
 
 const UpdatesSection = lazy(async () => {
@@ -222,6 +228,14 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		icon: Keyboard,
 		label: (t) => t("settings.shortcuts"),
 		render: (_t, titleHidden, { singlePage }) => <KeyboardShortcutsContent active bounded={Boolean(singlePage)} titleHidden={titleHidden || Boolean(singlePage)} />,
+	},
+	{
+		// Dictation is a Developer mode preview; its settings follow it.
+		id: "voice",
+		icon: Mic,
+		label: (t) => t("settings.voice"),
+		visible: ({ developerMode }) => developerMode === true,
+		render: (_t, titleHidden) => <VoiceSettingsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "diagnostics",

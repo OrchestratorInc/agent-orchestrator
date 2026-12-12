@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { aoBridge } from "../../lib/bridge";
+import { dictationTransport } from "../../voice/dictation-transport";
 import {
 	DICTATION_METER_BARS,
 	dictationMeterSteps,
@@ -22,7 +22,7 @@ export function DictationMeter({ listening }: { listening: boolean }) {
 			draw(dictationMeterSteps(0, 0));
 			return;
 		}
-		return runDictationMeter(aoBridge.dictation.onEvent, draw);
+		return runDictationMeter(dictationTransport.onEvent, draw);
 	}, [listening]);
 
 	return (

@@ -35,6 +35,7 @@ import {
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
 import { dictationIpc } from "./shared/dictation-ipc";
+import type { VoiceSettings } from "./shared/voice-settings";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
@@ -300,6 +301,10 @@ const api = {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
 	dictation: dictationIpc(ipcRenderer),
+	voice: {
+		getSettings: () => ipcRenderer.invoke("voice:getSettings") as Promise<VoiceSettings>,
+		setSettings: (patch: Partial<VoiceSettings>) => ipcRenderer.invoke("voice:setSettings", patch) as Promise<VoiceSettings>,
+	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,

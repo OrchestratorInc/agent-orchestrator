@@ -91,6 +91,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
 					},
+					voice: {
+						getSettings: async () => ({ modelId: null, customRepo: null, microphoneId: null, language: null }),
+						setSettings: async (patch: object) => ({ modelId: null, customRepo: null, microphoneId: null, language: null, ...patch }),
+					},
 					app: {
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
@@ -1193,6 +1197,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						stop: async () => undefined,
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
+					},
+					voice: {
+						getSettings: async () => ({ modelId: null, customRepo: null, microphoneId: null, language: null }),
+						setSettings: async (patch: object) => ({ modelId: null, customRepo: null, microphoneId: null, language: null, ...patch }),
 					},
 					app: {
 						getVersion: async () => version,

@@ -29,6 +29,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 		"https://github.com/owner/repo",
 	],
 	"components/DaemonStartupLoader.tsx": ["Orchestrator"],
+	// A Hugging Face model id as the custom-model field's example.
+	"components/settings/VoiceSettingsSection.tsx": ["onnx-community/whisper-base"],
 	"components/onboarding/FirstRunOnboarding.tsx": ["https://github.com/owner/repo"],
 	// The app name in the preview window's titlebar, as TitlebarNav shows it.
 	"components/onboarding/OnboardingPreviews.tsx": ["Orchestrator"],
