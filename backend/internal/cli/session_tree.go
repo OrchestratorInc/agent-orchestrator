@@ -14,6 +14,7 @@ import (
 
 func newSessionTreeCommand(ctx *commandContext) *cobra.Command {
 	var project string
+	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "tree",
 		Short: "Show sessions nested by their recorded parent links, terminated sessions included",
@@ -27,17 +28,28 @@ func newSessionTreeCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.getJSON(cmd.Context(), apiPath("sessions", params), &res); err != nil {
 				return err
 			}
-			return writeSessionTree(cmd.OutOrStdout(), res.Sessions, strings.TrimSpace(os.Getenv("AO_SESSION_ID")))
+			forest := sessionForest(res.Sessions)
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), forest)
+			}
+			return writeSessionTree(cmd.OutOrStdout(), forest, strings.TrimSpace(os.Getenv("AO_SESSION_ID")))
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &project, "Filter by project ID")
+	ctx.bindJSON(cmd, &jsonOut)
 	return cmd
 }
 
-// writeSessionTree prints each session under the session that spawned it. A
+// sessionTreeNode is one session and the sessions it started, oldest first.
+type sessionTreeNode struct {
+	sessionDTO
+	Children []sessionTreeNode `json:"children"`
+}
+
+// sessionForest nests each session under the session that spawned it. A
 // session whose parent is not listed (none, deleted, or outside --project) is
 // a root.
-func writeSessionTree(out io.Writer, sessions []sessionDTO, current string) error {
+func sessionForest(sessions []sessionDTO) []sessionTreeNode {
 	listed := make(map[string]bool, len(sessions))
 	for _, sess := range sessions {
 		listed[sess.ID] = true
@@ -50,8 +62,8 @@ func writeSessionTree(out io.Writer, sessions []sessionDTO, current string) erro
 		}
 		children[parent] = append(children[parent], sess)
 	}
-	var walk func(parent, indent string) error
-	walk = func(parent, indent string) error {
+	var build func(parent string) []sessionTreeNode
+	build = func(parent string) []sessionTreeNode {
 		kids := children[parent]
 		sort.Slice(kids, func(i, j int) bool {
 			if !kids[i].CreatedAt.Equal(kids[j].CreatedAt) {
@@ -59,34 +71,47 @@ func writeSessionTree(out io.Writer, sessions []sessionDTO, current string) erro
 			}
 			return kids[i].ID < kids[j].ID
 		})
-		for i, sess := range kids {
+		nodes := make([]sessionTreeNode, 0, len(kids))
+		for _, sess := range kids {
+			nodes = append(nodes, sessionTreeNode{sessionDTO: sess, Children: build(sess.ID)})
+		}
+		return nodes
+	}
+	return build("")
+}
+
+// writeSessionTree prints the forest, one session per line under its parent.
+func writeSessionTree(out io.Writer, forest []sessionTreeNode, current string) error {
+	var walk func(nodes []sessionTreeNode, indent string, root bool) error
+	walk = func(nodes []sessionTreeNode, indent string, root bool) error {
+		for i, node := range nodes {
 			branch, next := "|-- ", "|   "
-			if i == len(kids)-1 {
+			if i == len(nodes)-1 {
 				branch, next = "`-- ", "    "
 			}
-			if parent == "" {
+			if root {
 				branch, next = "", ""
 			}
-			line := indent + branch + sess.ID
-			if sess.DisplayName != "" {
-				line += "  " + sess.DisplayName
+			line := indent + branch + node.ID
+			if node.DisplayName != "" {
+				line += "  " + node.DisplayName
 			}
-			if sess.IsTerminated {
+			if node.IsTerminated {
 				line += "  (terminated)"
 			}
-			if sess.ID == current {
+			if node.ID == current {
 				line += "  <- current"
 			}
 			if _, err := fmt.Fprintln(out, line); err != nil {
 				return err
 			}
-			if err := walk(sess.ID, indent+next); err != nil {
+			if err := walk(node.Children, indent+next, false); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return walk("", "")
+	return walk(forest, "", true)
 }
 
 type sessionSetParentRequest struct {
@@ -138,12 +163,19 @@ started. --clear removes the link.`,
 	}
 	f := cmd.Flags()
 	f.BoolVar(&clearLink, "clear", false, "Remove the session's parent")
-	f.BoolVar(&jsonOut, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &jsonOut)
 	return cmd
 }
 
+// setChildrenResult is set-children's --json output.
+type setChildrenResult struct {
+	ParentSessionID string   `json:"parentSessionId"`
+	Moved           []string `json:"moved"`
+}
+
 func newSessionSetChildrenCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var jsonOut bool
+	cmd := &cobra.Command{
 		Use:   "set-children <parent-id> <child-id>...",
 		Short: "Record that one session started several sessions",
 		Long: `Make <parent-id> the parent of every <child-id>: set-parent for many
@@ -160,7 +192,9 @@ refused is reported and the others still move.`,
 			if err != nil {
 				return err
 			}
+			moved := []string{}
 			var failed []error
+			var refused []string
 			for _, raw := range args[1:] {
 				child, err := normalizeSessionID(raw)
 				if err == nil {
@@ -173,25 +207,42 @@ refused is reported and the others still move.`,
 				}
 				if err != nil {
 					failed = append(failed, err)
-					if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", raw, err); werr != nil {
-						return werr
+					refused = append(refused, fmt.Sprintf("%s: %v", raw, err))
+					if !jsonOut {
+						if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", raw, err); werr != nil {
+							return werr
+						}
 					}
 					continue
 				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s parent: %s\n", child, parent); err != nil {
-					return err
+				moved = append(moved, child)
+				if !jsonOut {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s parent: %s\n", child, parent); err != nil {
+						return err
+					}
 				}
 			}
 			if len(failed) > 0 {
-				return setChildrenError{summary: fmt.Sprintf("%d of %d sessions were not moved", len(failed), len(args)-1), errs: failed}
+				summary := fmt.Sprintf("%d of %d sessions were not moved", len(failed), len(args)-1)
+				if jsonOut {
+					// Nothing was printed as it happened, so the one error names each child.
+					summary += ": " + strings.Join(refused, "; ")
+				}
+				return setChildrenError{summary: summary, errs: failed}
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), setChildrenResult{ParentSessionID: parent, Moved: moved})
 			}
 			return nil
 		},
 	}
+	ctx.bindJSON(cmd, &jsonOut)
+	return cmd
 }
 
-// setChildrenError says how many children were not moved. Each child's own
-// error was printed as it happened, so only the summary is the message; the
+// setChildrenError says how many children were not moved. Without --json each
+// child's own error was printed as it happened, so only the summary is the
+// message; the
 // errors stay reachable, so a usage error still exits 2 and a refused grant 5.
 type setChildrenError struct {
 	summary string
