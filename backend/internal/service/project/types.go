@@ -15,6 +15,8 @@ type Summary struct {
 	// AutoSpawnPauses lists the harnesses whose automatic starts (tracker
 	// intake, schedules) stopped after three identical failures in a row.
 	AutoSpawnPauses []domain.AutoSpawnPause `json:"autoSpawnPauses,omitempty"`
+	// Bot is how Orchestrator V2 shows the project. V1 ignores it.
+	Identity *IdentityView `json:"identity,omitempty"`
 }
 
 // Project is the full read-model returned by GET /api/v1/projects/{id}.
@@ -29,6 +31,11 @@ type Project struct {
 	Config         *domain.ProjectConfig `json:"config,omitempty"`
 	WorkspaceRepos []WorkspaceRepo       `json:"workspaceRepos,omitempty"`
 	FolderMissing  bool                  `json:"folderMissing"`
+	// RootManaged is set when Path is a git root Orchestrator owns; it only
+	// holds Orchestrator's own files.
+	RootManaged bool `json:"rootManaged,omitempty"`
+	// Bot is how Orchestrator V2 shows the project. V1 ignores it.
+	Identity *IdentityView `json:"identity,omitempty"`
 
 	// CanonicalRepo is GitHub's current owner/name for a github.com Repo,
 	// which differs from Repo's path after a rename or transfer. Omitted for
@@ -57,4 +64,11 @@ type WorkspaceRepo struct {
 	RelativePath string `json:"relativePath"`
 	Repo         string `json:"repo"`
 	GitStatus    string `json:"gitStatus,omitempty"`
+	// SourcePath is where the repo lives when it is outside the project root.
+	SourcePath string `json:"sourcePath,omitempty"`
+	// Origin is "scan" for a repo found in the project folder, "added" for
+	// one added through the repo API, or "project" for a single-repo
+	// project's own folder.
+	Origin string                     `json:"origin,omitempty" enum:"scan,added,project"`
+	Setup  *domain.WorkspaceRepoSetup `json:"setup,omitempty"`
 }

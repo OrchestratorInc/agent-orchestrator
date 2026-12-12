@@ -80,6 +80,7 @@ type fakeStore struct {
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
 	workspaceRepoErrOnce               bool  // fail only the next lookup
+	workspaceRepoErrAfter              int   // lookups that succeed before the error applies
 	commitAttributionErr               error // fails trailer writes
 	commitAttributionMu                sync.Mutex
 	commitAttribution                  map[domain.SessionID]string
@@ -128,7 +129,9 @@ func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectReco
 	return r, ok, nil
 }
 func (f *fakeStore) ListWorkspaceRepos(_ context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error) {
-	if err := f.workspaceRepoErr; err != nil {
+	if err := f.workspaceRepoErr; err != nil && f.workspaceRepoErrAfter > 0 {
+		f.workspaceRepoErrAfter--
+	} else if err != nil {
 		if f.workspaceRepoErrOnce {
 			f.workspaceRepoErr = nil
 		}
@@ -7589,11 +7592,13 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	cfg := testRoleAgents()
 	cfg.AgentRules = "Worker-only rule."
 	cfg.OrchestratorRules = "Coordinate through workers."
+	cfg.Identity = &domain.OrchestratorIdentity{Name: "Ops", Objective: "Keep CI green."}
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: cfg}
 	agent := &recordingAgent{}
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+	dataDir := t.TempDir()
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath, DataDir: dataDir})
 
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator}); err != nil {
 		t.Fatal(err)
@@ -7605,6 +7610,13 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	}
 	if strings.Contains(systemPrompt, "Worker-only rule.") {
 		t.Fatalf("worker rules must not be in orchestrator system prompt:\n%s", systemPrompt)
+	}
+	objectiveFile := domain.ProjectObjectivePath(dataDir, "mer")
+	if !strings.Contains(systemPrompt, "## Your Objective\n\nKeep CI green.") || !strings.Contains(systemPrompt, objectiveFile) {
+		t.Fatalf("objective missing from orchestrator system prompt:\n%s", systemPrompt)
+	}
+	if data, err := os.ReadFile(objectiveFile); err != nil || string(data) != "Keep CI green.\n" {
+		t.Fatalf("OBJECTIVE.md = %q, %v", data, err)
 	}
 }
 
@@ -14107,5 +14119,36 @@ func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
 		}
+	}
+}
+
+// A session made as a single-repo checkout before its project moved onto an
+// owned root still sees its own repo and setup, so restore and cleanup treat
+// it the way it was made. A newer nested session sees the owned root.
+func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{
+		{Name: "ao", RelativePath: "ao", SourcePath: "/code/ao", DefaultBranch: "develop", Origin: domain.WorkspaceRepoOriginAdded,
+			Setup: domain.WorkspaceRepoSetup{PostCreate: []string{"npm ci"}}},
+		{Name: "landing", RelativePath: "landing", SourcePath: "/code/landing", Origin: domain.WorkspaceRepoOriginAdded},
+	}
+	m := &Manager{store: st, logger: slog.Default()}
+
+	old := domain.SessionRecord{ID: "ao-1", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutSingle,
+		Metadata: domain.SessionMetadata{WorkspaceRepoPath: "/code/ao"}}
+	got, err := m.loadSessionProject(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != domain.ProjectKindSingleRepo || got.Path != "/code/ao" || got.RootManaged ||
+		got.Config.DefaultBranch != "develop" || len(got.Config.PostCreate) != 1 {
+		t.Fatalf("old session's project = %+v, want single-repo on /code/ao with its setup", got)
+	}
+
+	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
+	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
+		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
 	}
 }

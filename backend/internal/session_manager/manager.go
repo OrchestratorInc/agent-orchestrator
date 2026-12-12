@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +94,8 @@ var (
 	// session id have nothing meaningful to restore.
 	ErrNotResumable        = errors.New("session: nothing to resume from")
 	ErrOperationInProgress = errors.New("session: another session operation is in progress")
+	// ErrSessionTurnActive refuses a change that would interrupt a running turn.
+	ErrSessionTurnActive = errors.New("session: a turn is in progress")
 	// ErrTargetAgentUnauthorized is returned only when the target adapter's
 	// local auth probe conclusively reports missing or invalid credentials.
 	// Unknown/probe failures remain advisory and are allowed to reach launch.
@@ -452,6 +455,8 @@ type Manager struct {
 	agents    ports.AgentResolver
 	workspace ports.Workspace
 	store     Store
+	// ownedRoots rebuilds a missing Orchestrator-owned project root at spawn.
+	ownedRoots OwnedRootRepairer
 	// forkSeeds copies a fork source's files into the fork's worktree.
 	forkSeeds forkSeedApplier
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
@@ -1192,7 +1197,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
-	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+	if err := m.repairOwnedRoot(ctx, project); err != nil {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
+	}
+	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 	defer cancelBudget()
 	budget = ctx
 	standalone := cfg.ProjectID == ""
@@ -2491,7 +2499,37 @@ func (m *Manager) loadProject(ctx context.Context, projectID domain.ProjectID) (
 	if !ok {
 		return domain.ProjectRecord{}, nil
 	}
-	return row, nil
+	return m.withRepoEnv(ctx, row), nil
+}
+
+// withRepoEnv layers each workspace repo's own env over the project's, in
+// list order, so a later repo wins.
+func (m *Manager) withRepoEnv(ctx context.Context, project domain.ProjectRecord) domain.ProjectRecord {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return project
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		m.logger.Warn("load project: list repos for env", "projectID", project.ID, "error", err)
+		return project
+	}
+	var env map[string]string
+	for _, repo := range repos {
+		if len(repo.Setup.Env) == 0 {
+			continue
+		}
+		if env == nil {
+			env = maps.Clone(project.Config.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+		}
+		maps.Copy(env, repo.Setup.Env)
+	}
+	if env != nil {
+		project.Config.Env = env
+	}
+	return project
 }
 
 type defaultBranchRefreshTarget struct {
@@ -2529,7 +2567,7 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 					continue
 				}
 				targets = append(targets, defaultBranchRefreshTarget{
-					repoPath:         filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
+					repoPath:         repo.SourcePathUnder(project.Path),
 					configuredBranch: repo.DefaultBranch,
 				})
 			}
@@ -2747,7 +2785,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		if repo.GitStatus == domain.GitStatusNeedsInit {
 			continue
 		}
-		repoPath := filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+		repoPath := repo.SourcePathUnder(project.Path)
 		childRepos = append(childRepos, ports.WorkspaceProjectRepoConfig{
 			Name:         repo.Name,
 			RelativePath: repo.RelativePath,
@@ -2812,6 +2850,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			BaseRef:      wt.BaseRef,
 			CreationSHA:  wt.CreationSHA,
 			WorktreePath: wt.Path,
+			RepoPath:     wt.RepoPath,
 			State:        "active",
 		}); storeErr != nil {
 			if cfg.TaskPreparation != "" {
@@ -2888,7 +2927,7 @@ func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceI
 		m.logger.Warn("spawn rollback: workspace ownership changed; preserving workspace", "sessionID", ws.SessionID, "error", err)
 		return false
 	}
-	if err := m.runPreRemove(ws.ProjectID, ws.Path); err != nil {
+	if err := m.runPreRemove(domain.SessionRecord{ID: ws.SessionID, ProjectID: ws.ProjectID}, ws.Path); err != nil {
 		m.logger.Warn("spawn rollback: workspace cleanup failed; preserving workspace", "sessionID", ws.SessionID, "error", err)
 		return false
 	}
@@ -3237,7 +3276,7 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
 		return "", "", errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return "", "", err
 	}
@@ -3589,11 +3628,15 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 			return KillResult{}, err
 		}
 		if backgroundCleanup {
-			project, err := m.loadProject(ctx, rec.ProjectID)
+			project, err := m.loadSessionProject(ctx, rec)
 			if err != nil {
 				return KillResult{}, err
 			}
-			if project.Kind.WithDefault() != domain.ProjectKindScratch && len(project.Config.PreRemove) > 0 {
+			repoCleanup, err := m.reposWithCleanup(ctx, project)
+			if err != nil {
+				return KillResult{}, err
+			}
+			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(repoCleanup) > 0) {
 				if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
 					return KillResult{}, err
 				}
@@ -3621,7 +3664,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 				return KillResult{CleanupPending: true}, nil
 			}
 		}
-		if err := m.runPreRemove(rec.ProjectID, ws.Path); err != nil {
+		if err := m.runPreRemove(rec, ws.Path); err != nil {
 			return KillResult{}, err
 		}
 		// Give workspace removal its own budget after untimed user commands.
@@ -3675,6 +3718,18 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 // This deliberately does not write a session_worktrees row: those rows are
 // boot-restore markers, and a replaced orchestrator must stay terminated.
 func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID) error {
+	return m.retireForReplacement(ctx, id, false)
+}
+
+// RetireIdleForReplacement is RetireForReplacement for a session that must not
+// be interrupted: it refuses with ErrSessionTurnActive while a turn runs or
+// waits on a decision. The check and the retirement share one operation, and
+// sends are refused during it, so no turn can start in between.
+func (m *Manager) RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error {
+	return m.retireForReplacement(ctx, id, true)
+}
+
+func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID, idleOnly bool) error {
 	if err := m.beginAgentOperation(ctx, id, agentOperationRetire); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrOperationInProgress
@@ -3689,6 +3744,9 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	}
 	if !ok || rec.IsTerminated {
 		return nil
+	}
+	if idleOnly && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
+		return errors.Errorf("retire replacement %s: %w", id, ErrSessionTurnActive)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
@@ -3754,7 +3812,7 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if err := m.recordTermination(ctx, rec.ID, true); err != nil {
 		return err
 	}
-	m.runReplacementPreRemove(rec.ID, rec.ProjectID, ws.Path)
+	m.runReplacementPreRemove(rec, ws.Path)
 	ctx, cancelWorkspace := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancelWorkspace()
 	if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
@@ -3832,7 +3890,7 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 	if err := m.recordTermination(ctx, rec.ID, false); err != nil {
 		return err
 	}
-	m.runReplacementPreRemove(rec.ID, rec.ProjectID, rec.Metadata.WorkspacePath)
+	m.runReplacementPreRemove(rec, rec.Metadata.WorkspacePath)
 	ctx, cancelWorkspace := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancelWorkspace()
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -3959,7 +4017,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrSessionOpenElsewhere)
 	}
 	meta := rec.Metadata
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
@@ -4514,7 +4572,7 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	if m.isBotSession(rec) {
 		return m.resumeBotRecord(ctx, operation, rec, forceFresh, requireNativeHistory, reservedGeneration)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
@@ -5144,6 +5202,7 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 		RepoName:     domain.RootWorkspaceRepoName,
 		Branch:       rec.Metadata.Branch,
 		WorktreePath: rec.Metadata.WorkspacePath,
+		RepoPath:     rec.Metadata.WorkspaceRepoPath,
 		PreservedRef: ref,
 		State:        "removed",
 	}
@@ -5192,7 +5251,7 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	if m.isBotSession(rec) {
 		return m.reconcileBot(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -5734,7 +5793,7 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 
 	// Step 1: ensure the worktree exists. workspace.Restore re-creates it
 	// if it was removed by SaveAndTeardownAll.
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		m.logger.Error("restore-all: load project failed", "sessionID", rec.ID, "error", err)
 		captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
@@ -5815,7 +5874,7 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
 	}
 	if err := m.runOwedSetup(rec.ID, recreated, func() error {
-		return m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, "")
+		return m.provisionWorkspaceWith(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path, attributionRecorded, "")
 	}); err != nil {
 		m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
 		captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
@@ -5915,7 +5974,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
 		}
 		if err := m.runOwedSetup(rec.ID, recreated, func() error {
-			return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+			return m.provisionRecreatedWorkspace(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path)
 		}); err != nil {
 			return ports.WorkspaceInfo{}, errors.Errorf("setup recreated workspace: %w", err)
 		}
@@ -5952,7 +6011,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)
 	}
 	if err := m.runOwedSetup(rec.ID, recreated, func() error {
-		return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+		return m.provisionRecreatedWorkspace(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path)
 	}); err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("setup recreated workspace: %w", err)
 	}
@@ -5964,7 +6023,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 // a REST restore's budget, from now, by the Setup steps' limits; any other
 // restore keeps the request's ordinary budget.
 func (m *Manager) provisionRecreatedWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
-	ctx, cancel := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+	ctx, cancel := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 	defer cancel()
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionRecorded, "")
 }
@@ -6037,7 +6096,7 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 	}
 	out := []ports.WorkspaceRepoInfo{{
 		RepoName:  domain.RootWorkspaceRepoName,
-		RepoPath:  project.Path,
+		RepoPath:  sessionRootSource(project, rec),
 		Path:      rootPath,
 		Branch:    rootBranch,
 		BaseSHA:   rootBaseSHA,
@@ -6046,9 +6105,12 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 		ProjectID: rec.ProjectID,
 	}}
 	for _, repo := range childRepos {
+		if addedAfter(repo, rec) {
+			continue
+		}
 		out = append(out, ports.WorkspaceRepoInfo{
 			RepoName:     repo.Name,
-			RepoPath:     filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
+			RepoPath:     repo.SourcePathUnder(project.Path),
 			Path:         filepath.Join(rootPath, filepath.FromSlash(repo.RelativePath)),
 			Branch:       rootBranch,
 			SessionID:    rec.ID,
@@ -6067,7 +6129,7 @@ func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRe
 	if len(rows) <= 1 {
 		return nil, false, nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return nil, false, err
 	}
@@ -6086,17 +6148,33 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 	if err != nil {
 		return nil, err
 	}
-	repoPaths := map[string]string{domain.RootWorkspaceRepoName: project.Path}
+	repoPaths := map[string]string{domain.RootWorkspaceRepoName: sessionRootSource(project, rec)}
 	relPaths := map[string]string{}
 	for _, repo := range childRepos {
-		repoPaths[repo.Name] = filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+		repoPaths[repo.Name] = repo.SourcePathUnder(project.Path)
 		relPaths[repo.Name] = repo.RelativePath
+	}
+	var rootWorktree string
+	for _, row := range rows {
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			rootWorktree = row.WorktreePath
+		}
 	}
 	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
 	for _, row := range rows {
-		repoPath := repoPaths[row.RepoName]
+		// The source the row recorded wins: a repo removed from the project
+		// since stays restorable for the sessions that have it.
+		repoPath := row.RepoPath
+		if repoPath == "" {
+			repoPath = repoPaths[row.RepoName]
+		}
 		if repoPath == "" {
 			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry", row.RepoName)
+		}
+		if _, ok := relPaths[row.RepoName]; !ok && rootWorktree != "" && row.RepoName != domain.RootWorkspaceRepoName {
+			if rel, err := filepath.Rel(rootWorktree, row.WorktreePath); err == nil {
+				relPaths[row.RepoName] = filepath.ToSlash(rel)
+			}
 		}
 		out = append(out, ports.WorkspaceRepoInfo{
 			RepoName:     row.RepoName,
@@ -6114,6 +6192,21 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 	return out, nil
 }
 
+// sessionRootSource is the repo a session's root checkout came from: the one
+// it recorded at spawn, which outlives a later move of the project's root.
+func sessionRootSource(project domain.ProjectRecord, rec domain.SessionRecord) string {
+	if rec.Metadata.WorkspaceRepoPath != "" {
+		return rec.Metadata.WorkspaceRepoPath
+	}
+	return project.Path
+}
+
+// addedAfter reports a repo added to the project after the session was made;
+// the session never had a checkout of it.
+func addedAfter(repo domain.WorkspaceRepoRecord, rec domain.SessionRecord) bool {
+	return repo.Origin == domain.WorkspaceRepoOriginAdded && !rec.CreatedAt.IsZero() && repo.RegisteredAt.After(rec.CreatedAt)
+}
+
 func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domain.SessionRecord, rows []ports.WorkspaceRepoInfo) error {
 	for _, row := range rows {
 		ref, err := m.workspace.StashUncommitted(ctx, workspaceInfoFromRepoInfo(row))
@@ -6128,6 +6221,7 @@ func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domai
 			BaseRef:      row.BaseRef,
 			CreationSHA:  row.CreationSHA,
 			WorktreePath: row.Path,
+			RepoPath:     row.RepoPath,
 			PreservedRef: ref,
 			State:        "removed",
 		}); err != nil {
@@ -6212,6 +6306,7 @@ func (m *Manager) upsertWorkspaceProjectRowState(ctx context.Context, row ports.
 		BaseRef:      row.BaseRef,
 		CreationSHA:  row.CreationSHA,
 		WorktreePath: row.Path,
+		RepoPath:     row.RepoPath,
 		State:        state,
 	})
 }
@@ -7177,7 +7272,7 @@ func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws p
 		m.logger.Warn("cleanup: attachment preservation failed", "sessionID", rec.ID, "error", err)
 		return ports.WorkspaceReclaimRemoved, refusedAttachmentsFailed
 	}
-	if err := m.runPreRemove(rec.ProjectID, ws.Path); err != nil {
+	if err := m.runPreRemove(rec, ws.Path); err != nil {
 		m.logger.Warn("cleanup: workspace script failed; preserving workspace", "sessionID", rec.ID, "error", err)
 		return ports.WorkspaceReclaimRemoved, cleanupRefusalFor(err)
 	}
@@ -7620,6 +7715,10 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
+		if bot := project.Config.Identity; bot != nil && strings.TrimSpace(bot.Objective) != "" {
+			cfg.Objective = bot.Objective
+			cfg.ObjectiveFile = m.writeObjectiveFile(project)
+		}
 	case domain.KindWorker:
 		if projectID != "" {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
@@ -7762,6 +7861,9 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 	if err != nil {
 		return "", errors.Errorf("list workspace repos for prompt: %w", err)
 	}
+	if project.RootManaged {
+		return ownedRootPrompt(kind, repos), nil
+	}
 	switch kind {
 	case domain.KindOrchestrator:
 		return workspaceOrchestratorPrompt(repos), nil
@@ -7769,6 +7871,31 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 		return workspaceWorkerPrompt(repos), nil
 	default:
 		return "", nil
+	}
+}
+
+// ownedRootPrompt describes a project whose root Orchestrator owns: the
+// starting folder holds only Orchestrator's files and the work is in the
+// repo folders below it.
+func ownedRootPrompt(kind domain.SessionKind, repos []domain.WorkspaceRepoRecord) string {
+	var list strings.Builder
+	for _, repo := range repos {
+		fmt.Fprintf(&list, "- %s: %s\n", repo.Name, repo.RelativePath)
+	}
+	if len(repos) == 0 {
+		list.WriteString("- (none yet)\n")
+	}
+	intro := "## Project repos\n\n" +
+		"This project's repos are folders below the folder you start in. That starting folder is Orchestrator's own root: it only holds Orchestrator's files, so never work or commit there. " +
+		"`" + domain.ProjectReposFileName + "` in it lists the repos and is rewritten whenever the user adds or removes one; read it again when a repo you expect is missing or a new one is mentioned.\n\n" +
+		"Repositories:\n" + list.String()
+	switch kind {
+	case domain.KindOrchestrator:
+		return intro + "\nWhen spawning workers, name the repo folder or folders they should work in. Work can span repos, so track deliverables, pull requests and checks by repo."
+	case domain.KindWorker:
+		return intro + "\nWork inside the repo folder or folders your task names, and keep changes scoped to them."
+	default:
+		return ""
 	}
 }
 
@@ -8383,8 +8510,41 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	if err := runPostCreate(ctx, workspacePath, project.Path, project.Config.PostCreate, project.Config.Env, aoEnv); err != nil {
 		return err
 	}
+	if err := m.provisionWorkspaceRepos(ctx, project, workspacePath, aoEnv); err != nil {
+		return err
+	}
+	m.writeSessionReposFile(ctx, project, workspacePath)
 	// Setup may have installed a repository hook that needs a dispatcher.
 	m.refreshAttributionHooks(ctx, project, workspacePath, coAuthor)
+	return nil
+}
+
+// provisionWorkspaceRepos runs each child repo's own setup inside its
+// checkout, after the project's: links, then post-create commands.
+func (m *Manager) provisionWorkspaceRepos(ctx context.Context, project domain.ProjectRecord, workspacePath string, aoEnv map[string]string) error {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return nil
+	}
+	repos, err := m.workspaceReposFor(ctx, project)
+	if err != nil {
+		return errors.Errorf("list workspace repos for setup: %w", err)
+	}
+	for _, repo := range repos {
+		if len(repo.Setup.Symlinks) == 0 && len(repo.Setup.PostCreate) == 0 {
+			continue
+		}
+		dir := filepath.Join(workspacePath, filepath.FromSlash(repo.RelativePath))
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		source := repo.SourcePathUnder(project.Path)
+		if err := applySymlinks(source, dir, repo.Setup.Symlinks); err != nil {
+			return errors.Errorf("repo %s: %w", repo.Name, err)
+		}
+		if err := runPostCreate(ctx, dir, source, repo.Setup.PostCreate, project.Config.Env, aoEnv); err != nil {
+			return errors.Errorf("repo %s: %w", repo.Name, err)
+		}
+	}
 	return nil
 }
 
@@ -8498,9 +8658,22 @@ func stepMinutes(timeout time.Duration) string {
 }
 
 // SetupBudget is how long a start of the project may spend in its Setup
-// steps: the sum of their time limits.
-func SetupBudget(project domain.ProjectRecord) time.Duration {
-	return postCreateBudget(0, project.Config.PostCreate)
+// steps, its repos' included: the sum of their time limits.
+func SetupBudget(project domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) time.Duration {
+	return postCreateBudget(0, project.SetupSteps(repos))
+}
+
+// setupSteps lists the post-create steps a new session of project runs,
+// its repos' included.
+func (m *Manager) setupSteps(ctx context.Context, project domain.ProjectRecord) []string {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return project.Config.PostCreate
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		m.logger.Warn("setup budget: list repos", "projectID", project.ID, "error", err)
+	}
+	return project.SetupSteps(repos)
 }
 
 // postCreateBudget is how much longer than base a start that runs these Setup
@@ -8683,7 +8856,7 @@ func (m *Manager) cleanupAgentWorkspace(ctx context.Context, rec domain.SessionR
 		return
 	}
 	env := spawnEnv(rec.ID, rec.ProjectID, rec.IssueID, m.dataDir, nil)
-	if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
+	if project, err := m.loadSessionProject(ctx, rec); err == nil {
 		resolved, envErr := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
 		if envErr == nil {
 			env = resolved

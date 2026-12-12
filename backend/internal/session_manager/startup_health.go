@@ -21,7 +21,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if m.isBotSession(rec) {
 		return m.checkBotSessionHealth(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-package bot
+package reposetup
 
 import (
 	"context"
@@ -79,7 +79,7 @@ type RepoCheck struct {
 }
 
 // RepoSetupInput runs or previews one option for a folder.
-type RepoSetupInput struct {
+type RepoSetupInput struct { //nolint:revive // the API schema takes this name
 	Path   string       `json:"path"`
 	Option RepoOptionID `json:"option"`
 	Owner  string       `json:"owner,omitempty"`
@@ -128,20 +128,20 @@ type RepoPlan struct {
 }
 
 // RepoSetupProgress is one step of a running Apply starting or finishing.
-type RepoSetupProgress struct {
+type RepoSetupProgress struct { //nolint:revive // the API schema takes this name
 	Step  string `json:"step" enum:"git_init,gitignore,first_commit,github_created,pushed"`
 	State string `json:"state" enum:"running,done"`
 }
 
 // RepoSetupStep is one thing Apply did.
-type RepoSetupStep struct {
+type RepoSetupStep struct { //nolint:revive // the API schema takes this name
 	// ID is git_init, gitignore, first_commit, github_created or pushed.
 	ID     string `json:"id" enum:"git_init,gitignore,first_commit,github_created,pushed"`
 	Detail string `json:"detail,omitempty"`
 }
 
 // RepoSetupResult is what Apply did, and the folder's check afterwards.
-type RepoSetupResult struct {
+type RepoSetupResult struct { //nolint:revive // the API schema takes this name
 	Steps      []RepoSetupStep `json:"steps"`
 	Repository string          `json:"repository,omitempty"`
 	URL        string          `json:"url,omitempty"`
@@ -163,25 +163,6 @@ func (e *RepoSecretsError) Error() string {
 
 // Unwrap lets errors.Is match ErrRepoHasSecrets.
 func (e *RepoSecretsError) Unwrap() error { return ErrRepoHasSecrets }
-
-// ErrBotRepoNotReady refuses adding a folder that still has gaps.
-var ErrBotRepoNotReady = errors.New("this folder isn't ready for a bot yet")
-
-// RepoNotReadyError is ErrBotRepoNotReady with the folder's gaps.
-type RepoNotReadyError struct {
-	Path string
-	Gaps []RepoGapID
-}
-
-func (e *RepoNotReadyError) Error() string {
-	gaps := make([]string, 0, len(e.Gaps))
-	for _, gap := range e.Gaps {
-		gaps = append(gaps, string(gap))
-	}
-	return fmt.Sprintf("%s: %s (%s)", ErrBotRepoNotReady, e.Path, strings.Join(gaps, ", "))
-}
-
-func (e *RepoNotReadyError) Unwrap() error { return ErrBotRepoNotReady }
 
 // ErrRepoOptionInvalid is an option that does not fix any of the folder's gaps.
 var ErrRepoOptionInvalid = errors.New("that option doesn't apply to this folder")
@@ -356,9 +337,9 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	}, nil
 }
 
-// RepoGaps is the add-time check the bot service runs on a folder it does not
-// hold yet: nil when the folder is ready.
-func (GitRepos) RepoGaps(ctx context.Context, path string) ([]RepoGapID, error) {
+// Gaps says what a folder still lacks before it can be added: nil when it is
+// ready.
+func Gaps(ctx context.Context, path string) ([]RepoGapID, error) {
 	check, _, err := folderGit{}.checkRepo(ctx, path)
 	if err != nil {
 		return nil, err

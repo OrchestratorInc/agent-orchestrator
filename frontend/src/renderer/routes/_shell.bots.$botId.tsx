@@ -13,11 +13,6 @@ function BotRoute() {
 	const { botId } = Route.useParams();
 	const { panel } = Route.useSearch();
 	const navigate = useNavigate({ from: Route.fullPath });
-	return (
-		<BotChatView
-			botId={botId}
-			panelOpen={Boolean(panel)}
-			onPanelOpenChange={(open) => void navigate({ search: open ? { panel: true } : {}, replace: true })}
-		/>
-	);
+	const onPanelOpenChange = (open: boolean) => void navigate({ search: open ? { panel: true } : {}, replace: true });
+	return <BotChatView botId={botId} panelOpen={Boolean(panel)} onPanelOpenChange={onPanelOpenChange} />;
 }

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
@@ -904,6 +905,7 @@ function catalogModelFor(choice: { value: string; name: string }, harness: strin
 
 function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { projectId: string; hostId?: string; disabled?: boolean; onChange: (projectId: string) => void }) {
 	const { t } = useTranslation();
+	const orchestrators = useOrchestratorMode() === "v2";
 	const localWorkspaces = useWorkspaceQuery().data ?? [];
 	const remoteWorkspaces = useRemoteWorkspaces().data ?? [];
 	const workspaces = hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
@@ -938,7 +940,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 		? t("standalone.sessionOption")
 		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? t("standalone.cloudWorkspaceName")
-			: projects.find((project) => project.id === projectId)?.name ?? t("newTask.selectProject");
+			: projects.find((project) => project.id === projectId)?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const projectAvatars = useProjectAvatars(projects);
@@ -948,7 +950,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	};
 	return (
 		<SettingsOptionMenu
-			aria-label={`${t("newTask.project")}: ${selectedProjectName}`}
+			aria-label={`${t(orchestrators ? "newTask.orchestrator" : "newTask.project")}: ${selectedProjectName}`}
 			value={projectId}
 			options={projectOptions}
 			onChange={onChange}

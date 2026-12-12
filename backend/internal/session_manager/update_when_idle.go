@@ -115,7 +115,7 @@ func (m *Manager) SessionRuntimeEnv(ctx context.Context, rec domain.SessionRecor
 	if m.isBotSession(rec) {
 		return m.botSessionRuntimeEnv(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 	if !ok {
 		return false
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return false
 	}

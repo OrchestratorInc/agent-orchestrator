@@ -57,6 +57,10 @@ type ProjectConfig struct {
 	// ReviewerRulesFile is a repo-relative file appended to ReviewerRules, read from the default branch.
 	ReviewerRulesFile string `json:"reviewerRulesFile,omitempty"`
 
+	// Bot is the project's identity in Orchestrator V2. Only the bot endpoint
+	// writes it; config and settings writes keep the stored value.
+	Identity *OrchestratorIdentity `json:"identity,omitempty"`
+
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
 	// Worker and Orchestrator are role-specific harness/agent-config overrides.
@@ -271,6 +275,11 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
+	}
+	if c.Identity != nil {
+		if err := c.Identity.Validate(); err != nil {
+			return err
+		}
 	}
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err

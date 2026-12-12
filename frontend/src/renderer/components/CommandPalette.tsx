@@ -104,6 +104,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
@@ -266,6 +267,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	returnFocusRef: { current: Element | null };
 }) {
 	const { i18n, t } = useTranslation();
+	const orchestrators = useOrchestratorMode() === "v2";
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -624,6 +626,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
+				orchestrators,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -647,7 +650,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -851,7 +854,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t)
+			// Orchestrator V2 shows projects as orchestrators.
+			.map((group) => (orchestrators && group.id === "projects" ? { ...group, label: t("shell.orchestrators") } : group));
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -872,7 +877,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -944,9 +949,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
+		// In V2 the sidebar's New orchestrator dialog answers the same request as ⌘N.
+		if (orchestrators) {
+			useUiStore.getState().requestCreateProject();
+			return;
+		}
 		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
-	}, [closePalette]);
+	}, [closePalette, orchestrators]);
 	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
 		setCreateProjectFlowStatus((current) => {
 			if (active) return "open";
@@ -1598,7 +1608,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 										: view.mode === "root" ? (
 											<>
 												<span className="block text-foreground">{t("command.noResults")}</span>
-												<span className="mt-1 block text-caption">{t("command.noResultsHint")}</span>
+												<span className="mt-1 block text-caption">{orchestrators ? t("command.noResultsHintOrchestrators") : t("command.noResultsHint")}</span>
 											</>
 										) : t("command.noResults")}
 							</CommandEmpty>

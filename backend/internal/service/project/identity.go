@@ -1,0 +1,212 @@
+package project
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// SetIdentityInput is the body shape for PATCH /api/v1/projects/{id}/identity.
+// Each field left out keeps its stored value.
+type SetIdentityInput struct {
+	Name      *string `json:"name,omitempty"`
+	Color     *string `json:"color,omitempty"`
+	Objective *string `json:"objective,omitempty"`
+	SetUp     *bool   `json:"setUp,omitempty"`
+}
+
+// IdentityView is a project's orchestrator as V2 shows it. Name is never
+// empty: an orchestrator without its own name shows the project's, with a
+// suffix when another orchestrator already has it.
+type IdentityView struct {
+	// OrchestratorID is the orchestrator's permanent id, empty until the
+	// project is first used in V2.
+	OrchestratorID string `json:"orchestratorId,omitempty"`
+	Name           string `json:"name"`
+	Color          string `json:"color"`
+	Objective      string `json:"objective,omitempty"`
+	SetUp          bool   `json:"setUp"`
+	// NameSet is true when the user chose the name; false when it is the
+	// project's name.
+	NameSet bool `json:"nameSet"`
+	// ChatUnsupported is set when the orchestrator's agent has no Chat
+	// driver. Orchestrator V2 shows such a project as a project, not as an
+	// orchestrator: its orchestrator view is a chat, and the agent cannot run in one.
+	ChatUnsupported bool `json:"chatUnsupported,omitempty"`
+}
+
+// SetIdentity edits a project's orchestrator identity. Names are unique on this
+// host, ignoring case, because an orchestrator is addressed by name. An edit
+// is a use in V2, so it gives the orchestrator its permanent id.
+func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error) {
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return Project{}, err
+	}
+	identity := domain.OrchestratorIdentity{}
+	if row.Config.Identity != nil {
+		identity = *row.Config.Identity
+	}
+	if in.Name != nil {
+		identity.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Color != nil {
+		identity.Color = strings.TrimSpace(*in.Color)
+	}
+	if in.Objective != nil {
+		identity.Objective = strings.TrimSpace(*in.Objective)
+	}
+	if in.SetUp != nil {
+		identity.SetUp = *in.SetUp
+	}
+	if err := identity.Validate(); err != nil {
+		return Project{}, apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
+	}
+	if identity.Name != "" {
+		projects, err := m.store.ListProjects(ctx)
+		if err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+		}
+		for _, other := range projects {
+			if other.ID == row.ID {
+				continue
+			}
+			if strings.EqualFold(explicitOrDefaultIdentityName(other), identity.Name) {
+				return Project{}, apierr.Conflict("ORCHESTRATOR_NAME_TAKEN", fmt.Sprintf("Another orchestrator on this computer is already called %q", identity.Name), map[string]any{
+					"projectId":    other.ID,
+					"suggestedFix": "Pick a different name.",
+				})
+			}
+		}
+	}
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity); err != nil {
+		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
+	}
+	m.ensureOrchestratorID(ctx, row.ID)
+	row.Config.Identity = &identity
+	if in.Objective != nil {
+		m.refreshProjectFiles(ctx, row)
+	}
+	return m.projectWithRepos(ctx, row)
+}
+
+// ensureOrchestratorID gives the project its permanent orchestrator id on its
+// first use in V2. A failure is retried on the next use.
+func (m *Service) ensureOrchestratorID(ctx context.Context, id string) {
+	if _, err := m.store.EnsureProjectOrchestratorID(ctx, id); err != nil {
+		m.logger.Warn("project: set orchestrator id", "projectID", id, "error", err)
+	}
+}
+
+// configWriteError reports a failed config write: a stored config that cannot
+// be read refuses the write and says so; anything else is internal.
+func configWriteError(err error, code, message string) error {
+	if errors.Is(err, domain.ErrProjectConfigUnreadable) {
+		return apierr.Conflict("PROJECT_CONFIG_UNREADABLE",
+			"The saved settings can't be read, so nothing was saved. They were left as they are.", nil)
+	}
+	return apierr.Internal(code, message)
+}
+
+func explicitOrDefaultIdentityName(row domain.ProjectRecord) string {
+	if row.Config.Identity != nil && row.Config.Identity.Name != "" {
+		return row.Config.Identity.Name
+	}
+	return projectDisplayName(row)
+}
+
+// defaultIdentityColors gives each orchestrator without a chosen color its own,
+// in registration order: first the palette colors none chose, then the palette
+// again from the start.
+func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
+	chosen := map[string]bool{}
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		}
+	}
+	var free []string
+	for _, color := range domain.OrchestratorDefaultColors {
+		if !chosen[color] {
+			free = append(free, color)
+		}
+	}
+	out := make(map[string]string, len(ordered))
+	next := 0
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			continue
+		}
+		if next < len(free) {
+			out[row.ID] = free[next]
+		} else {
+			out[row.ID] = domain.OrchestratorDefaultColors[(next-len(free))%len(domain.OrchestratorDefaultColors)]
+		}
+		next++
+	}
+	return out
+}
+
+// identities is the package's identities, with each one marked when its
+// orchestrator's agent cannot run in Chat.
+func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityView {
+	out := identities(rows)
+	if m.supportsChat == nil {
+		return out
+	}
+	for _, row := range rows {
+		harness := row.Config.Orchestrator.Harness
+		if view, ok := out[row.ID]; ok && harness != "" && !m.supportsChat(harness) {
+			view.ChatUnsupported = true
+			out[row.ID] = view
+		}
+	}
+	return out
+}
+
+// identities resolves every project's orchestrator identity. Chosen names are
+// taken first; a project showing its own name gets a "-2", "-3" suffix when
+// that name is already taken, in registration order.
+func identities(rows []domain.ProjectRecord) map[string]IdentityView {
+	ordered := append([]domain.ProjectRecord(nil), rows...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RegisteredAt.Before(ordered[j].RegisteredAt) })
+	taken := map[string]bool{}
+	out := make(map[string]IdentityView, len(rows))
+	for _, row := range ordered {
+		if row.Config.Identity != nil && row.Config.Identity.Name != "" {
+			taken[strings.ToLower(row.Config.Identity.Name)] = true
+		}
+	}
+	defaults := defaultIdentityColors(ordered)
+	for _, row := range ordered {
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
+		if stored := row.Config.Identity; stored != nil {
+			view.Objective, view.SetUp = stored.Objective, stored.SetUp
+			if stored.Color != "" {
+				view.Color = stored.Color
+			}
+			if stored.Name != "" {
+				view.Name, view.NameSet = stored.Name, true
+			}
+		}
+		if !view.NameSet {
+			base := projectDisplayName(row)
+			name := base
+			for i := 2; taken[strings.ToLower(name)]; i++ {
+				name = fmt.Sprintf("%s-%d", base, i)
+			}
+			taken[strings.ToLower(name)] = true
+			view.Name = name
+		}
+		out[row.ID] = view
+	}
+	return out
+}

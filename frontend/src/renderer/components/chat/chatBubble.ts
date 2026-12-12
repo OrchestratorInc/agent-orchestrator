@@ -7,5 +7,5 @@
  */
 export const CHAT_BUBBLE_SHAPE = "chat-bubble rounded-lg px-3 py-2.5 text-sm leading-body-md";
 
-/** The agent's reply in a chat drawn as bubbles: the user's bubble shape, on the left. */
-export const REPLY_BUBBLE_CLASS = `w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground ${CHAT_BUBBLE_SHAPE}`;
+/** The agent's reply in a chat drawn as bubbles: the user's bubble shape, on the left, in a quieter fill (styles.css). */
+export const REPLY_BUBBLE_CLASS = `chat-reply-bubble w-fit max-w-[min(78%,560px)] break-words text-foreground ${CHAT_BUBBLE_SHAPE}`;

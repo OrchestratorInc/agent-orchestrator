@@ -1,0 +1,184 @@
+import { PanelRight } from "@/components/app-icons";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useBotLastMessage } from "../../hooks/useBotLastMessage";
+import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { useBotSetupRecord } from "../../lib/bot-setup";
+import { useBotChatStyle } from "../../stores/ui-store";
+import { inspectorMaxWidthCss } from "../../lib/inspector-width";
+import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
+import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
+import { Button } from "../ui/button";
+import { BotChatReader } from "./BotChatReader";
+import { useBotInspector } from "./BotInspector";
+import { BotMascot } from "./BotMascot";
+import { BotPanel } from "./BotPanel";
+import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
+import type { BotView } from "./bot-ops";
+
+// The bot panel uses a session panel's rail, but keeps a width of its own.
+// Narrower than a session panel's 500px by default.
+const SIZING = { ...inspectorSizing("summary"), defaultWidth: 380, storageKey: "ao.bots.panelWidthPx" };
+
+export function BotNotice({ children, alert, action }: { children: ReactNode; alert?: boolean; action?: ReactNode }) {
+	return (
+		<div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+			<p role={alert ? "alert" : "status"} className={alert ? "text-sm text-error" : "text-sm text-muted-foreground"}>{children}</p>
+			{action}
+		</div>
+	);
+}
+
+/**
+ * A bot's page, the same for a standalone bot and for a project Orchestrator
+ * V2 shows as its orchestrator: the ordinary chat view on the bot's home
+ * session, under a header with the bot's mascot and name. A new bot (no
+ * messages, no repos) opens on its chat, which asks the setup questions as the
+ * bot's first message: answered in place and saved to the bot, never sent to
+ * it. Once setup is done the page is the chat, with the answers at the top of
+ * the thread and the details in the same rail a session's panel uses. Only the
+ * user's messages and the bot's replies are drawn; worker reports and other
+ * messages the user did not write are hidden by origin. The bot's changes go
+ * through its BotOpsProvider. Until it has a home session, `noHome` shows.
+ */
+export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange }: {
+	bot: BotView;
+	hostId?: string;
+	/** Beside the name in the header, such as a remote host's label. */
+	headerBadge?: ReactNode;
+	/** What shows while the bot has no home session yet (it is starting). */
+	noHome?: ReactNode;
+	panelOpen: boolean;
+	onPanelOpenChange: (open: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const homeSessionId = bot.homeSessionId ?? "";
+	const homeQuery = useWorkspaceSession(homeSessionId, hostId, Boolean(homeSessionId));
+	const home = homeQuery.data;
+	// The home session's read is done and found nothing (it failed, or the session is gone).
+	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId);
+	const chatStyle = useBotChatStyle(bot.id);
+	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
+	// A bot with no messages and no repos is new: it is set up on its page. One
+	// with a setup record follows that record until its setup is done.
+	const isNew = bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
+	const setupActive = setupRecord ? !setupRecord.done : isNew;
+	const setupUnknown = !setupRecord && lastMessage.isPending && Boolean(homeSessionId);
+	useEffect(() => {
+		if (setupActive && !setupRecord) setSetupRecord({});
+	}, [setupActive, setupRecord, setSetupRecord]);
+	// A bot nobody has written to yet shows its greeting at once: the chat's
+	// "Setting up session" row stays out of the way unless the start fails. The
+	// session's own last-sent time ends that at once when the first message goes,
+	// so the row is back for it without waiting for the last-message poll. A read
+	// still out or failed says nothing, so a restarting bot still shows its start.
+	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	const splitRef = useRef<HTMLDivElement | null>(null);
+	const [settledClosed, setSettledClosed] = useState(!panelOpen);
+	useLayoutEffect(() => {
+		if (panelOpen) setSettledClosed(false);
+	}, [panelOpen]);
+	// With the modular sidebar on, a session page's right side: the inspector, with
+	// the bot's details on top of its Summary, and the overview card.
+	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
+
+	return (
+		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
+			<div
+				ref={splitRef}
+				className="session-split relative flex min-h-0 flex-1 overflow-hidden"
+				style={{
+					"--session-inspector-max-width": inspectorMaxWidthCss(SIZING.maxPercent, SIZING.chatMinWidth),
+					"--session-inspector-motion-duration": `${INSPECTOR_SPRING_MS}ms`,
+					"--session-inspector-motion-easing": INSPECTOR_SPRING_EASING,
+				} as CSSProperties}
+			>
+				{/* As on a session's page, the top bar heads the chat's column and the rail runs up beside it, its tabs in the bar's band. */}
+				<div data-panel="" className="relative flex min-w-0 flex-1 flex-col" {...(inspector.enabled ? inspector.contentProps : {})}>
+					<PageTopbar
+						lead={
+							<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
+								<BotMascot color={bot.color} size="sm" />
+								<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
+								{headerBadge}
+							</div>
+						}
+					/>
+					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
+						{!homeSessionId ? (
+							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
+						) : (setupActive && !setupRecord) || setupUnknown ? (
+							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
+						) : home ? (
+							<BotChatReader
+								style={chatStyle}
+								bot={bot}
+								hostId={hostId}
+								home={home}
+								hideStartup={hideStartup}
+								setupActive={setupActive}
+								{...(inspector.enabled ? inspector.chat : {})}
+								// The setup is asked in the chat itself, at the top of the thread, as soon
+								// as the chat opens; afterwards its answers stay there.
+								timelineStart={setupActive && setupRecord ? (
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								) : setupRecord?.done ? (
+									<div className="flex flex-col gap-3.5">
+										<BotSetupGreeting bot={bot} />
+										<BotSetupRecords bot={bot} record={setupRecord} />
+										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
+										<BotSetupReady bot={bot} />
+									</div>
+								) : undefined}
+							/>
+						) : homeMissing && setupActive && setupRecord ? (
+							// Without its chat the setup still shows on its own, so a new bot can
+							// always pick its repos or choose Add later instead of loading forever.
+							<div className="h-full overflow-y-auto px-6 py-6">
+								<div className="mx-auto w-full max-w-3xl">
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								</div>
+							</div>
+						) : homeMissing ? (
+							<BotNotice alert>{t("bots.noHome")}</BotNotice>
+						) : (
+							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
+						)}
+					</div>
+				</div>
+				<SessionInspectorRail
+					sessionKey={bot.id}
+					isOpen={panelOpen}
+					onCloseAnimationComplete={() => setSettledClosed(true)}
+					quickDetails={inspector.enabled ? inspector.quickDetails : undefined}
+					sizing={SIZING}
+					settledClosed={!panelOpen && settledClosed}
+					splitRef={splitRef}
+				>
+					{inspector.enabled ? inspector.rail : (
+						<aside aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.panel")} className="h-full min-h-0 overflow-y-auto pt-toolbar">
+							<BotPanel bot={bot} />
+						</aside>
+					)}
+				</SessionInspectorRail>
+			</div>
+			<PageTopbarTrailingAction>
+				{inspector.enabled ? inspector.trigger : null}
+				{/* Hidden, with the composer, while the setup questions are open. */}
+				{setupActive ? null : (
+					<Button
+						variant="quiet"
+						size="icon-sm"
+						aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						title={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						aria-pressed={panelOpen}
+						onClick={() => onPanelOpenChange(!panelOpen)}
+					>
+						<PanelRight aria-hidden="true" />
+					</Button>
+				)}
+			</PageTopbarTrailingAction>
+		</div>
+	);
+}

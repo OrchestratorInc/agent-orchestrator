@@ -4964,7 +4964,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -5014,7 +5014,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -5096,7 +5096,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -8899,6 +8899,57 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/identity:
+    patch:
+      operationId: setOrchestratorIdentity
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetOrchestratorIdentityInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: 'Edit a project''s bot: name, color, objective and set-up state'
+      tags:
+      - projects
   /api/v1/projects/{id}/instructions:
     patch:
       operationId: setProjectInstructions
@@ -8944,6 +8995,52 @@ paths:
       summary: Atomically update a project's standing worker and/or orchestrator instructions
       tags:
       - projects
+  /api/v1/projects/{id}/orchestrator/ensure-chat:
+    post:
+      operationId: ensureChatOrchestrator
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnsureChatOrchestratorResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make sure a project has one orchestrator and that it runs in Chat,
+        starting or switching it as needed
+      tags:
+      - sessions
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -9025,6 +9122,198 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Remember project permissions for future sessions
+      tags:
+      - projects
+  /api/v1/projects/{id}/repos:
+    get:
+      operationId: listProjectRepos
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectReposResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List a project's repos
+      tags:
+      - projects
+    post:
+      operationId: addProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddProjectRepoInput'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Add a repo from anywhere on disk to a project
+      tags:
+      - projects
+  /api/v1/projects/{id}/repos/{name}:
+    delete:
+      operationId: removeProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: 'Repo name: the folder its checkout takes in a session.'
+        in: path
+        name: name
+        required: true
+        schema:
+          description: 'Repo name: the folder its checkout takes in a session.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Remove a repo added to a project; scanned repos follow the folder
+      tags:
+      - projects
+    patch:
+      operationId: updateProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: 'Repo name: the folder its checkout takes in a session.'
+        in: path
+        name: name
+        required: true
+        schema:
+          description: 'Repo name: the folder its checkout takes in a session.'
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRepoInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Replace one repo's own setup
       tags:
       - projects
   /api/v1/projects/{id}/tasks/prepare:
@@ -10204,6 +10493,188 @@ paths:
       summary: Ask a host that runs the desktop app which version it installs next
       tags:
       - identity
+  /api/v1/repo-setup/apply:
+    post:
+      operationId: applyRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoSetupEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run a setup option for a folder (Git, first commit, GitHub repository,
+        push), then check it again
+      tags:
+      - projects
+  /api/v1/repo-setup/apply/stream:
+    post:
+      operationId: applyRepoSetupStream
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoSetupStreamEvent'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Run a setup option for a folder, streaming each step as a server-sent
+        event; the last event carries the result or the error
+      tags:
+      - projects
+  /api/v1/repo-setup/check:
+    post:
+      operationId: checkRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRepoSetupPathRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoCheckEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say whether a picked folder can be added to a project as a repo, and
+        if not what it lacks and how to fix it
+      tags:
+      - projects
+  /api/v1/repo-setup/plan:
+    post:
+      operationId: planRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoPlanEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Preview a setup option for a folder: the repository and the first
+        commit; changes nothing'
+      tags:
+      - projects
   /api/v1/reports:
     get:
       operationId: listReports
@@ -21272,6 +21743,43 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/orchestrator-mode:
+    patch:
+      operationId: updateOrchestratorMode
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrchestratorModeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
+      tags:
+      - settings
   /api/v1/settings/session-interface:
     patch:
       operationId: updateSessionInterface
@@ -22742,6 +23250,22 @@ components:
           type:
           - "null"
           - string
+        repos:
+          items:
+            $ref: '#/components/schemas/AddProjectRepoInput'
+          type: array
+      required:
+      - path
+      type: object
+    AddProjectRepoInput:
+      properties:
+        name:
+          type: string
+        path:
+          minLength: 1
+          type: string
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
       required:
       - path
       type: object
@@ -25108,146 +25632,17 @@ components:
       - needsConfirm
       - hasGitignore
       type: object
-    BotRepoCheck:
-      properties:
-        gaps:
-          items:
-            $ref: '#/components/schemas/BotRepoGap'
-          type: array
-        name:
-          type: string
-        owners:
-          items:
-            type: string
-          type: array
-        path:
-          type: string
-        ready:
-          type: boolean
-      required:
-      - path
-      - name
-      - ready
-      type: object
     BotRepoCheckEnvelope:
       properties:
         check:
-          $ref: '#/components/schemas/BotRepoCheck'
+          $ref: '#/components/schemas/ReposetupRepoCheck'
       required:
       - check
-      type: object
-    BotRepoFileGroup:
-      properties:
-        dir:
-          type: boolean
-        files:
-          type: integer
-        name:
-          type: string
-        secret:
-          type: boolean
-      required:
-      - name
-      - dir
-      - files
-      type: object
-    BotRepoGap:
-      properties:
-        id:
-          enum:
-          - not_git
-          - no_remote
-          type: string
-        options:
-          items:
-            $ref: '#/components/schemas/BotRepoOption'
-          type: array
-      required:
-      - id
-      - options
-      type: object
-    BotRepoInputField:
-      properties:
-        choices:
-          items:
-            type: string
-          type: array
-        default:
-          type: string
-        id:
-          type: string
-        kind:
-          enum:
-          - owner
-          - text
-          - choice
-          type: string
-      required:
-      - id
-      - kind
-      type: object
-    BotRepoOption:
-      properties:
-        id:
-          enum:
-          - create_github
-          - pick_other
-          type: string
-        inputs:
-          items:
-            $ref: '#/components/schemas/BotRepoInputField'
-          type: array
-        recommended:
-          type: boolean
-      required:
-      - id
-      type: object
-    BotRepoPlan:
-      properties:
-        gitignore:
-          type: string
-        included:
-          items:
-            $ref: '#/components/schemas/BotRepoFileGroup'
-          type: array
-        includedBytes:
-          format: int64
-          type: integer
-        includedFiles:
-          type: integer
-        leftOut:
-          items:
-            $ref: '#/components/schemas/BotRepoFileGroup'
-          type: array
-        newCommit:
-          type: boolean
-        private:
-          type: boolean
-        repository:
-          type: string
-        secrets:
-          items:
-            type: string
-          type: array
-        steps:
-          items:
-            type: string
-          type: array
-      required:
-      - repository
-      - private
-      - newCommit
-      - includedFiles
-      - includedBytes
-      - included
-      - leftOut
-      - secrets
-      - steps
       type: object
     BotRepoPlanEnvelope:
       properties:
         plan:
-          $ref: '#/components/schemas/BotRepoPlan'
+          $ref: '#/components/schemas/ReposetupRepoPlan'
       required:
       - plan
       type: object
@@ -25313,92 +25708,18 @@ components:
     BotRepoSetupEnvelope:
       properties:
         result:
-          $ref: '#/components/schemas/BotRepoSetupResult'
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
       required:
       - result
-      type: object
-    BotRepoSetupInput:
-      properties:
-        gitignore:
-          type:
-          - "null"
-          - boolean
-        name:
-          type: string
-        option:
-          type: string
-        owner:
-          type: string
-        path:
-          type: string
-        private:
-          type:
-          - "null"
-          - boolean
-        pushSecrets:
-          type: boolean
-      required:
-      - path
-      - option
-      type: object
-    BotRepoSetupProgress:
-      properties:
-        state:
-          enum:
-          - running
-          - done
-          type: string
-        step:
-          enum:
-          - git_init
-          - gitignore
-          - first_commit
-          - github_created
-          - pushed
-          type: string
-      required:
-      - step
-      - state
-      type: object
-    BotRepoSetupResult:
-      properties:
-        check:
-          $ref: '#/components/schemas/BotRepoCheck'
-        repository:
-          type: string
-        steps:
-          items:
-            $ref: '#/components/schemas/BotRepoSetupStep'
-          type: array
-        url:
-          type: string
-      required:
-      - steps
-      - check
-      type: object
-    BotRepoSetupStep:
-      properties:
-        detail:
-          type: string
-        id:
-          enum:
-          - git_init
-          - gitignore
-          - first_commit
-          - github_created
-          - pushed
-          type: string
-      required:
-      - id
       type: object
     BotRepoSetupStreamEvent:
       properties:
         error:
           $ref: '#/components/schemas/APIError'
         progress:
-          $ref: '#/components/schemas/BotRepoSetupProgress'
+          $ref: '#/components/schemas/ReposetupRepoSetupProgress'
         result:
-          $ref: '#/components/schemas/BotRepoSetupResult'
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
       type: object
     BotResponse:
       properties:
@@ -28298,6 +28619,43 @@ components:
       required:
       - apiKey
       type: object
+    ControllersRepoCheckEnvelope:
+      properties:
+        check:
+          $ref: '#/components/schemas/ReposetupRepoCheck'
+      required:
+      - check
+      type: object
+    ControllersRepoPlanEnvelope:
+      properties:
+        plan:
+          $ref: '#/components/schemas/ReposetupRepoPlan'
+      required:
+      - plan
+      type: object
+    ControllersRepoSetupEnvelope:
+      properties:
+        result:
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
+      required:
+      - result
+      type: object
+    ControllersRepoSetupPathRequest:
+      properties:
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    ControllersRepoSetupStreamEvent:
+      properties:
+        error:
+          $ref: '#/components/schemas/APIError'
+        progress:
+          $ref: '#/components/schemas/ReposetupRepoSetupProgress'
+        result:
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
+      type: object
     ControllersRequestRereviewRequest:
       properties:
         pullRequestUrl:
@@ -30491,6 +30849,81 @@ components:
       - reviewId
       - harness
       type: object
+    DomainSessionInterfaceTransition:
+      properties:
+        completedAt:
+          format: date-time
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        degradedKind:
+          type: string
+        errorCode:
+          type: string
+        errorDetail:
+          type: string
+        historyPolicy:
+          enum:
+          - strict
+          - provider_history
+          type: string
+        id:
+          type: string
+        nativeConversationId:
+          type: string
+        noticeAcknowledgedAt:
+          format: date-time
+          type: string
+        phase:
+          enum:
+          - requested
+          - preflighting
+          - draining
+          - source_stopping
+          - source_stopped
+          - target_starting
+          - activating
+          - completed
+          - failed
+          - cancelled
+          - recovery_required
+          type: string
+        policy:
+          enum:
+          - drain
+          - interrupt
+          type: string
+        sessionId:
+          type: string
+        sourceAccountId:
+          type: string
+        sourceMode:
+          enum:
+          - chat
+          - tui
+          type: string
+        targetAccountId:
+          type: string
+        targetMode:
+          enum:
+          - chat
+          - tui
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - sessionId
+      - sourceMode
+      - targetMode
+      - policy
+      - historyPolicy
+      - phase
+      - createdAt
+      - updatedAt
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -30597,6 +31030,28 @@ components:
           type: string
       required:
       - purpose
+      type: object
+    EnsureChatOrchestratorResult:
+      properties:
+        reason:
+          type: string
+        reasonCode:
+          type: string
+        replaced:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/Session'
+        state:
+          enum:
+          - ready
+          - switching
+          - waiting
+          - failed
+          type: string
+        transition:
+          $ref: '#/components/schemas/DomainSessionInterfaceTransition'
+      required:
+      - state
       type: object
     EnsureCodexAccountsRequest:
       properties:
@@ -32456,6 +32911,41 @@ components:
             (Terminal N).
           type: string
       type: object
+    OrchestratorIdentity:
+      properties:
+        color:
+          type: string
+        name:
+          type: string
+        objective:
+          type: string
+        setUp:
+          type: boolean
+        v2Marked:
+          type: boolean
+      type: object
+    OrchestratorIdentityView:
+      properties:
+        chatUnsupported:
+          type: boolean
+        color:
+          type: string
+        name:
+          type: string
+        nameSet:
+          type: boolean
+        objective:
+          type: string
+        orchestratorId:
+          type: string
+        setUp:
+          type: boolean
+      required:
+      - name
+      - color
+      - setUp
+      - nameSet
+      type: object
     OrchestratorResponse:
       properties:
         id:
@@ -32810,6 +33300,8 @@ components:
           type: boolean
         id:
           type: string
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentityView'
         kind:
           enum:
           - single_repo
@@ -32822,6 +33314,8 @@ components:
           type: string
         repo:
           type: string
+        rootManaged:
+          type: boolean
         workspaceRepos:
           items:
             $ref: '#/components/schemas/WorkspaceRepo'
@@ -32881,6 +33375,8 @@ components:
           additionalProperties:
             type: string
           type: object
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentity'
         orchestrator:
           $ref: '#/components/schemas/RoleOverride'
         orchestratorRules:
@@ -32938,6 +33434,15 @@ components:
       - $ref: '#/components/schemas/Project'
       - $ref: '#/components/schemas/DegradedProject'
       type: object
+    ProjectReposResponse:
+      properties:
+        repos:
+          items:
+            $ref: '#/components/schemas/WorkspaceRepo'
+          type: array
+      required:
+      - repos
+      type: object
     ProjectResponse:
       properties:
         project:
@@ -32955,6 +33460,8 @@ components:
           type: boolean
         id:
           type: string
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentityView'
         kind:
           enum:
           - single_repo
@@ -33721,6 +34228,209 @@ components:
       - createdAt
       - repeatCount
       type: object
+    ReposetupRepoCheck:
+      properties:
+        gaps:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoGap'
+          type: array
+        name:
+          type: string
+        owners:
+          items:
+            type: string
+          type: array
+        path:
+          type: string
+        ready:
+          type: boolean
+      required:
+      - path
+      - name
+      - ready
+      type: object
+    ReposetupRepoFileGroup:
+      properties:
+        dir:
+          type: boolean
+        files:
+          type: integer
+        name:
+          type: string
+        secret:
+          type: boolean
+      required:
+      - name
+      - dir
+      - files
+      type: object
+    ReposetupRepoGap:
+      properties:
+        id:
+          enum:
+          - not_git
+          - no_remote
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoOption'
+          type: array
+      required:
+      - id
+      - options
+      type: object
+    ReposetupRepoInputField:
+      properties:
+        choices:
+          items:
+            type: string
+          type: array
+        default:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - owner
+          - text
+          - choice
+          type: string
+      required:
+      - id
+      - kind
+      type: object
+    ReposetupRepoOption:
+      properties:
+        id:
+          enum:
+          - create_github
+          - pick_other
+          type: string
+        inputs:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoInputField'
+          type: array
+        recommended:
+          type: boolean
+      required:
+      - id
+      type: object
+    ReposetupRepoPlan:
+      properties:
+        gitignore:
+          type: string
+        included:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoFileGroup'
+          type: array
+        includedBytes:
+          format: int64
+          type: integer
+        includedFiles:
+          type: integer
+        leftOut:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoFileGroup'
+          type: array
+        newCommit:
+          type: boolean
+        private:
+          type: boolean
+        repository:
+          type: string
+        secrets:
+          items:
+            type: string
+          type: array
+        steps:
+          items:
+            type: string
+          type: array
+      required:
+      - repository
+      - private
+      - newCommit
+      - includedFiles
+      - includedBytes
+      - included
+      - leftOut
+      - secrets
+      - steps
+      type: object
+    ReposetupRepoSetupInput:
+      properties:
+        gitignore:
+          type:
+          - "null"
+          - boolean
+        name:
+          type: string
+        option:
+          type: string
+        owner:
+          type: string
+        path:
+          type: string
+        private:
+          type:
+          - "null"
+          - boolean
+        pushSecrets:
+          type: boolean
+      required:
+      - path
+      - option
+      type: object
+    ReposetupRepoSetupProgress:
+      properties:
+        state:
+          enum:
+          - running
+          - done
+          type: string
+        step:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - step
+      - state
+      type: object
+    ReposetupRepoSetupResult:
+      properties:
+        check:
+          $ref: '#/components/schemas/ReposetupRepoCheck'
+        repository:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoSetupStep'
+          type: array
+        url:
+          type: string
+      required:
+      - steps
+      - check
+      type: object
+    ReposetupRepoSetupStep:
+      properties:
+        detail:
+          type: string
+        id:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - id
+      type: object
     ResolveCanvasCommentsRequest:
       properties:
         ids:
@@ -34239,6 +34949,244 @@ components:
       required:
       - text
       - clientMessageId
+      type: object
+    Session:
+      properties:
+        activity:
+          $ref: '#/components/schemas/DomainActivity'
+        autoInjectCI:
+          type: boolean
+        autoInjectReview:
+          type: boolean
+        autoReviewEnabled:
+          type: boolean
+        botId:
+          type: string
+        branchNaming:
+          type: boolean
+        branchState:
+          $ref: '#/components/schemas/SessionBranchState'
+        chatProviderPreserved:
+          type: boolean
+        createdAt:
+          format: date-time
+          type: string
+        displayName:
+          type: string
+        displayStatus:
+          enum:
+          - Working
+          - Blocked
+          - Needs input
+          - Exited
+          - No signal
+          - Interrupted
+          - Idle
+          - Fixing CI failures
+          - Addressing comments
+          - Review scheduled
+          - Reviewing
+          - Retrying review
+          - Draft
+          - Awaiting review
+          - Review failed
+          - Review cancelled
+          - CI failing
+          - Merge conflicts
+          - Commented
+          - Changes requested
+          - Waiting on base PR
+          - Mergeable
+          - Approved
+          - Merged
+          - Closed without merge
+          - Terminated
+          type: string
+        harness:
+          type: string
+        hibernatedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        id:
+          type: string
+        isPinned:
+          type: boolean
+        isTerminated:
+          type: boolean
+        issueId:
+          type: string
+        kanbanColumn:
+          enum:
+          - building
+          - validating
+          - needs_review
+          - ready
+          - archive
+          type: string
+        kind:
+          type: string
+        lastTurnError:
+          description: 'Error of the session''s latest Chat turn when that turn failed;
+            absent once a newer turn starts. Best effort: also absent when the turn
+            could not be read, so its absence does not prove the latest turn succeeded.'
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        moveStarted:
+          type: string
+        movedTo:
+          $ref: '#/components/schemas/SessionMove'
+        needsResume:
+          type: boolean
+        outputType:
+          enum:
+          - none
+          - pr
+          - artifact
+          - pr_artifact
+          type: string
+        ownerName:
+          type: string
+        parentSessionId:
+          type: string
+        pinnedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        projectId:
+          type: string
+        provisionError:
+          type: string
+        provisionState:
+          enum:
+          - provisioning
+          - ready
+          - failed
+          type: string
+        provisionSteps:
+          items:
+            $ref: '#/components/schemas/SessionProvisionStep'
+          type: array
+        requestedOutput:
+          enum:
+          - artifact
+          - onboarding
+          type: string
+        reviewerConfig:
+          $ref: '#/components/schemas/AgentConfig'
+        reviewerHarness:
+          enum:
+          - claude-code
+          - codex
+          - copilot
+          - cursor
+          - kilocode
+          - opencode
+          - opencode-v2
+          - kiro
+          - pi
+          - agy
+          - devin
+          - droid
+          - kimi
+          - kimchi
+          - muse
+          - amp
+          - aider
+          - grok
+          - crush
+          - auggie
+          - cline
+          - autohand
+          type: string
+        scmStatus:
+          enum:
+          - pr_open
+          - draft
+          - ci_failed
+          - review_pending
+          - changes_requested
+          - commented
+          - approved
+          - mergeable
+          - merged
+          type: string
+        staleBinary:
+          $ref: '#/components/schemas/SessionStaleBinary'
+        status:
+          enum:
+          - working
+          - pr_open
+          - draft
+          - ci_failed
+          - review_pending
+          - changes_requested
+          - commented
+          - approved
+          - mergeable
+          - merged
+          - needs_input
+          - exited
+          - idle
+          - terminated
+          - no_signal
+          type: string
+        statusReadiness:
+          enum:
+          - checking
+          - ready
+          - unavailable
+          type: string
+        terminalHandleId:
+          type: string
+        terminalTitle:
+          type: string
+        terminateOnPrMerge:
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+        workspaceCleanup:
+          enum:
+          - pending
+          - removed
+          - preserved_dirty
+          - failed
+          - not_applicable
+          type: string
+        workspaceCleanupReportOnly:
+          type: boolean
+        workspacePublished:
+          description: Whether the session has a recorded workspace that workspace
+            reads can use.
+          type: boolean
+      required:
+      - needsResume
+      - id
+      - kind
+      - autoReviewEnabled
+      - mode
+      - activity
+      - isTerminated
+      - terminateOnPrMerge
+      - autoInjectReview
+      - autoInjectCI
+      - outputType
+      - createdAt
+      - updatedAt
+      - isPinned
+      - workspacePublished
+      - statusReadiness
+      - chatProviderPreserved
+      - status
+      - kanbanColumn
+      - displayStatus
       type: object
     SessionActivityResponse:
       properties:
@@ -35707,6 +36655,25 @@ components:
       required:
       - title
       type: object
+    SetOrchestratorIdentityInput:
+      properties:
+        color:
+          type:
+          - "null"
+          - string
+        name:
+          type:
+          - "null"
+          - string
+        objective:
+          type:
+          - "null"
+          - string
+        setUp:
+          type:
+          - "null"
+          - boolean
+      type: object
     SetProjectConfigInput:
       properties:
         config:
@@ -35962,6 +36929,14 @@ components:
           type: object
         localEnabled:
           type: boolean
+        orchestratorMode:
+          description: 'Which interface the app shows over the same projects: v1 (projects)
+            or v2 (bots). The daemon behaves the same in both. A host whose settings
+            have no orchestratorMode predates V2.'
+          enum:
+          - v1
+          - v2
+          type: string
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -35990,6 +36965,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - orchestratorMode
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -37526,6 +38502,23 @@ components:
       - content
       - expectedFileFingerprint
       type: object
+    UpdateOrchestratorModeRequest:
+      properties:
+        mode:
+          enum:
+          - v1
+          - v2
+          type: string
+      required:
+      - mode
+      type: object
+    UpdateProjectRepoInput:
+      properties:
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
+      required:
+      - setup
+      type: object
     UpdateProjectSettingsInput:
       properties:
         config:
@@ -38707,14 +39700,43 @@ components:
           type: string
         name:
           type: string
+        origin:
+          enum:
+          - scan
+          - added
+          - project
+          type: string
         relativePath:
           type: string
         repo:
+          type: string
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
+        sourcePath:
           type: string
       required:
       - name
       - relativePath
       - repo
+      type: object
+    WorkspaceRepoSetup:
+      properties:
+        env:
+          additionalProperties:
+            type: string
+          type: object
+        postCreate:
+          items:
+            type: string
+          type: array
+        preRemove:
+          items:
+            type: string
+          type: array
+        symlinks:
+          items:
+            type: string
+          type: array
       type: object
     WorkspaceSummary:
       properties:

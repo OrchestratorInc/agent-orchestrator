@@ -121,6 +121,12 @@ type ProjectIDParam struct {
 	ID string `path:"id" description:"Project identifier (registry key)."`
 }
 
+// ProjectRepoParam addresses one repo of a project.
+type ProjectRepoParam struct {
+	ID   string `path:"id" description:"Project identifier (registry key)."`
+	Name string `path:"name" description:"Repo name: the folder its checkout takes in a session."`
+}
+
 // TaskPreparationTokenParam identifies an unclaimed speculative task workspace.
 type TaskPreparationTokenParam struct {
 	Token string `path:"token" description:"Opaque speculative task-worktree token."`
@@ -287,6 +293,11 @@ type ListProjectsResponse struct {
 // ProjectResponse is the { project } body shared by POST /projects (201).
 type ProjectResponse struct {
 	Project projectsvc.Project `json:"project"`
+}
+
+// ProjectReposResponse lists a project's repos.
+type ProjectReposResponse struct {
+	Repos []projectsvc.WorkspaceRepo `json:"repos"`
 }
 
 // ClonePrepareStreamEvent is the data of one server-sent event on
@@ -5012,6 +5023,8 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// OrchestratorMode is which interface the app shows over the same projects.
+	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -5071,6 +5084,11 @@ type UpdateCommitAttributionRequest struct {
 // UpdateChatHibernationRequest flips the daemon-owned idle Chat gate.
 type UpdateChatHibernationRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+// UpdateOrchestratorModeRequest switches the Orchestrator mode.
+type UpdateOrchestratorModeRequest struct {
+	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
 }
 
 // UpdateBotsExperienceRequest switches the Bots Experience setting.

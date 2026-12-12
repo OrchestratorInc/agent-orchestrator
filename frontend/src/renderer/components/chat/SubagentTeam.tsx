@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { ActivityTransition, ResponseSpinner } from "./ChatTimelineItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
 	latestSubagentLine,
@@ -44,6 +45,32 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
  * has no panel; rows there open inline instead.
  */
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
+
+/**
+ * The subagents a turn launched, in a bubbles chat (a bot's) with a Subagents
+ * panel: the bot says it in a reply bubble, "I started a subagent: A." A name
+ * opens that child in the panel.
+ */
+export function SubagentsBubble({ launches, harness, onOpen }: {
+	launches: ConversationActivity[];
+	/** Whose agents these are, for the mark. */
+	harness?: string;
+	onOpen: (launchId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const names = useMemo(
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+					{readSubagent(launch, [], false).title}
+				</button>
+			</span>
+		)),
+		[launches, harness, onOpen],
+	);
+	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
 
 export function SubagentTeam({
 	launches,

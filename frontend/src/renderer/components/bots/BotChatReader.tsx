@@ -1,23 +1,32 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, useUpdateBot } from "../../hooks/useBots";
-import { isBotChatItemVisible } from "../../lib/bot-chat";
+import { botChatItems } from "../../lib/bot-chat";
 import type { BotChatStyle } from "../../stores/ui-store";
+import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotRepoTray } from "./BotRepoTray";
+import { type BotView, useBotOps } from "./bot-ops";
 
 export type BotChatReaderProps = {
-	bot: Bot;
+	bot: BotView;
+	/** The host the home session runs on, for a self-hosted project's orchestrator. */
+	hostId?: string;
 	/** The bot's home session: the conversation every style reads. */
 	home: WorkspaceSession;
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
 	hideStartup: boolean;
+	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
+	subagentContainer?: HTMLDivElement | null;
+	onRevealSubagents?: () => void;
+	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
+	sideChatContainer?: HTMLDivElement | null;
+	onSideChatsChange?: (state: SideChatsState) => void;
 };
 
 /**
@@ -26,12 +35,14 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
+	const ops = useBotOps();
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
 		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
+			{/* Named on the line where its orchestrator became a bot. */}
+			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
@@ -39,11 +50,16 @@ export function BotChatReader({ style, bot, home, timelineStart, setupActive, hi
 						<SessionChatSurface
 							key={home.id}
 							session={home}
-							itemFilter={isBotChatItemVisible}
-							welcomeHeading={t("bots.page.title")}
-							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={update.isPending} onChange={(color) => update.mutate({ botId: bot.id, color })} />}
+							hostId={hostId}
+							itemFilter={botChatItems}
+							welcomeHeading={bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title"))}
+							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
 							composerTray={<BotRepoTray bot={bot} />}
+							subagentContainer={subagentContainer}
+							onRevealSubagents={onRevealSubagents}
+							sideChatContainer={sideChatContainer}
+							onSideChatsChange={onSideChatsChange}
 							timelineStart={timelineStart}
 							// An open setup question shows even while older messages are still unread.
 							timelineStartWithOlder={setupActive}
@@ -54,6 +70,7 @@ export function BotChatReader({ style, bot, home, timelineStart, setupActive, hi
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>
+			</ChatBotIdentity.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
 }

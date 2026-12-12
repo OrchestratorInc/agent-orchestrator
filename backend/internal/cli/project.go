@@ -151,6 +151,18 @@ type projectConfig struct {
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution *attributionConfig `json:"attribution,omitempty"`
+	// Identity round-trips for completeness; the daemon keeps the stored
+	// orchestrator identity on a config write either way.
+	Identity *orchestratorIdentity `json:"identity,omitempty"`
+}
+
+// orchestratorIdentity mirrors domain.OrchestratorIdentity.
+type orchestratorIdentity struct {
+	Name      string `json:"name,omitempty"`
+	Color     string `json:"color,omitempty"`
+	Objective string `json:"objective,omitempty"`
+	SetUp     bool   `json:"setUp,omitempty"`
+	V2Marked  bool   `json:"v2Marked,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for
@@ -217,6 +229,7 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectAddCommand(ctx))
 	cmd.AddCommand(newProjectSetConfigCommand(ctx))
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
+	cmd.AddCommand(newProjectRepoCommand(ctx))
 	return cmd
 }
 

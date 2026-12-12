@@ -159,10 +159,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	hideComposer,
 }: {
 	/**
-	 * Keeps only the timeline items this returns true for, such as a bot's chat
-	 * hiding its workers' reports. Absent shows every item.
+	 * Keeps only the timeline items this returns, such as a bot's chat hiding
+	 * its workers' reports. Absent shows every item.
 	 */
-	itemFilter?: (item: ConversationItem) => boolean;
+	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
 	/** The empty chat's heading, in place of the usual one (a bot's first page). */
 	welcomeHeading?: string;
 	/** Shown above the empty chat's heading, such as a bot's mascot. */
@@ -787,7 +787,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			? unavailableConversationSnapshot(session)
 			: undefined);
 	const shownSnapshot = useMemo(
-		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: renderSnapshot.items.filter(itemFilter) } : renderSnapshot),
+		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
 		[itemFilter, renderSnapshot],
 	);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";

@@ -4573,6 +4573,27 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in srgb, var(--color-border-strong) 85%, transparent);
 }
 
+/* An agent's reply bubble sits a step darker than the user's, so the two sides
+   of a bubble chat read apart. */
+.chat-reply-bubble {
+	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+}
+
+:root[data-theme="light"] .chat-reply-bubble {
+	background: var(--color-raised);
+}
+
+/* In a chat drawn as bubbles each side's bubble is rounder, with one tight
+   corner at the top on its own side: left for the agent, right for the user. */
+.chat-reply-bubble {
+	border-radius: 4px 16px 16px 16px;
+}
+
+[data-bubble-turn] .cursor-chat-human-message,
+[data-orchestrator-v2-intro] .cursor-chat-human-message {
+	border-radius: 16px 4px 16px 16px;
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does
@@ -9819,6 +9840,11 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
 	width: min(700px, calc(100vw - 24px));
+}
+
+/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
+	width: min(940px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {

@@ -48,3 +48,6 @@ UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetBotsExperience :exec
 UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;

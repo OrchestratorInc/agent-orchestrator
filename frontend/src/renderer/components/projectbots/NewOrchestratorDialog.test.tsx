@@ -1,0 +1,67 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useUiStore } from "../../stores/ui-store";
+
+const { state, navigate, create } = vi.hoisted(() => ({
+	state: { cloud: true },
+	navigate: vi.fn(),
+	create: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: state.cloud, loading: false }) }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: [{ id: "web", name: "web-app", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] }),
+}));
+vi.mock("../../hooks/useProjectBot", () => ({
+	useCreateOrchestratorProject: () => ({ mutateAsync: create, isPending: false, error: null }),
+}));
+vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
+vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
+
+import { NewOrchestratorDialog, nextOrchestratorName } from "./NewOrchestratorDialog";
+
+describe("NewOrchestratorDialog", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		state.cloud = true;
+	});
+
+	it("asks where agents work, then makes a local orchestrator in the next free colour and opens it", async () => {
+		create.mockResolvedValue("orchestrator-3");
+		const onOpenChange = vi.fn();
+		render(<NewOrchestratorDialog open onOpenChange={onOpenChange} />);
+		expect(screen.getByRole("dialog", { name: "New orchestrator" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "On this computer" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		expect(name).toHaveValue("Orchestrator 3");
+		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+	});
+
+	it("hands Cloud to Add Project's cloud step, as in V1", async () => {
+		const requestCloud = vi.spyOn(useUiStore.getState(), "requestCreateCloudProject");
+		const before = useUiStore.getState().createCloudProjectNonce;
+		const onOpenChange = vi.fn();
+		render(<NewOrchestratorDialog open onOpenChange={onOpenChange} />);
+		await userEvent.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+		expect(useUiStore.getState().createCloudProjectNonce).toBe(before + 1);
+		requestCloud.mockRestore();
+	});
+
+	it("opens on the look and name when Cloud is off", () => {
+		state.cloud = false;
+		render(<NewOrchestratorDialog open onOpenChange={() => undefined} />);
+		expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Cloud" })).toBeNull();
+	});
+
+	it("names it after the first free number", () => {
+		expect(nextOrchestratorName(["web-app", "Orchestrator 2"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 3");
+		expect(nextOrchestratorName(["Orchestrator 3", "a"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 4");
+	});
+});

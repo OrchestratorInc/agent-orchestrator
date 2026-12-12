@@ -23,6 +23,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
@@ -811,14 +812,14 @@ export function spawnedBy(item: ConversationItem): string | undefined {
 }
 
 /** A worker a recorded spawn started, with the name, harness and link the record carries. */
-export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string };
+export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string; createdAt?: string };
 
 /** The worker a recorded spawn started, as its record names it, for a row the session list can't fill. */
 export function spawnedWorker(item: ConversationItem): SpawnedWorker | undefined {
 	const sessionId = spawnedBy(item);
 	if (!sessionId || item.kind !== "activity") return undefined;
 	const { displayName, harness, href } = item.detail ?? {};
-	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined };
+	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined, createdAt: item.createdAt };
 }
 
 /** The worker a termination the daemon recorded ended. */
@@ -916,6 +917,40 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 				<SpawnedAgentRow key={spawn.sessionId} spawn={spawn} />
 			))}
 		</ul>
+	);
+}
+
+/**
+ * The workers a turn started, in a bubbles chat (a bot's): the bot says it in a
+ * reply bubble, "I started A, B and C." A name opens that worker's session, and
+ * hovering it opens the card a session link shows, which has its state.
+ */
+export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
+	const { t } = useTranslation();
+	const names = useMemo(() => spawns.map((spawn) => <SpawnedAgentName key={spawn.sessionId} spawn={spawn} />), [spawns]);
+	return <StartedAgentsBubble data-testid="spawned-agents" createdAt={spawns.find((spawn) => spawn.createdAt)?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSessions", { list })} />;
+}
+
+function SpawnedAgentName({ spawn }: { spawn: SpawnedWorker }) {
+	const { sessionId } = spawn;
+	const session = useWorkerSession(sessionId);
+	// Before the session list has the worker, or once it is deleted, its spawn record names it.
+	const name = session?.title || spawn.displayName || sessionId;
+	const provider = session?.provider ?? spawn.harness;
+	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
+	const mark = provider ? <AgentAvatar decorative provider={provider} className={STARTED_AGENT_MARK_CLASS} /> : null;
+	if (!href) return <span data-testid="spawned-agent">{mark}{name}</span>;
+	return (
+		<span data-testid="spawned-agent">
+			{mark}
+			<SessionLabelLink
+				href={href}
+				preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+				className={STARTED_AGENT_NAME_CLASS}
+			>
+				{name}
+			</SessionLabelLink>
+		</span>
 	);
 }
 
