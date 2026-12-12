@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // `ao setup` takes a machine from "Orchestrator is installed" to "ready to
@@ -1772,7 +1771,12 @@ func (p setupBranchPlan) manual(projectID string) string {
 // setupNewProjectBranch is the base branch a first registration saves: none
 // when the daemon resolves one from the repository's own metadata.
 func (c *commandContext) setupNewProjectBranch(ctx context.Context, path string) setupBranchPlan {
-	if found, err := gitdefault.New("git", nil).Inspect(ctx, path); err == nil && found.Branch != "" {
+	run := func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		cmd := commandInDir(ctx, path, binary, args...)
+		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+		return cmd.CombinedOutput()
+	}
+	if found, err := gitdefault.New("git", run).Inspect(ctx, path); err == nil && found.Branch != "" {
 		return setupBranchPlan{}
 	}
 	return c.setupBaseBranch(ctx, projectDetails{Path: path})
@@ -1851,11 +1855,10 @@ func (c *commandContext) setupBaseBranch(ctx context.Context, project projectDet
 func setupRemoteHead(ctx context.Context, path, remote string) (string, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, setupRemoteHeadTimeout)
 	defer cancel()
-	cmd := aoprocess.CommandContext(runCtx, "git", "-c", "core.askPass=true", "ls-remote", "--symref", "--", remote, "HEAD")
-	cmd.Dir = path
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := commandInDir(runCtx, path, "git", "-c", "core.askPass=true", "ls-remote", "--symref", "--", remote, "HEAD")
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	if os.Getenv("GIT_SSH_COMMAND") == "" {
-		if out, err := aoprocess.CommandContext(runCtx, "git", "-C", path, "config", "core.sshCommand").Output(); err != nil || strings.TrimSpace(string(out)) == "" {
+		if out, err := commandInDir(runCtx, path, "git", "config", "core.sshCommand").Output(); err != nil || strings.TrimSpace(string(out)) == "" {
 			cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 		}
 	}

@@ -396,6 +396,7 @@ func TestSetupFindsRepoFromCurrentDirectory(t *testing.T) {
 	}
 	t.Chdir(sub)
 	clearGitEnv(t)
+	t.Setenv("GIT_DIR", ".git")
 	registerOnPost(d, repo, "example/calc")
 
 	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--json")
@@ -1446,6 +1447,10 @@ func TestSetupInsideALinkedWorktreeRegistersTheMainRepo(t *testing.T) {
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "agent/task-3", wt)
 	registerOnPost(d, repo, "example/calc")
 	t.Chdir(wt)
+	other := gitRepo(t, false)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
 	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--json")
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)

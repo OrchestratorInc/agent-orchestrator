@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -228,9 +230,25 @@ func commandOutput(ctx context.Context, name string, args ...string) ([]byte, er
 }
 
 func commandOutputInDir(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	return commandInDir(ctx, dir, name, args...).CombinedOutput()
+}
+
+func commandInDir(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	cmd := aoprocess.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	return cmd.CombinedOutput()
+	if name == "git" {
+		cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+			key, _, _ := strings.Cut(entry, "=")
+			switch sessionenv.NormalizeKey(key) {
+			case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX",
+				"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+				"GIT_SHALLOW_FILE", "GIT_GRAFT_FILE":
+				return true
+			}
+			return false
+		})
+	}
+	return cmd
 }
 
 func (d Deps) withDefaults() Deps {
