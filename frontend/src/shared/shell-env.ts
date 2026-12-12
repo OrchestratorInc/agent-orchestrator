@@ -64,7 +64,7 @@ function windowsProbeArgs(shellPath: string): string[] {
 			return [
 				"-NoLogo",
 				"-Command",
-				`[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Write-Output '${SHELL_ENV_SENTINEL}'; Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" }`,
+				`Write-Output '${SHELL_ENV_SENTINEL}'; Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" }`,
 			];
 		case "cmd.exe":
 			return ["/d", "/s", "/c", `echo ${SHELL_ENV_SENTINEL} & set`];
