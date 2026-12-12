@@ -310,8 +310,9 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		const { publishSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
 		const unpublish = vi.spyOn(aoBridge.cloudShare, "unpublish").mockResolvedValue(undefined);
 		const onOpenChange = vi.fn();
-		await openMenuPanel(cloudFile, "unpublish", onOpenChange);
+		const popover = await openMenuPanel(cloudFile, "unpublish", onOpenChange);
 		expect(await screen.findByText("The link stops working for everyone who has it.")).toBeTruthy();
+		expect(popover).toHaveAccessibleName("Unpublish this link?");
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		expect(unpublish).toHaveBeenCalledWith("https://cp.test", SHARE_ID);
 		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
@@ -426,6 +427,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		const { publishSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
 		const popover = await openMenuPanel();
 		expect(await within(popover).findByText("Published")).toBeTruthy();
+		expect(popover).toHaveAccessibleName("Published report");
 		expect(publishSpy).not.toHaveBeenCalled();
 	});
 });
@@ -433,8 +435,9 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 describe("ShareArtifactButton on a file on this computer", () => {
 	it("opens on its setup, uploads nothing, and publishes with the people and access chosen", async () => {
 		const { publishSpy } = stub(inspection, links, { status: "published", replaced: false, share: { ...share, grantCount: 1 } });
-		await openPopover(localFile);
+		const popover = await openPopover(localFile);
 		expect(await screen.findByText("2 of 3 free links left")).toBeTruthy();
+		expect(popover).toHaveAccessibleName("Publish report");
 		expect(publishSpy).not.toHaveBeenCalled();
 		// Enter adds them; people added get access when it is published.
 		await userEvent.type(screen.getByRole("combobox", { name: "Add people by email" }), "dev@acme.co{Enter}");
@@ -446,7 +449,8 @@ describe("ShareArtifactButton on a file on this computer", () => {
 		expect(publishSpy).toHaveBeenCalledExactlyOnceWith({
 			...localFile, baseUrl: "https://cp.test", fingerprint: "fp-1", access: "restricted", emails: ["dev@acme.co"],
 		});
-		expect(await within(screen.getByRole("dialog")).findByText("Published")).toBeTruthy();
+		expect(await within(popover).findByText("Published")).toBeTruthy();
+		expect(popover).toHaveAccessibleName("Published report");
 	});
 
 	it("publishes for anyone with the link when chosen before publishing", async () => {
