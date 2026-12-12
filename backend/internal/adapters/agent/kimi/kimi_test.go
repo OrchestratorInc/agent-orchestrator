@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -616,6 +618,548 @@ func TestGetAgentHooksSeedsCredentialReferencedByOAuthConfig(t *testing.T) {
 				t.Fatalf("unreferenced default AO credential stat err = %v, want not exist", err)
 			}
 		})
+	}
+}
+
+// Chat runs in AO's Kimi home, so the scoped credential AO shares also needs
+// the provider table that points at it; otherwise Kimi reports auth required.
+func TestShareCredentialsSeedsProviderForScopedOAuthLogin(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+
+	const scopedName = "kimi-code-env-a1b2c3"
+	userConfig := strings.Replace(
+		kimiOAuthUserConfig,
+		`key = "oauth/kimi-code"`,
+		`key = "oauth/`+scopedName+`"`,
+		1,
+	)
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userCredentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(userCredentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userCredentialsDir, scopedName+".json"), []byte(`{"refresh_token":"scoped-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	assertKimiCredentialsShared(t, userHome, aoHome)
+
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	text := string(config)
+	for _, want := range []string{
+		"[providers.",
+		"managed:kimi-code",
+		"oauth/" + scopedName,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AO config missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "[[hooks]]") {
+		t.Fatalf("AO config copied user hooks:\n%s", text)
+	}
+
+	if err := os.WriteFile(filepath.Join(aoHome, "credentials", scopedName+".json"), []byte(`{"refresh_token":"renewed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(userCredentialsDir, scopedName+".json")); string(got) != `{"refresh_token":"renewed"}` {
+		t.Fatalf("user credentials = %s, want the renewed token", got)
+	}
+}
+
+func TestShareCredentialsToleratesMalformedCredentials(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+
+	const badName = "kimi-code-env-bad"
+	userConfig := kimiOAuthUserConfig + `
+[providers."broken"]
+api_key = ""
+
+[providers."broken".oauth]
+storage = "file"
+key = "oauth/` + badName + `"
+`
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userCredentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(userCredentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"kimi-code.json":  `{"refresh_token":"valid-refresh"}`,
+		badName + ".json": `{not-json`,
+	} {
+		if err := os.WriteFile(filepath.Join(userCredentialsDir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	assertKimiCredentialsShared(t, userHome, aoHome)
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	text := string(config)
+	if !strings.Contains(text, "managed:kimi-code") {
+		t.Fatalf("AO config missing the usable provider:\n%s", text)
+	}
+	if strings.Contains(text, "broken") {
+		t.Fatalf("AO config included a provider without a usable credential:\n%s", text)
+	}
+}
+
+func TestShareCredentialsKeepsManagedHooksAfterProviderTables(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	writeKimiOAuthProfile(t, userHome, []byte(`{"refresh_token":"user-refresh"}`))
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	existing := `[providers."old"]
+api_key = ""
+
+` + kimiHooksConfigBlock()
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	text := string(config)
+	if got := strings.Count(text, kimiHooksSentinelStart); got != 1 {
+		t.Fatalf("managed hook start sentinel count = %d, want 1:\n%s", got, text)
+	}
+	if got := strings.Count(text, `command = "ao hooks kimi stop"`); got != 1 {
+		t.Fatalf("managed stop hook count = %d, want 1:\n%s", got, text)
+	}
+	if !strings.Contains(text, `[providers."old"]`) {
+		t.Fatalf("AO config dropped an unrelated provider table:\n%s", text)
+	}
+}
+
+func TestGetAgentHooksSeedsConfigAfterProviderOnlyChatSeed(t *testing.T) {
+	workspace := t.TempDir()
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	userConfig := kimiOAuthUserConfig
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsPath := filepath.Join(userHome, "credentials", "kimi-code.json")
+	if err := os.MkdirAll(filepath.Dir(credentialsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialsPath, []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+		WorkspacePath: workspace,
+		Env:           map[string]string{kimiCodeHomeEnv: aoHome},
+	}); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	text := string(config)
+	for _, want := range []string{
+		`default_model = "kimi-code/kimi-for-coding"`,
+		`[models."kimi-code/kimi-for-coding"]`,
+		`command = "ao hooks kimi session-start"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AO config missing %q after terminal setup:\n%s", want, text)
+		}
+	}
+}
+
+func TestShareCredentialsHandlesInlineProviders(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(kimiOAuthUserConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inline := `providers = { custom = { type = "openai", base_url = "https://example.test", api_key = "custom-key" } }
+`
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(inline), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+	config, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(config, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, config)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	if _, ok := providers["custom"]; !ok {
+		t.Fatalf("AO config dropped the inline custom provider:\n%s", config)
+	}
+	if _, ok := providers["managed:kimi-code"]; !ok {
+		t.Fatalf("AO config missing the shared OAuth provider:\n%s", config)
+	}
+}
+
+func TestShareCredentialsIgnoresUnreadableSourceConfig(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(`providers = { broken = `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsPath := filepath.Join(userHome, "credentials", "kimi-code.json")
+	if err := os.MkdirAll(filepath.Dir(credentialsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialsPath, []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v, want the unreadable config ignored", err)
+	}
+	aoHome := kimiCodeHomeDir(dataDir)
+	assertKimiCredentialsShared(t, userHome, aoHome)
+}
+
+func TestGetAgentHooksWritesSeedThatAlreadyHasManagedHooks(t *testing.T) {
+	workspace := t.TempDir()
+	userHome := t.TempDir()
+	aoHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	source := kimiOAuthUserConfig + kimiHooksConfigBlock()
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsPath := filepath.Join(userHome, "credentials", "kimi-code.json")
+	if err := os.MkdirAll(filepath.Dir(credentialsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialsPath, []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+		WorkspacePath: workspace,
+		Env:           map[string]string{kimiCodeHomeEnv: aoHome},
+	}); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	if !strings.Contains(string(data), `default_model = "kimi-code/kimi-for-coding"`) {
+		t.Fatalf("AO config did not seed the source:\n%s", data)
+	}
+}
+
+func TestShareCredentialsReplacesChangedProvider(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	writeProvider := func(key, providerType string) {
+		config := `default_model = "kimi-code/kimi-for-coding"
+
+[providers."managed:kimi-code"]
+type = "` + providerType + `"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/` + key + `"
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+`
+		if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCredentials := func(name string) {
+		dir := filepath.Join(userHome, "credentials")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(`{"refresh_token":"refresh"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeProvider("kimi-code-env-one", "openai")
+	writeCredentials("kimi-code-env-one")
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	writeProvider("kimi-code-env-two", "anthropic")
+	writeCredentials("kimi-code-env-two")
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	managed, _ := providers["managed:kimi-code"].(map[string]any)
+	if got := managed["type"]; got != "anthropic" {
+		t.Fatalf("provider type = %v, want anthropic:\n%s", got, data)
+	}
+	oauth, _ := managed["oauth"].(map[string]any)
+	if got := oauth["key"]; got != "oauth/kimi-code-env-two" {
+		t.Fatalf("oauth key = %v, want the new key:\n%s", got, data)
+	}
+	if got := strings.Count(string(data), "[providers]"); got > 1 {
+		t.Fatalf("parent provider table count = %d, want at most 1:\n%s", got, data)
+	}
+}
+
+func TestShareCredentialsReplacesSpacedProviderHeader(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(kimiOAuthUserConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spaced := `[ providers."managed:kimi-code" ]
+api_key = ""
+
+[ providers."managed:kimi-code".oauth ]
+storage = "file"
+key = "oauth/stale"
+`
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(spaced), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	if strings.Contains(string(data), "oauth/stale") {
+		t.Fatalf("AO config kept the stale provider table:\n%s", data)
+	}
+	if !strings.Contains(string(data), "oauth/kimi-code") {
+		t.Fatalf("AO config missing the shared provider:\n%s", data)
+	}
+}
+
+func TestShareCredentialsIgnoresProviderHeaderInMultilineString(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	sourceConfig := func(providerType string) string {
+		return `default_model = "kimi-code/kimi-for-coding"
+
+[providers."custom"]
+type = "openai"
+base_url = "https://example.test"
+
+[providers."custom".env]
+CONFIG = '''
+[providers."managed:kimi-code"]
+value = "keep"
+'''
+
+[providers."managed:kimi-code"]
+type = "` + providerType + `"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/kimi-code"
+`
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(sourceConfig("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(sourceConfig("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(sourceConfig("anthropic")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	managed, _ := providers["managed:kimi-code"].(map[string]any)
+	if got := managed["type"]; got != "anthropic" {
+		t.Fatalf("provider type = %v, want anthropic:\n%s", got, data)
+	}
+	custom, _ := providers["custom"].(map[string]any)
+	env, _ := custom["env"].(map[string]any)
+	if got, _ := env["CONFIG"].(string); !strings.Contains(got, `[providers."managed:kimi-code"]`) {
+		t.Fatalf("multiline string was corrupted:\n%s", data)
+	}
+}
+
+func TestShareCredentialsIgnoresTripleQuoteInsideBasicString(t *testing.T) {
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	configFor := func(providerType string) string {
+		return `[providers."managed:kimi-code"]
+type = "` + providerType + `"
+api_key = "x'''y"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/kimi-code"
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+
+` + kimiHooksConfigBlock()
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(configFor("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(configFor("openai")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(configFor("anthropic")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read AO config: %v", err)
+	}
+	var parsed map[string]any
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+	}
+	providers, _ := parsed["providers"].(map[string]any)
+	managed, _ := providers["managed:kimi-code"].(map[string]any)
+	if got := managed["type"]; got != "anthropic" {
+		t.Fatalf("provider type = %v, want anthropic:\n%s", got, data)
+	}
+	if _, ok := parsed["models"].(map[string]any); !ok {
+		t.Fatalf("AO config lost the models table:\n%s", data)
+	}
+	if got := strings.Count(string(data), kimiHooksSentinelStart); got != 1 {
+		t.Fatalf("managed hook start sentinel count = %d, want 1:\n%s", got, data)
 	}
 }
 
