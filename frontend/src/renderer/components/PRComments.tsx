@@ -333,7 +333,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
@@ -370,7 +370,8 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	const login = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite }).data?.login;
+	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
+	const login = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({
@@ -392,7 +393,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 			if (error || !data) throw apiErrorException(error, t("pr.comments.postFailed"));
 			return data;
 		},
-		enabled: canWrite,
+		enabled: canWrite && !session.cloud,
 		staleTime: 10 * 60_000,
 	});
 	const repository = access.data?.location || pr.repo || "";
@@ -401,7 +402,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 			? t("pr.comments.attach.noWriteAccess", { repo: repository })
 			: t("pr.comments.attach.unsupported")
 		: undefined;
-	const attachments = canWrite ? { blockedReason: attachBlocked } : undefined;
+	const attachments = canWrite && !session.cloud ? { blockedReason: attachBlocked } : undefined;
 	const consent = useAttachmentConsent(repository);
 	// Files are stored in the repository: asked once per repository, before the first.
 	const postWithFiles = async (input: { body: string; threadId?: string; files: File[]; from?: string }) => {

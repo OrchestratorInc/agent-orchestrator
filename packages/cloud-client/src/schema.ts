@@ -2705,6 +2705,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answer a question the agent asked (chat.input_requested): Claude's AskUserQuestion or another ACP elicitation, or Codex's request_user_input. accept carries the answers as content, keyed by the requested schema's properties; decline and cancel carry none. Allowed for the same people who may stop its turn (see cancelTurn). 409 once it is answered differently or its turn has ended. */
+        post: operations["resolveChatInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events": {
         parameters: {
             query?: never;
@@ -3450,7 +3471,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Records uploaded versions and deletions for the worker's own session
-         *     in one transaction and appends an artifact.changed event. Each
+         *     in one transaction and appends an artifact.changed event, marked
+         *     agent: true with the paths new to the session as added. Each
          *     version must exist with the given size and SHA-256
          *     (artifact_version_missing or artifact_version_mismatch otherwise).
          *     Requires `worker:connect`.
@@ -3477,8 +3499,9 @@ export interface paths {
          *     registered. A path with no committed file registers nothing and is
          *     absent from the result, so the caller asks again once the worker's sync
          *     has committed it. Registering a file again changes nothing; a newly
-         *     registered file appends an artifact.changed event and moves its
-         *     updatedAt. Requires `worker:connect`.
+         *     registered file appends an artifact.changed event (agent: true, the
+         *     newly registered paths as added) and moves its updatedAt. Requires
+         *     `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
         delete?: never;
@@ -6574,6 +6597,15 @@ export interface components {
         ChatApprovalDecisionInput: {
             decisionId: string;
         };
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Its chat.input_resolved event carries requestId, turnId and action. */
+        ChatInputResolveInput: {
+            /** @enum {string} */
+            action: "accept" | "decline" | "cancel";
+            /** @description With accept on a form, the answers by the schema's property names. */
+            content?: {
+                [key: string]: unknown;
+            };
+        };
         ChatModel: {
             id: string;
             displayName: string;
@@ -8483,6 +8515,18 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name when the message was sent. */
+                senderDisplayName?: string;
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 automation?: components["schemas"]["ChatAutomation"];
@@ -8706,6 +8750,18 @@ export interface components {
                 origin?: string;
                 /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With queuedTurnId and origin automation, the session of the agent whose message it is (the orchestrator, or a reporting worker), as on its chat.user_message.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name. */
+                senderDisplayName?: string;
                 automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
@@ -14872,6 +14928,35 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; chat.input_resolved follows on the session's events. */
             202: {
                 headers: {
                     [name: string]: unknown;

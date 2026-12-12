@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, Mess
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { prefetchPRReview } from "../hooks/usePRReview";
@@ -185,7 +186,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const stackSection = usePRStackSection(pr, session, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
 	// Details that are not coming say so; only a read still on its way is a shape.
-	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed });
 	const notLoaded = (status: PRDetailsStatus | undefined) =>
 		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
@@ -357,8 +358,12 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
-	const pr = useSessionPR(session, url, hostId);
-	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const listed = useSessionPR(session, url, hostId);
+	// An AO Cloud PR's details come from the control plane, a local one's from the daemon.
+	const cloudDetails = useCloudPRDetails(session.cloud ? listed : undefined, session);
+	const pr = session.cloud ? cloudDetails.pr : listed;
+	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const detailsFailed = session.cloud ? cloudDetails.failed : localDetailsFailed;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -461,7 +466,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
+							<PRStateMenu cloud={session.cloud} hostId={hostId} pr={pr} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<Button asChild className="ml-auto shrink-0" size="sm" variant="secondary">
 								<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} href={prBrowserUrl(pr)}>
@@ -472,9 +477,9 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className={cn("m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
-							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
+							{pr.state === "open" || pr.state === "draft" ? (
 								<div className="max-w-full shrink-0">
-									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
+									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} cloud={session.cloud} hostId={hostId} pr={pr} sessionId={session.id} />
 								</div>
 							) : null}
 						</div>
@@ -520,7 +525,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
+							<PRDescriptionBody detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />

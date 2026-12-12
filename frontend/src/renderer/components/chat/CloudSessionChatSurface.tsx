@@ -44,6 +44,8 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
+import { readArtifactRef } from "../../lib/render-frame";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
@@ -160,6 +162,8 @@ type EventPayload = {
 	senderSessionId?: unknown;
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
+	reportState?: unknown;
+	reportArtifacts?: unknown;
 	displayText?: unknown;
 	/** chat.user_message with origin automation: the pull request event it reports. */
 	automation?: unknown;
@@ -345,8 +349,42 @@ function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
 	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
 }
 
+const WORKER_REPORT_STATES = new Set(["checkpoint", "needs_input", "stuck", "done"]);
+
+/**
+ * A worker's report to this orchestrator as the local daemon renders a report
+ * batch (report.PreparedBatch.Render), so it draws the same row: its state,
+ * the worker's name linking to its chat, and a line per artifact. Undefined for
+ * any other message. A control plane that predates report states marks a
+ * report only by its sender label.
+ */
+export function cloudWorkerReport(payload: EventPayload): string | undefined {
+	const sessionId = typeof payload.senderSessionId === "string" ? payload.senderSessionId : "";
+	const projectId = typeof payload.senderProjectId === "string" ? payload.senderProjectId : "";
+	const state = typeof payload.reportState === "string" && WORKER_REPORT_STATES.has(payload.reportState) ? payload.reportState : undefined;
+	const artifacts = Array.isArray(payload.reportArtifacts) ? payload.reportArtifacts.filter((path): path is string => typeof path === "string" && path !== "") : [];
+	const isReport = state !== undefined || artifacts.length > 0 || (typeof payload.senderLabel === "string" && payload.senderLabel.startsWith("Worker · "));
+	if (!sessionId || !projectId || !isReport) return undefined;
+	const name = typeof payload.senderDisplayName === "string" && payload.senderDisplayName.trim() ? payload.senderDisplayName : sessionId;
+	const label = name.replace(/[\\[\]]/g, "\\$&").replace(/\n/g, " ");
+	const body = typeof payload.displayText === "string" ? payload.displayText.trim() : "";
+	const lines = [`[${state ?? "information"}] [${label}](ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)})`];
+	if (body) lines.push(body);
+	for (const path of artifacts) lines.push(`artifact: ${path}`);
+	return `Reports since your previous turn:\n\n${lines.join("\n")}`;
+}
+
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
-function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; pullRequestEvent?: PullRequestAutomation } {
+function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; senderSessionId?: string; senderProjectId?: string; pullRequestEvent?: PullRequestAutomation } {
+	if (payload.origin === "automation" && typeof payload.senderSessionId === "string" && payload.senderSessionId) {
+		// Another agent's message (the orchestrator's, a worker's report) steered in: drawn as that agent's row.
+		return {
+			origin: "automation",
+			senderSessionId: payload.senderSessionId,
+			...(typeof payload.senderProjectId === "string" && payload.senderProjectId ? { senderProjectId: payload.senderProjectId } : {}),
+			...(typeof payload.senderDisplayName === "string" && payload.senderDisplayName ? { senderDisplayName: payload.senderDisplayName } : {}),
+		};
+	}
 	if (payload.origin === "automation") {
 		// Pull request feedback steered into the running turn draws as its event.
 		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
@@ -1167,10 +1205,49 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+/**
+ * Records on a turn the artifacts its agent created or edited, from the
+ * session's artifact.changed events the agent's own sync appended, as local
+ * Chat's turn.artifacts: they become the turn's artifact cards.
+ */
+function addTurnArtifacts(turn: ConversationTurn, payload: unknown) {
+	const change = payload as { agent?: unknown; changed?: unknown; added?: unknown };
+	if (change.agent !== true || !Array.isArray(change.changed)) return;
+	const added = new Set(Array.isArray(change.added) ? change.added.filter((path): path is string => typeof path === "string") : []);
+	const artifacts = turn.artifacts ?? [];
+	for (const path of change.changed) {
+		if (typeof path !== "string" || path === "") continue;
+		const status = added.has(path) ? "added" : "modified";
+		const known = artifacts.find((artifact) => artifact.path === path);
+		if (!known) artifacts.push({ path, status });
+	}
+	if (artifacts.length > 0) turn.artifacts = artifacts;
+}
+
+/** A question the agent asked in its turn, as the user_input activity local Chat answers in its dock. */
+export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined): ConversationActivity | undefined {
+	const payload = eventPayload(event) as Record<string, unknown>;
+	const requestId = typeof payload.requestId === "string" ? payload.requestId : undefined;
+	const mode = payload.mode === "url" ? "url" : payload.mode === "form" ? "form" : undefined;
+	if (!requestId || !mode) return undefined;
+	const message = typeof payload.message === "string" ? payload.message : undefined;
+	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
+	if (mode === "form" && !schema) return undefined;
+	return {
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: turnID, sequence: event.sequence, revision: 1,
+		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
+		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
+		createdAt: event.createdAt,
+	} as ConversationActivity;
+}
+
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
 	const approvals = new Map<string, ConversationActivity>();
+	const inputs = new Map<string, ConversationActivity>();
+	const retries = new Map<ConversationActivity, number>();
+	let liveTurn: string | undefined;
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
@@ -1274,7 +1351,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const epoch = eventPayload(event).epoch;
 			if (typeof epoch === "number") currentEpoch = epoch;
 		}
+		if (event.type === CLOUD_ARTIFACT_CHANGED_EVENT) {
+			const turn = liveTurn ? turns.get(liveTurn) : undefined;
+			if (turn?.state === "running") addTurnArtifacts(turn, eventPayload(event));
+			continue;
+		}
 		if (turnID && event.type === "chat.turn_started") {
+			liveTurn = turnID;
 			const turn = turns.get(turnID)!;
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
@@ -1401,6 +1484,26 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			}
 			continue;
 		}
+		if (event.type === "chat.input_requested") {
+			const activity = cloudInputActivity(event, turnID);
+			if (activity && !inputs.has(activity.requestId!)) {
+				inputs.set(activity.requestId!, activity);
+				items.push(activity);
+			}
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const payload = eventPayload(event);
+			const activity = inputs.get(typeof payload.requestId === "string" ? payload.requestId : "");
+			const answered = (payload as { action?: unknown }).action;
+			const action = answered === "accept" || answered === "decline" || answered === "cancel" ? answered : undefined;
+			if (activity && action) {
+				activity.status = "resolved";
+				activity.inputResponse = { action };
+				activity.revision += 1;
+			}
+			continue;
+		}
 		if (turnID && event.type === "chat.activity") {
 			const raw = eventPayload(event).activity;
 			if (!raw || typeof raw !== "object") continue;
@@ -1428,6 +1531,41 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			// A page the worker reported, drawn as local Chat's reported artifact row.
+			if (value.kind === "system" && detail.event === "artifact") {
+				const key = `${turnID}:${value.id}`;
+				const artifact = readArtifactRef(detail as SystemEventDetail);
+				if (!artifact || activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					activityKind: "system", status: "completed", summary: artifact.name,
+					detail: { event: "artifact", artifact: { ...artifact, url: "" } }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
+			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
+				const key = `${turnID}:${value.id}`;
+				const previous = activities.get(key);
+				if (previous) {
+					previous.summary = value.summary;
+					previous.detail = { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined };
+					previous.status = value.status === "completed" ? "completed" : "running";
+					previous.revision++;
+					retries.set(previous, event.sequence);
+					continue;
+				}
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
+					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				retries.set(activity, event.sequence);
+				items.push(activity);
+				continue;
+			}
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
 				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
@@ -1440,7 +1578,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				items.push(activity);
 				continue;
 			}
-			if (!["command", "file_change", "reasoning", "plan", "mcp_tool"].includes(value.kind)) continue;
+			if (!["command", "file_change", "reasoning", "plan", "mcp_tool", "error"].includes(value.kind)) continue;
 			const key = `${turnID}:${value.id}`;
 			const previous = activities.get(key);
 			if (previous) {
@@ -1527,6 +1665,17 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (event.type === "chat.user_message") {
 			const payload = eventPayload(event);
 			const automation = payload.origin === "automation";
+			const report = automation ? cloudWorkerReport(payload) : undefined;
+			if (report) {
+				// A worker's report reads as a local daemon's report batch: one row with its state, name and artifacts.
+				const message: ConversationMessage = {
+					kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1,
+					turnId: turnID, role: "user", origin: "automation", text: report,
+					streaming: false, delivery: "accepted", createdAt: event.createdAt,
+				};
+				items.push(message);
+				continue;
+			}
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
@@ -1606,6 +1755,16 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		});
 	}
+	// A retry settles once the agent carries on in its turn, or the turn ends, as local Chat's.
+	for (const [retry, through] of retries) {
+		if (retry.status !== "running" || !retry.turnId) continue;
+		const turnState = turns.get(retry.turnId)?.state;
+		const resumed = items.some((item) => item.turnId === retry.turnId && item.sequence > through && item !== retry
+			&& !(item.kind === "message" && item.role === "user"));
+		if (turnState === "running" && !resumed) continue;
+		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
+		retry.revision++;
+	}
 	for (const activity of activities.values()) {
 		const turnState = activity.turnId ? turns.get(activity.turnId)?.state : undefined;
 		if (activity.status === "running" && activity.turnId && turnState !== "running") {
@@ -1617,6 +1776,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	for (const message of assistant.values()) {
 		if (!message.turnId || turns.get(message.turnId)?.state !== "running") message.streaming = false;
+	}
+	for (const input of inputs.values()) {
+		if (input.status === "pending" && input.turnId && turns.get(input.turnId)?.state !== "running") {
+			input.status = "cancelled";
+			input.revision += 1;
+		}
 	}
 	for (const approval of approvals.values()) {
 		if (approval.status === "pending" && approval.turnId && ["completed", "interrupted", "failed"].includes(turns.get(approval.turnId)?.state ?? "")) {
@@ -3119,6 +3284,14 @@ export function CloudSessionChatSurface({
 				if (mode) updateSettings({ ...settingsRef.current.settings, approvalMode: mode });
 			} : undefined}
 			rememberedPermissionMode={rememberedMode.key === projectKey ? rememberedMode.mode : readRememberedApprovalMode(projectKey)}
+			onResolveInput={readOnly ? undefined : async (requestId, action, content) => {
+				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
+				try {
+					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+				} finally {
+					void invalidate();
+				}
+			}}
 			onDecide={(requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),

@@ -780,9 +780,9 @@ export function TaskNamedLine({ title }: { title: string }) {
 	);
 }
 
-// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)`.
+// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)` locally, `spawned <id> (<status>)` in AO Cloud.
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
-const SPAWNED = /\bspawned\s+session\s+([\w.-]+)/i;
+const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
@@ -790,7 +790,7 @@ export function spawnedSessionIds(items: readonly ConversationItem[]): string[] 
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
 		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
-		if (match) ids.push(match[1]!);
+		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
 }

@@ -1,7 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { ChatImageSourceProvider } from "./chat-image-source";
+
+const cloudCp = vi.hoisted(() => ({ getWorkspaceReviewRevision: vi.fn() }));
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
 import { ToolImageThumbsRow, toolImagePath } from "./ToolImageThumbs";
 
 function ToolImageThumbs({ activities, onToggle }: { activities: ConversationActivity[]; onToggle?: () => void }) {
@@ -122,5 +126,35 @@ describe("ToolImageThumbsRow", () => {
 
 		const plain = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
 		expect(plain.container.firstElementChild).toHaveAttribute("data-with-thumbs", "false");
+	});
+});
+
+describe("ToolImageThumbsRow in a Cloud chat", () => {
+	it("draws the image a step read from the session's workspace, through the control plane", async () => {
+		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "aGVsbG8=" });
+		const step = { ...read("/workspace/repo/shots/home.png"), detail: { ...read("x").detail, input: { file_path: "/workspace/repo/shots/home.png" }, cwd: "/workspace/repo" } } as ConversationActivity;
+		const { container } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,aGVsbG8="));
+		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "shots/home.png", scope: "combined", side: "after" });
+	});
+
+	it("draws nothing for a file the worker cannot return as an image", async () => {
+		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, binary: true, content: "" });
+		const step = { ...read("a.png"), detail: { ...read("a.png").detail, cwd: "/workspace/repo" } } as ConversationActivity;
+		const { container } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalled());
+		expect(container.querySelector("img")).toBeNull();
 	});
 });

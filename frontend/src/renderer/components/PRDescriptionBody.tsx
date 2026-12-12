@@ -60,8 +60,7 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
  * A PR's whole description, in its tab: the body at a readable width, images
  * full size (each opens the gallery). Says why when there is no body to show.
  */
-export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: {
-	cloud: boolean;
+export function PRDescriptionBody({ detailsFailed, narrow = false, pr }: {
 	/** The one read of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** Set in a narrow column, such as the drawer beside the inspector. */
@@ -84,9 +83,9 @@ export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: 
 	}), [images]);
 
 	let empty: string | undefined;
-	const detailsStatus = prDetailsStatus(pr, { cloud, failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed });
 	if (detailsStatus) {
-		// Only the local GitHub observer fetches details; elsewhere they never arrive.
+		// Only GitHub details are read; elsewhere they never arrive.
 		empty = t(prDetailsStatusMessage[detailsStatus]);
 	} else if (!markdown) {
 		empty = t("pr.description.none");

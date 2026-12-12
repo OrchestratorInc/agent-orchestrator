@@ -5496,6 +5496,42 @@ paths:
                 $ref: "#/components/schemas/WorkerOKResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveChatInput
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Answer a question the agent asked (chat.input_requested): Claude's
+        AskUserQuestion or another ACP elicitation, or Codex's
+        request_user_input. accept carries the answers as content, keyed by
+        the requested schema's properties; decline and cancel carry none.
+        Allowed for the same people who may stop its turn (see cancelTurn).
+        409 once it is answered differently or its turn has ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; chat.input_resolved follows on the session's events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6887,7 +6923,8 @@ paths:
         - workerAuth: []
       description: |
         Records uploaded versions and deletions for the worker's own session
-        in one transaction and appends an artifact.changed event. Each
+        in one transaction and appends an artifact.changed event, marked
+        agent: true with the paths new to the session as added. Each
         version must exist with the given size and SHA-256
         (artifact_version_missing or artifact_version_mismatch otherwise).
         Requires `worker:connect`.
@@ -6923,8 +6960,9 @@ paths:
         registered. A path with no committed file registers nothing and is
         absent from the result, so the caller asks again once the worker's sync
         has committed it. Registering a file again changes nothing; a newly
-        registered file appends an artifact.changed event and moves its
-        updatedAt. Requires `worker:connect`.
+        registered file appends an artifact.changed event (agent: true, the
+        newly registered paths as added) and moves its updatedAt. Requires
+        `worker:connect`.
       requestBody:
         required: true
         content:
@@ -13631,6 +13669,23 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChatInputResolveInput:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: >-
+        The answer to a chat.input_requested event, whose payload carries
+        requestId, turnId, mode (form or url), message, and for a form the
+        requested JSON schema (schema), for a url the url to open. Its
+        chat.input_resolved event carries requestId, turnId and action.
+      properties:
+        action:
+          type: string
+          enum: [accept, decline, cancel]
+        content:
+          type: object
+          description: With accept on a form, the answers by the schema's property names.
+          additionalProperties: true
     ChatModel:
       type: object
       additionalProperties: false
@@ -17783,6 +17838,20 @@ components:
             senderLabel:
               type: string
               description: With origin automation, who sent the message (Orchestrator, a worker, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With origin automation, the session of the agent that sent the
+                message: the orchestrator relaying to its worker, or the worker
+                reporting to its orchestrator. Absent for any other sender.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name when the message was sent.
             displayText:
               type: string
               description: >-
@@ -18228,6 +18297,20 @@ components:
             senderLabel:
               type: string
               description: With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With queuedTurnId and origin automation, the session of the
+                agent whose message it is (the orchestrator, or a reporting
+                worker), as on its chat.user_message.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
             authorUserId:
