@@ -182,7 +182,7 @@ function SkillSharingRow() {
 function ArchiveOnMergeRow() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateArchiveOnMerge();
+	const { update, saving, error } = useUpdateArchiveOnMerge("settings");
 	if (settings?.archiveOnMerge === undefined) return null;
 	return (
 		<SettingsRow

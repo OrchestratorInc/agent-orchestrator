@@ -24,6 +24,7 @@ import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShellMaybe } from "../lib/shell-context";
+import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_PROJECT_KIND } from "../types/workspace";
@@ -483,7 +484,7 @@ export function ArchiveOnMergeNotice() {
 	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
 	const markSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	const setNoticeOpen = useUiStore((state) => state.setArchiveOnMergeNoticeOpen);
-	const keepOpen = useUpdateArchiveOnMerge();
+	const keepOpen = useUpdateArchiveOnMerge("notice_modal");
 
 	const [firstRunPrompt, setFirstRunPrompt] = useState<"loading" | "pending" | "seen">(() =>
 		seen || usesPreviewWorkspaceData ? "seen" : "loading",
@@ -529,8 +530,10 @@ export function ArchiveOnMergeNotice() {
 		return () => setNoticeOpen(false);
 	}, [open, setNoticeOpen]);
 
+	// Saves nothing (the setting is already on), so the choice is reported here.
 	const handleConfirm = () => {
 		markSeen();
+		void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
 	};
 
 	// Seen only once the daemon saved the choice, so a failed save can be retried here.

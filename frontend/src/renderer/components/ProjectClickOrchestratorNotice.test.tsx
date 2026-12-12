@@ -280,6 +280,7 @@ describe("ArchiveOnMergeNotice", () => {
 			settingsModal: null,
 		});
 		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("seen");
+		captureRendererEventMock.mockClear();
 	});
 
 	afterEach(() => {
@@ -313,6 +314,7 @@ describe("ArchiveOnMergeNotice", () => {
 
 		await screen.findByRole("dialog", { name: "Worker sessions now archive on merge" });
 		await user.click(screen.getByRole("button", { name: "Got it" }));
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
 
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(true);
@@ -392,6 +394,7 @@ describe("ArchiveOnMergeNotice", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(patch).toHaveBeenCalledWith("/api/v1/settings/archive-on-merge", { body: { enabled: false } });
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(true);
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal" });
 	});
 
 	it("stays open with an error when keeping sessions open cannot be saved", async () => {
@@ -405,6 +408,7 @@ describe("ArchiveOnMergeNotice", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
 		expect(screen.getByRole("dialog", { name: "Worker sessions now archive on merge" })).toBeInTheDocument();
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(false);
+		expect(captureRendererEventMock).not.toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", expect.anything());
 	});
 
 	it("dismisses and restores focus even when localStorage.setItem throws", async () => {
