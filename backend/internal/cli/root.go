@@ -162,6 +162,8 @@ type Deps struct {
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 	RunInteractiveCommand func(ctx context.Context, name, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	ReadSecret            func(io.Reader) ([]byte, error)
+	// DoctorResolveCodexBinary resolves like a spawn; see checkCodexLaunchFlags.
+	DoctorResolveCodexBinary func(ctx context.Context) (string, error)
 	// DoctorGitHubRESTBase lets tests point the doctor GitHub token probe at
 	// httptest without mutating package-global state.
 	DoctorGitHubRESTBase string
@@ -202,6 +204,7 @@ func DefaultDeps() Deps {
 		CommandOutputInDir:       commandOutputInDir,
 		RunInteractiveCommand:    runInteractiveCommand,
 		ReadSecret:               readSecret,
+		DoctorResolveCodexBinary: codex.ResolveCodexBinary,
 		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
 		DoctorGitLabRESTBase:     defaultDoctorGitLabRESTBase,
 		DoctorGitLabHostRESTBase: defaultDoctorGitLabHostRESTBase,
@@ -279,6 +282,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.ReadSecret == nil {
 		d.ReadSecret = def.ReadSecret
+	}
+	if d.DoctorResolveCodexBinary == nil {
+		d.DoctorResolveCodexBinary = def.DoctorResolveCodexBinary
 	}
 	if d.DoctorGitHubRESTBase == "" {
 		d.DoctorGitHubRESTBase = def.DoctorGitHubRESTBase
