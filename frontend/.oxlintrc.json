@@ -4,6 +4,7 @@
 	"categories": {
 		"correctness": "off"
 	},
+	"ignorePatterns": ["**/*.test.ts", "**/*.test.tsx"],
 	"settings": {
 		"shadcn": {
 			"componentImports": ["(^|/)ui/[a-z-]+$"],
@@ -12,17 +13,55 @@
 		}
 	},
 	"rules": {
-		"shadcn/no-raw-colors": "warn",
-		"shadcn/no-unknown-classes": "warn",
+		"shadcn/no-raw-colors": "error",
+		"shadcn/no-unknown-classes": [
+			"error",
+			{
+				"allow": [
+					"ao-markdown",
+					"center-panel-shell--fullscreen",
+					"chat-diff-removed-bar",
+					"diff-code",
+					"markdown-body",
+					"markdown-code",
+					"nightly-warning",
+					"session-tab-scroll-region",
+					"session-topbar-session-chrome",
+					"shortcut-alternative",
+					"shortcut-empty",
+					"shortcut-error",
+					"shortcut-fixed",
+					"shortcut-keys",
+					"shortcut-list-column",
+					"shortcut-manage-actions",
+					"shortcut-manage-binding",
+					"shortcut-management",
+					"shortcut-modified",
+					"shortcut-or",
+					"shortcut-recorder",
+					"shortcut-recording-help",
+					"shortcut-row-error",
+					"shortcut-toolbar",
+					"shortcut-unassigned",
+					"shortcuts-settings",
+					"terminal-xterm-host",
+					"textLayer",
+					"welcome-prompt-suggestion"
+				]
+			}
+		],
 		"shadcn/no-arbitrary-values": "warn",
-		"shadcn/no-restyle": ["warn", { "allow": ["layout"] }]
+		"shadcn/no-restyle": ["warn", { "allow": ["layout"] }],
+		"shadcn/no-inline-styles": "warn",
+		"shadcn/require-static-classes": "warn"
 	},
 	"overrides": [
 		{
 			"files": ["src/renderer/components/ui/**"],
 			"rules": {
 				"shadcn/no-restyle": "off",
-				"shadcn/no-arbitrary-values": "off"
+				"shadcn/no-arbitrary-values": "off",
+				"shadcn/require-static-classes": "off"
 			}
 		}
 	]

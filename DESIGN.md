@@ -19,7 +19,7 @@ The guide is a future-state standard and a review tool. When current code confli
 
 ### Hard rules, checked by CI
 
-Five rules are mechanical, apply to every file under `frontend/src/renderer` and `packages/product-ui/src` (not only the approved references above), and fail CI when broken. `frontend/src/renderer/design-system-guard.test.ts` scans the source for them and prints the file, the class and what to write instead.
+These rules are mechanical, apply to every file under `frontend/src/renderer` and `packages/product-ui/src` (not only the approved references above), and fail CI when broken. `frontend/src/renderer/design-system-guard.test.ts` scans the source for them and prints the file, the class and what to write instead.
 
 | Rule | Never write | Write |
 | --- | --- | --- |
@@ -29,6 +29,9 @@ Five rules are mechanical, apply to every file under `frontend/src/renderer` and
 | Corner radius | `rounded-[7px]` | `rounded-xs` (4), `rounded-sm` (6), `rounded-md` (8), `rounded-lg` (10), `rounded-full`, or a named token such as `rounded-(--radius-control)` |
 | Dialogs (outside `components/ui`) | a raw Radix dialog (`@radix-ui/react-dialog`, `Dialog` from `radix-ui`), a frame class on `DialogContent` (`bg-*`, `rounded-*`, `shadow-*`, `border-(…)`, `text-popover-foreground`, `overlay-glass`), a Cancel that is not `variant="secondary"`, a ✕ (the default `DialogContent` one or an unconditional `CloseButton floating`) beside a Cancel, a `*Confirm*.tsx` dialog without the confirm layout, a raw `<button>` inside a dialog | `Dialog`, `DialogContent`, `DialogTitle`, `DialogDescription`, `DialogClose` from `components/ui/dialog`, with only size and layout classes and `surface="glass"` or `"bare"` for the two named surfaces; `<Button variant="secondary">`; `showCloseButton={false}`; `ConfirmDialog` or `data-dialog-layout="confirm"`; `Button` / `Pressable` |
 | Cursor | `cursor-pointer`, `cursor-not-allowed` | Omit on controls and disabled states (`styles.css` keeps controls on the default arrow and gives `a[href]` links `pointer`); use functional cursors (`cursor-text`, `cursor-grab`, `cursor-col-resize`, `cursor-crosshair`) only where the interaction calls for them |
+| Colour | a raw Tailwind palette colour (`text-orange-300`, `bg-emerald-400/20`, `border-amber-500/60`), in a class or in a constant | a semantic token: `text-success`, `text-warning`, `text-caution`, `text-destructive`, a `text-status-*` tone, or another declared theme colour. Hash-picked identity palettes (project tiles, commenter dots, build channel dots) are the only exception and are named in the guard |
+
+Alongside the guard, `npm run lint:design` (in `frontend/`, run in CI) checks every class against the real theme with `@shadcn/lint`. A raw colour or a class that generates no CSS fails outright. Off-scale values (`p-[13px]`), restyling a shared primitive through `className`, inline styles and dynamic class strings are ratcheted per file against `frontend/design-lint-baseline.json`: a file may not gain one, and the baseline only goes down. Its messages name the fix from our own tokens, sizes and variants. A real exception is a disable comment with a reason (`// oxlint-disable-next-line shadcn/no-raw-colors -- Finder's own brand colours`), never a new baseline entry.
 
 - Existing code is not precedent. Do not copy a class from a neighbouring component because it is there; take the size from the tables in sections 6 to 9.
 - If the guard fails, change the class. Do not add an exception to the guard, a new token, or a different spelling of the same literal (`h-[13px] w-[13px]`, an inline `style`) to get past it.

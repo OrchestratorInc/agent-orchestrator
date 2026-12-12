@@ -34,7 +34,7 @@
 		"publish": "npm run build:daemon && npm run build:browser-extension && npm run build:tmux && npm run browser-runtime:prepare && npm run cloudflared:prepare && npm run build:acp-runtime && electron-forge publish",
 		"typecheck": "tsgo --noEmit",
 		"typecheck:e2e": "tsgo --noEmit -p tsconfig.e2e.json",
-		"lint:design": "oxlint --max-warnings 3092 src/renderer",
+		"lint:design": "node scripts/design-lint.mjs",
 		"test": "vitest run --config vite.renderer.config.ts",
 		"test:browser-postcondition-integration": "node ./scripts/run-browser-postcondition-integration.mjs",
 		"test:e2e": "playwright test",

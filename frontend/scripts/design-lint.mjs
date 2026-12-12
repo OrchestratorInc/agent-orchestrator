@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Design lint: @shadcn/lint on Oxlint over src/renderer (rules in .oxlintrc.json).
+//
+// Rules at "error" must have no findings. Rules at "warn" are ratcheted: each
+// file may keep the findings it has in design-lint-baseline.json and no more.
+// A file with more, or a new file with any, fails. A file with fewer also
+// fails until the baseline is lowered, so the count only goes down:
+//
+//   npm run lint:design             check
+//   npm run lint:design -- --update rewrite the baseline after fixing findings
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const baselinePath = path.join(frontend, "design-lint-baseline.json");
+const update = process.argv.includes("--update");
+
+const bin = path.join(frontend, "node_modules", ".bin", process.platform === "win32" ? "oxlint.cmd" : "oxlint");
+const run = spawnSync(bin, ["--format=json", "src/renderer"], { cwd: frontend, encoding: "utf8", maxBuffer: 256 << 20 });
+if (run.error) throw run.error;
+let diagnostics;
+try {
+	diagnostics = JSON.parse(run.stdout).diagnostics;
+} catch {
+	process.stderr.write(run.stdout + run.stderr);
+	console.error("design lint: oxlint did not produce a report.");
+	process.exit(2);
+}
+
+const ruleOf = (code) => code.replace(/^shadcn\((.*)\)$/, "$1");
+const where = (d) => {
+	const span = d.labels?.[0]?.span;
+	return span ? `${d.filename}:${span.line}:${span.column}` : d.filename;
+};
+const show = (d) => `  ${where(d)}  ${ruleOf(d.code)}  ${d.message}`;
+
+const errors = diagnostics.filter((d) => d.severity === "error");
+const ratcheted = diagnostics.filter((d) => d.severity !== "error");
+
+/** @type {Record<string, Record<string, number>>} rule -> file -> count */
+const counts = {};
+for (const d of ratcheted) {
+	const rule = ruleOf(d.code);
+	counts[rule] ??= {};
+	counts[rule][d.filename] = (counts[rule][d.filename] ?? 0) + 1;
+}
+const sorted = (object) => Object.fromEntries(Object.keys(object).sort().map((key) => [key, typeof object[key] === "object" ? sorted(object[key]) : object[key]]));
+
+if (errors.length > 0) {
+	console.error(`Design lint: ${errors.length} error(s). These rules allow none:\n`);
+	for (const d of errors) console.error(show(d));
+	process.exit(1);
+}
+
+if (update) {
+	writeFileSync(baselinePath, `${JSON.stringify(sorted(counts), null, "\t")}\n`);
+	const total = ratcheted.length;
+	console.log(`Design lint: baseline written (${total} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
+	process.exit(0);
+}
+
+const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
+const grew = [];
+const shrank = [];
+for (const rule of new Set([...Object.keys(baseline), ...Object.keys(counts)])) {
+	for (const file of new Set([...Object.keys(baseline[rule] ?? {}), ...Object.keys(counts[rule] ?? {})])) {
+		const was = baseline[rule]?.[file] ?? 0;
+		const now = counts[rule]?.[file] ?? 0;
+		if (now > was) grew.push({ rule, file, was, now });
+		else if (now < was) shrank.push({ rule, file, was, now });
+	}
+}
+
+if (grew.length > 0) {
+	console.error("Design lint: new findings. Fix them; a deliberate exception takes a reasoned disable comment.\n");
+	for (const { rule, file, was, now } of grew) {
+		console.error(`${file}  ${rule}: ${now} (baseline ${was})`);
+		for (const d of ratcheted.filter((d) => d.filename === file && ruleOf(d.code) === rule)) console.error(show(d));
+		console.error("");
+	}
+}
+if (shrank.length > 0) {
+	console.error("Design lint: fewer findings than the baseline. Lock the gain in with `npm run lint:design -- --update`:\n");
+	for (const { rule, file, was, now } of shrank) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
+	console.error("");
+}
+if (grew.length > 0 || shrank.length > 0) process.exit(1);
+
+const byRule = Object.entries(counts).map(([rule, files]) => `${rule} ${Object.values(files).reduce((a, b) => a + b, 0)}`);
+console.log(`Design lint: clean. 0 errors; ratcheted findings at baseline (${byRule.join(", ") || "none"}).`);

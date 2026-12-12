@@ -177,9 +177,10 @@ jobs:
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
 
-      # Design lint (@shadcn/lint on Oxlint). The warning cap is today's count,
-      # so a change that adds a raw colour, unknown class, off-scale value or a
-      # restyle of a shared primitive fails here. Lower the cap as findings go.
+      # Design lint (@shadcn/lint on Oxlint, scripts/design-lint.mjs). Raw
+      # colours and unknown classes allow none; off-scale values, restyled
+      # primitives, inline styles and dynamic classes are ratcheted per file
+      # against design-lint-baseline.json, which can only go down.
       - name: Design lint
         run: npm run lint:design
 
