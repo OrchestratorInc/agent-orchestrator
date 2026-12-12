@@ -68,6 +68,32 @@ function fencedBlockEnd(text: string, start: number): number | undefined {
 	return text.length;
 }
 
+/** Replace fenced blocks without consuming the line break before the next prose line. */
+export function replaceMarkdownFences(text: string, replacement: string): string {
+	let out = "";
+	let last = 0;
+	for (let start = 0; start < text.length;) {
+		const end = fencedBlockEnd(text, start);
+		if (end === undefined) {
+			const newline = text.indexOf("\n", start);
+			if (newline === -1) break;
+			start = newline + 1;
+		} else {
+			out += text.slice(last, start) + replacement + (text[end - 1] === "\n" ? "\n" : "");
+			last = start = end;
+		}
+	}
+	return out + text.slice(last);
+}
+
+/** Unwrap paired underscore emphasis at word boundaries, not in identifiers or code. */
+export function unwrapUnderscoreEmphasis(text: string): string {
+	if (!text.includes("_")) return text;
+	return mapOutsideMarkdownCode(text, (prose) =>
+		prose.replace(/(?<![_\\])(?<![^\s\p{P}\p{S}])(_{1,3})(?![_\s])(.+?)(?<![_\\\s])\1(?!_|[^\s\p{P}\p{S}])/gu, "$2"),
+	);
+}
+
 /** Where a code span opened by a run of size backticks ends: after the next run of exactly size, before a blank line. */
 function codeSpanEnd(text: string, from: number, size: number): number | undefined {
 	for (let i = from; i < text.length;) {

@@ -15,6 +15,7 @@ import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { Options } from "react-markdown";
 import { getSessionRowMarker } from "../../lib/session-presentation";
+import { markdownLinkLabels } from "../../../../../packages/shared/chat/markdown-preview";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
@@ -300,7 +301,7 @@ export function needsYouNow(index: WorkerUpdateIndex | null, update: WorkerUpdat
 }
 
 const plain = (text: string) =>
-	text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1");
+	markdownLinkLabels(text).replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1");
 
 function splitArtifacts(body: string): { text: string; artifacts: string[] } {
 	const artifacts: string[] = [];

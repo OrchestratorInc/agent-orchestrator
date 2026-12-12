@@ -18,6 +18,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
+import { replaceMarkdownFences, unwrapUnderscoreEmphasis } from "../../lib/markdown-code";
+import { markdownLinkLabels } from "../../../../../packages/shared/chat/markdown-preview";
 import { AgentAvatar } from "../AgentAvatar";
 import { ActivityTransition, ResponseSpinner } from "./ChatTimelineItems";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -524,9 +526,7 @@ function firstLine(text: string): string {
 
 /** Enough markdown stripped that a report's first line reads as a sentence. */
 function plainText(markdown: string): string {
-	return markdown
-		.replace(/```[\s\S]*?```/g, " ")
-		.replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
+	return unwrapUnderscoreEmphasis(markdownLinkLabels(replaceMarkdownFences(markdown, " ")))
 		.replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s?)/gm, "")
-		.replace(/[*_`~]+/g, "");
+		.replace(/[*`~]+/g, "");
 }
