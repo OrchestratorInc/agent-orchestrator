@@ -4,18 +4,28 @@ import { apiClient } from "../../lib/api-client";
 /** The daemon forgets a draft report after 60 s, so it is repeated well inside that. */
 export const COMPOSER_DRAFT_REPEAT_MS = 30_000;
 
+// Reports for one session go one after another, so a clear sent just before
+// the user types again cannot land after the new report and lift its hold. A
+// failed report does not hold up the next.
+const reports = new Map<string, Promise<unknown>>();
+
 // A hint only: a report that cannot be made must never disturb the composer.
 function reportComposerDraft(sessionId: string, hasDraft: boolean) {
-	try {
-		void apiClient
-			.PUT("/api/v1/sessions/{sessionId}/conversation/composer-draft", {
+	const send = async () => {
+		try {
+			await apiClient.PUT("/api/v1/sessions/{sessionId}/conversation/composer-draft", {
 				params: { path: { sessionId } },
 				body: { hasDraft },
-			})
-			.catch(() => undefined);
-	} catch {
-		// No client to report through; the daemon's 60 s expiry covers it.
-	}
+			});
+		} catch {
+			// No report this time; the daemon's 60 s expiry covers a lost one.
+		}
+	};
+	const next = (reports.get(sessionId) ?? Promise.resolve()).then(send);
+	reports.set(sessionId, next);
+	void next.finally(() => {
+		if (reports.get(sessionId) === next) reports.delete(sessionId);
+	});
 }
 
 /**

@@ -26,11 +26,29 @@ func (s *Service) SetComposerDraft(id domain.SessionID, hasDraft bool) {
 		if s.drafts == nil {
 			s.drafts = map[domain.SessionID]*time.Timer{}
 		}
-		s.drafts[id] = time.AfterFunc(composerDraftTTL, func() { s.SetComposerDraft(id, false) })
+		var expiry *time.Timer
+		expiry = time.AfterFunc(composerDraftTTL, func() { s.expireComposerDraft(id, expiry) })
+		s.drafts[id] = expiry
 	}
 	cleared := s.draftCleared
 	s.draftMu.Unlock()
 	if had && !hasDraft && cleared != nil {
+		cleared(id)
+	}
+}
+
+// expireComposerDraft clears id's draft when timer is still the one standing:
+// a report that replaced it while this callback was starting keeps the hold.
+func (s *Service) expireComposerDraft(id domain.SessionID, timer *time.Timer) {
+	s.draftMu.Lock()
+	if s.drafts[id] != timer {
+		s.draftMu.Unlock()
+		return
+	}
+	delete(s.drafts, id)
+	cleared := s.draftCleared
+	s.draftMu.Unlock()
+	if cleared != nil {
 		cleared(id)
 	}
 }

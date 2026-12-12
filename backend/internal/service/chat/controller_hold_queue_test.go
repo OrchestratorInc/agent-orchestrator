@@ -236,8 +236,10 @@ func TestUsageLimitHoldQueuesAgentSendsOnAnIdleChat(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The user's own message releases the hold and leads the turn; the agent
+	// note goes with it.
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["agent note"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["user note"] == domain.TurnStateRunning
 	})
 }
 
@@ -376,8 +378,9 @@ func TestUsageLimitHoldsTheQueueBehindABatchWithTheUsersPrompt(t *testing.T) {
 				h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2",
 					TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 			}
+			// The user's message leads the batch, with the CI note in it.
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return turnStateByText(t, s)["CI note"] == domain.TurnStateFailed
+				return turnStateByText(t, s)["user note"] == domain.TurnStateFailed
 			})
 
 			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{

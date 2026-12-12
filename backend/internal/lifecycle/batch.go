@@ -51,9 +51,11 @@ type batchState struct {
 type sessionBatch struct {
 	prs   []prBatch // in the order their PRs first had items
 	timer *time.Timer
-	// parked is set while Chat items wait in the queue for the user, so a
-	// cleared draft or a resumed agent releases them.
-	parked bool
+	due   time.Time // when timer fires; zero once it has
+	// parked is set while Chat items wait in the queue for a release: the
+	// user's draft or a question held it, or the release failed. conflict
+	// keeps a parked merge conflict's right to go to a waiting agent.
+	parked, conflict bool
 }
 
 type prBatch struct {
@@ -107,7 +109,8 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	return nil
 }
 
-// scheduleFlush flushes id after delay, replacing an earlier schedule.
+// scheduleFlush flushes id after delay, unless a flush is already due sooner:
+// a stream of PR checks or activity signals cannot keep postponing it.
 func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()
@@ -115,10 +118,20 @@ func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 	if sb == nil {
 		return
 	}
+	at := time.Now().Add(delay)
+	if !sb.due.IsZero() && !at.Before(sb.due) {
+		return
+	}
 	if sb.timer != nil {
 		sb.timer.Stop()
 	}
+	sb.due = at
 	sb.timer = time.AfterFunc(delay, func() {
+		m.batch.mu.Lock()
+		if current := m.batch.sessions[id]; current != nil && current.due.Equal(at) {
+			current.due = time.Time{}
+		}
+		m.batch.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := m.flushFeedback(ctx, id); err != nil {
@@ -148,11 +161,21 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	var prs []prBatch
-	parked := false
+	parked, parkedConflict := false, false
 	if sb != nil {
-		prs, parked = slices.Clone(sb.prs), sb.parked
+		for _, pr := range sb.prs {
+			pr.nudges = slices.Clone(pr.nudges)
+			prs = append(prs, pr)
+		}
+		parked, parkedConflict = sb.parked, sb.conflict
 	}
 	chat := m.batch.chat
+	if m.guard == nil {
+		// No messenger is wired: there is no agent to tell, as sendOnce has it.
+		delete(m.batch.sessions, id)
+		m.batch.mu.Unlock()
+		return nil
+	}
 	m.batch.mu.Unlock()
 
 	rec, found, err := m.store.GetSession(ctx, id)
@@ -165,7 +188,7 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		m.batch.mu.Unlock()
 		return nil
 	}
-	conflict := slices.ContainsFunc(prs, func(p prBatch) bool { return slices.ContainsFunc(p.nudges, isConflict) })
+	conflict := parkedConflict || slices.ContainsFunc(prs, func(p prBatch) bool { return slices.ContainsFunc(p.nudges, isConflict) })
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil {
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, conflict, chat)
 	}
@@ -189,22 +212,30 @@ func conflictsFirst(nudges []pendingNudge) []pendingNudge {
 	return ordered
 }
 
-// forget drops the items of prs that went out (sent reports them by key) from
-// id's batch, unless a newer check already replaced that PR's items.
-func (m *Manager) forget(id domain.SessionID, prs []prBatch, sent map[string]bool, parked bool) {
+// forget drops the items that went out (sent maps each key to the signature
+// sent) from id's batch: a newer signature a later check queued stays. parked
+// and conflict record a Chat batch still waiting for its release.
+func (m *Manager) forget(id domain.SessionID, prs []prBatch, sent map[string]string, parked, conflict bool) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()
 	sb := m.batch.sessions[id]
 	if sb == nil {
-		return
+		if !parked {
+			return
+		}
+		sb = &sessionBatch{}
+		m.batch.sessions[id] = sb
 	}
-	sb.parked = parked
+	sb.parked, sb.conflict = parked, parked && conflict
 	for _, flushed := range prs {
 		i := slices.IndexFunc(sb.prs, func(p prBatch) bool { return p.url == flushed.url })
 		if i < 0 {
 			continue
 		}
-		sb.prs[i].nudges = slices.DeleteFunc(sb.prs[i].nudges, func(n pendingNudge) bool { return sent[n.key] })
+		sb.prs[i].nudges = slices.DeleteFunc(sb.prs[i].nudges, func(n pendingNudge) bool {
+			sig, ok := sent[n.key]
+			return ok && sig == n.sig
+		})
 		if len(sb.prs[i].nudges) == 0 {
 			sb.prs = slices.Delete(sb.prs, i, i+1)
 		}
@@ -223,20 +254,20 @@ func (m *Manager) forget(id domain.SessionID, prs []prBatch, sent map[string]boo
 func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs []prBatch, release, conflict bool, chat chatQueue) error {
 	id := rec.ID
 	parkedCtx := ports.WithParked(ctx)
-	sent := map[string]bool{}
+	sent := map[string]string{}
 	for _, pr := range prs {
 		for _, n := range conflictsFirst(pr.nudges) {
-			msg := n.msg
-			if n.urgent && len(prs) > 0 && (len(pr.nudges) > 1 || len(prs) > 1) {
+			msg := m.fitText(ctx, rec, n.msg, []string{n.msg})
+			if n.urgent && (len(pr.nudges) > 1 || len(prs) > 1) {
 				msg = conflictFirst + "\n\n" + msg
 			}
 			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
-				m.forget(id, prs, sent, true)
+				m.forget(id, prs, sent, true, conflict)
 				return err
 			}
 			if outcome == sendOnceAccounted {
-				sent[n.key] = true
+				sent[n.key] = n.sig
 			}
 		}
 	}
@@ -244,11 +275,30 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
 	}
 	hold := chat.HasComposerDraft(id) || (rec.Activity.State.NeedsInput() && !conflict)
-	m.forget(id, prs, sent, hold)
+	m.forget(id, prs, sent, hold, conflict)
 	if !release || hold {
 		return nil
 	}
-	return chat.ReleaseQueued(ctx, id)
+	if err := chat.ReleaseQueued(ctx, id); err != nil {
+		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
+		return err
+	}
+	return nil
+}
+
+// fitText moves text over attachmentstore.AgentTextLimit to a file in rec's
+// worktree and returns the pointer the agent reads instead; without a worktree,
+// or when the write fails, text stays inline.
+func (m *Manager) fitText(ctx context.Context, rec domain.SessionRecord, text string, items []string) string {
+	if len(text) <= attachmentstore.AgentTextLimit || m.dataDir == "" || rec.Metadata.WorkspacePath == "" {
+		return text
+	}
+	fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, rec.ID, rec.Metadata.WorkspacePath, text, items)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: PR feedback stays inline; overflow file write failed", "session", rec.ID, "err", err)
+		return text
+	}
+	return fitted
 }
 
 // flushTerminal sends everything due as one paste. One item goes exactly as
@@ -261,7 +311,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		n  pendingNudge
 	}
 	var due []item
-	sent := map[string]bool{}
+	sent := map[string]string{}
 	for _, pr := range prs {
 		for _, n := range conflictsFirst(pr.nudges) {
 			ok, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts)
@@ -271,30 +321,42 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 			if ok {
 				due = append(due, item{pr, n})
 			} else {
-				sent[n.key] = true // already delivered or out of attempts
+				sent[n.key] = n.sig // already delivered or out of attempts
 			}
 		}
 	}
+	// A notice chosen for the paste stays this flush's until it is marked, so
+	// the notice sweep cannot paste it too.
 	m.reviewNoticeMu.Lock()
+	noticesLocked := true
+	unlockNotices := func() {
+		if noticesLocked {
+			noticesLocked = false
+			m.reviewNoticeMu.Unlock()
+		}
+	}
+	defer unlockNotices()
 	notices, noticeTexts, err := m.readyReviewNotices(ctx, id)
-	m.reviewNoticeMu.Unlock()
 	if err != nil {
 		return err
 	}
 	switch {
 	case len(due) == 0:
-		m.forget(id, prs, sent, false)
+		unlockNotices()
+		m.forget(id, prs, sent, false, false)
 		if err := m.DeliverReviewDoneNotices(ctx, id); err != nil {
 			slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
 		}
 		return nil
 	case len(due) == 1 && len(notices) == 0:
+		unlockNotices()
 		d := due[0]
-		outcome, err := m.sendOnce(ctx, id, d.pr.url, d.n.key, d.n.sig, d.n.msg, d.n.maxAttempts, d.n.urgent, d.n.fb)
+		msg := m.fitText(ctx, rec, d.n.msg, []string{d.n.msg})
+		outcome, err := m.sendOnce(ctx, id, d.pr.url, d.n.key, d.n.sig, msg, d.n.maxAttempts, d.n.urgent, d.n.fb)
 		if err == nil && outcome == sendOnceAccounted {
-			sent[d.n.key] = true
+			sent[d.n.key] = d.n.sig
 		}
-		m.forget(id, prs, sent, false)
+		m.forget(id, prs, sent, false, false)
 		// The guard refuses a waiting-on-the-user session for good until it
 		// changes state; anything else refused (a starting agent) is passing.
 		m.retryRefused(id, outcome == sendOnceSuppressed && !rec.Activity.State.NeedsInput(), err)
@@ -354,15 +416,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	} else {
 		header += " on " + due[0].pr.ident + ":"
 	}
-	text := header + "\n\n" + strings.TrimLeft(body.String(), "\n")
-	if m.dataDir != "" && rec.Metadata.WorkspacePath != "" {
-		fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, id, rec.Metadata.WorkspacePath, text, texts)
-		if err != nil {
-			slog.Default().WarnContext(ctx, "lifecycle: PR feedback stays inline; overflow file write failed", "session", id, "err", err)
-		} else {
-			text = fitted
-		}
-	}
+	text := m.fitText(ctx, rec, header+"\n\n"+strings.TrimLeft(body.String(), "\n"), texts)
 	if conflict {
 		text = conflictFirst + "\n\n" + text
 	}
@@ -374,25 +428,41 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		}
 	}
 	outcome, err := nudge(ctx, id, text)
+	if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
+		// The paste reached the pane; only its acceptance went unconfirmed, as
+		// DeliverReviewDoneNotices treats it. Pasting again would repeat it.
+		slog.Default().WarnContext(ctx, "lifecycle: PR feedback delivery unconfirmed", "session", id, "err", err)
+		err = nil
+	}
 	if err != nil || outcome != sessionguard.Sent {
 		for _, d := range due {
 			m.feedbackNotSent(d.n.key, d.n.sig, "", outcome, d.n.fb)
 		}
-		m.forget(id, prs, sent, false)
+		if store, ok := m.store.(reviewNoticeStore); ok && err != nil {
+			for _, run := range notices {
+				if _, recErr := store.RecordReviewRunNoticeFailure(ctx, run.ID, err.Error(), m.clock()); recErr != nil {
+					err = errors.Join(err, recErr)
+				}
+			}
+		}
+		m.forget(id, prs, sent, false, false)
 		m.retryRefused(id, outcome == sessionguard.SuppressedStartupPending, err)
 		return err
 	}
 	m.react.mu.Lock()
-	persisted := map[string]bool{}
 	var persistErr error
+	var prURLs []string
 	for _, d := range due {
 		m.react.seen[d.n.key] = d.n.sig
 		m.react.attempts[d.n.key]++
-		sent[d.n.key] = true
-		if d.pr.url != "" && !persisted[d.pr.url] {
-			persisted[d.pr.url] = true
-			persistErr = errors.Join(persistErr, m.persistPRSignaturesLocked(ctx, d.pr.url))
+		sent[d.n.key] = d.n.sig
+		if d.pr.url != "" && !slices.Contains(prURLs, d.pr.url) {
+			prURLs = append(prURLs, d.pr.url)
 		}
+	}
+	// After every item is marked, so each PR's record holds all of them.
+	for _, url := range prURLs {
+		persistErr = errors.Join(persistErr, m.persistPRSignaturesLocked(ctx, url))
 	}
 	m.react.mu.Unlock()
 	for _, d := range due {
@@ -405,7 +475,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 			}
 		}
 	}
-	m.forget(id, prs, sent, false)
+	m.forget(id, prs, sent, false, false)
 	return persistErr
 }
 
