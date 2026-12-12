@@ -32,6 +32,12 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html).filter((reference) => reference.svgUse).map((reference) => reference.url)).toEqual(["sprite.svg#x"]);
 	});
 
+	it("keeps quotes inside unquoted values and tag delimiters inside quoted values", () => {
+		const html = `<img alt=O'Reilly src="cover.png"><img alt='Second cover' src="detail.png">`;
+		expect(pageFileReferences(html)).toEqual([{ url: "cover.png" }, { url: "detail.png" }]);
+		expect(pageFileReferences(`<img alt=O'src=private.png title = "A > B" src="chart.png">`)).toEqual([{ url: "chart.png" }]);
+	});
+
 	it("skips comments, scripts and a stylesheet link", () => {
 		const html = `<!-- <img src="hidden.png"> --><script>const s = '<img src="script.png">';</script><link rel="stylesheet" href="a.css"><img src="shown.png">`;
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
