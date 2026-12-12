@@ -34,17 +34,15 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	if err != nil || len(matched) == 0 {
 		return err
 	}
-	ignored, err := worktreeIncludeGit(ctx, projectPath, matched, "check-ignore", "-z", "--stdin")
+	paths := strings.Split(strings.TrimSuffix(string(matched), "\x00"), "\x00")
+	ignored, err := worktreeIncludeIgnored(ctx, projectPath, paths)
 	if err != nil {
 		return err
 	}
 	// Configured directory symlinks can point back into the project. Keep
 	// their existing files; only missing paths are checked and copied.
 	var missing []string
-	for _, rel := range strings.Split(string(ignored), "\x00") {
-		if rel == "" {
-			continue
-		}
+	for _, rel := range ignored {
 		clean, err := safeRelPath(rel)
 		if err != nil {
 			return errors.Errorf(".worktreeinclude %q: %w", rel, err)
@@ -60,7 +58,7 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	// The workspace's revision can lack the source checkout's ignore rule (an
 	// uncommitted .gitignore edit, an older base), and a copy it does not
 	// ignore would be committed by the agent's next `git add -A`.
-	ignoredHere, err := worktreeIncludeGit(ctx, workspacePath, []byte(strings.Join(missing, "\x00")), "check-ignore", "-z", "--stdin")
+	ignoredHere, err := worktreeIncludeIgnored(ctx, workspacePath, missing)
 	if err != nil || len(ignoredHere) == 0 {
 		return err
 	}
@@ -77,10 +75,7 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	type includedCopy struct{ rel, temporary string }
 	var copies []includedCopy
 	var gitPaths []string
-	for _, rel := range strings.Split(string(ignoredHere), "\x00") {
-		if rel == "" {
-			continue
-		}
+	for _, rel := range ignoredHere {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -110,12 +105,12 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	if err := workspace.AddExclude(ctx, ports.WorkspaceInfo{ProjectID: domain.ProjectID(project.ID), Path: workspacePath}, ".ao-include-*"); err != nil {
 		return errors.Errorf(".worktreeinclude: protect temporary copies: %w", err)
 	}
-	protected, err := worktreeIncludeGit(ctx, workspacePath, []byte(strings.Join(gitPaths, "\x00")+"\x00"), "check-ignore", "-z", "--stdin")
+	protected, err := worktreeIncludeIgnored(ctx, workspacePath, gitPaths)
 	if err != nil {
 		return err
 	}
 	ignoredPaths := make(map[string]bool)
-	for _, path := range strings.Split(string(protected), "\x00") {
+	for _, path := range protected {
 		ignoredPaths[path] = true
 	}
 	for _, path := range gitPaths {
@@ -129,6 +124,21 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 		}
 	}
 	return nil
+}
+
+func worktreeIncludeIgnored(ctx context.Context, projectPath string, paths []string) ([]string, error) {
+	stdin := []byte("./" + strings.Join(paths, "\x00./") + "\x00")
+	out, err := worktreeIncludeGit(ctx, projectPath, stdin, "check-ignore", "-z", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	var ignored []string
+	for path := range strings.SplitSeq(string(out), "\x00") {
+		if path != "" {
+			ignored = append(ignored, strings.TrimPrefix(path, "./"))
+		}
+	}
+	return ignored, nil
 }
 
 func worktreeIncludeGit(ctx context.Context, projectPath string, stdin []byte, args ...string) ([]byte, error) {
