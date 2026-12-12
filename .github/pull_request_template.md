@@ -28,9 +28,7 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 
 ## Site impact
 
-<!-- Pages on https://orchestrator.inc that state something this PR changes, and the companion ao-landing PR if there is one (see AGENTS.md, "orchestrator.inc pages"). Without access to ao-landing, list the pages and the facts that changed: a workflow opens an ao-landing issue from this section when the PR merges. -->
-
-none
+Pages on https://orchestrator.inc that state something this PR changes, and the companion `ao-landing` PR if there is one (see `AGENTS.md`, "orchestrator.inc pages"). Without access to `ao-landing`, list the pages and the facts that changed, and tag a maintainer in a comment. Write `none` if nothing on the site changes.
 
 ## Testing
 

@@ -77,4 +77,4 @@ After creating or updating the PR, read the published description and verify tha
 - every image and recording in Before / After, or in a PR comment, loads.
 - Site impact says `none`, or names the orchestrator.inc pages this change
   affects and either links the companion `ao-landing` PR or, without access to
-  that repo, lists the facts that changed (see `AGENTS.md`, "orchestrator.inc pages").
+  that repo, lists the facts that changed and tags a maintainer in a comment (see `AGENTS.md`, "orchestrator.inc pages").
