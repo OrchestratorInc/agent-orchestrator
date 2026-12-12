@@ -132,6 +132,10 @@ type exitAgentCommander interface {
 	ExitAgent(context.Context, domain.SessionID) (domain.SessionRecord, error)
 }
 
+type agentReloader interface {
+	ReloadAgent(context.Context, domain.SessionID) (bool, error)
+}
+
 // taskPreparationRenewer keeps a held task preparation alive while the new
 // chat page uses its worktree. Optional so focused service fakes need not
 // implement it.
@@ -1333,6 +1337,21 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 	return ExitAgentOutcome{Session: session}, nil
 }
 
+// ReloadAgent schedules the agent to pick up new MCP servers, skills and
+// models once its current turn ends. pending reports a reload already waiting.
+func (s *Service) ReloadAgent(ctx context.Context, id domain.SessionID) (pending bool, err error) {
+	manager, ok := s.manager.(agentReloader)
+	if !ok {
+		return false, apierr.Conflict("AGENT_RELOAD_UNSUPPORTED", "This build cannot reload an agent", nil)
+	}
+	pending, err = manager.ReloadAgent(ctx, id)
+	if errors.Is(err, sessionmanager.ErrAgentExited) {
+		return false, apierr.Conflict("AGENT_EXITED",
+			"The agent exited, so there is nothing to reload. Resume it with `ao session resume-agent`, which starts it on fresh configuration.", nil)
+	}
+	return pending, toAPIError(err)
+}
+
 // ResumeAgent relaunches an exited agent without restoring a terminated
 // session or recreating its workspace.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
@@ -2299,6 +2318,9 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrAgentExited):
 		return apierr.Conflict("AGENT_EXITED",
 			"The agent process exited; relaunch it before sending another message", nil)
+	case errors.Is(err, sessionmanager.ErrReloadUnsupported):
+		return apierr.Conflict("AGENT_RELOAD_UNSUPPORTED",
+			"This agent cannot restart on its conversation, so it cannot be reloaded. Exit and resume it instead.", nil)
 	case errors.Is(err, sessionmanager.ErrAgentNotExited):
 		return apierr.Conflict("AGENT_NOT_EXITED",
 			"The agent is still running; only exited agents can be resumed", nil)

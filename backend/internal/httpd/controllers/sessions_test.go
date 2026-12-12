@@ -451,6 +451,10 @@ func (f *fakeSessionService) ResumeAgent(_ context.Context, id domain.SessionID)
 	return sessionsvc.ResumeAgentOutcome{Session: s, Mode: sessionsvc.RestoreModeViewNative}, nil
 }
 
+func (f *fakeSessionService) ReloadAgent(_ context.Context, _ domain.SessionID) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeSessionService) Kill(_ context.Context, id domain.SessionID) (bool, error) {
 	s := f.sessions[id]
 	s.IsTerminated = true

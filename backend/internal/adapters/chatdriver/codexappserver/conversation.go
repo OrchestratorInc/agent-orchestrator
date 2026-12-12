@@ -190,6 +190,16 @@ func (c *conversation) start(threadID, model, effort string) {
 	go c.pump()
 }
 
+// ForgetEffort stops a Plan mode change from sending effort again as the
+// thread's own, once Orchestrator cleared it as no longer offered.
+func (c *conversation) ForgetEffort(effort string) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.threadEffort == effort {
+		c.threadEffort = ""
+	}
+}
+
 // ProviderConversationID is the Codex thread id AO persists for resume.
 func (c *conversation) ProviderConversationID() string { return c.threadID }
 
@@ -620,6 +630,7 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 	}
 	c.sendMu.Lock()
 	c.fastTiers = fastTiers
+	threadEffort := c.threadEffort
 	c.sendMu.Unlock()
 	// Thread settings include the user's config; model/list only has generic defaults.
 	for i := range models {
@@ -629,8 +640,8 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 		if c.threadModel != "" {
 			models[i].Default = models[i].ID == c.threadModel
 		}
-		if models[i].ID == c.threadModel && c.threadEffort != "" {
-			models[i].DefaultEffort = c.threadEffort
+		if models[i].ID == c.threadModel && threadEffort != "" {
+			models[i].DefaultEffort = threadEffort
 		}
 	}
 	return models, nil

@@ -101,6 +101,7 @@ type SessionService interface {
 	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error)
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
+	ReloadAgent(ctx context.Context, id domain.SessionID) (bool, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
 	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
@@ -318,6 +319,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/restore", c.restore)
 	r.Post("/sessions/{sessionId}/exit-agent", c.exitAgent)
 	r.Post("/sessions/{sessionId}/resume-agent", c.resumeAgent)
+	r.Post("/sessions/{sessionId}/reload", c.reloadAgent)
 	r.Get("/sessions/{sessionId}/interface-transition", c.interfaceTransitionStatus)
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
@@ -2494,6 +2496,19 @@ func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request)
 		ResumeMode: out.Mode,
 		Session:    sessionView(r, c.HostID, out.Session),
 	})
+}
+
+func (c *SessionsController) reloadAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/reload")
+		return
+	}
+	pending, err := c.Svc.ReloadAgent(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, ReloadAgentResponse{SessionID: sessionID(r), AlreadyPending: pending})
 }
 
 func (c *SessionsController) exitAgent(w http.ResponseWriter, r *http.Request) {

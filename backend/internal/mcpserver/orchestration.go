@@ -426,6 +426,15 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	return sessionSummary(response.Session), nil
 }
 
+func callSessionReload(ctx context.Context, s *server, args map[string]any) (any, error) {
+	if id := stringArg(args, "sessionId"); id != "" && id != callerSession() {
+		if err := s.requireFullAccess(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reload"}.call(ctx, s, args)
+}
+
 func callSessionRestore(ctx context.Context, s *server, args map[string]any) (any, error) {
 	id := stringArg(args, "sessionId")
 	var current struct {

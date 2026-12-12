@@ -1,7 +1,7 @@
 # ao session
 
-Manage agent sessions: list, inspect, interrupt, rename, kill, restore, exit or resume an
-agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or off.
+Manage agent sessions: list, inspect, interrupt, rename, kill, restore, exit, resume or reload
+an agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or off.
 
 ## In-app session links
 
@@ -352,6 +352,74 @@ ao session resume-agent <id> [flags]
 ```bash
 ao session exit-agent mer-3
 ao session resume-agent mer-3
+```
+
+---
+
+### ao session reload
+
+Make an agent pick up MCP servers, skills, models and effort levels added since it
+started, and keep its conversation. Use it on yourself after a connector is added,
+after you add or edit a skill or an MCP server in your agent's own config, or when a
+model or effort level you need is missing or refused.
+
+It waits for the agent's current turn to end, so it never stops you inside the tool
+call that asked. On yourself: run `ao session reload` (or the `session_reload` tool),
+then end your turn. When the turn ends:
+
+- A Codex Chat session reloads its MCP servers in place when Orchestrator's
+  connectors are exactly the ones it started with and its shared skills have not
+  changed. Every other session restarts on its own conversation: Codex in Terminal
+  UI, Codex Chat after a connector or skill change,
+  and every other agent except Unreal Agent in Chat, which cannot restart on its
+  conversation and is refused with `AGENT_RELOAD_UNSUPPORTED`.
+- A Terminal UI session restarts on its conversation only once its agent has
+  reported that conversation's id. Before then the reload is refused with
+  `AGENT_RELOAD_UNSUPPORTED`, and nothing is scheduled.
+- A Terminal UI session also waits for commands the agent left running in its
+  terminal (tests, a dev server), since a restart would stop them.
+- Orchestrator refreshes its saved model list for the agent, so pickers, `ao spawn`
+  and `ao session switch` accept models and effort levels the agent offers now.
+- A saved effort the model no longer offers is cleared, so the agent runs on the
+  model's default effort instead of failing.
+- A message in the conversation says the agent is back and what changed. Continue
+  from there.
+
+A second request while one is waiting is not queued twice. A reload waits at most six
+hours: if the agent is still busy then (a turn, a draft in its terminal, a command left
+running), the reload is dropped and no note is sent. Run `ao session reload` again once
+that has cleared. Separately, if the agent did restart but a draft in its terminal kept
+the note out for six hours after that, only the note is dropped: the reload happened, so
+check that the tools or models you needed are there before reloading again. An agent that exited needs `ao session resume-agent`, which also
+starts it on fresh configuration.
+
+An agent may reload itself. Reloading another session needs operate access to it, and
+the `session_reload` tool needs full access for another session.
+
+**Syntax:**
+```
+ao session reload [id] [flags]
+```
+
+`id` defaults to this session (`AO_SESSION_ID`).
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+# Reload yourself, then end your turn
+ao session reload
+```
+
+```bash
+# Reload another session's agent once its turn ends
+ao session reload mer-3
 ```
 
 ---

@@ -974,9 +974,16 @@ func (c chatLauncher) WaitForWake(ctx context.Context, id domain.SessionID) erro
 	return c.svc.WaitForWake(ctx, id)
 }
 
+func (c chatLauncher) CanReloadChat(id domain.SessionID) bool { return c.svc.CanReloadChat(id) }
+
+func (c chatLauncher) ReloadChat(ctx context.Context, id domain.SessionID, launch func(env map[string]string, workspace string) ([]ports.ChatMCPServerConfig, bool)) (ports.ChatReloadResult, error) {
+	return c.svc.ReloadChat(ctx, id, launch)
+}
+
 // The manager discovers these optional capabilities by type assertion, so a
 // method the wrapper forgets to forward is lost silently.
 var (
+	_ sessionmanager.ChatReloader         = chatLauncher{}
 	_ sessionmanager.ChatWakeWaiter       = chatLauncher{}
 	_ sessionmanager.ChatVersionRefresher = chatLauncher{}
 	_ sessionmanager.ChatUpdateHibernator = chatLauncher{}

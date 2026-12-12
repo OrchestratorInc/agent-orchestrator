@@ -187,6 +187,11 @@ type restoreSessionResponse struct {
 	Session   sessionDTO `json:"session"`
 }
 
+type reloadAgentResponse struct {
+	SessionID      string `json:"sessionId"`
+	AlreadyPending bool   `json:"alreadyPending"`
+}
+
 type exitAgentResponse struct {
 	OK        bool       `json:"ok"`
 	SessionID string     `json:"sessionId"`
@@ -299,6 +304,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
+	cmd.AddCommand(newSessionReloadCommand(ctx))
 	cmd.AddCommand(newSessionRenameCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))
@@ -475,6 +481,49 @@ func newSessionResumeAgentCommand(ctx *commandContext) *cobra.Command {
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
+	return cmd
+}
+
+func newSessionReloadCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	cmd := &cobra.Command{
+		Use:   "reload [id]",
+		Short: "Reload an agent's MCP servers, skills and models once its turn ends (defaults to the current session)",
+		Long: `Make an agent pick up MCP servers, skills, models and effort levels added
+since it started, keeping its conversation.
+
+The reload waits for the agent's current turn to end, so an agent can run it on
+itself: run it, then end your turn. A Codex Chat session reloads its tool
+servers in place when Orchestrator's connectors are the ones it started with
+and its shared skills have not changed;
+every other session restarts on its own conversation, a Terminal UI one once
+commands left running in its terminal finish. Unreal Agent in Chat, and a
+Terminal UI agent that has not reported its conversation id yet, cannot restart
+on their conversation, so their reload is refused. Orchestrator also refreshes its
+saved model list, clears a saved effort the model no longer offers, and sends
+the agent a note when it is back.
+
+An agent may reload itself. Reloading another session needs operate access to it.`,
+		Example: `  ao session reload
+  ao session reload mer-3`,
+		Args: atMostOneArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := os.Getenv("AO_SESSION_ID")
+			if len(args) == 1 {
+				id = args[0]
+			}
+			if strings.TrimSpace(id) == "" {
+				return usageError{errors.New("session id is required outside an Orchestrator-managed session (AO_SESSION_ID is not set)")}
+			}
+			id, err := normalizeSessionID(id)
+			if err != nil {
+				return err
+			}
+			return ctx.reloadSessionAgent(cmd.Context(), cmd, id, opts)
+		},
+	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -1137,6 +1186,31 @@ func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Comman
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "agent exited for session %s\n", res.SessionID)
+	return err
+}
+
+func (c *commandContext) reloadSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+	if opts.project != "" {
+		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
+			return err
+		}
+	}
+	var res reloadAgentResponse
+	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/reload", struct{}{}, &res); err != nil {
+		return err
+	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), res)
+	}
+	state := "scheduled"
+	if res.AlreadyPending {
+		state = "already scheduled"
+	}
+	next := "It runs when the agent's current turn ends."
+	if id == callerSession() {
+		next = "End your turn now: the reload runs when it ends, and a note in this conversation says when you are back."
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "reload %s for session %s. %s\n", state, res.SessionID, next)
 	return err
 }
 

@@ -18756,6 +18756,52 @@ paths:
       summary: Switch an idle Chat session to another provider
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/reload:
+    post:
+      operationId: reloadAgent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReloadAgentResponse'
+          description: Accepted
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Reload the agent's MCP servers, skills and models once its current
+        turn ends
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/renders:
     post:
       operationId: publishSessionRender
@@ -33363,6 +33409,17 @@ components:
           description: 'Expo push token, e.g. ExponentPushToken[...]. Optional: omitted
             when the phone has no push token yet.'
           type: string
+      type: object
+    ReloadAgentResponse:
+      properties:
+        alreadyPending:
+          description: A reload was already waiting for this session's turn to end.
+          type: boolean
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - alreadyPending
       type: object
     ReloadConversationMCPServersResponse:
       properties:

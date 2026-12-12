@@ -356,6 +356,28 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 	}
 }
 
+// An agent reloads itself whatever its permission mode; reloading another
+// session changes that session, so it needs full access like the other act tools.
+func TestSessionReloadNeedsFullAccessOnlyForAnotherSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, `{"settings":{"approvalMode":"default"}}`),
+		"POST /api/v1/sessions/ao-1/reload":      fixed(202, `{"sessionId":"ao-1","alreadyPending":false}`),
+		"POST /api/v1/sessions/ao-2/reload":      fixed(202, `{"sessionId":"ao-2","alreadyPending":false}`),
+	})
+	if text, isError := callTool(t, "session_reload", map[string]any{}); isError || !strings.Contains(text, `"sessionId":"ao-1"`) {
+		t.Fatalf("reloading this session: isError = %v, text = %s", isError, text)
+	}
+	text, isError := callTool(t, "session_reload", map[string]any{"sessionId": "ao-2"})
+	if !isError || !strings.Contains(text, "full access") {
+		t.Fatalf("reloading another session: isError = %v, text = %s", isError, text)
+	}
+	for _, call := range daemon.seen() {
+		if call.path == "/api/v1/sessions/ao-2/reload" {
+			t.Fatal("another session was reloaded without full access")
+		}
+	}
+}
+
 func TestActToolIsRefusedOutsideASession(t *testing.T) {
 	daemon := startFakeDaemon(t, nil)
 	t.Setenv("AO_SESSION_ID", "")

@@ -101,6 +101,11 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	// rejectedEffort is a saved effort the agent refused for rejectedModel when
+	// this conversation resumed. The controller's settings still name it, so it
+	// is left out of turns until another model or effort is applied.
+	rejectedEffort       string
+	rejectedModel        string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
 	backgroundObserved   backgroundtasks.Tracker
@@ -950,6 +955,14 @@ func (c *conversation) revertRestored(id string) {
 	}
 }
 
+// RejectedEffort is the saved effort the agent refused, and the model it refused
+// it for, when this conversation resumed.
+func (c *conversation) RejectedEffort() (model, effort string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rejectedModel, c.rejectedEffort
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
@@ -963,6 +976,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	legacyMode := c.legacyMode
 	configOptions := cloneConfigOptions(c.configOptions)
 	reapply := c.reapplySettings
+	if settings.Effort == c.rejectedEffort && settings.Model == c.rejectedModel {
+		settings.Effort = ""
+	} else {
+		// A selection other than the refused one replaced it; a later pick of
+		// that effort is the caller's, so it is sent again.
+		c.rejectedEffort, c.rejectedModel = "", ""
+	}
 	c.mu.Unlock()
 	if sessionID == "" {
 		return errors.New("ACP session is not open")

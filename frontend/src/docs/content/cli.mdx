@@ -38,7 +38,7 @@ ao
 ├── spawn                         Create a worker or orchestrator session
 ├── task                          start, status, wait: hand off a task and check it started
 ├── session                       ls, get, kill, restore, rename, cleanup, delete,
-│                                 claim-pr, exit-agent, resume-agent
+│                                 claim-pr, exit-agent, resume-agent, reload
 ├── automation                    create, list, get, update, delete, run, runs
 ├── report                        Report worker progress or artifacts
 ├── orchestrator ls               List orchestrator sessions
@@ -341,6 +341,7 @@ A terminal (TUI) session is judged by the turns its agent records, as `ao sessio
 | `ao session restore <id>` | Relaunch a terminated session when recovery is supported. |
 | `ao session exit-agent <id>` | Stop the controller while retaining the session. |
 | `ao session resume-agent <id>` | Start the controller again in that session. Also retries a session that failed to start. |
+| `ao session reload [id]` | Once the agent's turn ends, reload its MCP servers, skills and models by restarting it on its conversation. A Codex Chat session whose connectors and shared skills are unchanged reloads its MCP servers in place instead; Unreal Agent in Chat, and a Terminal UI agent that has not reported its conversation id, cannot reload. Defaults to the current session. |
 | `ao session rename <id> <name>` | Change its display name. The project orchestrator cannot be renamed. |
 | `ao session cleanup` | Reclaim eligible terminated workspaces; supports `--dry-run`. Workspaces already released are not listed again. |
 | `ao session delete <id>` | Permanently delete a terminated session and its AO history once its worktree is cleaned up; `--cleanup` cleans it up first, never forced; `--keep-artifacts` keeps its artifact files, view only, on the Artifacts page. Branches, PRs and agent account usage totals are kept. |

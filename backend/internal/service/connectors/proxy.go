@@ -47,6 +47,9 @@ type SessionInput struct {
 	SessionID string
 	ProjectID string
 	Native    func() map[string]bool
+	// Peek reads the connectors a launch would get without recording them as
+	// the session's.
+	Peek bool
 }
 
 // SessionConnector is one connector a session got, with its use in that session.
@@ -99,7 +102,9 @@ func (s *Service) ForSession(ctx context.Context, in SessionInput) []ports.ChatM
 	}
 	var out []ports.ChatMCPServerConfig
 	use := s.sessions[in.SessionID]
-	if use == nil {
+	if in.Peek {
+		use = &sessionUse{}
+	} else if use == nil {
 		use = &sessionUse{calls: map[string]int{}, last: map[string]string{}}
 		s.sessions[in.SessionID] = use
 	}
