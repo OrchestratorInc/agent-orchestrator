@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 // UpdateStatus describes observed version availability, not whether AO knows
@@ -452,7 +453,7 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return identity
 	}

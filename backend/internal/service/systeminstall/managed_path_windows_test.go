@@ -39,10 +39,7 @@ func TestManagedNPMOwnershipThroughWindowsJunction(t *testing.T) {
 				t.Fatal(err)
 			}
 			current := filepath.Join(target, "current")
-			out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", current, tc.release).CombinedOutput()
-			if err != nil {
-				t.Fatalf("create junction: %v: %s", err, out)
-			}
+			makeTestWindowsJunction(t, current, tc.release)
 			t.Cleanup(func() {
 				if err := os.Remove(current); err != nil {
 					t.Errorf("remove junction: %v", err)
@@ -52,5 +49,48 @@ func TestManagedNPMOwnershipThroughWindowsJunction(t *testing.T) {
 				t.Errorf("methodOwnsBinary = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestForgetReplacedBinaryAfterWindowsJunctionMoves(t *testing.T) {
+	root := t.TempDir()
+	versions := filepath.Join(root, "versions")
+	current := filepath.Join(root, "current")
+	suffix := filepath.Join("node_modules", "codex.exe")
+	for _, name := range []string{"v1", "v2"} {
+		path := filepath.Join(versions, name, suffix)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("binary"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	makeTestWindowsJunction(t, current, filepath.Join(versions, "v1"))
+	path := filepath.Join(current, suffix)
+	s := &Service{updateAdvisories: map[Target]UpdateAdvisory{
+		TargetCodex: {binaryIdentity: identifyBinary(path)},
+	}}
+	s.forgetReplacedBinary(TargetCodex)
+	if _, cached := s.updateAdvisories[TargetCodex]; !cached {
+		t.Fatal("unchanged junction dropped the cached advisory")
+	}
+
+	if err := os.Remove(current); err != nil {
+		t.Fatal(err)
+	}
+	makeTestWindowsJunction(t, current, filepath.Join(versions, "v2"))
+	s.forgetReplacedBinary(TargetCodex)
+	if _, cached := s.updateAdvisories[TargetCodex]; cached {
+		t.Fatal("repointed junction kept the stale advisory")
+	}
+}
+
+func makeTestWindowsJunction(t *testing.T, link, target string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	if err != nil {
+		t.Fatalf("create junction: %v: %s", err, out)
 	}
 }
