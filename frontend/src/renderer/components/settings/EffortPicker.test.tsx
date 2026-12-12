@@ -82,6 +82,10 @@ describe("EffortPicker", () => {
 		expect(normalizeCustomEffort("x".repeat(CUSTOM_EFFORT_MAX_LENGTH + 1))).toBeUndefined();
 	});
 
+	it.each(["__proto__", "constructor"])("preserves %s as a custom effort string", (value) => {
+		expect(normalizeCustomEffort(value)).toBe(value);
+	});
+
 	it("applies a typed effort and closes the menu", async () => {
 		const change = vi.fn();
 		render(<EffortPicker value="" choices={[{ value: "low" }, { value: "high" }]} unverified onChange={change} />);

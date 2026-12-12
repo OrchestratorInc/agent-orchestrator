@@ -22,7 +22,7 @@ const CUSTOM_EFFORT_ALIASES: Record<string, string> = {
 export function normalizeCustomEffort(value: string): string | undefined {
 	const next = value.trim().toLowerCase().replace(/\s+/g, " ");
 	if (!next || next === "default" || next.length > CUSTOM_EFFORT_MAX_LENGTH) return undefined;
-	return CUSTOM_EFFORT_ALIASES[next] ?? next;
+	return Object.hasOwn(CUSTOM_EFFORT_ALIASES, next) ? CUSTOM_EFFORT_ALIASES[next] : next;
 }
 
 /** Unreported efforts are only guessed for a model the catalog does not list, or a configured gateway. */
