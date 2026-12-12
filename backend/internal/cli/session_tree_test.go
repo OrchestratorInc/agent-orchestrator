@@ -47,6 +47,30 @@ func TestSessionTree_NestsChildrenAndMarksTerminatedAndCurrent(t *testing.T) {
 	if out != want {
 		t.Fatalf("tree output:\n%s\nwant:\n%s", out, want)
 	}
+
+	out, errOut, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "tree", "--json")
+	if err != nil {
+		t.Fatalf("session tree --json failed: %v\nstderr=%s", err, errOut)
+	}
+	type node struct {
+		ID       string `json:"id"`
+		Children []node `json:"children"`
+	}
+	var forest []node
+	if err := json.Unmarshal([]byte(out), &forest); err != nil {
+		t.Fatalf("tree --json is not a JSON forest: %v\n%s", err, out)
+	}
+	var shape func([]node) string
+	shape = func(nodes []node) string {
+		parts := make([]string, 0, len(nodes))
+		for _, n := range nodes {
+			parts = append(parts, n.ID+"["+shape(n.Children)+"]")
+		}
+		return strings.Join(parts, " ")
+	}
+	if got := shape(forest); got != "demo-1[demo-2[demo-4[]] demo-3[]] demo-6[]" {
+		t.Fatalf("tree --json shape = %s", got)
+	}
 }
 
 func TestSessionSetParent_SendsParentOrClearsIt(t *testing.T) {
@@ -77,6 +101,9 @@ func TestSessionSetParent_SendsParentOrClearsIt(t *testing.T) {
 	}
 	if want := []string{`{"parentSessionId":"demo-1"}`, `{"parentSessionId":""}`}; len(bodies) != 2 || bodies[0] != want[0] || bodies[1] != want[1] {
 		t.Fatalf("request bodies = %v, want %v", bodies, want)
+	}
+	if out, _, err = executeCLI(t, deps, "session", "set-parent", "demo-2", "demo-1", "--json"); err != nil || !strings.Contains(out, `"parentSessionId": "demo-1"`) {
+		t.Fatalf("set-parent --json: out=%q err=%v", out, err)
 	}
 	for _, args := range [][]string{{"demo-2"}, {"demo-2", "demo-1", "--clear"}} {
 		if _, _, err := executeCLI(t, deps, append([]string{"session", "set-parent"}, args...)...); ExitCode(err) != 2 {
@@ -115,6 +142,21 @@ func TestSessionSetChildren_MovesEachAndReportsRefusals(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "demo-1"); ExitCode(err) != 2 {
 		t.Fatalf("one argument: exit=%d, want usage error", ExitCode(err))
+	}
+
+	// --json prints the moved children as one value, and a refusal as one error
+	// that names each refused child, with nothing on stdout.
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "demo-1", "demo-2", "demo-4", "--json")
+	var result struct {
+		ParentSessionID string   `json:"parentSessionId"`
+		Moved           []string `json:"moved"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.ParentSessionID != "demo-1" || strings.Join(result.Moved, ",") != "demo-2,demo-4" {
+		t.Fatalf("set-children --json: out=%q err=%v", out, err)
+	}
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "demo-1", "demo-2", "demo-3", "--json")
+	if err == nil || out != "" || !strings.Contains(err.Error(), "demo-3") {
+		t.Fatalf("set-children --json with a refusal: out=%q err=%v", out, err)
 	}
 }
 
