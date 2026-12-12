@@ -4656,6 +4656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/composer-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report whether a chat composer holds unsent text */
+        put: operations["putSessionComposerDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/config-options": {
         parameters: {
             query?: never;
@@ -9476,6 +9493,7 @@ export interface components {
             extensionVersion?: string;
             hostPath: string;
         };
+<<<<<<< HEAD
         ControllersClaudeInChromeOverrideDTO: {
             name: string;
             on: boolean;
@@ -9506,6 +9524,10 @@ export interface components {
              * @enum {string}
              */
             signIn: "claude" | "api_key" | "cloud_provider" | "none" | "unknown";
+=======
+        ControllersComposerDraftRequest: {
+            hasDraft: boolean;
+>>>>>>> d73fdf46a2 (feat(chat): let the app report an unsent composer draft)
         };
         ControllersConversationTurnArtifactResponse: {
             path: string;
@@ -30996,6 +31018,40 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putSessionComposerDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersComposerDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
