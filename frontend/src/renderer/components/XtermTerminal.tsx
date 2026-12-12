@@ -1971,7 +1971,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					dropNoticeRef.current.end(drop, failures);
 				}
 				if (paths.length === 0) return;
-				pasteText(droppedPathsText(paths, Boolean(sandbox)));
+				pasteText(droppedPathsText(paths, { sandbox: Boolean(sandbox), windows: isWindowsPlatform() }));
 			})();
 		};
 		shell.addEventListener("dragover", dragOverInput);
