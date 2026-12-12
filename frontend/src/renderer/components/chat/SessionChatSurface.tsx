@@ -72,7 +72,7 @@ import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./Ag
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
-import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
+import { useChatConnectors } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
@@ -484,10 +484,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
 	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
-	const connectorsMenu = useMemo(
-		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
-	);
+	const chatConnectors = useChatConnectors({ enabled: connectorsOn, sessionId: session.id, hostId, agentName: connectorAgent, servers: connectorServers, ownSignIn, ownToggle, onSignedIn: offerConnectorRestart });
 	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
 	// That is not the agent working, so a switch then runs at once and the daemon keeps the queue.
@@ -1021,10 +1018,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
+			<>
 			<Centered>
 				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 				<span className="text-xs text-muted-foreground">Loading conversation…</span>
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
@@ -1034,6 +1034,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// cannot change the answer.
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
+			<>
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
@@ -1045,11 +1046,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				</p>
 				{interfaceSwitch?.control}
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
 		return (
+			<>
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1058,12 +1062,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		{/* Beside every state of the surface, not inside one: an open sign-in would start over if a load error remounted it. */}
+		{chatConnectors.dialog}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
@@ -1210,7 +1218,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={() => {
 					void commands.resumeAgent().catch(() => {});
 				}}
-				connectorsMenu={connectorsMenu}
+				connectors={chatConnectors.connectors}
 				connectorDock={connectorDock}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}

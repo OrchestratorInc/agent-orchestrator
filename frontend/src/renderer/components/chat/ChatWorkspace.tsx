@@ -67,6 +67,7 @@ import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from 
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
+import type { ChatConnectors } from "./ChatConnectorsMenu";
 import { COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS, CommentMarkersContext, CommentTarget } from "./AsideMarker";
 import { ChatAnnotationMarkers, DraftAnnotationMarkers, numberedReferences } from "./ChatAnnotationMarkers";
 import { selectionRangesEqual } from "../../lib/selection-toolbar";
@@ -624,7 +625,8 @@ export interface ChatWorkspaceProps {
 	/** The raw failure behind commandError, shown folded under it. */
 	commandErrorDetail?: string;
 	onResumeAgent?: () => void | Promise<unknown>;
-	connectorsMenu?: ReactNode;
+	/** The chat's connectors, listed in the composer's add menu. */
+	connectors?: ChatConnectors;
 	connectorDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
@@ -1032,7 +1034,7 @@ function ChatWorkspaceContent({
 	commandError,
 	commandErrorDetail,
 	onResumeAgent,
-	connectorsMenu,
+	connectors,
 	connectorDock,
 	resumingAgent,
 	resumeError,
@@ -2128,7 +2130,6 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
-					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2164,7 +2165,6 @@ function ChatWorkspaceContent({
 				/>
 			) : null,
 		[
-			connectorsMenu,
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
@@ -2956,6 +2956,7 @@ function ChatWorkspaceContent({
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
 										settings={composerSettingsSlot}
 										addMenuItems={composerAddMenuItems}
+										connectors={connectors}
 										artifactPicker
 										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}

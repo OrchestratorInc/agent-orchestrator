@@ -68,6 +68,7 @@ import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
 import { ArtifactMenuEntry, ArtifactMenuLoading, type AddArtifacts, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { ConnectorsMenuEntry, ConnectorsMenuPanel, type ChatConnectors } from "./ChatConnectorsMenu";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
@@ -361,6 +362,7 @@ export const ChatComposer = memo(function ChatComposer({
 	attachmentsRefusal,
 	settings,
 	addMenuItems,
+	connectors,
 	artifactPicker,
 	artifactProjectId,
 	approval,
@@ -455,6 +457,8 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
+	/** The chat's connectors, listed in the add menu; the plus button takes the warning colour, and names why, when one needs the user. */
+	connectors?: ChatConnectors;
 	/**
 	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
 	 * Browse all), so the plus button opens a menu even without mode rows. A
@@ -766,8 +770,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
 	const [addMenuOpen, setAddMenuOpen] = useState(false);
-	// The + menu shows its own rows, or the artifact list in their place.
-	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts">("root");
+	// The + menu shows its own rows, or the artifact or connector list in their place.
+	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts" | "connectors">("root");
+	// Back from the connector list focuses its row again, as the list it left had focus.
+	const [backFromConnectors, setBackFromConnectors] = useState(false);
 	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
 	// Artifacts being read before they attach, and why the last one could not be.
 	const [artifactReads, setArtifactReads] = useState(0);
@@ -3607,13 +3613,16 @@ export const ChatComposer = memo(function ChatComposer({
 									</Suspense>
 									</LazyChunkBoundary>
 								) : null}
-								{addMenuItems || artifactPicker ? (
+								{addMenuItems || artifactPicker || connectors ? (
 									<OptionMenu
 										open={addMenuOpen}
 										onOpenChange={(open) => {
 											setAddMenuOpen(open);
 											if (open && artifactPicker) void loadArtifactPicker();
-											if (!open) setAddMenuView("root");
+											if (!open) {
+												setAddMenuView("root");
+												setBackFromConnectors(false);
+											}
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
 											const box = button?.closest("form")?.getBoundingClientRect();
@@ -3626,10 +3635,10 @@ export const ChatComposer = memo(function ChatComposer({
 											showCaret={false}
 											disabled={Boolean(disabled || (submitting && !takesNextFiles))}
 											aria-label="Add"
-											title="Add files or change mode"
+											title={connectors?.attention ? t("chat.connectors.addAttention", { state: connectors.attention }) : "Add files or change mode"}
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className="size-icon-sm" />
+											<Plus aria-hidden="true" className={cn("size-icon-sm", connectors?.attention && "text-warning")} />
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
@@ -3646,7 +3655,20 @@ export const ChatComposer = memo(function ChatComposer({
 												startMention();
 											}}
 										>
-											{artifactPicker && addMenuView === "artifacts" ? (
+											{connectors && addMenuView === "connectors" ? (
+												<ConnectorsMenuPanel
+													connectors={connectors}
+													onBack={() => {
+														setBackFromConnectors(true);
+														setAddMenuView("root");
+													}}
+													onClose={() => {
+														setAddMenuOpen(false);
+														setAddMenuView("root");
+														setBackFromConnectors(false);
+													}}
+												/>
+											) : artifactPicker && addMenuView === "artifacts" ? (
 												<LazyChunkBoundary>
 												<Suspense fallback={<ArtifactMenuLoading onBack={() => setAddMenuView("root")} />}>
 												<ArtifactMenuPanel
@@ -3675,7 +3697,10 @@ export const ChatComposer = memo(function ChatComposer({
 													{artifactPicker ? (
 														<ArtifactMenuEntry
 															disabled={queuedEditRecovery || attachBlocked}
-															onOpen={() => setAddMenuView("artifacts")}
+															onOpen={() => {
+																setBackFromConnectors(false);
+																setAddMenuView("artifacts");
+															}}
 														/>
 													) : null}
 													{filePaths.length > 0 || references || mentionSource ? (
@@ -3689,6 +3714,7 @@ export const ChatComposer = memo(function ChatComposer({
 															}}
 														/>
 													) : null}
+													{connectors ? <ConnectorsMenuEntry connectors={connectors} focused={backFromConnectors} onOpen={() => setAddMenuView("connectors")} /> : null}
 													{addMenuItems}
 												</>
 											)}

@@ -182,6 +182,7 @@
 	"chat.connectors.signIn": "Entrar em {{name}}",
 	"chat.connectors.toggle": "Usar {{name}} neste projeto",
 	"chat.connectors.toggleFailed": "Não foi possível alterar {{name}}",
+	"chat.connectors.addAttention": "Adicionar arquivos ou mudar o modo · Conectores: {{state}}",
 	"chat.connectors.manage": "Gerenciar conectores",
 	"chat.connectorProposal.dock": "Pedido de conector",
 	"chat.connectorProposal.title": "Adicionar um conector?",
