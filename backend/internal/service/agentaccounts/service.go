@@ -80,13 +80,16 @@ func listedOnlyWhenInstalled(provider ports.AgentAccountProviderCLI) bool {
 }
 
 // servesHarness reports whether p's account environment belongs in a launch
-// of harness.
+// of harness. It asks which provider the harness takes rather than which
+// harness the provider launches: a provider whose accounts run under more than
+// one harness (opencode's run under both OpenCode and OpenCode 2) must serve
+// every one of them, which the provider's single launch harness cannot express.
 func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccountProvider, harness domain.AgentHarness) bool {
 	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
 		return true
 	}
-	own, ok := domain.AgentHarnessFor(p)
-	return ok && own == harness
+	own, ok := domain.AgentAccountProviderFor(harness)
+	return ok && own == p
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -1132,16 +1135,18 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
 	title := map[domain.AgentAccountProvider]string{
-		domain.AgentAccountProviderClaude: "Add Claude account",
-		domain.AgentAccountProviderCodex:  "Add Codex account",
-		domain.AgentAccountProviderAgy:    "Add AGY account",
+		domain.AgentAccountProviderClaude:   "Add Claude account",
+		domain.AgentAccountProviderCodex:    "Add Codex account",
+		domain.AgentAccountProviderAgy:      "Add AGY account",
+		domain.AgentAccountProviderOpencode: "Add OpenCode account",
 	}[p]
 	if account != nil {
 		home = account.Home
 		title = map[domain.AgentAccountProvider]string{
-			domain.AgentAccountProviderClaude: "Sign in to Claude account",
-			domain.AgentAccountProviderCodex:  "Sign in to Codex account",
-			domain.AgentAccountProviderAgy:    "Sign in to AGY account",
+			domain.AgentAccountProviderClaude:   "Sign in to Claude account",
+			domain.AgentAccountProviderCodex:    "Sign in to Codex account",
+			domain.AgentAccountProviderAgy:      "Sign in to AGY account",
+			domain.AgentAccountProviderOpencode: "Sign in to OpenCode account",
 		}[p]
 	}
 	// A saved account's folder is never removed here; only a new one is.
