@@ -127,7 +127,6 @@ function programName(word: string): string {
 type Interpreter = { option: RegExp; command: RegExp; takesValue?: RegExp };
 const INTERPRETERS: Record<string, Interpreter> = {
 	cmd: { option: /^\//, command: /^\/[ck]$/i },
-	sh: { option: /^[-+]/, command: /^-[a-z]*c[a-z]*$/, takesValue: /^([-+]o|--rcfile|--init-file)$/ },
 	powershell: {
 		option: /^-/,
 		command: /^-(c|command)$/i,
@@ -136,20 +135,41 @@ const INTERPRETERS: Record<string, Interpreter> = {
 };
 const INTERPRETER_OF: Record<string, Interpreter> = {
 	cmd: INTERPRETERS.cmd,
-	sh: INTERPRETERS.sh,
-	bash: INTERPRETERS.sh,
-	zsh: INTERPRETERS.sh,
-	dash: INTERPRETERS.sh,
 	powershell: INTERPRETERS.powershell,
 	pwsh: INTERPRETERS.powershell,
 };
+const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
+
+/**
+ * The script a POSIX shell runs with "-c": the first word after its options, which may follow
+ * the "-c" (`bash -c -e '…'`, `bash -co pipefail '…'`). Words after the script are its arguments.
+ */
+function posixScript(words: Word[], attachedValues: boolean): string | null {
+	let command = false;
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i].text;
+		if (word === "-" || word === "--") return command ? (words[i + 1]?.text ?? null) : null;
+		if (!/^[-+]/.test(word)) return command ? word : null;
+		if (word === "--rcfile" || word === "--init-file") i++;
+		else if (!word.startsWith("--")) {
+			// zsh reads the rest of a bundle after "o" as its value: "-coerrexit".
+			const flags = attachedValues ? word.replace(/o.+$/, "") : word;
+			if (flags.startsWith("-") && flags.includes("c")) command = true;
+			// Each "o" left in a bundle takes the next word: "-o pipefail", "-eo pipefail".
+			i += flags.split("o").length - 1;
+		}
+	}
+	return null;
+}
 
 /**
  * The command a shell interpreter was handed: `cmd /c "…"`, `bash -lc '…'`, `pwsh -Command …`.
  * Only the interpreter's own options count: in `bash ./watch.sh -c config.yml` the "-c" belongs to the script.
  */
 function unwrapInterpreter(words: Word[]): string | null {
-	const interpreter = INTERPRETER_OF[programName(words[0]?.text ?? "")];
+	const program = programName(words[0]?.text ?? "");
+	if (POSIX_SHELLS.has(program)) return posixScript(words.slice(1), program === "zsh");
+	const interpreter = INTERPRETER_OF[program];
 	if (!interpreter) return null;
 	const rest = words.slice(1);
 	for (let i = 0; i < rest.length; i++) {
