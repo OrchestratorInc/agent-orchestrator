@@ -1641,9 +1641,15 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
+		message := "the stored provider conversation could not be resumed"
+		if errors.Is(err, ports.ErrAgentAuthRequired) {
+			message = "the agent is not signed in, so the stored provider conversation could not be resumed"
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
+
+	case errors.Is(err, ports.ErrAgentAuthRequired):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_RESUME_FAILED",
-			"the stored provider conversation could not be resumed", nil)
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
 	default:
 		if fallbackCode != "" {

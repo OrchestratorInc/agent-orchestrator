@@ -111,7 +111,7 @@ export function IntroChat() {
 		// The agent did not start: the message goes back into the chat box to send again.
 		const fail = (errorCode: string) => {
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
-			const detail = errorCode === "CHAT_AUTH_REQUIRED" ? t("inspector.resumeAuthRequired") : undefined;
+			const detail = errorCode === "CHAT_AUTH_REQUIRED" || errorCode === "AGENT_AUTH_REQUIRED" ? t("inspector.resumeAuthRequired") : undefined;
 			useUiStore.getState().showGlobalToast(t("cloud.startupError.title"), detail, "error");
 			// The agent picked in setup cannot run a chat, and would refuse every retry: the old landing.
 			if (isChatPreflightCode(errorCode) && errorCode !== "CHAT_AUTH_REQUIRED") {

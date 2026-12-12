@@ -1302,6 +1302,9 @@ func (d *Driver) connectProcess(
 			errors.Is(err, persistenthost.ErrUnauthorized) {
 			return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
+		if errors.Is(err, ports.ErrAgentAuthRequired) || errors.Is(err, ports.ErrChatAuthRequired) {
+			return nil, errors.Errorf("persistent ACP host: %w", err)
+		}
 		return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
