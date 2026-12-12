@@ -2141,8 +2141,32 @@ describe("XtermTerminal", () => {
 	});
 
 	it.each([
-		["Option/Alt+Left", { key: "ArrowLeft", altKey: true }, "\x1bb"],
-		["Option/Alt+Right", { key: "ArrowRight", altKey: true }, "\x1bf"],
+		["ArrowLeft", "\x1bb"],
+		["ArrowRight", "\x1bf"],
+	])("uses Alt+%s for word movement only in the normal buffer", (key, expected) => {
+		const onInput = vi.fn();
+		render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
+		const terminal = state.lastTerminal!;
+		const press = () => new KeyboardEvent("keydown", { key, altKey: true, cancelable: true });
+
+		const normal = press();
+		expect(terminal.keyHandler!(normal)).toBe(false);
+		expect(normal.defaultPrevented).toBe(true);
+		expect(onInput).toHaveBeenCalledExactlyOnceWith(expected, "shortcut");
+		onInput.mockClear();
+
+		terminal.buffer.active.type = "alternate";
+		const alternate = press();
+		expect(terminal.keyHandler!(alternate)).toBe(true);
+		expect(alternate.defaultPrevented).toBe(false);
+		expect(onInput).not.toHaveBeenCalled();
+
+		terminal.buffer.active.type = "normal";
+		expect(terminal.keyHandler!(press())).toBe(false);
+		expect(onInput).toHaveBeenCalledExactlyOnceWith(expected, "shortcut");
+	});
+
+	it.each([
 		["Option/Alt+Backspace", { key: "Backspace", altKey: true }, "\x1b\x7f"],
 		["Option/Alt+Delete", { key: "Delete", altKey: true }, "\x1bd"],
 		["Ctrl+Left", { key: "ArrowLeft", ctrlKey: true }, "\x1b[1;5D"],

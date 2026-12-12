@@ -250,7 +250,7 @@ function terminalFontSizeDelta(event: KeyboardEvent): -1 | 0 | 1 {
 	);
 }
 
-function normalizedTerminalShortcut(event: KeyboardEvent): string | null {
+function normalizedTerminalShortcut(event: KeyboardEvent, alternateBuffer: boolean): string | null {
 	if (event.shiftKey) return null;
 
 	// macOS Command chords → readline (iTerm2 Natural Text Editing). Do not
@@ -275,9 +275,9 @@ function normalizedTerminalShortcut(event: KeyboardEvent): string | null {
 	if (event.altKey && !event.ctrlKey) {
 		switch (event.key) {
 			case "ArrowLeft":
-				return "\x1bb";
+				return alternateBuffer ? null : "\x1bb";
 			case "ArrowRight":
-				return "\x1bf";
+				return alternateBuffer ? null : "\x1bf";
 			case "Backspace":
 				return "\x1b\x7f";
 			case "Delete":
@@ -1335,7 +1335,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				pasteFromClipboard();
 				return false;
 			}
-			const normalized = normalizedTerminalShortcut(event);
+			const normalized = normalizedTerminalShortcut(event, term.buffer.active.type === "alternate");
 			if (!normalized) return true;
 			consumeTerminalShortcut(event);
 			emitUserInput(normalized, "shortcut");
