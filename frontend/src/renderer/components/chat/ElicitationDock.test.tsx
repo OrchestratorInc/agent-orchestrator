@@ -460,6 +460,23 @@ describe("ElicitationDock", () => {
 		expect(onResolve).toHaveBeenCalledWith("request-1", "accept", { name: "Alice", name_custom: "Alias" });
 	});
 
+	it("requires a selection but accepts an offered empty string", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn();
+		const mode = { type: "string", oneOf: [{ const: "", title: "Use default" }, { const: "fast", title: "Fast" }] };
+		const schema = { type: "object" as const, required: ["mode"], properties: { mode } };
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema })} onResolve={onResolve} />);
+
+		const submit = screen.getByRole("button", { name: "Continue" });
+		await user.click(submit);
+		expect(screen.getByText("Choose an answer.")).toBeVisible();
+		expect(onResolve).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("radio", { name: /Use default/ }));
+		await user.click(submit);
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { mode: "" });
+	});
+
 	it("keeps required fields actionable instead of sending an invalid form", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn();

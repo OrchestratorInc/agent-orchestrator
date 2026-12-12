@@ -66,6 +66,18 @@ describe("ElicitationHistory", () => {
 		expect(screen.queryByText(/native reviewer/)).not.toBeInTheDocument();
 	});
 
+	it("shows the label of an empty choice but omits empty free text", () => {
+		render(<ElicitationHistory activity={question({
+			detail: { schema: { properties: {
+				mode: { type: "string", oneOf: [{ const: "", title: "Use default" }] },
+				notes: { type: "string", title: "Notes" },
+			} } },
+			inputResponse: { action: "accept", content: { mode: "", notes: "" } },
+		})} />);
+		expect(screen.getByText("Use default")).toBeVisible();
+		expect(screen.queryByText("Notes")).not.toBeInTheDocument();
+	});
+
 	it("associates each answer with its full prompt in a multi-question form", () => {
 		render(<ElicitationHistory activity={question({
 			detail: { schema: { properties: {
