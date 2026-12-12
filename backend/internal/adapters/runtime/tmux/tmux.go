@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -227,7 +229,19 @@ func sessionsHaveProcesses(ctx context.Context, pids []int) bool {
 
 type execRunner struct{}
 
+// errServerDown means a socket dial found no tmux server, so tmux was not run.
+var errServerDown = errors.New("tmux server not running")
+
+// serverProbeCommands never start a tmux server, so a dead socket fails them
+// the same way whether or not tmux runs.
+var serverProbeCommands = map[string]bool{"has-session": true, "list-panes": true, "display-message": true}
+
 func (execRunner) Run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	if len(env) == 0 && len(args) > 2 && args[0] == "-L" && serverProbeCommands[args[2]] {
+		if path, ok := tmuxSocketPath(args[1]); ok && tmuxServerDown(ctx, path) {
+			return []byte("no server running on " + path + "\n"), errServerDown
+		}
+	}
 	cmd := aoprocess.CommandContext(ctx, name, args...)
 	cmd.Env = append(append([]string(nil), os.Environ()...), env...)
 	// Run from a stable directory, not whatever the daemon process's cwd happens
@@ -241,6 +255,34 @@ func (execRunner) Run(ctx context.Context, env []string, name string, args ...st
 	// pinning here keeps the server cwd valid across the app's lifetime.
 	cmd.Dir = stableRunDir()
 	return cmd.CombinedOutput()
+}
+
+// tmuxSocketPath resolves -L label the way tmux does: $TMUX_TMPDIR if it
+// exists, else /tmp, then tmux-<uid>/label. A relative $TMUX_TMPDIR is left to tmux.
+func tmuxSocketPath(label string) (string, bool) {
+	dir := "/tmp"
+	if v := os.Getenv("TMUX_TMPDIR"); v != "" {
+		if !filepath.IsAbs(v) {
+			return "", false
+		}
+		if _, err := os.Stat(v); err == nil {
+			dir = v
+		}
+	}
+	return dir + "/tmux-" + strconv.Itoa(os.Getuid()) + "/" + label, true
+}
+
+// tmuxServerDown reports whether the dial failed the way tmux's own client reads
+// as no server. Any other result is unknown and left to tmux. It never removes
+// the socket file: tmux removes a stale one only under <socket>.lock.
+func tmuxServerDown(ctx context.Context, path string) bool {
+	d := net.Dialer{Timeout: 100 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
 // stableRunDir returns the directory execRunner.Run pins the tmux CLI to.
@@ -639,7 +681,7 @@ func (r *Runtime) IsAlive(ctx context.Context, handle ports.RuntimeHandle) (bool
 	out, err := r.runForSession(ctx, id, hasSessionArgs(id)...)
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if errors.As(err, &exitErr) || errors.Is(err, errServerDown) {
 			if sessionMissingOutput(string(out)) {
 				return false, nil
 			}
