@@ -760,8 +760,9 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
-	// Dictation is in preview: macOS only, behind Developer mode.
-	const canDictate = useUiStore((state) => state.developerMode) && isMacPlatform();
+	// Dictation is in preview, behind Developer mode: the macOS recognizer, or a
+	// voice model downloaded in Settings › Voice on any system.
+	const canDictate = useUiStore((state) => state.developerMode);
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();

@@ -381,6 +381,12 @@ export default defineConfig({
 	worker: {
 		plugins: () => [pruneUnusedSyntaxThemes, ...sentrySourceMaps().plugins],
 	},
+	// The voice worker's speech-to-text runtime is only reached through a
+	// `?worker` import, which the dev optimizer finds late: it would re-bundle
+	// and reload the window the first time a composer loads. Pre-bundle it.
+	optimizeDeps: {
+		include: ["@huggingface/transformers"],
+	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
 	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
 	// browser's own same-origin requests (cors.go), so only header-less tooling

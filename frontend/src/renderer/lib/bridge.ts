@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
+import { DEFAULT_VOICE_SETTINGS } from "../../shared/voice-settings";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 export type { FeatureBuild } from "../../main/feature-builds";
@@ -25,6 +26,10 @@ export const aoBridge: AoBridge =
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
+		},
+		voice: {
+			getSettings: async () => ({ ...DEFAULT_VOICE_SETTINGS }),
+			setSettings: async (patch) => ({ ...DEFAULT_VOICE_SETTINGS, ...patch }),
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",

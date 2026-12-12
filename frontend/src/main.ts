@@ -77,6 +77,8 @@ import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
 import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
+import { VoiceSettingsStore } from "./main/voice-settings-store";
+import type { VoiceSettings } from "./shared/voice-settings";
 import { launchCommand } from "./main/launch-command";
 import { createLaunchTiming } from "./main/launch-timing";
 import { createResourceSampler } from "./main/resource-sampler";
@@ -3766,6 +3768,13 @@ const dictation = registerDictationIpc(
 	),
 	// The chat composer, or a browser page's annotation composer while annotating.
 	(sender) => sender === getShellWebContents() || Boolean(browserViewHost?.isAnnotationDictationSender(sender)),
+);
+// Device-local voice preferences (model, microphone, language) for local
+// dictation; the models themselves are cached in the renderer's profile.
+const voiceSettings = new VoiceSettingsStore(path.join(desktopDataDir, "voice-settings.json"));
+ipcMain.handle("voice:getSettings", () => voiceSettings.read());
+ipcMain.handle("voice:setSettings", (_event, patch: unknown) =>
+	voiceSettings.write(patch && typeof patch === "object" ? (patch as Partial<VoiceSettings>) : {}),
 );
 ipcMain.handle("app:openExternal", async (_event, url: string) => {
 	await openAllowedAppExternalURL(url, shell);
