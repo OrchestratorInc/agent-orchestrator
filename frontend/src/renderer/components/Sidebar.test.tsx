@@ -3249,6 +3249,8 @@ describe("Sidebar", () => {
 		await user.keyboard("{F2}");
 
 		expect(screen.getByLabelText("Rename fix login")).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByLabelText("Open fix login")).toHaveFocus();
 	});
 
 	it("retains a double-tap rename path for touch", () => {
@@ -3272,7 +3274,7 @@ describe("Sidebar", () => {
 		await user.type(input, "discard me{Escape}");
 
 		expect(renameSessionMock).not.toHaveBeenCalled();
-		expect(screen.getByLabelText("Open fix login")).toBeInTheDocument();
+		expect(screen.getByLabelText("Open fix login")).toHaveFocus();
 	});
 
 	it("always shows action icons and reserves padding for them", () => {
