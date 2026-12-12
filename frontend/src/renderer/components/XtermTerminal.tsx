@@ -2214,6 +2214,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	}, []);
 
 	useEffect(() => {
+		termRef.current?.textarea?.setAttribute("aria-label", props.ariaLabel || Terminal.strings.promptLabel);
+	}, [props.ariaLabel]);
+
+	useEffect(() => {
 		if (!props.focusRequested || props.isVisible === false) return undefined;
 		let initialFocusTimer: number | null = null;
 		let retryFrame: number | null = null;
