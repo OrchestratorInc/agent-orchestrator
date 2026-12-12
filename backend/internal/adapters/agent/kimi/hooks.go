@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -203,10 +205,45 @@ func seedKimiCredentials(targetHome string) error {
 // sign each other out. It reports false where the user has no Kimi login or a
 // link cannot be made (Windows without the privilege), leaving the copy below.
 func shareKimiCredentialStore(sourceHome, targetHome string) (bool, error) {
-	if status, ok, err := kimiCredentialsAuthStatus(filepath.Join(sourceHome, "credentials", "kimi-code.json")); err != nil || !ok || status != ports.AgentAuthStatusAuthorized {
+	authorized, err := kimiCredentialStoreAuthorized(sourceHome)
+	if err != nil || !authorized {
 		return false, nil //nolint:nilerr // No usable login to share; the seeded copy stays.
 	}
 	return shareKimiNativeDirectory(sourceHome, targetHome, "credentials")
+}
+
+// kimiCredentialStoreAuthorized reports whether the user's Kimi credential
+// store holds a usable login, including scoped kimi-code-env-*.json tokens.
+func kimiCredentialStoreAuthorized(home string) (bool, error) {
+	dir := filepath.Join(home, "credentials")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name != "kimi-code.json" && !isKimiScopedCredential(name) {
+			continue
+		}
+		status, ok, err := kimiCredentialsAuthStatus(filepath.Join(dir, name))
+		if err != nil {
+			return false, err
+		}
+		if ok && status == ports.AgentAuthStatusAuthorized {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func isKimiScopedCredential(name string) bool {
+	return strings.HasPrefix(name, "kimi-code-env-") && strings.HasSuffix(name, ".json")
 }
 
 // Both ordinary credential sharing and imported OAuth use this same link
@@ -235,6 +272,110 @@ func shareKimiNativeDirectory(sourceHome, targetHome, name string) (bool, error)
 	}
 	_ = os.RemoveAll(aside)
 	return true, nil
+}
+
+// seedKimiProviderConfig writes only the provider tables whose OAuth login AO
+// shares into the AO-managed Kimi config, so Kimi resolves the same credential
+// file. User hooks and other config stay out.
+func seedKimiProviderConfig(targetHome string) error {
+	sourceHome, ok := kimiCodeHome()
+	if !ok {
+		return nil
+	}
+	sourcePath := filepath.Join(sourceHome, "config.toml")
+	source, err := os.ReadFile(sourcePath) //nolint:gosec // user Kimi config seeds AO's isolated home.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("read source Kimi config %s: %w", sourcePath, err)
+	}
+	providers, err := kimiSharedOAuthProviders(sourceHome, source)
+	if err != nil {
+		return err
+	}
+	if len(providers) == 0 {
+		return nil
+	}
+	targetPath := filepath.Join(targetHome, "config.toml")
+	existing, err := os.ReadFile(targetPath) //nolint:gosec // path is the AO-managed Kimi config.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Errorf("read %s: %w", targetPath, err)
+	}
+	body, err := mergeKimiProviderConfig(string(existing), providers)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
+		return errors.Errorf("create Kimi config dir: %w", err)
+	}
+	if err := hookutil.AtomicWriteFile(targetPath, []byte(body), 0o600); err != nil {
+		return errors.Errorf("write %s: %w", targetPath, err)
+	}
+	return nil
+}
+
+func kimiSharedOAuthProviders(sourceHome string, data []byte) (map[string]any, error) {
+	var config map[string]any
+	if err := toml.Unmarshal(data, &config); err != nil {
+		return nil, errors.Errorf("parse source Kimi config: %w", err)
+	}
+	providers, ok := config["providers"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	shared := make(map[string]any)
+	for id, value := range providers {
+		table, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		oauth, ok := table["oauth"].(map[string]any)
+		if !ok {
+			continue
+		}
+		key, _ := oauth["key"].(string)
+		credentialPath := kimiOAuthCredentialPath(sourceHome, key)
+		if credentialPath == "" {
+			continue
+		}
+		status, found, err := kimiCredentialsAuthStatus(credentialPath)
+		if err != nil {
+			return nil, errors.Errorf("read Kimi credentials %s: %w", credentialPath, err)
+		}
+		if !found || status != ports.AgentAuthStatusAuthorized {
+			continue
+		}
+		shared[id] = table
+	}
+	return shared, nil
+}
+
+func mergeKimiProviderConfig(existing string, providers map[string]any) (string, error) {
+	block, err := toml.Marshal(map[string]any{"providers": providers})
+	if err != nil {
+		return "", errors.Errorf("encode Kimi providers: %w", err)
+	}
+	return joinKimiConfigParts(stripKimiProviderSections(existing), string(block), ""), nil
+}
+
+// stripKimiProviderSections drops any existing provider tables so the seeded
+// ones replace them without touching other config text.
+func stripKimiProviderSections(existing string) string {
+	lines := strings.Split(existing, "\n")
+	kept := make([]string, 0, len(lines))
+	skip := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			skip = strings.HasPrefix(trimmed, "[providers") || strings.HasPrefix(trimmed, "[[providers")
+		}
+		if skip {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
 }
 
 func seedKimiCredential(sourcePath, targetPath string) error {
