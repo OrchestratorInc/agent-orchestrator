@@ -177,6 +177,7 @@
 	"chat.connectors.signIn": "登录 {{name}}",
 	"chat.connectors.toggle": "在此项目中使用 {{name}}",
 	"chat.connectors.toggleFailed": "无法更改 {{name}}",
+	"chat.connectors.addAttention": "添加文件或更改模式 · 连接器：{{state}}",
 	"chat.connectors.manage": "管理连接器",
 	"chat.connectorProposal.dock": "连接器请求",
 	"chat.connectorProposal.title": "添加连接器?",

@@ -179,6 +179,7 @@
 	"chat.connectors.signIn": "Войти в {{name}}",
 	"chat.connectors.toggle": "Использовать {{name}} в этом проекте",
 	"chat.connectors.toggleFailed": "Не удалось изменить {{name}}",
+	"chat.connectors.addAttention": "Добавить файлы или сменить режим · Коннекторы: {{state}}",
 	"chat.connectors.manage": "Управление коннекторами",
 	"chat.connectorProposal.dock": "Запрос коннектора",
 	"chat.connectorProposal.title": "Добавить коннектор?",

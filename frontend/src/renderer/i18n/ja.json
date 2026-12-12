@@ -177,6 +177,7 @@
 	"chat.connectors.signIn": "{{name}} にサインイン",
 	"chat.connectors.toggle": "このプロジェクトで {{name}} を使う",
 	"chat.connectors.toggleFailed": "{{name}} を変更できませんでした",
+	"chat.connectors.addAttention": "ファイルを追加またはモードを変更 · コネクタ: {{state}}",
 	"chat.connectors.manage": "コネクタを管理",
 	"chat.connectorProposal.dock": "コネクタの追加リクエスト",
 	"chat.connectorProposal.title": "コネクタを追加しますか?",

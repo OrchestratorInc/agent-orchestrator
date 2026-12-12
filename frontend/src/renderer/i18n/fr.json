@@ -182,6 +182,7 @@
 	"chat.connectors.signIn": "Se connecter à {{name}}",
 	"chat.connectors.toggle": "Utiliser {{name}} dans ce projet",
 	"chat.connectors.toggleFailed": "Impossible de modifier {{name}}",
+	"chat.connectors.addAttention": "Ajouter des fichiers ou changer de mode · Connecteurs : {{state}}",
 	"chat.connectors.manage": "Gérer les connecteurs",
 	"chat.connectorProposal.dock": "Demande de connecteur",
 	"chat.connectorProposal.title": "Ajouter un connecteur ?",

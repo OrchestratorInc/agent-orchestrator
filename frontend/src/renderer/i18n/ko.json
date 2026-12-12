@@ -177,6 +177,7 @@
 	"chat.connectors.signIn": "{{name}}에 로그인",
 	"chat.connectors.toggle": "이 프로젝트에서 {{name}} 사용",
 	"chat.connectors.toggleFailed": "{{name}}을(를) 변경할 수 없습니다",
+	"chat.connectors.addAttention": "파일 추가 또는 모드 변경 · 커넥터: {{state}}",
 	"chat.connectors.manage": "커넥터 관리",
 	"chat.connectorProposal.dock": "커넥터 요청",
 	"chat.connectorProposal.title": "커넥터를 추가할까요?",

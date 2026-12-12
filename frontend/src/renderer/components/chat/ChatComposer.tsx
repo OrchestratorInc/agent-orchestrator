@@ -3630,7 +3630,7 @@ export const ChatComposer = memo(function ChatComposer({
 											showCaret={false}
 											disabled={Boolean(disabled || (submitting && !takesNextFiles))}
 											aria-label="Add"
-											title={connectors?.attention ? `Add files or change mode · ${t("settings.connectors")}: ${connectors.attention}` : "Add files or change mode"}
+											title={connectors?.attention ? t("chat.connectors.addAttention", { state: connectors.attention }) : "Add files or change mode"}
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
 											<Plus aria-hidden="true" className={cn("size-icon-sm", connectors?.attention && "text-warning")} />
