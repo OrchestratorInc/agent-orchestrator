@@ -5675,27 +5675,12 @@ describe("SessionView", () => {
 		},
 	);
 
-	it("opens the inspector on the left sidebar's drawer slide under Interface v2", () => {
-		const { developerMode, newDesktopUi } = useUiStore.getState();
-		useUiStore.setState({ developerMode: true, newDesktopUi: true });
-		try {
-			render(<SessionView sessionId="sess-1" />);
-			expect(screen.getByTestId("panel-group")).toHaveStyle({
-				"--session-inspector-motion-duration": "var(--duration-shell)",
-				"--session-inspector-motion-easing": "var(--ease-drawer)",
-			});
-		} finally {
-			useUiStore.setState({ developerMode, newDesktopUi });
-		}
-	});
-
-	it("opens the inspector with the shared sidebar spring tokens", () => {
+	it("opens the inspector on the left sidebar's drawer slide", () => {
 		render(<SessionView sessionId="sess-1" />);
 
 		expect(screen.getByTestId("panel-group")).toHaveStyle({
-			"--session-inspector-motion-duration": "300ms",
-			"--session-inspector-motion-easing":
-				"linear(0, 0.333 12.5%, 0.642 25%, 0.813 37.5%, 0.902 50%, 0.949 62.5%, 0.974 75%, 0.986 87.5%, 1)",
+			"--session-inspector-motion-duration": "var(--duration-shell)",
+			"--session-inspector-motion-easing": "var(--ease-drawer)",
 		});
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 		expect(screen.getByTestId("inspector-resize-handle")).toBeInTheDocument();

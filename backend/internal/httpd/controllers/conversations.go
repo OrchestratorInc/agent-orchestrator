@@ -1070,8 +1070,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationSnapshotResponse(snapshot)
-	leaveOutSettledRows(&response, settledThrough, query.Get("settledDigest"))
+	response := conversationTailResponse(snapshot, settledThrough, query.Get("settledDigest"))
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1108,33 +1107,9 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
-// leaveOutSettledRows drops the rows after the floor up to through when the client's digest of them matches.
-// Sound only while every change to a stored row raises its revision.
-func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, digest string) {
-	if through <= out.AfterSequence || out.AfterSequence <= 0 || out.HasMoreBefore || digest == "" {
-		return
-	}
-	if settledRowsDigest(out.Messages, out.Activities, out.AfterSequence, through) != digest {
-		return
-	}
-	messages := out.Messages[:0]
-	for _, message := range out.Messages {
-		if message.Sequence > through {
-			messages = append(messages, message)
-		}
-	}
-	activities := out.Activities[:0]
-	for _, activity := range out.Activities {
-		if activity.Sequence > through {
-			activities = append(activities, activity)
-		}
-	}
-	out.Messages, out.Activities, out.SettledThrough = messages, activities, through
-}
-
 // settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit
 // FNV-1a hash of "id:sequence:revision;" per row in sequence order, as count-%016x.
-func settledRowsDigest(messages []ConversationMessageResponse, activities []ConversationActivityResponse, after, through int64) string {
+func settledRowsDigest(messages []domain.ConversationMessage, activities []domain.ConversationActivity, after, through int64) string {
 	type row struct {
 		id                 string
 		sequence, revision int64
@@ -1152,8 +1127,13 @@ func settledRowsDigest(messages []ConversationMessageResponse, activities []Conv
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
 	hash := fnv.New64a()
+	// Reuse one encoding buffer across the settled prefix.
+	buf := make([]byte, 0, 96)
 	for _, entry := range rows {
-		_, _ = fmt.Fprintf(hash, "%s:%d:%d;", entry.id, entry.sequence, entry.revision)
+		buf = append(buf[:0], entry.id...)
+		buf = strconv.AppendInt(append(buf, ':'), entry.sequence, 10)
+		buf = strconv.AppendInt(append(buf, ':'), entry.revision, 10)
+		_, _ = hash.Write(append(buf, ';'))
 	}
 	return fmt.Sprintf("%d-%016x", len(rows), hash.Sum64())
 }
@@ -1690,6 +1670,21 @@ func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
+	return conversationTailResponse(s, 0, "")
+}
+
+func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) ConversationSnapshotResponse {
+	// Verify revisions before decoding content and activity details. A partial
+	// page cannot prove that the client's entire prefix is still current.
+	if through <= s.AfterSequence || s.AfterSequence <= 0 || s.HasMoreBefore || digest == "" ||
+		settledRowsDigest(s.Messages, s.Activities, s.AfterSequence, through) != digest {
+		through = 0
+	}
+	messageCap, activityCap := len(s.Messages), len(s.Activities)
+	if through > 0 {
+		// Most of a long running turn is already on the client.
+		messageCap, activityCap = 0, 0
+	}
 	out := ConversationSnapshotResponse{
 		ContinueTurnID:                   chatsvc.ContinuableTurnID(s.Turns),
 		ConversationID:                   s.Conversation.ID,
@@ -1704,10 +1699,11 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 		OldestSequence:                   s.OldestSequence,
 		HasMoreBefore:                    s.HasMoreBefore,
 		AfterSequence:                    s.AfterSequence,
+		SettledThrough:                   through,
 		NativeForkAvailableAfterSequence: s.NativeForkAvailableAfterSequence,
 		Turns:                            make([]ConversationTurnResponse, 0, len(s.Turns)),
-		Messages:                         make([]ConversationMessageResponse, 0, len(s.Messages)),
-		Activities:                       make([]ConversationActivityResponse, 0, len(s.Activities)),
+		Messages:                         make([]ConversationMessageResponse, 0, messageCap),
+		Activities:                       make([]ConversationActivityResponse, 0, activityCap),
 		BranchPoints:                     make([]ConversationBranchPointResponse, 0, len(s.BranchPoints)),
 		BranchMaterialization:            branchMaterializationPayload(s.ActiveBranch),
 		Settings:                         turnSettingsPayload(s.Conversation.Settings),
@@ -1747,6 +1743,9 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 	}
 
 	for _, msg := range s.Messages {
+		if through > 0 && msg.Sequence <= through {
+			continue
+		}
 		message := ConversationMessageResponse{
 			Kind:              "message",
 			ID:                msg.ID,
@@ -1777,6 +1776,9 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 	}
 
 	for _, activity := range s.Activities {
+		if through > 0 && activity.Sequence <= through {
+			continue
+		}
 		out.Activities = append(out.Activities, ConversationActivityResponse{
 			Kind:           "activity",
 			ID:             activity.ID,

@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
-import { takeComposerHandoff } from "../lib/chat-context-bus";
+import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
@@ -116,9 +116,14 @@ const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" 
 
 function renderPage() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} /></QueryClientProvider>;
+	let mount = 0;
+	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} /></QueryClientProvider>;
 	const { rerender } = render(page("proj-1"));
-	return Object.assign(queryClient, { showProject: (projectId: string) => rerender(page(projectId)), refresh: () => rerender(page("proj-1")) });
+	return Object.assign(queryClient, {
+		showProject: (projectId: string) => rerender(page(projectId)),
+		refresh: () => rerender(page("proj-1")),
+		remount: () => { mount += 1; rerender(page("proj-1")); },
+	});
 }
 
 beforeEach(() => {
@@ -641,6 +646,179 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(h.workspace?.localEchos).toBeUndefined());
 		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
 		expect(h.workspace?.busy).toBe(false);
+	});
+
+	it("lets a starting send finish in the background on a New Task request, under a fresh page", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [] });
+		let resolve!: (sessionId: string) => void;
+		h.launch.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+		const queryClient = renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		const takeDraft = vi.fn(() => ({ text: "Also add tests", send: true }));
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft };
+		const pageKey = useUiStore.getState().newChatPageKey;
+
+		// ⌘N for the same project changes no URL: the composer is let go now and the page remounts.
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+		expect(takeDraft).toHaveBeenCalledOnce();
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([{ id: "cid-1", hostKey: "local", name: "Fix the build" }]);
+		await waitFor(() => expect(useUiStore.getState().newChatPageKey).toBe(pageKey + 1));
+		act(() => queryClient.remount());
+		expect(screen.getByRole("status").textContent).toBe("Starting “Fix the build” in the background…");
+
+		await act(async () => {
+			resolve("sess-1");
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		await waitFor(() => expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]));
+		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
+			"sess-1": [expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build", opening: true })],
+		});
+		// Nobody watches a background start, so the follow-up waits unsent in its session's box.
+		expect(takeComposerHandoff("sess-1")).toEqual({ text: "Also add tests", send: false });
+		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
+	});
+
+	it("gives a background start's follow-up to its session's composer when that is already open", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [] });
+		let resolve!: (sessionId: string) => void;
+		h.launch.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+		renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft: () => ({ text: "Also add tests", send: true }) };
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+
+		// The session was opened from the sidebar before its create answered.
+		const received: ({ text: string; send: boolean } | undefined)[] = [];
+		const unsubscribe = watchComposerHandoff("sess-1", () => received.push(takeComposerHandoff("sess-1")));
+		await act(async () => {
+			resolve("sess-1");
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		await waitFor(() => expect(received).toEqual([{ text: "Also add tests", send: false }]));
+		expect(takeComposerHandoff("sess-1")).toBeUndefined();
+		unsubscribe();
+	});
+
+	it("keeps a retry of a send whose answer was lost on its page through a New Task request", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
+		window.localStorage.setItem("ao.newTask.pendingLaunch.v1", JSON.stringify({ local: { clientMessageId: "cid-1", projectId: "proj-1", replay: h.replay, settings: {} } }));
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValue(new Promise<string>((_, fail) => { refuse = fail; }));
+		renderPage();
+		let outcome!: Promise<unknown>;
+		act(() => { outcome = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch((error: unknown) => error); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
+
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await outcome;
+		});
+		expect(await outcome).toMatchObject({ code: "AGENT_NOT_INSTALLED" });
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
+	it("lets go of a send asked to before its launch began, once it begins", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [] });
+		h.canSubmit = false;
+		h.launch.mockReturnValue(new Promise<string>(() => undefined));
+		const page = renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
+
+		h.canSubmit = true;
+		act(() => page.refresh());
+		await act(async () => { await sent; });
+		expect(h.launch).toHaveBeenCalledOnce();
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([{ id: "cid-1", hostKey: "local", name: "Fix the build" }]);
+	});
+
+	it("says a background start failed and restores its brief from the toast once the box is free", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValue(new Promise<string>((_, fail) => { refuse = fail; }));
+		renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		const toast = useUiStore.getState().globalToast;
+		expect(toast).toMatchObject({ title: "“Fix the build” didn't start", body: "Agent is not installed", tone: "error", durationMs: 0, action: { label: "Restore message" } });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
+
+		// A box holding another message, or a send from the fresh page, keeps the brief in its toast.
+		writeChatComposerText(draftScope, "Something new");
+		act(() => toast?.action?.run());
+		let again = useUiStore.getState().globalToast;
+		expect(again).toMatchObject({ title: "“Fix the build” didn't start", body: "Send or clear the message box, then restore this one.", action: { label: "Restore message" } });
+		expect(again?.nonce).not.toBe(toast?.nonce);
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("Something new");
+		writeChatComposerText(draftScope, "");
+		// Typing the box holds but could not save counts too.
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft: vi.fn() };
+		act(() => again?.action?.run());
+		again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("");
+		// So does a file still being read, which would land in the restored brief.
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => true, hasPendingAttachments: () => true, setDraft: vi.fn(), takeDraft: vi.fn() };
+		act(() => again?.action?.run());
+		again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("");
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => true, setDraft: vi.fn(), takeDraft: vi.fn() };
+		const token = beginChatComposerMutation(draftScope)!;
+		act(() => again?.action?.run());
+		again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
+		cancelChatComposerMutation(draftScope, token);
+
+		const nonce = useUiStore.getState().newTaskRequest?.nonce;
+		act(() => again?.action?.run());
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("Fix the build");
+		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		expect(useUiStore.getState().newTaskRequest?.nonce).not.toBe(nonce);
+	});
+
+	it("says a background start whose answer was lost may have started anyway", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValue(new Promise<string>((_, fail) => { refuse = fail; }));
+		renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+
+		await act(async () => {
+			refuse(new TypeError("Failed to fetch"));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Couldn't confirm “Fix the build” started",
+			body: "Check the sidebar before you send it again.",
+			action: { label: "Restore message" },
+		});
+		// Nothing goes back on its own: it may already be running.
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("");
 	});
 
 	it("starts the fallback once when its button is clicked twice", async () => {

@@ -50,6 +50,9 @@ type Connector struct {
 	CheckedAt   time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+
+	ProjectIDs         []string
+	ExcludedProjectIDs []string
 }
 
 // Input is the editable definition of a connector.
@@ -66,4 +69,7 @@ type Input struct {
 	Auth      Auth
 	ProjectID string
 	Enabled   *bool
+
+	ProjectIDs         []string
+	ExcludedProjectIDs []string
 }

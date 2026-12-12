@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -288,4 +290,13 @@ func TestErrUnknownProvider_MessageIsDescriptive(t *testing.T) {
 	if !strings.Contains(err.Error(), "gitlab") {
 		t.Errorf("error message %q should contain the provider name", err.Error())
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New().resolve("missing")
+	errorstest.RequireOriginStack(t, err, "adapters/tracker/multi")
+	if !errors.Is(err, ErrUnknownProvider) {
+		t.Fatalf("err = %v, want ErrUnknownProvider", err)
+	}
+	errorstest.RequireStackless(t, ErrUnknownProvider)
 }
