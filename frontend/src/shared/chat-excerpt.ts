@@ -74,7 +74,6 @@ export function isFlowchartOnlySnapshot(snapshot: ChatExcerptSnapshot | undefine
 }
 
 export function excerptSizeError(refs: readonly { text: string; snapshot?: ChatExcerptSnapshot }[]): string | undefined {
-	if (refs.length > 8) return "chat.draft.annotationLimit";
 	if (refs.reduce((n, ref) => n + utf8Bytes(ref.text), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptTextLimit";
 	if (refs.reduce((n, ref) => n + utf8Bytes(ref.snapshot?.rawText ?? ""), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptSourceLimit";
 	return undefined;

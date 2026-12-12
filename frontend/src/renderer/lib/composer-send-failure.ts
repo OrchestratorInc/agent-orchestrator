@@ -10,6 +10,7 @@ export const SEND_REJECTION_CODES = [
 	"TASK_CREATE_FAILED",
 	// An archived chat could not be restored, so its message was never sent.
 	"SESSION_RESTORE_FAILED",
+	// Only older daemons still send CHAT_ANNOTATION_LIMIT.
 	"CHAT_FILE_REFERENCE_INVALID", "CHAT_ANNOTATION_LIMIT", "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED",
 	// Cloud validation failures reject the request before durable acceptance.
 	"validation_error",
@@ -56,7 +57,6 @@ type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
  * API's own code from `SEND_REJECTION_CODES` instead.
  */
 export const COMPOSER_FAILURE_CODES = [
-	"ANNOTATION_LIMIT",
 	"MENTION_LIMIT",
 	"EXCERPT_TOO_LONG",
 	"MESSAGE_TOO_LONG",

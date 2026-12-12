@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -69,5 +71,79 @@ func TestExcerptDeliveryFallsBackToReferenceText(t *testing.T) {
 	if len(msg.Content) != 0 || !strings.Contains(msg.Text, "---\nselected words\n---") ||
 		strings.Contains(msg.Text, "Full paired turn") {
 		t.Fatalf("delivery = %q", msg.Text)
+	}
+}
+
+// excerptSourceStore serves only the transcript reads excerpt hydration makes.
+type excerptSourceStore struct {
+	Store
+	messages        []domain.ConversationMessage
+	turns           map[string]domain.ConversationTurn
+	transcriptReads int
+	turnReads       int
+}
+
+func (s *excerptSourceStore) ConversationMessages(context.Context, string) ([]domain.ConversationMessage, error) {
+	s.transcriptReads++
+	return s.messages, nil
+}
+
+func (s *excerptSourceStore) TurnByID(_ context.Context, id string) (domain.ConversationTurn, error) {
+	s.turnReads++
+	return s.turns[id], nil
+}
+
+func TestLegacyExcerptsHaveNoCountCapAndCopyEachSourceTurnOnceWithinBudget(t *testing.T) {
+	st := &excerptSourceStore{turns: map[string]domain.ConversationTurn{}}
+	long := strings.Repeat("x", 3*maxExcerptPairedTextBytes)
+	var refs []ports.ChatExcerptReference
+	for i := range 20 {
+		turnID := fmt.Sprintf("turn-%d", i)
+		answerID := fmt.Sprintf("answer-%d", i)
+		st.turns[turnID] = domain.ConversationTurn{ID: turnID, ConversationID: "conversation", State: domain.TurnStateCompleted}
+		st.messages = append(st.messages,
+			domain.ConversationMessage{ID: fmt.Sprintf("question-%d", i), TurnID: turnID, Role: domain.MessageRoleUser, Text: long},
+			domain.ConversationMessage{ID: answerID, TurnID: turnID, Role: domain.MessageRoleAssistant, Revision: 1, Text: fmt.Sprintf("Answer %d. %s", i, long)},
+		)
+		refs = append(refs,
+			ports.ChatExcerptReference{ConversationID: "conversation", MessageID: answerID, Revision: 1, Text: fmt.Sprintf("Answer %d.", i)},
+			ports.ChatExcerptReference{ConversationID: "conversation", MessageID: answerID, Revision: 1, Text: "xxxx"},
+		)
+	}
+	c := &Controller{conversation: domain.ConversationRecord{ID: "conversation"}, store: st}
+	msg := ports.ChatUserMessage{Text: "compare these", Excerpts: refs}
+	if err := hydrateExcerptReferences(context.Background(), c, &msg); err != nil {
+		t.Fatalf("40 excerpts rejected: %v", err)
+	}
+	if len(msg.Content) != len(refs) {
+		t.Fatalf("hydrated %d of %d excerpts", len(msg.Content), len(refs))
+	}
+	if st.transcriptReads != 1 || st.turnReads != 20 {
+		t.Fatalf("transcript reads = %d, turn reads = %d; want 1 and one per distinct turn", st.transcriptReads, st.turnReads)
+	}
+	turnBytes := 2 * len(truncateExcerptContext(long))
+	paired, withContext := 0, 0
+	for i, block := range msg.Content {
+		size := len(block.Excerpt.UserMessage) + len(block.Excerpt.AssistantMessage)
+		if size == 0 {
+			continue
+		}
+		if i%2 == 1 {
+			t.Fatalf("excerpt %d repeated its source turn", i)
+		}
+		withContext++
+		paired += size
+	}
+	if want := maxExcerptPairedTotalBytes / turnBytes; withContext != want || paired > maxExcerptPairedTotalBytes {
+		t.Fatalf("turns with context = %d (%d bytes), want %d within %d bytes", withContext, paired, want, maxExcerptPairedTotalBytes)
+	}
+	delivery := excerptDeliveryMessage(msg)
+	if got := strings.Count(delivery.Text, "Full paired turn"); got != withContext {
+		t.Fatalf("delivered %d paired turns, want %d", got, withContext)
+	}
+	for i := range 20 {
+		if !strings.Contains(delivery.Text, fmt.Sprintf("Selected text:\n---\nAnswer %d.\n---", i)) {
+			t.Fatalf("selection %d missing from delivery", i)
+		}
 	}
 }
