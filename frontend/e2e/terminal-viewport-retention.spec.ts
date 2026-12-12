@@ -90,7 +90,7 @@ function activeViewport(page: Page): Locator {
 
 function activeBufferAtBottom(page: Page): Promise<boolean> {
 	return activeTerminal(page)
-		.locator("[aria-label='Session terminal']")
+		.locator(".terminal-xterm-host")
 		.evaluate((element) => {
 			const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest;
 			return Boolean(terminal && terminal.buffer.active.viewportY === terminal.buffer.active.baseY);
@@ -113,7 +113,7 @@ async function observeNextReveal(container: Locator): Promise<void> {
 		state.__aoRevealSamples = samples;
 		state.__aoRevealFrames = framePhases;
 		const captureVisibleSample = () => {
-			const host = element.querySelector<HTMLElement>("[aria-label='Session terminal']");
+			const host = element.querySelector<HTMLElement>(".terminal-xterm-host");
 			const viewport = host?.querySelector<HTMLElement>(".xterm-viewport");
 			const terminal = (host as (HTMLElement & { __aoXtermForTest?: TestXterm }) | null)
 				?.__aoXtermForTest;
@@ -259,7 +259,7 @@ test.describe("retained terminal viewport", () => {
 			.toBeGreaterThan(500);
 
 		await activeTerminal(page)
-			.locator("[aria-label='Session terminal']")
+			.locator(".terminal-xterm-host")
 			.evaluate((element) => element.setAttribute("data-six-session-instance", "a"));
 
 		for (const session of [sessionB, sessionC, sessionD, sessionE, sessionF]) {
@@ -280,7 +280,7 @@ test.describe("retained terminal viewport", () => {
 		await observeNextReveal(parkedA);
 
 		await openSession(page, sessionA.title);
-		await expect(activeTerminal(page).locator("[aria-label='Session terminal']")).toHaveAttribute(
+		await expect(activeTerminal(page).locator(".terminal-xterm-host")).toHaveAttribute(
 			"data-six-session-instance",
 			"a",
 		);
@@ -317,7 +317,7 @@ test.describe("retained terminal viewport", () => {
 			.poll(async () => (await muxStats(page)).resizes[handleB]?.length ?? 0)
 			.toBeGreaterThan(bResizesBeforeGridChange);
 		const fontSizeBefore = await activeTerminal(page)
-			.locator("[aria-label='Session terminal']")
+			.locator(".terminal-xterm-host")
 			.evaluate((element) =>
 				(element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!.options.fontSize,
 			);
@@ -480,7 +480,7 @@ test.describe("retained terminal viewport", () => {
 		await page.mouse.wheel(0, -1_400);
 		await expect.poll(() => activeBufferAtBottom(page)).toBe(false);
 		const retainedSelection = await activeTerminal(page)
-			.locator("[aria-label='Session terminal']")
+			.locator(".terminal-xterm-host")
 			.evaluate((element) => {
 				const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
 				terminal.selectLines(125, 125);
@@ -542,7 +542,7 @@ test.describe("retained terminal viewport", () => {
 		await expect(page.getByTestId("terminal-replay-cover")).toHaveCount(0);
 		await expect(activeViewport(page)).toHaveAttribute("data-reconnect-instance", "a");
 		const afterReconnectSelection = await activeTerminal(page)
-			.locator("[aria-label='Session terminal']")
+			.locator(".terminal-xterm-host")
 			.evaluate((element) => {
 				const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
 				return terminal.getSelection();
@@ -584,7 +584,7 @@ test.describe("retained terminal viewport", () => {
 		}, handleA);
 		await expect
 			.poll(() =>
-				parkedA.locator("[aria-label='Session terminal']").evaluate((element) => {
+				parkedA.locator(".terminal-xterm-host").evaluate((element) => {
 					const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
 					return terminal.buffer.active.baseY;
 				}),
@@ -594,7 +594,7 @@ test.describe("retained terminal viewport", () => {
 		await observeNextReveal(parkedA);
 		await openSession(page, sessionA.title);
 		const restored = await activeTerminal(page)
-			.locator("[aria-label='Session terminal']")
+			.locator(".terminal-xterm-host")
 			.evaluate((element) => {
 				const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
 				return {

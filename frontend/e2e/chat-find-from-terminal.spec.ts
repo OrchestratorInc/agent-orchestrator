@@ -178,7 +178,7 @@ test("custom Ctrl+J opens chat Find before xterm can receive the key @T0 @TRM", 
 			{ key: "j", ctrl: true, meta: false, shift: false, alt: false },
 		]);
 	});
-	const input = shell.getByRole("textbox", { name: "Terminal input" });
+	const input = shell.getByRole("textbox", { name: "Shell terminal" });
 	await input.evaluate((node) => {
 		node.setAttribute("data-test-received-keys", "");
 		node.addEventListener("keydown", (event) => {
