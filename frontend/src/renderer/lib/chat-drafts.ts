@@ -159,6 +159,14 @@ export interface ChatInlineEditDelivery {
 
 export type ChatDraftInlineEditInput = Omit<ChatDraftInlineEdit, "revision">;
 
+export type ElicitationDraftValue = string | number | boolean | string[];
+
+export interface ChatElicitationDraft {
+	requestId: string;
+	values: Record<string, ElicitationDraftValue>;
+	activeQuestion: number;
+}
+
 export interface ChatSessionDraft {
 	schemaVersion: typeof CHAT_DRAFT_SCHEMA_VERSION;
 	sessionId: string;
@@ -184,6 +192,8 @@ export interface ChatSessionDraft {
 	inlineEdit?: ChatDraftInlineEdit;
 	/** Durable delivery journal for an inline branch edit. */
 	inlineEditDelivery?: ChatInlineEditDelivery;
+	/** Unsent form answers and step progress for pending agent questions, keyed by requestId. */
+	elicitations?: Record<string, ChatElicitationDraft>;
 }
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -860,6 +870,31 @@ function isFileReference(value: unknown): value is ChatFileReference {
   ref.lines.every(row => row && typeof row.text === "string" && ["context", "add", "del"].includes(row.kind));
 }
 
+function isElicitationDraftValue(value: unknown): value is ElicitationDraftValue {
+	return (
+		typeof value === "string" ||
+		typeof value === "number" ||
+		typeof value === "boolean" ||
+		(Array.isArray(value) && value.every((item) => typeof item === "string"))
+	);
+}
+
+function isElicitationDraft(value: unknown): value is ChatElicitationDraft {
+	if (!value || typeof value !== "object") return false;
+	const draft = value as Partial<ChatElicitationDraft>;
+	if (typeof draft.requestId !== "string" || draft.requestId.length === 0) return false;
+	if (!Number.isSafeInteger(draft.activeQuestion) || (draft.activeQuestion ?? -1) < 0) return false;
+	if (!draft.values || typeof draft.values !== "object" || Array.isArray(draft.values)) return false;
+	return Object.values(draft.values).every(isElicitationDraftValue);
+}
+
+function isElicitationDraftMap(value: unknown): value is Record<string, ChatElicitationDraft> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	return Object.entries(value).every(
+		([key, entry]) => key.length > 0 && isElicitationDraft(entry) && entry.requestId === key,
+	);
+}
+
 function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is ChatSessionDraft {
 	if (!value || typeof value !== "object") return false;
 	const draft = value as Partial<ChatSessionDraft>;
@@ -898,7 +933,8 @@ function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is Cha
 			(draft.queuedEdit.saving === undefined || typeof draft.queuedEdit.saving === "boolean")
 		)) &&
 		(draft.inlineEdit === undefined || isInlineEdit(draft.inlineEdit)) &&
-		(draft.inlineEditDelivery === undefined || isInlineEditDelivery(draft.inlineEditDelivery))
+		(draft.inlineEditDelivery === undefined || isInlineEditDelivery(draft.inlineEditDelivery)) &&
+		(draft.elicitations === undefined || isElicitationDraftMap(draft.elicitations))
 	);
 }
 
@@ -983,7 +1019,8 @@ function hasContent(draft: ChatSessionDraft): boolean {
 		Boolean(draft.unsent) ||
 		Boolean(draft.queuedEdit) ||
 		Boolean(draft.inlineEdit) ||
-		Boolean(draft.inlineEditDelivery)
+		Boolean(draft.inlineEditDelivery) ||
+		Boolean(draft.elicitations && Object.keys(draft.elicitations).length > 0)
 	);
 }
 
@@ -1745,4 +1782,58 @@ export function clearAcceptedChatComposer(
 	return result.ok
 		? { ok: true, cleared: true, draft: result.draft }
 		: { ok: false, cleared: false, draft: current };
+}
+
+export function readChatElicitationDraft(
+	scope: ChatDraftScopeInput,
+	requestId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): ChatElicitationDraft | undefined {
+	if (!requestId) return undefined;
+	return readChatSessionDraft(scope, storage).elicitations?.[requestId];
+}
+
+export function writeChatElicitationDraft(
+	scope: ChatDraftScopeInput,
+	elicitation: ChatElicitationDraft | undefined,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	return mutateDraft(
+		scope,
+		(draft) => {
+			const next = { ...draft };
+			if (elicitation) {
+				next.elicitations = {
+					...draft.elicitations,
+					[elicitation.requestId]: elicitation,
+				};
+			} else {
+				delete next.elicitations;
+			}
+			return next;
+		},
+		storage,
+	);
+}
+
+export function clearChatElicitationDraft(
+	scope: ChatDraftScopeInput,
+	requestId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftClearResult {
+	if (!requestId) return { ok: true, cleared: false, draft: readChatSessionDraft(scope, storage) };
+	const loaded = loadChatSessionDraft(scope, storage);
+	if (!loaded.ok) return { ok: false, cleared: false, draft: loaded.draft };
+	if (!loaded.draft.elicitations?.[requestId]) {
+		return { ok: true, cleared: false, draft: loaded.draft };
+	}
+	const nextElicitations = { ...loaded.draft.elicitations };
+	delete nextElicitations[requestId];
+	const next = { ...loaded.draft };
+	if (Object.keys(nextElicitations).length > 0) next.elicitations = nextElicitations;
+	else delete next.elicitations;
+	const result = persistDraft(next, storage);
+	return result.ok
+		? { ok: true, cleared: true, draft: result.draft }
+		: { ok: false, cleared: false, draft: loaded.draft };
 }
