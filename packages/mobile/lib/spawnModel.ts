@@ -152,7 +152,7 @@ function familyMenuModels(models: readonly AgentModelInfo[], selected: string, l
 }
 
 function modelFamilies(models: readonly AgentModelInfo[]): ModelFamily[] {
-	return groupModelsByVendor(collapseModelVariants(models.map(({ id, label }) => ({ id, label }))));
+	return groupModelsByVendor(collapseModelVariants(models.map(({ id, label, efforts, defaultEffort }) => ({ id, label, efforts, defaultEffort }))));
 }
 
 export function variantEffortModel(harness: string, models: readonly AgentModelInfo[], modelId: string | undefined): AgentModelInfo | undefined {

@@ -181,10 +181,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
 	// Cursor lists one id per model setting; each model shows once and switches all its variants.
 	const families = listsModelVariants(agentId) ? collapseModelVariants(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
-	const familyIds = new Map(families?.map((family) => [family.id, family.variants.map((variant) => variant.id)]));
+	const familyIds = new Map(families?.map((family) => [family.id, [...new Set(family.variants.map((variant) => variant.source))]]));
 	const idsOf = (id: string) => familyIds.get(id) ?? [id];
 	const providerModels = families
-		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
+		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.source)!, id: family.id, label: family.label, efforts: family.efforts }))
 		: claude ? [...claude.current, ...claude.other] : catalogModels;
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch

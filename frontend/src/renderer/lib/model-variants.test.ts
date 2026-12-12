@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { collapseModelVariants, findModelVariant, groupModelsByVendor, modelGroupLabel, pickModelVariant, providerQualifiedChoice, readableModelLabel } from "./model-variants";
+import { collapseModelVariants, findModelVariant, groupModelsByVendor, modelEffortVariantId, modelGroupLabel, pickModelVariant, providerQualifiedChoice, readableModelLabel, splitVariantEffort } from "./model-variants";
 
 // Shapes taken from a real Cursor catalog.
 const catalog = [
@@ -173,5 +173,39 @@ describe("providerQualifiedChoice", () => {
 	it.each(["opencode", "opencode-v2"])("preserves %s's own provider grouping", (harness) => {
 		const choice = { value: "opencode-go/deepseek-v4-flash", name: "DeepSeek V4 Flash", group: "go", groupName: "OpenCode Go" };
 		expect(providerQualifiedChoice(choice, harness)).toBe(choice);
+	});
+});
+
+describe("a catalog the daemon already folded", () => {
+	const folded = [
+		{ id: "auto", label: "Auto" },
+		{ id: "claude-4.6-opus-thinking", label: "Claude Opus 4.6 Thinking", efforts: ["high", "max"], defaultEffort: "high" },
+		{ id: "claude-4.6-opus", label: "Claude Opus 4.6", efforts: ["high"], defaultEffort: "high" },
+		{ id: "gpt-5.5", label: "GPT-5.5", efforts: ["medium", "xhigh"], defaultEffort: "medium" },
+		{ id: "gpt-5.5-fast", label: "GPT-5.5 Fast", efforts: ["xhigh"], defaultEffort: "xhigh" },
+	];
+	const families = collapseModelVariants(folded);
+	const family = (id: string) => families.find((entry) => entry.id === id)!;
+
+	it("offers each listed effort once, named as the agent takes it, without folding the efforts again", () => {
+		expect(families.map((entry) => entry.label)).toEqual(["Auto", "Claude Opus 4.6", "GPT-5.5"]);
+		expect(family("claude-4.6-opus").efforts).toEqual(["high", "max"]);
+		expect(family("claude-4.6-opus").hasThinkingChoice).toBe(true);
+		expect(family("claude-4.6-opus").defaultVariant.id).toBe("claude-4.6-opus-high");
+		expect(pickModelVariant(family("gpt-5.5"), { effort: "xhigh", fast: true })).toMatchObject({ id: "gpt-5.5-xhigh-fast", source: "gpt-5.5-fast" });
+		expect(family("gpt-5.5").defaultVariant).toMatchObject({ id: "gpt-5.5-medium", source: "gpt-5.5" });
+	});
+
+	it("finds a session saved on the agent's own variant id", () => {
+		expect(findModelVariant(families, "claude-4.6-opus-max-thinking")?.variant.id).toBe("claude-4.6-opus-thinking-max");
+		expect(findModelVariant(families, "gpt-5.5-extra-high")?.variant.id).toBe("gpt-5.5-xhigh");
+		expect(findModelVariant(families, "gpt-5.5")?.variant.id).toBe("gpt-5.5-medium");
+	});
+
+	it("reads efforts as the daemon does", () => {
+		expect(splitVariantEffort("gpt-5.5-extra-high-fast")).toEqual({ base: "gpt-5.5-fast", effort: "xhigh" });
+		expect(splitVariantEffort("gpt-5.1-codex-max")).toEqual({ base: "gpt-5.1-codex-max" });
+		expect(splitVariantEffort("qwen3-max")).toEqual({ base: "qwen3-max" });
+		expect(modelEffortVariantId("gemini-4-neon", "high")).toBe("gemini-4-neon-high");
 	});
 });

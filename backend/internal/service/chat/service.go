@@ -3082,7 +3082,7 @@ func listModels(ctx context.Context, controller *Controller) ([]ports.ChatModel,
 	if err != nil {
 		return nil, controller.Settings(), err
 	}
-	return models, controller.Settings(), nil
+	return ports.CollapseChatModelEffortVariants(models), controller.Settings(), nil
 }
 
 // ConfigOptions reports the provider's live session controls. Unlike AO's

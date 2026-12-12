@@ -157,11 +157,11 @@ export function AgentModelCombobox({
 	const explicitModel = isConcreteModelID(value) ? value : "";
 	// Cursor lists one id per model setting: each model shows once, but the variant's id is saved.
 	const families = useMemo(
-		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels.map((model) => ({ id: model.id, label: model.label }))) : undefined),
+		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels) : undefined),
 		[agentId, concreteModels],
 	);
 	const listedModels = useMemo(() => families
-		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, provider: family.group }))
+		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.source)!, id: family.id, label: family.label, provider: family.group }))
 		: concreteModels, [concreteModels, families]);
 	const { selected: effortModel, invalidEffort } = useModelTuning({
 		models: concreteModels,

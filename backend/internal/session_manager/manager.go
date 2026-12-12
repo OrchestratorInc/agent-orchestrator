@@ -39,6 +39,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/modelvariants"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -2084,6 +2085,58 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
+	resolved, err := m.resolveAgentModelAndEffort(ctx, cfg, project)
+	// A Chat session's ACP server takes the model and its effort as separate settings.
+	if err != nil || !listsEffortVariants(cfg.Harness) || cfg.RequestedMode == domain.SessionModeChat {
+		return resolved, err
+	}
+	return m.effortVariantConfig(ctx, cfg, resolved), nil
+}
+
+// listsEffortVariants reports a harness whose CLI lists one model id per
+// reasoning effort. Its catalog API folds them into one model with efforts.
+func listsEffortVariants(harness domain.AgentHarness) bool {
+	return harness == domain.HarnessAgy || harness == domain.HarnessCursor
+}
+
+// effortVariantConfig maps a folded catalog model and effort back to the
+// variant id the agent's CLI accepts ("gemini-4-neon" at high is
+// "gemini-4-neon-high"). A variant id an older client sends passes through.
+func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) ports.AgentConfig {
+	model, effort := strings.TrimSpace(resolved.Model), strings.TrimSpace(resolved.Effort)
+	if model == "" && effort == "" {
+		return resolved
+	}
+	var catalog ports.AgentModelCatalog
+	err := errors.New("model catalog is unavailable")
+	if m.modelCatalog != nil {
+		catalog, err = m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	}
+	if err != nil {
+		// Without a catalog only an effort the caller chose is folded into the id.
+		if cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "" {
+			resolved.Model = modelvariants.Compose(model, effort)
+		}
+		return resolved
+	}
+	if model == "" {
+		for _, item := range catalog.Models {
+			if item.IsDefault && len(item.EffortVariants) > 0 {
+				model = item.ID
+				break
+			}
+		}
+		if model == "" {
+			return resolved
+		}
+	}
+	if variant, ok := ports.ModelEffortVariant(catalog, model, effort); ok {
+		resolved.Model = variant
+	}
+	return resolved
+}
+
+func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
 	resolved := applySpawnAgentConfig(base, requested)
@@ -2096,7 +2149,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// in the spawn request) is explicit and still validated, so an unsupported
 	// choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
-		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP || cfg.Harness == domain.HarnessOpenInterpreter)
+		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
+			cfg.Harness == domain.HarnessOpenInterpreter || listsEffortVariants(cfg.Harness))
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {

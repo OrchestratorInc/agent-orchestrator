@@ -311,4 +311,14 @@ describe("menus of agents that list a model per effort", () => {
 		expect(modelVariantAtEffort(AGY, "claude-opus-5-5-medium", "low")).toBe("claude-opus-5-5-low");
 		expect(modelVariantAtEffort(AGY, "gemini-4-neon-high", "xhigh")).toBe("gemini-4-neon-xhigh");
 	});
+
+	it("reads a list the daemon already folded the same way", () => {
+		const folded = [
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+			{ id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		];
+		expect(variantEffortModel("agy", folded, "gemini-4-neon-low")).toEqual({ id: "gemini-4-neon-low", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "low" });
+		expect(modelVariantAtEffort(folded, "gemini-4-neon-high", "xhigh")).toBe("gemini-4-neon-xhigh");
+		expect(menuModels(folded, "claude-opus-5-5-low", MENU_MODEL_LIMIT, "agy").models.map((model) => model.id)).toEqual(["claude-opus-5-5-low"]);
+	});
 });

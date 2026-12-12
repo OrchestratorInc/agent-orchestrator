@@ -153,6 +153,9 @@ export interface PickerModel {
 	aliases?: string[];
 	/** Why the row cannot be picked now (the installed agent CLI is too old); shown under its name. */
 	unavailableReason?: string;
+	/** The reasoning levels a model the daemon folded from per-effort entries offers. */
+	efforts?: string[];
+	defaultEffort?: string;
 }
 
 /** A row of the model list: a model, or an agent that is not set up, with why. */
@@ -218,7 +221,7 @@ function variantSource(
 		// unless that variant cannot run now.
 		models: families.map((entry) => ({
 			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
-			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable.has(id)),
+			aliases: entry.variants.filter((candidate) => !unavailable.has(candidate.source)).map((candidate) => candidate.id),
 		})),
 		modelId: family?.id,
 		sendId: variant?.id,
@@ -228,7 +231,7 @@ function variantSource(
 			if (next) return onPick(next.defaultVariant, next.label);
 			// A variant's own id picks that variant, where it can run.
 			const found = unavailable.has(id) ? undefined : findModelVariant(families, id);
-			if (found) onPick(found.variant, found.family.label);
+			if (found && !unavailable.has(found.variant.source)) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
 		effort: variant?.effort,
@@ -1140,6 +1143,8 @@ function otherAgentSource(
 			group: modelGroupLabel(model.provider, harness),
 			hint: model.isDefault ? "default" : undefined,
 			unavailableReason: model.unavailableReason,
+			efforts: model.efforts,
+			defaultEffort: model.defaultEffort,
 		})));
 	if (listsModelVariants(harness)) {
 		// With no model picked, the agent's default is shown as chosen; it is what starts.
