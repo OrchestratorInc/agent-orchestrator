@@ -268,6 +268,15 @@ func (f *prFixture) prURL() string {
 // Tests
 // ---------------------------------------------------------------------------
 
+func TestParseRepositoryPathOnly(t *testing.T) {
+	if _, ok := parseGitHubRepo("group/project"); !ok {
+		t.Fatal("expected a bare owner/repo to resolve to GitHub")
+	}
+	if repo, ok := parseGitHubRepo("git-service@git.example.test:group/project.git"); ok {
+		t.Fatalf("treated an SCP remote as a GitHub path: %+v", repo)
+	}
+}
+
 func TestParsePRURL(t *testing.T) {
 	cases := []struct {
 		name       string

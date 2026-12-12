@@ -1069,7 +1069,7 @@ func parseGitHubRepo(remote string) (ports.SCMRepo, bool) {
 		owner, name, ok := splitOwnerRepo(parts[1])
 		return makeGitHubRepo(host, owner, name), ok && isGitHubHost(host)
 	}
-	if !strings.Contains(raw, "://") && strings.Count(strings.Trim(raw, "/"), "/") == 1 {
+	if !strings.Contains(raw, ":") && strings.Count(strings.Trim(raw, "/"), "/") == 1 {
 		owner, name, ok := splitOwnerRepo(raw)
 		return makeGitHubRepo("github.com", owner, name), ok
 	}
