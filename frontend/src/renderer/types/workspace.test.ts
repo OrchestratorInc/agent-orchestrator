@@ -36,6 +36,7 @@ describe("trackerIssueLink", () => {
 		["acme/project#42", "https://github.com/acme/project.git", "https://github.com/acme/project/issues/42", "acme/project", 42],
 		["https://github.com/acme/project/issues/42", undefined, "https://github.com/acme/project/issues/42", "acme/project", 42],
 		["https://gitlab.com/group/sub/repo/-/issues/7", undefined, "https://gitlab.com/group/sub/repo/-/issues/7", "group/sub/repo", 7],
+		["https://gitlab.com/group/sub/repo/-/issues/incident/7", undefined, "https://gitlab.com/group/sub/repo/-/issues/incident/7", "group/sub/repo", 7],
 		["acme/project#42", "git@github.com:acme/project.git", "https://github.com/acme/project/issues/42", "acme/project", 42],
 		["group/sub/repo#7", "https://gitlab.com:8443/group/sub/repo.git", "https://gitlab.com:8443/group/sub/repo/-/issues/7", "group/sub/repo", 7],
 	])("links manual issue %s with repository %s", (issueId, repository, url, repo, number) => {
@@ -66,6 +67,11 @@ describe("trackerIssueLink", () => {
 		["https://gitlab.local:8443/group/repo/-/issues/7", "https://gitlab.local/group/repo.git"],
 		["https://github.com/acme/project/-/issues/42", undefined],
 		["https://gitlab.com/group/repo/issues/7", undefined],
+		["https://github.com/acme/project/issues/incident/42", undefined],
+		["https://gitlab.com/group/repo/-/issues/incident/", undefined],
+		["https://gitlab.com/group/repo/-/issues/incident/incident/7", undefined],
+		["https://gitlab.com/group/repo/-/issues/incident/-/issues/incident/5", undefined],
+		["https://gitlab.com/group/repo/-/issues/-/issues/5", undefined],
 	])("leaves issue URL %s unlinked with repository %s", (issueId, repository) => {
 		expect(trackerIssueLink(issueId, repository, "gitlab")).toBeUndefined();
 	});
@@ -76,6 +82,10 @@ describe("trackerIssueLink", () => {
 			repo: "group/repo",
 			url: "https://gitlab.local:8443/group/repo/-/issues/7",
 		});
+	});
+
+	it("links an incident URL on the project's own self-hosted forge", () => {
+		expect(trackerIssueLink("https://gitlab.local:8443/group/repo/-/issues/incident/7", "https://gitlab.local:8443/group/repo.git", "gitlab")?.url).toBe("https://gitlab.local:8443/group/repo/-/issues/incident/7");
 	});
 
 	it("uses the known web origin for an SSH port", () => {
