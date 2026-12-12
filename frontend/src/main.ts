@@ -77,7 +77,7 @@ import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
 import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
-import { launchCommand } from "./main/launch-command";
+import { editorHandoffEnv, launchCommand } from "./main/launch-command";
 import { createLaunchTiming } from "./main/launch-timing";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
@@ -1974,9 +1974,10 @@ async function openFileInDefaultBrowser(filePath: string): Promise<void> {
 	await shell.openExternal(pathToFileURL(filePath).toString());
 }
 
+const editorEnv = editorHandoffEnv(process.platform, process.env);
 const editorHandoff = createEditorHandoff({
 	platform: process.platform,
-	env: process.env,
+	env: editorEnv,
 	homeDir: os.homedir(),
 	resolveWorkspace: resolveSessionWorkspaceForDesktop,
 	resolveArtifactDir: resolveSessionArtifactDirForDesktop,
@@ -1984,7 +1985,7 @@ const editorHandoff = createEditorHandoff({
 	writePreference: async (editorId) => {
 		await writeEditorPreference(editorStateDir(), editorId);
 	},
-	launch: (command, args, cwd) => launchCommand(command, args, cwd),
+	launch: (command, args, cwd) => launchCommand(command, args, cwd, { env: editorEnv }),
 	openDirectory: async (workspacePath) => {
 		const error = await shell.openPath(workspacePath);
 		if (error) throw new Error(error);
