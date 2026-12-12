@@ -235,8 +235,14 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 const ORIGIN_REPORT_COLLAPSE_AT = 600;
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
 
+function reportPreviewPrefix(text: string): string {
+	const limit = ORIGIN_REPORT_PREVIEW_LENGTH;
+	const splitsSurrogatePair = (text.codePointAt(limit - 1) ?? 0) > 0xffff;
+	return text.slice(0, splitsSurrogatePair ? limit - 1 : limit);
+}
+
 function originReportPreview(text: string): string {
-	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH);
+	const cut = reportPreviewPrefix(text);
 	const lastCompleteLine = cut.lastIndexOf("\n");
 	const preview = lastCompleteLine > 0 ? cut.slice(0, lastCompleteLine) : cut;
 	return `${preview.trimEnd()}…`;
@@ -247,7 +253,7 @@ function originReportPreview(text: string): string {
  * leaves open is closed, so the rest of the preview is not read as code.
  */
 export function markdownPreview(text: string): string {
-	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd();
+	const cut = reportPreviewPrefix(text).trimEnd();
 	// A fence closes only on a run of its own marker, at least as long, with nothing
 	// after it but spaces; a ``` inside a ~~~~ block, say, is code.
 	let open: string | undefined;
