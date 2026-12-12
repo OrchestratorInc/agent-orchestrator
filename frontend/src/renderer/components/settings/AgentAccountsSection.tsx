@@ -5,7 +5,7 @@ import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
 import type { AgentAccountColor } from "../../hooks/useAgentAccounts";
 import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../hooks/useAgentEndpoint";
-import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type ManagedAgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { baseUrlForHost } from "../../lib/host-clients";
@@ -40,7 +40,7 @@ const API_KEY_METHOD = "env_ANTHROPIC_API_KEY";
 
 /** The harness's sign-in methods that add an account, and those that sign a
  * saved account of each kind in again; a method always makes its own kind. */
-const accountMethods: Record<AgentAccountProvider, { add: string[] } & Partial<Record<AccountKind, string[]>>> = {
+const accountMethods: Record<ManagedAgentAccountProvider, { add: string[] } & Partial<Record<AccountKind, string[]>>> = {
 	claude: {
 		add: ["browser", "console", "sso", "setup_token", API_KEY_METHOD],
 		subscription: ["browser", "sso"], metered: ["console"], setup_token: ["setup_token"], api_key: [API_KEY_METHOD],
@@ -72,7 +72,7 @@ export type CliLoginControls = {
  * are the harness's own sign-in methods; adding an account or signing one in
  * again offers those that suit it in the same panel, instead of a terminal. */
 export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostId, loginMethods, customEndpoint, signInBlocked = false }: {
-	provider: AgentAccountProvider;
+	provider: ManagedAgentAccountProvider;
 	cliLogin?: CliLoginControls;
 	hostId?: string;
 	loginMethods?: LoginMethod[];
