@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // kiloImportID mirrors v7.8.16 packages/opencode/src/id/id.ts:45-74 and

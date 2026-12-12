@@ -8,7 +8,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Completion belongs to the database it describes. Pure SQL triggers also work

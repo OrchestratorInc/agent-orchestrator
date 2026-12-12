@@ -6,9 +6,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // PRWriter records the PR facts a PR observation carries. The pr table's own DB

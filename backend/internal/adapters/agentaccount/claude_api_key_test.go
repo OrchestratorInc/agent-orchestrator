@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // Approving a key records only its last 20 characters, as Claude Code does,

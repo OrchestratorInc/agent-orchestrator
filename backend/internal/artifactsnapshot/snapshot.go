@@ -34,8 +34,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	previewutil "github.com/OrchestratorInc/agent-orchestrator/backend/internal/preview"
 )
 
 const (

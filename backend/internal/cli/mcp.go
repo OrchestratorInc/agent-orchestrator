@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mcpserver"
 )
 
 // `ao mcp` serves mcpserver's tools to an agent started outside the app, and

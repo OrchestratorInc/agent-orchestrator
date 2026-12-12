@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-export const GO_MODULE = 'github.com/aoagents/agent-orchestrator/backend';
+export const GO_MODULE = 'github.com/OrchestratorInc/agent-orchestrator/backend';
 
 export const DEDICATED_STORAGE_PACKAGES = [
   './internal/storage/sqlite',

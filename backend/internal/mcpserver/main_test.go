@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 )
 
 // The package's tests run as a session started with the design canvas on;

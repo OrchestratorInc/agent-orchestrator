@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 )
 
 // The Task call below is what `cursor-agent acp` 2026.10.16 sends

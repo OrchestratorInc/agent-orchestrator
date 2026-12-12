@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the

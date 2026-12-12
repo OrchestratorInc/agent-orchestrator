@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	codexreview "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/codex"
-	opencodev2review "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	codexreview "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/reviewer/codex"
+	opencodev2review "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/providerkeys"
+	sessionmanager "github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager"
 )
 
 type fakeReviewer struct {

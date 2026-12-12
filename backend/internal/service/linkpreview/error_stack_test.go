@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 type failingTransport struct{ err error }

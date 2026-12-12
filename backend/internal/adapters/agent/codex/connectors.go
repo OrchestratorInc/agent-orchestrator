@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // ConnectorArgs returns the config overrides that give Codex the tool servers; the token goes in the environment.

@@ -8,7 +8,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/helpererrors"
 )
 
 func TestCaptureHelperRecordSendsTheHelperOriginStack(t *testing.T) {
@@ -22,8 +22,8 @@ func TestCaptureHelperRecordSendsTheHelperOriginStack(t *testing.T) {
 		V: 1, Process: helpererrors.ProcessChatHost, Kind: helpererrors.KindExit, ErrorType: "filesystem",
 		At: time.Now(),
 		Frames: []helpererrors.Frame{
-			{Function: "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost.listen", File: "/home/builder/src/backend/internal/adapters/chatdriver/persistenthost/host.go", Line: 41},
-			{Function: "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost.Run", File: "/home/builder/src/backend/internal/adapters/chatdriver/persistenthost/host.go", Line: 12},
+			{Function: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost.listen", File: "/home/builder/src/backend/internal/adapters/chatdriver/persistenthost/host.go", Line: 41},
+			{Function: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost.Run", File: "/home/builder/src/backend/internal/adapters/chatdriver/persistenthost/host.go", Line: 12},
 			{Function: "main.main", File: "/home/builder/src/backend/cmd/ao-chat-host/main.go", Line: 9},
 		},
 	})

@@ -3,7 +3,7 @@ package sessionmanager
 import (
 	"context"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 )
 
 // envCanvas on a chat session's `ao mcp` server makes it offer the canvas tools.

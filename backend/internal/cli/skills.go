@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/skillassets"
 )
 
 func newSkillsCommand() *cobra.Command {

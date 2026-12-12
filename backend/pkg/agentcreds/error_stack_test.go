@@ -17,7 +17,7 @@ func TestErrorCarriesOriginStack(t *testing.T) {
 		t.Fatalf("%T carries no creation stack", err)
 	}
 	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
-	if want := "github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds."; !strings.HasPrefix(frame.Function, want) {
+	if want := "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/agentcreds."; !strings.HasPrefix(frame.Function, want) {
 		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
 	}
 }

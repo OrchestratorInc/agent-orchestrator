@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/inputdelay"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/runtime/inputdelay"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 const (

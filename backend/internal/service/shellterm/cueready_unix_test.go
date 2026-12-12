@@ -13,7 +13,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 )
 
 func TestCueReadinessUsesEffectiveZshEnvironment(t *testing.T) {

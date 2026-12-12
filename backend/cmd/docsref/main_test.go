@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	agents "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
-	chatdrivers "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	agents "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/registry"
+	chatdrivers "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/reviewer"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 func TestReferencesCoverRegistries(t *testing.T) {

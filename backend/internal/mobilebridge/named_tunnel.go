@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // FixedTunnelSource gets this machine's fixed-address tunnel from AO Cloud.

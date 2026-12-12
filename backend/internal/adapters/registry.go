@@ -3,7 +3,7 @@ package adapters
 import (
 	"sort"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Capability identifies a feature an adapter provides, such as running an

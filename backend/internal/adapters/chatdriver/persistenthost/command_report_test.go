@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/helpererrors"
 )
 
 func TestRunCommandLeavesAHelperRecordForTheDaemon(t *testing.T) {

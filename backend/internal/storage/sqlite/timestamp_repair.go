@@ -10,8 +10,8 @@ import (
 
 	modernsqlite "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
 
 // Kept for older builds; a completed pass is no proof an old writer has not
