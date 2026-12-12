@@ -1871,7 +1871,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List Claude Code, Codex, and Agy accounts with their limits
+      summary: List Claude Code, Codex, Agy, and Grok Build accounts with their limits
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}:
@@ -22928,6 +22928,7 @@ components:
           - claude
           - codex
           - agy
+          - grok
           type: string
         sameLoginAs:
           type: string
@@ -37689,6 +37690,7 @@ components:
           - claude
           - codex
           - agy
+          - grok
           type: string
         windows:
           items:

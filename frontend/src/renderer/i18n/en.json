@@ -5470,7 +5470,7 @@
 	"usage.limits.barLabel": "{{window}}: {{value}} used",
 	"usage.limits.resetsIn": "Resets in {{value}}",
 	"usage.limits.empty": "No accounts report limits yet",
-	"usage.limits.emptyBody": "Sign in to Codex, Claude Code, or AGY under Settings → Agents to see their subscription limits.",
+	"usage.limits.emptyBody": "Sign in to Codex, Claude Code, AGY, or Grok Build under Settings → Agents to see their subscription limits.",
 	"usage.limits.openSettings": "Open agent settings",
 	"usage.limits.refreshFailed": "Couldn't refresh limits",
 	"usage.cloudLimits.title": "AO Cloud accounts",

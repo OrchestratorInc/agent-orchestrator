@@ -84,8 +84,10 @@ func accountProvider(agent string) (string, error) {
 		return "codex", nil
 	case "agy":
 		return "agy", nil
+	case "grok":
+		return "grok", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, or grok, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -121,7 +123,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, or grok")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
@@ -152,6 +154,10 @@ func writeAccountList(cmd *cobra.Command, accounts []agentAccount) error {
 			if !account.SignedIn {
 				state = "signed out"
 			}
+		case !account.SignedIn && account.LoggedIn && account.Problem == "":
+			// A login the CLI launches with but that has no subscription, such as an
+			// API key, as Usage > Limits shows it. A login problem keeps "signed out".
+			state = "logged in, no subscription"
 		case !account.SignedIn:
 			state = "signed out"
 		}

@@ -3469,7 +3469,7 @@ func agentOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/accounts", id: "listAgentAccounts", tag: "agents",
-			summary: "List Claude Code, Codex, and Agy accounts with their limits", pathParams: []any{controllers.AgentAccountListQuery{}},
+			summary: "List Claude Code, Codex, Agy, and Grok Build accounts with their limits", pathParams: []any{controllers.AgentAccountListQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.AgentAccountsResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{

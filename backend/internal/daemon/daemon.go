@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	grokagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
@@ -2326,6 +2327,7 @@ func claudeDeviceConfig() (home, globalConfig string) {
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
 	claudeHome, claudeConfig := claudeDeviceConfig()
 	claudePlugin := claudecodeagent.New()
+	grokPlugin := grokagent.New()
 	// A saved agy account shares the computer's own agy folder; without it,
 	// Prepare refuses to set one up.
 	geminiHome, _ := agyagent.GeminiHome(nil)
@@ -2340,6 +2342,15 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
+		&agentaccount.Grok{
+			Binary: grokPlugin.ResolveBinary,
+			Email:  func(context.Context) string { return grokagent.AccountEmail() },
+			// An API key has no plan usage but still launches Grok.
+			HasLogin: func(ctx context.Context) bool {
+				status, err := grokPlugin.AuthStatus(ctx)
+				return err == nil && status.HasCredential()
+			},
+		},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

@@ -354,6 +354,32 @@ func TestForkKeepsTheSourcesAccount(t *testing.T) {
 	}
 }
 
+func TestForkOmitsDeviceOnlyAccountSelection(t *testing.T) {
+	for _, tt := range []struct {
+		harness domain.AgentHarness
+		account string
+		want    string
+	}{
+		{domain.HarnessGrok, "device-grok", ""},
+		{domain.HarnessAgy, "agy-work", "agy-work"},
+		{domain.HarnessCodex, "device-codex", "device-codex"},
+		{domain.HarnessClaudeCode, "claude-work", "claude-work"},
+	} {
+		t.Run(string(tt.harness), func(t *testing.T) {
+			src := source()
+			src.Harness = tt.harness
+			s, sp, _ := newService(src)
+			s.deps.Accounts = fakeAccounts{src.ID: tt.account}
+			if _, err := s.Fork(context.Background(), src.ID, "req-1"); err != nil {
+				t.Fatal(err)
+			}
+			if len(sp.got) != 1 || sp.got[0].RequestedMode != domain.SessionModeChat || sp.got[0].AgentAccountID != tt.want {
+				t.Fatalf("spawn configs = %+v, want chat with account %q", sp.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSessionStillSettingUpIsRefused(t *testing.T) {
 	// A fresh fork has no worktree until its setup finishes; say so rather
 	// than reporting that it isn't a git repository.

@@ -10,6 +10,7 @@ import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransit
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
+export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "grok">;
 export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
@@ -30,11 +31,11 @@ const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAcco
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
 /** The harness whose CLI each account provider signs in. */
-export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy" } as const satisfies Record<AgentAccountProvider, string>;
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", grok: "grok" } as const satisfies Record<AgentAccountProvider, string>;
 
 /** The account a harness signs in with, or null when it has none. */
-export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
-	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider) => agentAccountProviderHarness[provider] === harness) ?? null;
+export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "grok" && agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -57,7 +58,7 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId), refetchInterval: 60_000, enabled });
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY", grok: "Grok Build" };
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 
@@ -186,7 +187,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		refresh: async () => setAccounts(await fetchAgentAccounts(true, hostId)),
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
-		startLogin: async (provider: AgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
+		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
 			unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } })),
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) =>

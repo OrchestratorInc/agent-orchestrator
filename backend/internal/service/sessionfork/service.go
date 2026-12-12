@@ -393,7 +393,10 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		Async:           domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
 		Fork:            plan.spawnFork(),
 	}
-	if s.deps.Accounts != nil {
+	// A device-only provider always uses the computer's own login. Passing its
+	// monitoring account ID as a managed selection would fail chat preflight.
+	provider, hasProvider := domain.AgentAccountProviderFor(plan.source.Harness)
+	if s.deps.Accounts != nil && (!hasProvider || provider.MultiAccount()) {
 		account, err := s.deps.Accounts.SessionAccountID(ctx, plan.source.ID, plan.source.Harness)
 		if err != nil {
 			s.dropSeed(ctx, plan)

@@ -362,7 +362,7 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		view := AccountView{Account: account, Default: account.Provider.MultiAccount() && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -769,7 +769,7 @@ func (s *Service) accounts(ctx context.Context) ([]domain.AgentAccount, error) {
 		device := devices[id]
 		out = append(out, domain.AgentAccount{ID: id, Provider: p, Name: device.Name, Color: device.Color})
 		for _, account := range saved {
-			if account.Provider == p {
+			if p.MultiAccount() && account.Provider == p {
 				out = append(out, account)
 			}
 		}
@@ -793,6 +793,9 @@ func (s *Service) find(ctx context.Context, id string) (domain.AgentAccount, err
 // defaultID is the provider's account for new sessions; the computer's own
 // when none was picked or the picked one was removed.
 func (s *Service) defaultID(ctx context.Context, p domain.AgentAccountProvider) (string, error) {
+	if !p.MultiAccount() {
+		return domain.DeviceAgentAccountID(p), nil
+	}
 	id, ok, err := s.store.GetAgentAccountDefault(ctx, p)
 	if err != nil || !ok {
 		return domain.DeviceAgentAccountID(p), err
@@ -819,7 +822,7 @@ func (s *Service) beingRemoved(id string) bool {
 // polling costs one CLI call per window.
 func (s *Service) DefaultSignIn(ctx context.Context, harness domain.AgentHarness) (identity domain.AgentAccountIdentityCheck, handled bool) {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return identity, false
 	}
 	def, err := s.defaultID(ctx, p)
@@ -874,7 +877,7 @@ func (s *Service) DefaultSignIn(ctx context.Context, harness domain.AgentHarness
 // login.
 func (s *Service) AccountHome(ctx context.Context, harness domain.AgentHarness, accountID string) (string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return "", nil
 	}
 	var account domain.AgentAccount
@@ -896,7 +899,7 @@ func (s *Service) AccountHome(ctx context.Context, harness domain.AgentHarness, 
 // DefaultLaunchEnv gives discovery the account a new task would use, without binding a session.
 func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarness) (map[string]string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return nil, nil
 	}
 	account, err := s.newSessionAccount(ctx, p)
@@ -960,7 +963,7 @@ func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
 // Harnesses without accounts always do.
 func (s *Service) RunsOnComputerLogin(ctx context.Context, harness domain.AgentHarness, accountID string) bool {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return true
 	}
 	if accountID == "" {
@@ -1052,6 +1055,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
+	if !account.Provider.MultiAccount() {
+		return ports.ErrAgentAccountProviderMismatch
+	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err
 	}
@@ -1119,6 +1125,9 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 }
 
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
+	if !p.MultiAccount() {
+		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
+	}
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
 	}
@@ -1480,6 +1489,12 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		}
 		return nil
 	}
+	if !p.MultiAccount() {
+		if accountID != "" && accountID != domain.DeviceAgentAccountID(p) {
+			return ports.ErrAgentAccountProviderMismatch
+		}
+		return nil
+	}
 	if accountID == "" {
 		// A default known to be signed out would start the task signed out, or as
 		// someone else: it starts on another signed-in account instead, and is
@@ -1505,7 +1520,7 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 // CLI again here could only turn a live agent into a rollback.
 func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return ports.ErrAgentAccountProviderMismatch
 	}
 	account, err := s.find(ctx, accountID)
@@ -1529,7 +1544,7 @@ func (s *Service) ValidateAccount(ctx context.Context, harness domain.AgentHarne
 // someone else.
 func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, accountID string) (domain.AgentAccount, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
 	}
 	account, err := s.find(ctx, accountID)
@@ -1649,6 +1664,9 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if !ok || s.providers[p] == nil {
 		return "", ports.ErrAgentAccountProviderMismatch
 	}
+	if !p.MultiAccount() {
+		return "", nil
+	}
 	current, err := s.boundAccount(ctx, id, p)
 	if err != nil {
 		return "", err
@@ -1697,6 +1715,9 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
+	if !p.MultiAccount() {
+		return s.find(ctx, domain.DeviceAgentAccountID(p))
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, err
@@ -1714,6 +1735,10 @@ func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domai
 // SessionAccount is the account a session uses for the provider now: its
 // binding, or the provider's default when it has none or its account is gone.
 func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, bool, error) {
+	if !p.MultiAccount() {
+		account, err := s.find(ctx, domain.DeviceAgentAccountID(p))
+		return account, false, err
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, false, err
@@ -1735,7 +1760,7 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map[domain.AgentAccountProvider]string, error) {
 	out := map[domain.AgentAccountProvider]string{}
 	for _, p := range domain.AgentAccountProviders {
-		if s.providers[p] == nil {
+		if s.providers[p] == nil || !p.MultiAccount() {
 			continue
 		}
 		account, _, err := s.SessionAccount(ctx, id, p)
@@ -1762,6 +1787,9 @@ func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return nil, err
 	}
+	if !account.Provider.MultiAccount() {
+		return nil, ports.ErrAgentAccountProviderMismatch
+	}
 	if s.beingRemoved(account.ID) {
 		return nil, ports.ErrAgentAccountUnknown
 	}
@@ -1773,7 +1801,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil || !servesHarness(provider, p, harness) {
+		if provider == nil || !p.MultiAccount() || !servesHarness(provider, p, harness) {
 			continue
 		}
 		account := override

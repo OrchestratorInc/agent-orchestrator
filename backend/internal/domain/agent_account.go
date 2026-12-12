@@ -14,10 +14,17 @@ const (
 	AgentAccountProviderClaude AgentAccountProvider = "claude"
 	AgentAccountProviderCodex  AgentAccountProvider = "codex"
 	AgentAccountProviderAgy    AgentAccountProvider = "agy"
+	AgentAccountProviderGrok   AgentAccountProvider = "grok"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderGrok}
+
+// MultiAccount reports whether AO manages separate login folders and session bindings.
+// Grok Build uses only the computer's own login.
+func (p AgentAccountProvider) MultiAccount() bool {
+	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex || p == AgentAccountProviderAgy
+}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -29,6 +36,8 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
 		return AgentAccountProviderAgy, true
+	case HarnessGrok:
+		return AgentAccountProviderGrok, true
 	}
 	return "", false
 }
@@ -42,6 +51,8 @@ func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
 		return HarnessCodex, true
 	case AgentAccountProviderAgy:
 		return HarnessAgy, true
+	case AgentAccountProviderGrok:
+		return HarnessGrok, true
 	}
 	return "", false
 }
