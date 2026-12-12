@@ -32,7 +32,7 @@ import type { CloudSharePageFileSkipReason } from "../shared/cloud-share";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { CloudShareError, ensureSnapshotRoom, type PageFileSnapshot, type ShareSnapshot } from "./cloud-share";
 import { isLocalAddress } from "./render-check-proxy";
-import { externalURL, type PageExternalReference, type PageFileSkip, type PageImportMapEntry, pageElements, resolveImport, runsAsScript, scriptLoads, scriptReferences, stylesheetReferences } from "./cloud-share-page-files";
+import { externalURL, type PageExternalReference, type PageFileSkip, type PageImportMapEntry, pageElements, resolveImport, runsAsScript, scopedPrefixValues, scriptLoads, scriptReferences, stylesheetReferences } from "./cloud-share-page-files";
 
 /** The CDNs whose files a page may have copied: exact hosts, https only. */
 export const LIBRARY_HOSTS: ReadonlySet<string> = new Set([
@@ -867,7 +867,8 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		let content = copy.bytes;
 		if (kind && replacements.size > 0) {
 			const text = copy.bytes.toString("utf8");
-			const next = rewriteReferences(text, kind, replacements);
+			// A copy's fetch() resolves from the page, not from the copy: none is followed, so none is rewritten.
+			const next = kind === "js" ? rewriteScript(text, replacements, new Map()) : rewriteReferences(text, kind, replacements);
 			// Its integrity was checked as downloaded; the tag that loads it drops the attribute.
 			if (next !== text) {
 				content = Buffer.from(next, "utf8");
@@ -902,8 +903,11 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 			const copy = copies.get(url.href);
 			return copy && usable.has(copy) ? { url, copy } : undefined;
 		};
-		// A prefix whose imports were not all copied keeps loading the CDN; the copies get their own entries.
+		const original = await fs.readFile(container.snapshot.path, "utf8");
+		// A prefix whose imports were not all copied keeps loading the CDN, as does one a scope maps to the same
+		// folder, whose imports are not copied; the copies get their own entries.
 		const partial = new Set(uses.filter((used) => used.importPrefix && !usableCopy(used)).map((used) => used.written));
+		if (uses.some((used) => used.importPrefix)) for (const value of scopedPrefixValues(original)) partial.add(value);
 		for (const used of uses) {
 			const found = usableCopy(used);
 			if (!found) continue;
@@ -925,7 +929,6 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 			if (copy.changed) dropIntegrity.add(used.written);
 		}
 		if (replacements.size === 0 && fetched.size === 0 && importEntries.size === 0) continue;
-		const original = await fs.readFile(container.snapshot.path, "utf8");
 		const text = kind === "js" ? rewriteScript(original, replacements, fetched) : rewriteReferences(original, kind, replacements, dropIntegrity, verify, importEntries);
 		if (text !== original) rewrites.set(container, Buffer.from(text, "utf8"));
 	}

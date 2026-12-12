@@ -911,6 +911,12 @@ window.fetch("w.json"); self . fetch("s.json"); globalThis.fetch("g.json"); fetc
 		expect(urls(`const u = x++ / 2; fetch("c.json"); const v = u / 2;`)).toEqual(["c.json"]);
 		// A prefix one still starts a regular expression.
 		expect(urls(`n = ++/fetch("d.json")/.lastIndex;`)).toEqual([]);
+		// So does one a line break parts from the name before it: the browser reads it as prefix.
+		expect(urls(`let n = 0; n\n++/fetch("e.json")/.lastIndex;`)).toEqual([]);
+	});
+
+	it("reads a call with a space before its parenthesis", () => {
+		expect(urls(`fetch ("a.json"); import ("./b.js"); new URL ("c.png", import.meta.url);`)).toEqual(["a.json", "./b.js", "c.png"]);
 	});
 
 	it("reads templates nested past any real script's depth without running out of stack", () => {
@@ -1019,6 +1025,21 @@ describe("findPageFiles leaving out what the shared page never asks for", () => 
 		]);
 		// A scope's prefix on another site is not copied: the copy's folder would not hold every file it maps.
 		expect(found.skipped).toEqual([{ reference: "js/app.js → cdn/a.js", reason: "library_host" }]);
+	});
+
+	it("does not follow a script fetched by new URL(), unless something also runs it", async () => {
+		const { resolve, read } = fromTree({
+			"site/js/app.js": `fetch(new URL("./sample.js", import.meta.url)).then((r) => r.text());`,
+			"site/js/sample.js": `import "./demo.js";`,
+			"site/js/demo.js": "export {}",
+			"site/js/both.js": `fetch(new URL("./sample.js", import.meta.url)); new Worker(new URL("./sample.js", import.meta.url), { type: "module" });`,
+		});
+		const inline = await findPageFiles("site/index.html", `<script type="module">fetch(new URL("./js/sample.js", import.meta.url));</script>`, resolve, read);
+		expect(inline.files.map((file) => file.path)).toEqual(["js/sample.js"]);
+		const fetched = await findPageFiles("site/index.html", `<script type="module" src="js/app.js"></script>`, resolve, read);
+		expect(fetched.files.map((file) => file.path)).toEqual(["js/app.js", "js/sample.js"]);
+		const run = await findPageFiles("site/index.html", `<script type="module" src="js/both.js"></script>`, resolve, read);
+		expect(run.files.map((file) => file.path)).toEqual(["js/both.js", "js/sample.js", "js/demo.js"]);
 	});
 
 	it("stops a bare import at an import map entry that blocks it, falling back only when nothing matches", async () => {

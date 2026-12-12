@@ -644,6 +644,32 @@ describe("includePageLibraries", () => {
 		expect(result.skipped).toEqual([{ reference: "lib/b.js", reason: "library_unreachable" }]);
 	});
 
+	it("keeps an import map prefix on the CDN when a scope maps to the same folder, naming the copies in its imports", async () => {
+		const html = `<script type="importmap">{"imports":{"lib/":"https://esm.sh/lib@1/"},"scopes":{"./js/":{"lib/":"https://esm.sh/lib@1/"}}}</script>
+<script type="module" src="js/app.js"></script><script type="module">import "lib/a.js";</script>`;
+		const { result } = await publishTree(html, { "site/js/app.js": `import "lib/b.js";` }, {
+			"https://esm.sh/lib@1/a.js": { type: "application/javascript", body: "1" },
+			"https://esm.sh/lib@1/b.js": { type: "application/javascript", body: "2" },
+		});
+		const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(await fs.readFile(result.page.path, "utf8"))?.[1] ?? "{}");
+		// js/app.js still loads lib/b.js, which was not copied, from the CDN.
+		expect(map).toEqual({
+			imports: { "lib/a.js": "./~lib/esm.sh/lib@1/a.js", "lib/": "https://esm.sh/lib@1/" },
+			scopes: { "./js/": { "lib/": "https://esm.sh/lib@1/" } },
+		});
+		expect(result.files.map((file) => file.sourceUrl).filter(Boolean)).toEqual(["https://esm.sh/lib@1/a.js"]);
+		expect(result.skipped).toEqual([]);
+	});
+
+	it("leaves a copied module's fetch() as it is where its import of the same path is rewritten", async () => {
+		const { files } = await publish(`<script type="module" src="https://unpkg.com/x/main.js"></script>`, {
+			"https://unpkg.com/x/main.js": { type: "text/javascript", body: `import "./dep.js"; fetch("./dep.js");` },
+			"https://unpkg.com/x/dep.js": { status: 302, location: "/x@2/dep.js" },
+			"https://unpkg.com/x@2/dep.js": { type: "text/javascript", body: "1" },
+		});
+		expect(files.find((file) => file.sourceUrl === "https://unpkg.com/x/main.js")?.text).toBe(`import "../x@2/dep.js"; fetch("./dep.js");`);
+	});
+
 	it("keeps no downloaded body a copy is refused for good", async () => {
 		// The global gc, reached without --expose-gc on the command line.
 		v8.setFlagsFromString("--expose-gc");

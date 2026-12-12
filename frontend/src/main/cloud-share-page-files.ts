@@ -113,6 +113,8 @@ export interface PageReference {
 	 * which loads a file only through the page's import map.
 	 */
 	bare?: true;
+	/** Read as data, not run: new URL(x, import.meta.url) passed straight to fetch(). It resolves from the script. */
+	data?: true;
 }
 
 /** Whether a file is shared as a page whose files go with it. */
@@ -278,8 +280,8 @@ const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|new|delete
 const REGEX_AFTER_OF = /(?:[\w$]\s+|[\])}]\s*)of$/;
 /** A "(" after one of these holds a condition: a "/" after its ")" starts a regular expression, as in if (x) /a/.test(s). */
 const CONDITION_BEFORE = /(?:^|[^\w$.])(?:if|while|for|with|for\s+await)$/;
-/** A postfix "++" or "--", after a name, "]" or ")": a "/" after it divides, as in n++ / 2. */
-const POSTFIX_UPDATE = /[\w$)\]]\s*(?:\+\+|--)$/;
+/** A postfix "++" or "--", after a name, "]" or ")" on its line: a "/" after it divides, as in n++ / 2. */
+const POSTFIX_UPDATE = /[\w$)\]][^\S\n\r\u2028\u2029]*(?:\+\+|--)$/;
 /** How deep template literals nest in each other's ${} before the rest of a script is taken as one's text. */
 const MAX_TEMPLATE_DEPTH = 256;
 
@@ -520,9 +522,9 @@ const STATIC_IMPORT = new RegExp(
 	String.raw`(?:^|[;\s})])(?:import|export)\b\s*(?:(?:[\w$]+\s*,?\s*)?(?:\*\s*(?:as\s+[\w$]+\s*)?|\{[^{}]*\}\s*)?from)?\s*` + QUOTED,
 	"dg",
 );
-const DYNAMIC_IMPORT = new RegExp(String.raw`\bimport\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
-const META_URL = new RegExp(String.raw`\bnew\s+URL\(\s*` + QUOTED + String.raw`\s*,\s*import\.meta\.url\s*\)`, "dg");
-const FETCH = new RegExp(String.raw`\bfetch\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
+const DYNAMIC_IMPORT = new RegExp(String.raw`\bimport\s*\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
+const META_URL = new RegExp(String.raw`\bnew\s+URL\s*\(\s*` + QUOTED + String.raw`\s*,\s*import\.meta\.url\s*\)`, "dg");
+const FETCH = new RegExp(String.raw`\bfetch\s*\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
 
 /** The objects whose fetch is the browser's own. */
 const GLOBAL_OBJECTS = new Set(["window", "self", "globalThis"]);
@@ -544,6 +546,13 @@ function callsGlobalFetch(code: string, index: number): boolean {
 	if (!GLOBAL_OBJECTS.has(code.slice(start, j))) return false;
 	while (start > 0 && /\s/.test(code[start - 1])) start -= 1;
 	return code[start - 1] !== ".";
+}
+
+/** Whether what is at index in code is the browser's fetch()'s first argument. */
+function passedToFetch(code: string, index: number): boolean {
+	const from = Math.max(0, index - 64);
+	const call = /\bfetch\s*\(\s*$/.exec(code.slice(from, index));
+	return call !== null && callsGlobalFetch(code, from + call.index);
 }
 
 const JS_ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "0": "\0" };
@@ -577,8 +586,8 @@ function decodeJSString(raw: string): string {
  */
 export function scriptReferences(js: string): PageReference[] {
 	const found: PageReference[] = [];
-	for (const { url, how } of scriptLoads(js)) {
-		if (how === "url") found.push({ url });
+	for (const { url, how, data } of scriptLoads(js)) {
+		if (how === "url") found.push({ url, ...(data ? { data } : {}) });
 		else if (how === "fetch") found.push({ url, fromDocument: true });
 		// A path, or a URL on another site; a bare specifier loads only through the page's import map.
 		else if (/^(\.{1,2}\/|\/|https?:\/\/)/i.test(url)) found.push({ url });
@@ -593,6 +602,8 @@ export interface ScriptLoad {
 	end: number;
 	url: string;
 	how: "module" | "url" | "fetch";
+	/** A "url" passed straight to fetch(): its file is read, not run. */
+	data?: true;
 }
 
 /**
@@ -608,7 +619,7 @@ export function scriptLoads(js: string): ScriptLoad[] {
 			if (!calls(match.index ?? 0)) continue;
 			const place = match.indices?.[1] ?? match.indices?.[2] ?? match.indices?.[3];
 			const url = place ? decodeJSString(js.slice(place[0], place[1])) : "";
-			if (place && url) found.push({ start: place[0], end: place[1], url, how });
+			if (place && url) found.push({ start: place[0], end: place[1], url, how, ...(how === "url" && passedToFetch(code, match.index ?? 0) ? { data: true as const } : {}) });
 		}
 	};
 	take(STATIC_IMPORT, "module");
@@ -716,7 +727,7 @@ export function pageFileReferences(html: string): PageReference[] {
 			else if ((attrs.get("type") ?? "").trim().toLowerCase() === "importmap") for (const file of importMapFiles(text)) scripts.push({ url: file });
 			// An inline script's paths are the page's own: it has no URL of its own.
 			// A block the browser doesn't run (a template, JSON data, text/plain) names no file it loads.
-			else if (runsAsScript(attrs)) for (const { url, bare, fromDocument } of scriptReferences(text)) scripts.push({ url, ...(bare ? { bare } : {}), ...(fromDocument ? { fromDocument } : {}) });
+			else if (runsAsScript(attrs)) for (const reference of scriptReferences(text)) scripts.push(reference);
 			continue;
 		}
 		if (name === "style") for (const url of cssURLs(text)) push(url);
@@ -895,6 +906,12 @@ function resolveScopedImport(map: ImportMapTables, document: string, module: str
 		if (got === null) return null;
 	}
 	return matchImport(map.imports, specifier);
+}
+
+/** The values the page's import map gives a prefix in its scopes, as written. */
+export function scopedPrefixValues(html: string): Set<string> {
+	const entries = importMapTables(html)?.scopes.flatMap((scope) => scope.entries) ?? [];
+	return new Set(entries.flatMap(({ key, value }) => (key.endsWith("/") && value !== null ? [value] : [])));
 }
 
 /** The entries whose values are URLs on another site; undefined for none. */
@@ -1336,7 +1353,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			byKey.set(key, entry);
 			found.push(entry);
 		};
-		for (const { url, svgUse, from, integrity, bare, fromDocument } of referencesIn(scanned)) {
+		for (const { url, svgUse, from, integrity, bare, fromDocument, data } of referencesIn(scanned)) {
 			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			// A bare import loads a file only through the import map of the page it runs in: the entry
 			// it resolves to, on another site or the page's own, wherever the map's other entries lead.
@@ -1385,7 +1402,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
 			// A fetch() reads a file as data: what it names is not loaded, unless a reference also runs it.
-			const runs = !svgUse && !fromDocument;
+			const runs = !svgUse && !fromDocument && !data;
 			const runsScript = "path" in result && runs && scannedKind(result.path) === "js";
 			if (runsScript) scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
