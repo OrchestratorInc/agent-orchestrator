@@ -1,4 +1,4 @@
-import { mixColor, relativeLuminance, withAlpha } from "./theme-color";
+import { contrastRatio, mixColor, relativeLuminance, withAlpha } from "./theme-color";
 import { THEMES, type ThemeDefinition, type ThemePalette } from "./theme-palettes";
 
 type Mode = "dark" | "light";
@@ -22,6 +22,7 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, s
 	const onAccent = textOn(p.accent);
 	// Lift popovers off the canvas: lighter than panels in dark, near-white in light.
 	const popover = dark ? mixColor(p.panel, p.element, 0.6) : mixColor(p.panel, "#ffffff", 0.6);
+	const toastSurface = dark ? p.panel : popover;
 	const fade = (amount: number) => mixColor(p.bg, p.text, amount);
 	const bright = (color: string) => mixColor(color, dark ? "#ffffff" : p.text, 0.22);
 	const inReview = mixColor(p.orange, p.yellow, 0.5);
@@ -62,6 +63,7 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, s
 		"--sidebar-ring": p.accent,
 
 		"--color-text-passive": fade(0.62),
+		"--color-text-toast-description": contrastRatio(p.muted, toastSurface) >= 4.5 ? p.muted : p.text,
 		"--color-brand-logo": p.accent,
 		"--color-brand-logo-bright": bright(p.accent),
 		"--color-brand-logo-foreground": onAccent,
