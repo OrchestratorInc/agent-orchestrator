@@ -3073,14 +3073,12 @@ const toolFileRead = cachedRead((activity) => {
 	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
 	// they are not the file. A reminder on a numbered line is the file's own text and stays.
 	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");
-	// OpenCode wraps a read in <file>…</file> with a closing note after it. Only that
-	// outer envelope is taken off, up to its last closing tag: a `</file>` inside the
-	// file is text.
-	const envelope = agentRead && raw.startsWith("<file>\n") && raw.lastIndexOf("</file>") > 0;
-	if (envelope) raw = raw.slice("<file>\n".length, raw.lastIndexOf("</file>")).replace(/\n$/, "");
+	// OpenCode wraps its numbered rows in standalone tags and may add a note after
+	// the closing tag. Require the number prefix on every row: the tags alone may be XML.
+	const envelope = agentRead ? /^<file>\r?\n((?:\d+\| [^\r\n]*\r?\n)+)<\/file>(?=\r?\n|$)/.exec(raw) : null;
 	// Claude's Read (`N→`) and OpenCode's envelope (`0000N| `) number their lines; any
 	// other agent's read is the file as it is, so a TSV's leading numbers stay.
-	const lines = readFileLines(raw, { numbered: claudeRead || envelope });
+	const lines = readFileLines(envelope?.[1] ?? raw, { numbered: claudeRead || envelope !== null });
 	if (!lines) return undefined;
 	// Claude's Read numbers every line it returns; anything else from it (a notice) keeps its card.
 	if (claudeRead && lines.lines.every((line) => line.no === undefined)) return undefined;
