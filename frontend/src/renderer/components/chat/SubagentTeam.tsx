@@ -154,8 +154,9 @@ export function SubagentTeam({
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
 						    live line tell a working child apart, so nothing changes shape as it ends. */}
-						{/* Threaded from the team's mark into each agent's, like a run's steps. */}
-						<ul className="subagent-thread mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
+						{/* Threaded from the team's mark into each agent's, like a run's steps
+						    (`chat-tree` is that rail in Interface v2). */}
+						<ul className="subagent-thread chat-tree mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
 							<AnimatePresence initial={false}>
 								{agents.map((agent) => {
 									const agentKey = `${teamKey}:agent:${agent.launch.id}`;
