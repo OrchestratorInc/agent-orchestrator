@@ -594,6 +594,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	} else if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
+		options["extraArgs"] = chrome
 	}
 	if len(env) > 0 {
 		options["env"] = env

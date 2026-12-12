@@ -72,6 +72,8 @@ type CatalogContext = {
 	byoCompute?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
+	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
+	signedOut?: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -155,7 +157,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
+		visible: ({ cloudEnabled, selfServeBilling, signedOut }) => cloudEnabled && (selfServeBilling || signedOut === true),
 		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
