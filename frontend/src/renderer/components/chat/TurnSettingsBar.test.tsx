@@ -2252,6 +2252,19 @@ describe("agy acp approval under AO's auto tiers", () => {
 		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-auto-approve" });
 	});
 
+	// The picker may still show another mode, such as an unlabelled one agy reports.
+	it.each(["auto", "bypass-permissions"] as const)("reports an Auto-approve pick in a Cloud chat already on %s, without asking agy for accept-edits", async (approvalMode) => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const onChangeConfigOption = vi.fn();
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[agyACPMode("custom", aoAutoApprove, { value: "custom", name: "Custom" })]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode }, "approvalMode");
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+	});
+
 	it("picks AO's auto approval in a Cloud chat, and the provider mode for the others", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
