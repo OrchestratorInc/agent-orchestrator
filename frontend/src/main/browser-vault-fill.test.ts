@@ -450,6 +450,13 @@ describe("credential filler", () => {
       item: { id: itemId, label: "Demo", username: "alice" },
     });
     expect(JSON.stringify(described)).not.toContain(PASSWORD);
+    // No saved login here: an empty answer the daemon turns into a login request.
+    await expect(filler.describe(target([{ id: "top", url: "https://nothing-saved.test/login" }]), { action: "login" })).resolves.toEqual({
+      origin: "https://nothing-saved.test",
+      pageUrl: "https://nothing-saved.test/login",
+      pageTitle: "",
+      candidates: [],
+    });
     await expect(filler.describe(target([{ id: "top", url: "https://evil.test/" }]), { action: "fill-secret", itemId })).rejects.toThrow(/not saved for/);
     await expect(filler.describe({ ...target([{ id: "top", url: `${ORIGIN}/` }]), projectId: "other" }, { action: "login", itemId })).rejects.toThrow(/project/i);
   });

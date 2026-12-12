@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { canAllowApproval } from "../../lib/approval-kinds";
 import { offersSiteRule } from "../../lib/approval-site-rule";
 import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
 import { nextFoldWidth } from "./approval-fold";
@@ -84,7 +85,8 @@ export function ApprovalPrompt({
 	const { t } = useTranslation();
 	const now = useNow();
 	const ref = useRef<HTMLDivElement>(null);
-	const row = useFoldedRow(offersSiteRule(request));
+	const allowable = canAllowApproval(request);
+	const row = useFoldedRow(allowable && offersSiteRule(request));
 	const categoryKey = `approvals.category.${request.category}` as const;
 	const category = t(categoryKey as "approvals.category.payment", { defaultValue: request.category });
 	const label = request.kind === "credential-use" ? t("approvals.credentialLabel") : t("approvals.label");
@@ -157,6 +159,8 @@ export function ApprovalPrompt({
 				</p>
 			) : null}
 
+			{allowable ? null : <p className="text-xs leading-snug text-muted-foreground">{t("approvals.unknownKind")}</p>}
+
 			{error ? (
 				<p role="alert" className="text-xs leading-snug text-destructive">
 					{t("approvals.decisionFailed", { message: error })}
@@ -181,7 +185,7 @@ export function ApprovalPrompt({
 							Esc
 						</kbd>
 					</Button>
-					{offersSiteRule(request) && !row.folded ? (
+					{allowable && offersSiteRule(request) && !row.folded ? (
 						<Button type="button" variant="ghost" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-site")}>
 							{allowSiteLabel(t, request.category, siteHost(request.site))}
 						</Button>

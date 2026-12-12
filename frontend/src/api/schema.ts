@@ -7875,7 +7875,7 @@ export interface components {
             /** Format: date-time */
             decidedAt: string;
             /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed";
+            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed" | "login-saved" | "signed-in";
             id: string;
             kind: string;
             reason?: string;
@@ -7889,12 +7889,17 @@ export interface components {
             entries: components["schemas"]["ApprovalAuditEntryResponse"][];
         };
         ApprovalDecisionRequest: {
-            /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny";
+            /**
+             * @description login-saved and signed-in answer only a login request (kind credential-request).
+             * @enum {string}
+             */
+            decision: "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
+            /** @description With login-saved, the vault item the user saved. The fill skips the saved-login approval only when the fresh lookup selects this same item on the same origin; a different item or origin, or a site on this computer (localhost), gets the usual approval. */
+            itemId?: string;
         };
         ApprovalDecisionResponse: {
             /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed";
+            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed" | "login-saved" | "signed-in";
             id: string;
         };
         ApprovalListResponse: {
@@ -7918,11 +7923,15 @@ export interface components {
             /** @description Base64 PNG of the element in its page. */
             image?: string;
             /**
-             * @description What is asking: a browser action, or the first use of a saved login.
+             * @description What is asking: a browser action, the first use of a saved login, or a login the vault does not have (only for a client that names credential-request in kinds).
              * @enum {string}
              */
-            kind: "browser-action" | "credential-use";
+            kind: "browser-action" | "credential-use" | "credential-request";
+            /** @description For a login request, the page origin to save a login for. */
+            origin?: string;
             pageTitle?: string;
+            /** @description For a login request, the project a saved login is scoped to; empty means every project. */
+            projectId?: string;
             /** @description Why it was flagged. */
             reason: string;
             sessionId: string;
@@ -17959,7 +17968,10 @@ export interface operations {
     };
     listApprovals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated request kinds this client can answer beyond browser-action and credential-use. A login request (credential-request) is listed and streamed only to a client that names it here: an older client would offer Allow once, which the daemon refuses for it. */
+                kinds?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18254,7 +18266,10 @@ export interface operations {
     };
     streamApprovals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated request kinds this client can answer beyond browser-action and credential-use. A login request (credential-request) is listed and streamed only to a client that names it here: an older client would offer Allow once, which the daemon refuses for it. */
+                kinds?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

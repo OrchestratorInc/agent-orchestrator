@@ -212,8 +212,28 @@ func TestGateRejectsUnknownDecision(t *testing.T) {
 	if err := g.Decide(id, DecisionSiteAllowed); err == nil {
 		t.Fatal("site-allowed is not a user decision")
 	}
+	// A browser action is never answered as a login request.
+	if err := g.Decide(id, DecisionLoginSaved); !errors.Is(err, ErrDecisionNotForKind) {
+		t.Fatalf("login-saved on a browser action: %v", err)
+	}
 	_ = g.Decide(id, DecisionDeny)
 	<-out
+
+	// A login request takes login-saved, signed-in or deny, never an allow.
+	login := Request{Kind: KindLoginRequest, SessionID: "s-1", Action: "Sign in to https://shop.example", Category: CategoryCredential, Timeout: 5 * time.Second}
+	out = requestAsync(g, login)
+	id = waitPending(t, g).ID
+	for _, decision := range []Decision{DecisionAllowOnce, DecisionAllowSite} {
+		if err := g.Decide(id, decision); !errors.Is(err, ErrDecisionNotForKind) {
+			t.Fatalf("%s on a login request: %v", decision, err)
+		}
+	}
+	if err := g.Decide(id, DecisionSignedIn); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := <-out; outcome.Decision != DecisionSignedIn || outcome.Allowed() {
+		t.Fatalf("outcome = %+v", outcome)
+	}
 }
 
 func containsBytes(haystack []byte, needle string) bool {

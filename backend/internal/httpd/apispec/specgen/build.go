@@ -429,6 +429,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
 	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
 	"ControllersApprovalPendingResponse":                  "ApprovalPendingResponse",
+	"ControllersApprovalListQuery":                        "ApprovalListQuery",
 	"ControllersApprovalListResponse":                     "ApprovalListResponse",
 	"ControllersApprovalIDParam":                          "ApprovalIDParam",
 	"ControllersApprovalDecisionRequest":                  "ApprovalDecisionRequest",
@@ -1895,7 +1896,8 @@ func approvalOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/approvals", id: "listApprovals", tag: "approvals",
-			summary: "List agent actions waiting for the user's approval",
+			summary:    "List agent actions waiting for the user's approval",
+			pathParams: []any{controllers.ApprovalListQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ApprovalListResponse{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
@@ -1903,7 +1905,8 @@ func approvalOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/approvals/stream", id: "streamApprovals", tag: "approvals",
-			summary: "Stream approval requests as they arrive and end",
+			summary:    "Stream approval requests as they arrive and end",
+			pathParams: []any{controllers.ApprovalListQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, ""},
 				{http.StatusInternalServerError, envelope.APIError{}},

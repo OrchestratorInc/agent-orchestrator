@@ -1,6 +1,6 @@
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { useContext, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useState, type CSSProperties } from "react";
 import { useCenterPanelBox } from "../../hooks/useCenterPanelBox";
 import { useHarnessUpdateNoticeRect } from "../../hooks/useHarnessUpdateNoticeClearance";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -17,17 +17,19 @@ import type { AgentAvatarProps } from "../AgentAvatar";
 import { ApprovalChatCard } from "./ApprovalChatCard";
 import { ApprovalNoticeCard } from "./ApprovalNoticeCard";
 import { ApprovalPrompt } from "./ApprovalPrompt";
+import { LoginRequestCard } from "./LoginRequestCard";
+import { pruneSavedLogins } from "../../lib/login-request-saves";
 
 function useDecide(request: PendingApproval | undefined) {
 	const queryClient = useQueryClient();
 	const [busyId, setBusyId] = useState<string>();
 	const [error, setError] = useState<{ id: string; message: string }>();
-	const decide = async (decision: ApprovalDecision) => {
+	const decide = async (decision: ApprovalDecision, itemId?: string) => {
 		if (!request || busyId) return;
 		setBusyId(request.id);
 		setError(undefined);
 		try {
-			await decideApproval(request.id, decision, queryClient, request.hostId);
+			await decideApproval(request.id, decision, queryClient, request.hostId, ...(itemId ? [itemId] : []));
 		} catch (reason) {
 			setError({ id: request.id, message: reason instanceof Error ? reason.message : String(reason) });
 		} finally {
@@ -63,7 +65,11 @@ export function SessionApprovalDock({ sessionId, hostId }: { sessionId: string; 
 	return (
 		<div className="relative z-chrome shrink-0 px-3 pt-2" data-testid="session-approval-dock">
 			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
-				<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				{request.kind === "credential-request" ? (
+					<LoginRequestCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				) : (
+					<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				)}
 			</div>
 		</div>
 	);
@@ -80,7 +86,11 @@ export function SessionChatApprovalCard({ sessionId, hostId }: { sessionId: stri
 	if (!request) return null;
 	return (
 		<div className="animate-in fade-in-0 duration-moderate" data-testid="session-approval-card">
-			<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			{request.kind === "credential-request" ? (
+				<LoginRequestCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			) : (
+				<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			)}
 		</div>
 	);
 }
@@ -121,6 +131,11 @@ function GlobalApprovalCardContent() {
 	// Self-hosted remote hosts gate their agent browsers the same way.
 	const remote = useRemotePendingApprovals({ live: true });
 	const routed = useRoutedSessionKey();
+	// Forget a login request's saved item once the request ends (this card is
+	// always mounted and holds the live list; only this computer's vault saves).
+	useEffect(() => {
+		if (pending.data) pruneSavedLogins(pending.data.map((request) => request.id));
+	}, [pending.data]);
 	const elsewhere = [...(pending.data ?? []), ...remote].filter((request) => requestKey(request) !== routed);
 	const request = elsewhere[0];
 	const decision = useDecide(request);
@@ -166,7 +181,13 @@ function GlobalApprovalCardVisible({
 				error={error}
 				sessionLabel={title || request.sessionId}
 				provider={provider}
-				onOpenSession={() => navigateToSession(projectId, request.sessionId, request.hostId)}
+				onOpenSession={() => {
+					// Global Settings hides the routed session; a login request is
+					// answered in its session's form, so it must be visible.
+					const ui = useUiStore.getState();
+					if (ui.settingsModal?.scope === "global") ui.closeSettings();
+					navigateToSession(projectId, request.sessionId, request.hostId);
+				}}
 				more={more}
 			/>
 		</div>

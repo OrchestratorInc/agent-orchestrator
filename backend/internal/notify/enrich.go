@@ -133,6 +133,8 @@ var approvalVerbs = map[string]string{
 	approval.CategoryAccount:    "change account details",
 	approval.CategorySubmit:     "submit a form",
 	approval.CategoryCredential: "use a saved login",
+	// A login request is keyed by its kind: no login is saved for the page.
+	approval.KindLoginRequest: "sign in",
 }
 
 // approvalBody reads "<agent> wants to <kind>[ on <host>]" as one plain line.

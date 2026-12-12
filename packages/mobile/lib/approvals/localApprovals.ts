@@ -6,9 +6,13 @@ import { localApprovalCard, type ApprovalCard, type ApprovalDecision, type Decis
 /** Often enough that a card decided elsewhere leaves within 2 s. */
 export const APPROVAL_POLL_MS = 1_500;
 
-/** One session's approvals waiting on this machine, oldest first. */
+/**
+ * One session's approvals waiting on this machine, oldest first. The daemon
+ * lists a login request only to a client that names its kind (an older app
+ * would offer an Allow it refuses); this one shows it, deny-only.
+ */
 export async function listApprovals(cfg: ServerConfig, sessionId: string, init?: Pick<RequestInit, "signal">): Promise<ApprovalCard[]> {
-	const res = await apiRequest(cfg, "/api/v1/approvals", init);
+	const res = await apiRequest(cfg, "/api/v1/approvals?kinds=credential-request", init);
 	const body = await res.json() as { pending?: LocalApproval[] };
 	return (body.pending ?? []).filter((a) => a.sessionId === sessionId).map(localApprovalCard);
 }

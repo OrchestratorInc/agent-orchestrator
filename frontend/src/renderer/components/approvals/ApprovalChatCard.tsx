@@ -2,6 +2,7 @@ import { KeyRound } from "@/components/app-icons";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
+import { canAllowApproval } from "../../lib/approval-kinds";
 import { Button } from "../ui/button";
 import { approvalTimeLeft, useNow } from "./ApprovalPrompt";
 import { ApprovalAllowButton, siteHost } from "./ApprovalAllowButton";
@@ -103,6 +104,10 @@ export function ApprovalChatCard({
 					{request.reason ? <p id={`${id}-reason`} className="sr-only">{request.reason}</p> : null}
 				</div>
 			</div>
+
+			{canAllowApproval(request) ? null : (
+				<p className="mt-2 text-xs leading-snug text-muted-foreground">{t("approvals.unknownKind")}</p>
+			)}
 
 			{error ? (
 				<p role="alert" className="mt-2 text-xs leading-snug text-destructive">

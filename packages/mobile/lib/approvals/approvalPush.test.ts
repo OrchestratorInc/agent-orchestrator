@@ -22,6 +22,12 @@ describe("browser approval push", () => {
 		expect(allow).toEqual(expect.objectContaining({ identifier: "allow", options: expect.objectContaining({ opensAppToForeground: true, isAuthenticationRequired: true }) }));
 	});
 
+	// The push names no request kind, so a login request's notification is the
+	// same as any other: Deny, or Review… to open the card. Never Allow once.
+	it("offers no Allow once from the notification, for any request", () => {
+		expect(browserApprovalCategoryActions.map((action) => action.buttonTitle)).toEqual(["Deny", "Review…"]);
+	});
+
 	it("ignores other notifications and an approval push without its id", () => {
 		expect(approvalPushAction({ type: "needs_input" }, "deny")).toBeNull();
 		expect(approvalPushAction({ ...data, approvalId: undefined }, "deny")).toEqual({ kind: "open" });

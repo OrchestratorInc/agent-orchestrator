@@ -36,6 +36,8 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [{ id: "proj", sessions: [{ id: "ao-2", title: "Book flights" }] }] }),
 }));
 
+import { aoBridge } from "../../lib/bridge";
+import { pruneSavedLogins } from "../../lib/login-request-saves";
 import { useUiStore } from "../../stores/ui-store";
 import { GlobalApprovalCard, SessionApprovalDock, SessionChatApprovalCard } from "./ApprovalHost";
 
@@ -58,6 +60,8 @@ describe("approval hosts", () => {
 		state.routedHostId = undefined;
 		state.decide.mockClear();
 		state.navigate.mockClear();
+		// Every request from an earlier test has ended.
+		pruneSavedLogins([]);
 	});
 
 	it("shows a session's oldest request in that session only", async () => {
@@ -191,4 +195,151 @@ describe("approval hosts", () => {
 		const { container } = renderWith(<GlobalApprovalCard />);
 		expect(container).toBeEmptyDOMElement();
 	});
+
+	it("saves a login straight into the vault and answers login-saved, never sending the password", async () => {
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v1" } as never);
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		expect(screen.getByTestId("login-request")).toHaveTextContent("Login needed");
+		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		const submit = screen.getByRole("button", { name: "Save and sign in" });
+		expect(submit).toBeDisabled();
+		fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "tomsmith" } });
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(submit);
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "login-saved", expect.anything(), undefined, "v1"));
+		expect(save).toHaveBeenCalledWith({
+			origins: ["https://login.example"], username: "tomsmith", password: "s3cret!", allowedProjects: ["proj"],
+		});
+		expect(JSON.stringify(state.decide.mock.calls)).not.toContain("s3cret!");
+		save.mockRestore();
+	});
+
+	it("saves a password-only login and, if the answer fails to send, retries the answer without saving twice", async () => {
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v2" } as never);
+		state.decide.mockRejectedValueOnce(new Error("offline"));
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByText(/The decision could not be sent/)).toBeInTheDocument();
+		expect(save).toHaveBeenCalledWith(expect.objectContaining({ username: "", password: "s3cret!" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledTimes(2));
+		expect(state.decide).toHaveBeenLastCalledWith("l", "login-saved", expect.anything(), undefined, "v2");
+		expect(save).toHaveBeenCalledTimes(1);
+		save.mockRestore();
+	});
+
+	it("keeps the saved item across a remount, so the retry never saves twice", async () => {
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v3" } as never);
+		state.decide.mockRejectedValueOnce(new Error("offline"));
+		state.pending = [loginRequest("l3", "ao-1")];
+		const first = renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByText(/The decision could not be sent/)).toBeInTheDocument();
+		first.unmount();
+		// Opening a file hands the request over to the session dock.
+		renderWith(<SessionApprovalDock sessionId="ao-1" />);
+		expect(screen.getByLabelText("Password")).toHaveValue("");
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		await waitFor(() => expect(state.decide).toHaveBeenLastCalledWith("l3", "login-saved", expect.anything(), undefined, "v3"));
+		expect(save).toHaveBeenCalledTimes(1);
+		save.mockRestore();
+	});
+
+	it("keeps the request open when the vault refuses the save", async () => {
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "tomsmith" } });
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Saved passwords need the desktop app");
+		expect(state.decide).not.toHaveBeenCalled();
+	});
+
+	it("lets the user sign in in the Browser panel, and Escape steps back before it denies", async () => {
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionApprovalDock sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.keyDown(screen.getByTestId("login-request"), { key: "Escape" });
+		expect(state.decide).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "I'll type it in the panel" }));
+		const inspector = useUiStore.getState().inspectorSessions["ao-1"];
+		expect(inspector?.view).toBe("browser");
+		expect(inspector?.isOpen).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "signed-in", expect.anything(), undefined));
+		state.decide.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		fireEvent.keyDown(screen.getByTestId("login-request"), { key: "Escape" });
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "deny", expect.anything(), undefined));
+	});
+
+	it("sends a login request from another session to that session instead of allowing it", () => {
+		state.pending = [loginRequest("l", "ao-2")];
+		renderWith(<GlobalApprovalCard />);
+		expect(screen.getByTestId("global-approval-card")).toHaveTextContent("Login needed");
+		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
+		// Global Settings hid the session the login is answered in.
+		expect(useUiStore.getState().settingsModal).toBeNull();
+	});
+
+	// No card offers Allow, or the mode menu behind it, for a request this app
+	// cannot allow: a login request has its own form, and a kind a newer
+	// daemon added can only be denied, since this app cannot say what allowing
+	// it would do.
+	it.each([
+		["a login request", loginRequest],
+		["a kind this app does not know", futureRequest],
+	])("never offers Allow once for %s, on any card", (_, make) => {
+		const surfaces: [string, React.ReactNode, string][] = [
+			["session dock", <SessionApprovalDock key="dock" sessionId="ao-1" />, "ao-1"],
+			["chat card", <SessionChatApprovalCard key="chat" sessionId="ao-1" />, "ao-1"],
+			["app-wide card", <GlobalApprovalCard key="global" />, "ao-2"],
+		];
+		for (const [surface, node, sessionId] of surfaces) {
+			state.pending = [make("x", sessionId)];
+			const { unmount } = renderWith(node);
+			expect(screen.queryByRole("button", { name: "Allow once" }), surface).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^Allow/ }), surface).not.toBeInTheDocument();
+			expect(screen.queryByTestId("approval-allow-menu"), surface).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Deny/ }), surface).toBeInTheDocument();
+			unmount();
+		}
+	});
+
+	it("says a request this app does not know can only be denied here, and opens its session from the app-wide card", async () => {
+		state.pending = [futureRequest("f", "ao-1")];
+		const { unmount } = renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		expect(screen.getByTestId("session-approval-card")).toHaveTextContent("can't answer this request");
+		fireEvent.click(screen.getByRole("button", { name: /^Deny/ }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("f", "deny", expect.anything(), undefined));
+		unmount();
+		state.pending = [futureRequest("f", "ao-2")];
+		renderWith(<GlobalApprovalCard />);
+		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
+	});
 });
+
+function futureRequest(id: string, sessionId: string): PendingApproval {
+	return { ...request(id, sessionId), kind: "future-kind" as PendingApproval["kind"], action: "Do something new on shop.example" };
+}
+
+function loginRequest(id: string, sessionId: string): PendingApproval {
+	return {
+		id, kind: "credential-request", sessionId, site: "", url: "https://login.example/login", action: "Sign in to https://login.example",
+		category: "credential", reason: "no login is saved", origin: "https://login.example", projectId: "proj",
+		createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 90_000).toISOString(),
+	};
+}

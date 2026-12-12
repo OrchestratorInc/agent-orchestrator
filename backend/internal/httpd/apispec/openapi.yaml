@@ -3251,6 +3251,19 @@ paths:
   /api/v1/approvals:
     get:
       operationId: listApprovals
+      parameters:
+      - description: 'Comma-separated request kinds this client can answer beyond
+          browser-action and credential-use. A login request (credential-request)
+          is listed and streamed only to a client that names it here: an older client
+          would offer Allow once, which the daemon refuses for it.'
+        in: query
+        name: kinds
+        schema:
+          description: 'Comma-separated request kinds this client can answer beyond
+            browser-action and credential-use. A login request (credential-request)
+            is listed and streamed only to a client that names it here: an older client
+            would offer Allow once, which the daemon refuses for it.'
+          type: string
       responses:
         "200":
           content:
@@ -3486,6 +3499,19 @@ paths:
   /api/v1/approvals/stream:
     get:
       operationId: streamApprovals
+      parameters:
+      - description: 'Comma-separated request kinds this client can answer beyond
+          browser-action and credential-use. A login request (credential-request)
+          is listed and streamed only to a client that names it here: an older client
+          would offer Allow once, which the daemon refuses for it.'
+        in: query
+        name: kinds
+        schema:
+          description: 'Comma-separated request kinds this client can answer beyond
+            browser-action and credential-use. A login request (credential-request)
+            is listed and streamed only to a client that names it here: an older client
+            would offer Allow once, which the daemon refuses for it.'
+          type: string
       responses:
         "200":
           content:
@@ -23859,6 +23885,8 @@ components:
           - timeout
           - cancelled
           - site-allowed
+          - login-saved
+          - signed-in
           type: string
         id:
           type: string
@@ -23898,10 +23926,20 @@ components:
     ApprovalDecisionRequest:
       properties:
         decision:
+          description: login-saved and signed-in answer only a login request (kind
+            credential-request).
           enum:
           - allow-once
           - allow-site
           - deny
+          - login-saved
+          - signed-in
+          type: string
+        itemId:
+          description: With login-saved, the vault item the user saved. The fill skips
+            the saved-login approval only when the fresh lookup selects this same
+            item on the same origin; a different item or origin, or a site on this
+            computer (localhost), gets the usual approval.
           type: string
       required:
       - decision
@@ -23916,6 +23954,8 @@ components:
           - timeout
           - cancelled
           - site-allowed
+          - login-saved
+          - signed-in
           type: string
         id:
           type: string
@@ -23957,13 +23997,22 @@ components:
           description: Base64 PNG of the element in its page.
           type: string
         kind:
-          description: 'What is asking: a browser action, or the first use of a saved
-            login.'
+          description: 'What is asking: a browser action, the first use of a saved
+            login, or a login the vault does not have (only for a client that names
+            credential-request in kinds).'
           enum:
           - browser-action
           - credential-use
+          - credential-request
+          type: string
+        origin:
+          description: For a login request, the page origin to save a login for.
           type: string
         pageTitle:
+          type: string
+        projectId:
+          description: For a login request, the project a saved login is scoped to;
+            empty means every project.
           type: string
         reason:
           description: Why it was flagged.

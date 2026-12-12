@@ -838,12 +838,21 @@ func mayWaitForApproval(action string, args map[string]any) bool {
 // if it is still running after approvalHintDelay, says why on stderr. The
 // hint never writes after the command's own output.
 func withApprovalHint(stderr io.Writer, run func() error) error {
+	return withWaitHint(stderr, "ao browser: still waiting. If this action pays, sends, posts, or deletes, it is waiting for the user's approval in Orchestrator (up to "+approval.BrowserWaitTimeout.String()+"; no answer means deny).", run)
+}
+
+// credentialWaitHint is the pending state of `login` and `fill-secret`: the
+// user is confirming a saved login, or no login is saved and Orchestrator is
+// asking the user for one.
+var credentialWaitHint = "ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save one or sign in in the Browser panel (up to " + approval.BrowserWaitTimeout.String() + "; no answer means the sign-in fails)."
+
+func withWaitHint(stderr io.Writer, hint string, run func() error) error {
 	done, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
 		select {
 		case <-time.After(approvalHintDelay):
-			_, _ = fmt.Fprintln(stderr, "ao browser: still waiting. If this action pays, sends, posts, or deletes, it is waiting for the user's approval in Orchestrator (up to "+approval.BrowserWaitTimeout.String()+"; no answer means deny).")
+			_, _ = fmt.Fprintln(stderr, hint)
 		case <-done:
 		}
 	}()
@@ -860,7 +869,9 @@ func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, arg
 		return err
 	}
 	var err error
-	if mayWaitForApproval(action, args) {
+	if action == "login" || action == "fill-secret" {
+		err = withWaitHint(cmd.ErrOrStderr(), credentialWaitHint, call)
+	} else if mayWaitForApproval(action, args) {
 		err = withApprovalHint(cmd.ErrOrStderr(), call)
 	} else {
 		err = call()
@@ -1271,6 +1282,10 @@ func numberString(v any) string {
 // returns a mask, and this writer prints field names and origins.
 func writeBrowserCredentialResult(cmd *cobra.Command, action string, result map[string]any) error {
 	origin, _ := result["origin"].(string)
+	if signedIn, _ := result["signedInByUser"].(bool); signedIn {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "No login was saved for %s, so the user signed in in the Browser panel themselves; nothing was filled. Take a snapshot to continue.\n", origin)
+		return err
+	}
 	if candidates, ok := result["candidates"].([]any); ok && len(candidates) > 0 {
 		var output strings.Builder
 		fmt.Fprintf(&output, "Several saved credentials match %s:\n", origin)

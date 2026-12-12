@@ -75,3 +75,21 @@ it("no site means no Always button", () => {
 	expect(button("Always on ")).toBeUndefined();
 	expect(renderer!.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title)).toEqual(["Deny", "Allow once"]);
 });
+
+it("a login request can only be denied here; it is answered on the computer", async () => {
+	const onDecide = vi.fn().mockResolvedValue("decided");
+	render({ card: card({ loginRequest: true, canAllowSite: false, summary: "Sign in to https://login.example" }), onDecide });
+	expect(texts()).toEqual(expect.arrayContaining(["Login needed", "Save a login or sign in from Orchestrator on your computer."]));
+	expect(renderer!.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title)).toEqual(["Deny"]);
+	await act(async () => { button("Deny").props.onPress(); });
+	expect(onDecide).toHaveBeenLastCalledWith("deny");
+});
+
+it("a kind this app does not know can only be denied, and says why", async () => {
+	const onDecide = vi.fn().mockResolvedValue("decided");
+	render({ card: card({ unknownKind: true, canAllowSite: false }), onDecide });
+	expect(texts()).toEqual(expect.arrayContaining(["Approval needed", "This app can't answer this request. Deny it, or answer it from Orchestrator on your computer."]));
+	expect(renderer!.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title)).toEqual(["Deny"]);
+	await act(async () => { button("Deny").props.onPress(); });
+	expect(onDecide).toHaveBeenLastCalledWith("deny");
+});
