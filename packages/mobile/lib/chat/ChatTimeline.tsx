@@ -39,6 +39,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
+import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
@@ -1265,6 +1266,8 @@ const TimelineItem = memo(function TimelineItem({
 	answeredBelow?: number;
 }) {
 	const styles = useThemedStyles(makeStyles);
+	// A cloud session's chat frames its control plane's pages; no other chat does.
+	const cloudChat = useCloudChat();
 	// The long-press menu hosts the bubble in a SwiftUI view sized to its
 	// content, which gives the bubble no width to wrap against: a percentage
 	// there resolves against nothing and the message runs out as one line past
@@ -1351,7 +1354,7 @@ const TimelineItem = memo(function TimelineItem({
 		</View>;
 	}
 	// A page the agent published with html_render / ao render.
-	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
+	const render = item.activityKind === "system" ? readRenderRef(item.detail, cloudChat ? "cloud" : "machine") : undefined;
 	if (render) return <RenderFrame render={render} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;

@@ -53,6 +53,29 @@ describe("cloud conversation projection", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
+	it("shows a page the control plane recorded only when it names a render of this session", () => {
+		sequence = 0;
+		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
+		const row = (renderPath: string, renderId = "r1") => event("chat.activity", { turnId: "t1", activity: {
+			id: `render:${renderId}-${sequence + 1}`, kind: "system", status: "completed", summary: "Chart",
+			detail: { event: "render", render: { id: renderId, title: "Chart", height: 420, path: renderPath } },
+		} });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Chart it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			row(path("o", "s1", "r1")),
+			// The sandbox writes its own rows: none naming another page is loaded.
+			row(path("o", "s2", "r1")),
+			row(path("o2", "s1", "r1")),
+			row(path("o", "s1", "r2")),
+			row("/api/v1/sessions/s1/renders/r1"),
+		]);
+		expect(snapshot.items.filter((item) => item.kind === "activity")).toEqual([expect.objectContaining({
+			activityKind: "system", status: "completed", summary: "Chart", turnId: "t1",
+			detail: { event: "render", render: { id: "r1", title: "Chart", height: 420, path: path("o", "s1", "r1") } },
+		})]);
+	});
+
 	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
 		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];

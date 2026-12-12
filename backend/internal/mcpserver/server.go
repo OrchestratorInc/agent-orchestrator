@@ -60,6 +60,19 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 	return newServer(daemon, version).serve(ctx, in, out)
 }
 
+// ServeRender answers MCP messages with html_render as the only tool, for a
+// host with no desktop app to check a page and no catalog or canvas to offer:
+// an AO Cloud worker, whose daemon stand-in publishes through its control
+// plane. The tool, its arguments and its answers are html_render's here.
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
+	s := &server{daemon: daemon}
+	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
+	return s.serve(ctx, in, out)
+}
+
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)
@@ -313,7 +326,29 @@ var htmlRenderTool = &mcp.Tool{
 		"Check with html_preview first, then call this before replying; do not introduce or repeat what the page already shows. " +
 		"Orchestrator shows pages from this tool only, not built-in visualization skills. " +
 		mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
-	InputSchema: map[string]any{
+	InputSchema: htmlRenderSchema("Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
+		"you publish it, so this is used only when the desktop app is not running. The frame then fits the page."),
+	// Not read-only: with artifact it writes a file to the artifact directory.
+	Annotations: &mcp.ToolAnnotations{
+		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
+	},
+}
+
+// hostedRenderTool is html_render as ServeRender offers it, where no desktop
+// app checks or measures a page: its description names no html_preview, and
+// height is the frame's first paint wherever the page is shown.
+var hostedRenderTool = func() *mcp.Tool {
+	tool := *htmlRenderTool
+	tool.Description = strings.Replace(tool.Description,
+		"Check with html_preview first, then call this before replying;", "Call this before replying;", 1)
+	tool.InputSchema = htmlRenderSchema("First-paint frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.")
+	return &tool
+}()
+
+// htmlRenderSchema is html_render's input schema, with the height described
+// for where the page is shown.
+func htmlRenderSchema(heightDescription string) map[string]any {
+	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"html": mcpHTMLSchema,
@@ -322,8 +357,7 @@ var htmlRenderTool = &mcp.Tool{
 			},
 			"height": map[string]any{
 				"type": "integer", "minimum": 80, "maximum": 2000,
-				"description": "Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
-					"you publish it, so this is used only when the desktop app is not running. The frame then fits the page.",
+				"description": heightDescription,
 			},
 			"artifact": map[string]any{
 				"type": "boolean",
@@ -333,9 +367,5 @@ var htmlRenderTool = &mcp.Tool{
 			},
 		},
 		"required": []string{"html", "title"},
-	},
-	// Not read-only: with artifact it writes a file to the artifact directory.
-	Annotations: &mcp.ToolAnnotations{
-		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
-	},
+	}
 }

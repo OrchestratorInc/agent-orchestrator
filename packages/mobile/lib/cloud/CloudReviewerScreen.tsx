@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { ChatTimeline } from "../chat/ChatTimeline";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ReviewerComposer } from "../chat/ReviewerComposer";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { Spinner } from "../Spinner";
@@ -78,7 +79,7 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
 		{conversation.error ? <Text accessibilityRole="alert" style={styles.error}>{conversation.error}</Text> : null}
-		<ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} />
+		<CloudChatScope value><ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} /></CloudChatScope>
 		<ReviewerComposer
 			attachmentKey={`reviewer.cloud.${reviewId}`}
 			attachmentsEnabled={false}

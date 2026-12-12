@@ -4,6 +4,8 @@ export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
 const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
+// A cloud session's render, served by its control plane (getSessionRender).
+const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([^/]+)\/sessions\/([^/]+)\/renders\/([^/]+)$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 export function clampRenderHeight(height: number): number {
@@ -11,7 +13,13 @@ export function clampRenderHeight(height: number): number {
 }
 
 /** The page a `render` activity points at, or undefined for anything malformed. */
-export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef | undefined {
+/**
+ * The page a `render` row points at, or undefined for anything malformed. A
+ * daemon route by default; a cloud route only for a cloud session's chat
+ * ("cloud"), whose surface keeps only rows naming that session's own pages
+ * (readCloudRenderRef). A cloud path in any other chat is not framed.
+ */
+export function readRenderRef(detail: ConversationActivity["detail"], source: "daemon" | "cloud" = "daemon"): RenderRef | undefined {
 	const render = detail?.event === "render" ? detail.render : undefined;
 	if (
 		!render ||
@@ -20,7 +28,7 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 		typeof render.height !== "number" ||
 		!Number.isFinite(render.height) ||
 		typeof render.path !== "string" ||
-		!RENDER_PATH.test(render.path)
+		!(source === "cloud" ? CLOUD_RENDER_PATH : RENDER_PATH).test(render.path)
 	) {
 		return undefined;
 	}
@@ -78,6 +86,36 @@ export function mediaFileName(media: Pick<MediaRef, "id" | "title" | "filename">
 	const words = withoutExt.split(/[\s\p{Cc}\\/:*?"<>|]+/u).filter(Boolean);
 	const name = Array.from(words.join(" ")).slice(0, MAX_FILE_NAME_CHARS).join("").trimEnd();
 	return `${name || "Media"}${ext}`;
+}
+
+/** The cloud session and render a control-plane render path names. */
+export interface CloudRenderTarget {
+	orgId: string;
+	sessionId: string;
+	renderId: string;
+}
+
+/** The cloud render a path names, or undefined for a daemon render or anything else. */
+export function cloudRenderTarget(path: string): CloudRenderTarget | undefined {
+	const match = CLOUD_RENDER_PATH.exec(path);
+	if (!match) return undefined;
+	try {
+		return { orgId: decodeURIComponent(match[1]!), sessionId: decodeURIComponent(match[2]!), renderId: decodeURIComponent(match[3]!) };
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The page a cloud session's `render` row points at, or undefined unless it
+ * names a render of that very session. The worker in the session's sandbox can
+ * write its own activity rows, so a row naming another session's page, or a
+ * daemon route on this computer, is never framed.
+ */
+export function readCloudRenderRef(detail: ConversationActivity["detail"], orgId: string, sessionId: string): RenderRef | undefined {
+	const ref = readRenderRef(detail, "cloud");
+	const target = ref ? cloudRenderTarget(ref.path) : undefined;
+	return target && target.orgId === orgId && target.sessionId === sessionId && target.renderId === ref!.id ? ref : undefined;
 }
 
 /** What the thread shows of a reported artifact: it names the file, and opens it by its path. */
