@@ -1,10 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { AUTOMATIC_MODEL } from "./agentSwitch";
 import { approvalChoiceCopy, approvalLook } from "./chat/approvalCopy";
 import type { ApprovalMode, ChatConfigOption } from "./chat/types";
 import { permissionChoices as chatPermissionChoices } from "./chat/useChatPermissions";
+import { agentName, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
 import type { PermissionChoice } from "./permission-picker";
 import type { SpawnComposerControlsProps } from "./spawn-composer-controls.types";
 import { useEffortSliderSwitch } from "./useEffortSlider";
+
+/** A new task has no provider settings to list under the wheels. */
+const NO_SETTINGS: WheelSetting[] = [];
+
+/**
+ * Every agent's models as the chat's wheels list them: the agent's default
+ * first, starred and named by the model it is ("Opus 5.5"), then the newest
+ * of each family and the older versions after them.
+ */
+export function spawnWheelAgents(
+	agents: SpawnComposerControlsProps["agents"],
+	agentModels: SpawnComposerControlsProps["agentModels"],
+): WheelAgent[] {
+	return agents.map((agent) => {
+		const list = agentModels[agent.id];
+		return {
+			id: agent.id,
+			label: agentName(agent.id, agent.label),
+			models: [
+				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true },
+				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),
+			],
+		};
+	});
+}
 
 /** The approval modes a new task can start in, as the chat's permission picker lists them. */
 export function spawnPermissionChoices(harness: string, modes: SpawnComposerControlsProps["approvalModes"], current: string, template?: readonly ChatConfigOption[]): PermissionChoice[] {
@@ -35,35 +62,58 @@ export function spawnPermissionChoices(harness: string, modes: SpawnComposerCont
 }
 
 /**
- * The new task's effort slider and permission picker, the chat's own, over
- * the keyboard. Opening one puts the other away, and typing puts both away,
- * as in chat.
+ * The new task's model wheels, effort slider and permission picker, the
+ * chat's own, over the keyboard. Opening one puts the others away, and typing
+ * puts them all away, as in chat.
  */
-export function useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
+export function useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
 	SpawnComposerControlsProps,
-	"harness" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
+	"agents" | "agentModels" | "harness" | "modelSelection" | "onSelectAgentModel" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
 >) {
 	const effortSlider = useEffortSliderSwitch();
+	const modelSlider = useEffortSliderSwitch();
 	const permissionSlider = useEffortSliderSwitch();
 	useEffect(() => {
 		effortSlider.setOpen(false);
+		modelSlider.setOpen(false);
 		permissionSlider.setOpen(false);
-	}, [prompt, effortSlider, permissionSlider]);
+	}, [prompt, effortSlider, modelSlider, permissionSlider]);
 
-	const latest = useRef({ approvalMode, onSelectApprovalMode });
-	latest.current = { approvalMode, onSelectApprovalMode };
+	const wheelAgents = useMemo(() => spawnWheelAgents(agents, agentModels), [agents, agentModels]);
+	const latest = useRef({ harness, modelSelection, onSelectAgentModel, approvalMode, onSelectApprovalMode });
+	latest.current = { harness, modelSelection, onSelectAgentModel, approvalMode, onSelectApprovalMode };
+	// The wheels choose once, as they close; the pair already in force changes nothing.
+	const chooseModel = useCallback((agentId: string, modelKey: string) => {
+		const { harness: current, modelSelection: model, onSelectAgentModel: select } = latest.current;
+		if (agentId === current && modelKey === model) return;
+		select(agentId, modelKey);
+	}, []);
 	const permissionChoices = useMemo(() => spawnPermissionChoices(harness, approvalModes, approvalMode, settingsTemplate), [harness, approvalModes, approvalMode, settingsTemplate]);
 	const choosePermission = useCallback((value: string) => {
 		const { approvalMode: current, onSelectApprovalMode: select } = latest.current;
 		if (value !== current) select(value);
 	}, []);
+	const noSetting = useCallback(() => {}, []);
 
 	return {
 		effortSlider,
+		model: {
+			slider: modelSlider,
+			agents: wheelAgents,
+			chosenAgent: harness,
+			chosenModel: modelSelection,
+			runningAgent: harness,
+			runningModel: modelSelection,
+			settings: NO_SETTINGS,
+			agentsLocked: false,
+			choose: chooseModel,
+			toggleSetting: noSetting,
+		},
 		permissions: { slider: permissionSlider, choices: permissionChoices, choose: choosePermission },
-		/** For a trigger: put the other away. */
-		closeAllBut: (keep: "effort" | "permissions") => {
+		/** For a trigger: put the other two away. */
+		closeAllBut: (keep: "effort" | "model" | "permissions") => {
 			if (keep !== "effort") effortSlider.setOpen(false);
+			if (keep !== "model") modelSlider.setOpen(false);
 			if (keep !== "permissions") permissionSlider.setOpen(false);
 		},
 	};

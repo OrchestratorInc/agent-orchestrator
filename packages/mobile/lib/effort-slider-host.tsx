@@ -59,8 +59,8 @@ type HostProps = {
 export const EffortSliderHost = memo(function EffortSliderHost({ slider, choices: owned, busy, onChoose, onRelease, onClose, overKeyboard, fast, ultracode }: HostProps) {
 	const choices = useEffortChoicesShown(slider, owned);
 	// A model with no levels still opens the slider for its switches.
-	// No timeout: it stays up for as long as it is used, as the permission
-	// picker does; a tap outside, back or a pick puts it away.
+	// No timeout: it stays up for as long as it is used, as the wheels and the
+	// permission picker do; a tap outside, back or a pick puts it away.
 	const { open } = useEffortSliderOpen(choices, busy, onClose, slider, null, Boolean(fast || ultracode));
 	// The switch belongs to the composer and outlives this host: a request
 	// card replaces the composer's pill, and the host with it. Close the
