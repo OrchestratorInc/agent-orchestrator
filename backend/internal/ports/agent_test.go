@@ -62,11 +62,28 @@ func TestCollapseModelEffortVariantsFoldsTheCatalog(t *testing.T) {
 	if !reflect.DeepEqual(catalog.RunnableModels, []string{"gemini-4-neon", "qwen3-max"}) {
 		t.Fatalf("runnable = %v", catalog.RunnableModels)
 	}
-	if id, ok := ports.ModelEffortVariant(catalog, "gemini-4-neon", "low"); !ok || id != "gemini-4-neon-low" {
-		t.Fatalf("variant = %q, %v", id, ok)
+	for _, tc := range []struct{ model, effort, id, used string }{
+		{"gemini-4-neon", "low", "gemini-4-neon-low", "low"},
+		{"gemini-4-neon", "", "gemini-4-neon-high", "high"},
+		{"gemini-4-neon-high", "", "gemini-4-neon-high", "high"},
+		{"gemini-4-neon-high", "low", "gemini-4-neon-low", "low"},
+		{"gemini-4-neon-high", "xhigh", "gemini-4-neon-high", "high"},
+	} {
+		if id, used, ok := ports.ModelEffortVariant(catalog, tc.model, tc.effort); !ok || id != tc.id || used != tc.used {
+			t.Errorf("%q at %q = %q, %q, %v", tc.model, tc.effort, id, used, ok)
+		}
 	}
-	if id, ok := ports.ModelEffortVariant(catalog, "gemini-4-neon-high", ""); !ok || id != "gemini-4-neon-high" {
-		t.Fatalf("a raw variant id = %q, %v", id, ok)
+	single := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{SelectionMode: ports.ModelSelectionCatalog, Models: []ports.AgentModelInfo{
+		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+	}})
+	if len(single.Models) != 1 || single.Models[0].ID != "gemini-4-neon" {
+		t.Fatalf("a lone labelled variant = %+v", single.Models)
+	}
+	defaulted := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{SelectionMode: ports.ModelSelectionCatalog, Models: []ports.AgentModelInfo{
+		{ID: "gpt-5.5", Label: "GPT-5.5"}, {ID: "gpt-5.5-medium", Label: "GPT-5.5 Medium"}, {ID: "gpt-5.5-high", Label: "GPT-5.5 High", IsDefault: true},
+	}})
+	if id, used, _ := ports.ModelEffortVariant(defaulted, "gpt-5.5", ""); id != "gpt-5.5-high" || used != "high" {
+		t.Fatalf("default effort = %q, %q; want the designated default over the plain entry", id, used)
 	}
 }
 

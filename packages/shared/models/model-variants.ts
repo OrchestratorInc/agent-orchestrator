@@ -10,6 +10,8 @@ export interface ModelVariant {
 	id: string;
 	/** The catalog entry it comes from: the variant itself, or the model the daemon folded it into. */
 	source: string;
+	/** The variant at the effort its folded source lists as its default. */
+	sourceDefault?: boolean;
 	/** Absent when the family has no effort levels. */
 	effort?: string;
 	thinking: boolean;
@@ -136,6 +138,11 @@ export function modelEffortVariantId(id: string, effort: string | undefined): st
 	return id.endsWith("-fast") ? `${id.slice(0, -"-fast".length)}-${effort}-fast` : `${id}-${effort}`;
 }
 
+/** Whether two ids name the same variant: "gpt-5.5-extra-high" and "gpt-5.5-xhigh" do. */
+export function sameModelVariant(a: string, b: string): boolean {
+	return a === b || variantKey(a) === variantKey(b);
+}
+
 function variantKey(id: string): string {
 	const { base, effort } = splitVariantEffort(id);
 	return `${base}\u0000${effort ?? ""}`;
@@ -159,7 +166,10 @@ export function collapseModelVariants(models: CatalogModel[]): ModelFamily[] {
 			const defaultEffort = model.defaultEffort && model.efforts.includes(model.defaultEffort) ? model.defaultEffort : model.efforts[0];
 			if (cleanLabel(model.label) === label && !parsed.fast) family.plain ??= modelEffortVariantId(model.id, defaultEffort);
 			for (const effort of model.efforts) {
-				family.variants.push({ id: modelEffortVariantId(model.id, effort), source: model.id, effort, thinking: parsed.thinking, fast: parsed.fast });
+				family.variants.push({
+					id: modelEffortVariantId(model.id, effort), source: model.id, effort, thinking: parsed.thinking, fast: parsed.fast,
+					...(effort === defaultEffort ? { sourceDefault: true } : {}),
+				});
 			}
 			continue;
 		}
@@ -181,6 +191,8 @@ export function collapseModelVariants(models: CatalogModel[]): ModelFamily[] {
 		const efforts = EFFORT_ORDER.filter((effort) => variants.some((variant) => variant.effort === effort));
 		const defaultVariant =
 			variants.find((variant) => variant.id === family.plain) ??
+			variants.find((variant) => !variant.fast && variant.sourceDefault) ??
+			variants.find((variant) => variant.sourceDefault) ??
 			variants.find((variant) => !variant.fast && variant.effort === "high") ??
 			variants.find((variant) => !variant.fast && variant.effort === "medium") ??
 			variants.find((variant) => !variant.fast) ??
@@ -201,6 +213,7 @@ export function collapseModelVariants(models: CatalogModel[]): ModelFamily[] {
 /**
  * The family and variant a variant id belongs to. An id the agent listed ("claude-4.6-opus-high-thinking")
  * finds the variant a folded catalog names "claude-4.6-opus-thinking-high", and a folded model's own id its default.
+ * A folded model's id finds its own default even where its family is named apart ("claude-opus-4-7-thinking").
  */
 export function findModelVariant(families: ModelFamily[], variantId: string | undefined) {
 	if (!variantId) return undefined;
@@ -211,6 +224,10 @@ export function findModelVariant(families: ModelFamily[], variantId: string | un
 	const key = variantKey(variantId);
 	for (const family of families) {
 		const variant = family.variants.find((candidate) => variantKey(candidate.id) === key);
+		if (variant) return { family, variant };
+	}
+	for (const family of families) {
+		const variant = family.variants.find((candidate) => candidate.source === variantId && candidate.sourceDefault);
 		if (variant) return { family, variant };
 	}
 	const family = families.find((candidate) => candidate.id === variantId);

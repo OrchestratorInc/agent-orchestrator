@@ -26,6 +26,7 @@ import {
 	listsModelVariants,
 	modelGroupLabel,
 	pickModelVariant,
+	sameModelVariant,
 	readableModelLabel,
 	type ModelVariant,
 } from "../../lib/model-variants";
@@ -421,7 +422,7 @@ export function AgentModelPicker({
 		// A Cursor or Agy variant remembered by its own id is listed under its family.
 		if (model) {
 			// A model it no longer offers starts it on its defaults, the effort too.
-			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) return picked.next;
+			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.some((alias) => sameModelVariant(alias, model)))) && !row.unavailableReason)) return picked.next;
 			bare.onPickModel?.(model);
 		}
 		return withRememberedEffort(picked.next);

@@ -233,10 +233,12 @@ func (f Family) VariantID(effort string) (string, bool) {
 		return f.ID, effort == ""
 	}
 	if effort == "" {
+		if id, ok := f.Variants[f.DefaultEffort]; ok && f.DefaultEffort != "" {
+			return id, true
+		}
 		if id, ok := f.Variants[""]; ok {
 			return id, true
 		}
-		effort = f.DefaultEffort
 	}
 	id, ok := f.Variants[effort]
 	return id, ok

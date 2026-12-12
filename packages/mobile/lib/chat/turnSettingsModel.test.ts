@@ -117,6 +117,7 @@ describe("turnSettingsRows", () => {
 		];
 		const rows = turnSettingsRows(snapshot({ harness: "agy", capabilities: [], settings: { model: "gemini-9-pro-low" } }), models, []);
 		expect(rows.slice(0, 2).map((row) => [row.id, row.value])).toEqual([["model", "Gemini 9 Pro"], ["effort", "Low"]]);
+		expect(turnSettingWrite({ model: "gemini-9-pro-low" }, rows[1]!, "high")).toEqual({ kind: "settings", settings: { model: "gemini-9-pro" } });
 	});
 
 	it("summarizes the selected model and permission level without repeating the harness", () => {

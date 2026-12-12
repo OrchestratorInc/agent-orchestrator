@@ -202,6 +202,14 @@ describe("a catalog the daemon already folded", () => {
 		expect(findModelVariant(families, "gpt-5.5")?.variant.id).toBe("gpt-5.5-medium");
 	});
 
+	it("keeps each folded model's own default and finds it by that model's id", () => {
+		const thinkingOnly = collapseModelVariants([
+			{ id: "claude-opus-4-7-thinking", label: "Claude Opus 4.7 Thinking", efforts: ["low", "high"], defaultEffort: "low" },
+		]);
+		expect(thinkingOnly[0]?.defaultVariant.id).toBe("claude-opus-4-7-thinking-low");
+		expect(findModelVariant(thinkingOnly, "claude-opus-4-7-thinking")?.variant.id).toBe("claude-opus-4-7-thinking-low");
+	});
+
 	it("reads efforts as the daemon does", () => {
 		expect(splitVariantEffort("gpt-5.5-extra-high-fast")).toEqual({ base: "gpt-5.5-fast", effort: "xhigh" });
 		expect(splitVariantEffort("gpt-5.1-codex-max")).toEqual({ base: "gpt-5.1-codex-max" });

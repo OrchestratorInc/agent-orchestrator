@@ -2086,26 +2086,48 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentModelAndEffort(ctx, cfg, project)
-	// A Chat session's ACP server takes the model and its effort as separate settings.
-	if err != nil || !listsEffortVariants(cfg.Harness) || cfg.RequestedMode == domain.SessionModeChat {
+	if err != nil || !listsEffortVariants(cfg.Harness) {
 		return resolved, err
 	}
-	return m.effortVariantConfig(ctx, cfg, resolved), nil
+	if cfg.RequestedMode == domain.SessionModeChat {
+		return m.chatEffortVariantConfig(ctx, cfg, resolved), nil
+	}
+	return m.effortVariantConfig(ctx, cfg, resolved)
 }
 
 // listsEffortVariants reports a harness whose CLI lists one model id per
 // reasoning effort. Its catalog API folds them into one model with efforts.
 func listsEffortVariants(harness domain.AgentHarness) bool {
-	return harness == domain.HarnessAgy || harness == domain.HarnessCursor
+	return ports.FoldsModelEffortVariants(string(harness))
+}
+
+// chatEffortVariantConfig keeps a Chat session's model and effort apart, as its
+// ACP server takes them, and gives a folded model with no effort its default
+// one: the server otherwise keeps whatever level it last saved for the model.
+func (m *Manager) chatEffortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) ports.AgentConfig {
+	if strings.TrimSpace(resolved.Effort) != "" || strings.TrimSpace(resolved.Model) == "" || m.modelCatalog == nil {
+		return resolved
+	}
+	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	if err != nil {
+		return resolved
+	}
+	for _, item := range catalog.Models {
+		if item.ID == strings.TrimSpace(resolved.Model) && len(item.EffortVariants) > 0 {
+			resolved.Effort = item.DefaultEffort
+			break
+		}
+	}
+	return resolved
 }
 
 // effortVariantConfig maps a folded catalog model and effort back to the
 // variant id the agent's CLI accepts ("gemini-4-neon" at high is
 // "gemini-4-neon-high"). A variant id an older client sends passes through.
-func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) ports.AgentConfig {
+func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) (ports.AgentConfig, error) {
 	model, effort := strings.TrimSpace(resolved.Model), strings.TrimSpace(resolved.Effort)
 	if model == "" && effort == "" {
-		return resolved
+		return resolved, nil
 	}
 	var catalog ports.AgentModelCatalog
 	err := errors.New("model catalog is unavailable")
@@ -2117,7 +2139,7 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 		if cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "" {
 			resolved.Model = modelvariants.Compose(model, effort)
 		}
-		return resolved
+		return resolved, nil
 	}
 	if model == "" {
 		for _, item := range catalog.Models {
@@ -2127,13 +2149,19 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 			}
 		}
 		if model == "" {
-			return resolved
+			return resolved, nil
 		}
 	}
-	if variant, ok := ports.ModelEffortVariant(catalog, model, effort); ok {
-		resolved.Model = variant
+	variant, used, ok := ports.ModelEffortVariant(catalog, model, effort)
+	if !ok {
+		return resolved, nil
 	}
-	return resolved
+	explicit := cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != ""
+	if explicit && effort != "" && used != effort {
+		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, effort, model)
+	}
+	resolved.Model, resolved.Effort = variant, used
+	return resolved, nil
 }
 
 func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {

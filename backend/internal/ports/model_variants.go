@@ -11,7 +11,7 @@ import (
 // EffortVariants. Entries that report efforts, and catalogs whose entries are
 // modes rather than models, are returned unchanged.
 func CollapseModelEffortVariants(catalog AgentModelCatalog) AgentModelCatalog {
-	if catalog.SelectionMode == ModelSelectionModeList || len(catalog.Models) < 2 {
+	if catalog.SelectionMode == ModelSelectionModeList || len(catalog.Models) == 0 {
 		return catalog
 	}
 	input := make([]modelvariants.Model, len(catalog.Models))
@@ -73,7 +73,7 @@ func CollapseModelEffortVariants(catalog AgentModelCatalog) AgentModelCatalog {
 // CollapseChatModelEffortVariants is CollapseModelEffortVariants for a live
 // conversation's model list.
 func CollapseChatModelEffortVariants(models []ChatModel) []ChatModel {
-	if len(models) < 2 {
+	if len(models) == 0 {
 		return models
 	}
 	input := make([]modelvariants.Model, len(models))
@@ -96,36 +96,52 @@ func CollapseChatModelEffortVariants(models []ChatModel) []ChatModel {
 	return out
 }
 
-// ModelEffortVariant is the catalog variant id that runs model at effort: the
-// folded entry's own variant when the catalog folded model, otherwise model
-// unchanged. A model id with its effort appended ("gpt-5.5-xhigh", as a picker
-// names a folded model's level) resolves to the variant the agent listed
-// ("gpt-5.5-extra-high"). ok is false when the catalog folded model but lists
-// no variant at effort.
-func ModelEffortVariant(catalog AgentModelCatalog, model, effort string) (string, bool) {
-	if base, named, split := modelvariants.Split(model); split {
-		for _, item := range catalog.Models {
-			if item.ID == base && len(item.EffortVariants) > 0 {
-				if id, ok := item.EffortVariants[named]; ok {
-					return id, true
-				}
-			}
+// ModelEffortVariant is the catalog variant id that runs model at effort, and
+// the effort that variant runs: the folded entry's own variant when the catalog
+// folded model, otherwise model and effort unchanged. A model id with an effort
+// in it ("gpt-5.5-xhigh", as a picker names a folded model's level, or the
+// agent's own "gpt-5.5-extra-high") resolves to the variant the agent listed;
+// an effort given apart wins over the one in the id when the model offers it.
+// An empty effort is the model's default. ok is false when the catalog folded
+// model but lists no variant at the effort.
+func ModelEffortVariant(catalog AgentModelCatalog, model, effort string) (string, string, bool) {
+	item, want := foldedModel(catalog, model), effort
+	if item == nil {
+		base, named, split := modelvariants.Split(model)
+		if !split {
+			return model, effort, true
+		}
+		if item = foldedModel(catalog, base); item == nil {
+			return model, effort, true
+		}
+		if _, offered := item.EffortVariants[effort]; effort == "" || !offered {
+			want = named
 		}
 	}
-	for _, item := range catalog.Models {
-		if item.ID != model || len(item.EffortVariants) == 0 {
-			continue
+	if want == "" {
+		if _, ok := item.EffortVariants[item.DefaultEffort]; ok && item.DefaultEffort != "" {
+			want = item.DefaultEffort
+		} else if id, ok := item.EffortVariants[""]; ok {
+			return id, "", true
 		}
-		if effort == "" {
-			if id, ok := item.EffortVariants[""]; ok {
-				return id, true
-			}
-			effort = item.DefaultEffort
-		}
-		id, ok := item.EffortVariants[effort]
-		return id, ok
 	}
-	return model, true
+	id, ok := item.EffortVariants[want]
+	return id, want, ok
+}
+
+// FoldsModelEffortVariants reports an agent whose catalog entries are folded
+// per effort: one whose launch maps a model and effort back to its own id.
+func FoldsModelEffortVariants(agentID string) bool {
+	return agentID == "agy" || agentID == "cursor"
+}
+
+func foldedModel(catalog AgentModelCatalog, id string) *AgentModelInfo {
+	for i := range catalog.Models {
+		if catalog.Models[i].ID == id && len(catalog.Models[i].EffortVariants) > 0 {
+			return &catalog.Models[i]
+		}
+	}
+	return nil
 }
 
 func anyFolded(families []modelvariants.Family) bool {

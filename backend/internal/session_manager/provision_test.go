@@ -463,6 +463,20 @@ func TestResolveAgentConfigMapsFoldedModelEffortToVariant(t *testing.T) {
 		}
 	}
 	_, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCursor,
+		AgentConfig: ports.AgentConfig{Model: "gpt-5.5-xhigh", Effort: "low"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("an effort the id's model lacks = %v; want ErrUnsupportedEffort", err)
+	}
+	chat, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon"},
+	}, domain.ProjectConfig{})
+	if err != nil || chat.Model != "gemini-4-neon" || chat.Effort != "high" {
+		t.Fatalf("chat spawn = %#v, %v; want the model apart at its default effort", chat, err)
+	}
+	_, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy,
 		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon", Effort: "xhigh"}, EffortOverride: true,
 	}, domain.ProjectConfig{})
@@ -473,8 +487,8 @@ func TestResolveAgentConfigMapsFoldedModelEffortToVariant(t *testing.T) {
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy,
 		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon"},
 	}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "max"}})
-	if err != nil || resolved.Model != "gemini-4-neon-high" || resolved.Effort != "" {
-		t.Fatalf("inherited unsupported effort = %#v, %v; want it cleared", resolved, err)
+	if err != nil || resolved.Model != "gemini-4-neon-high" || resolved.Effort != "high" {
+		t.Fatalf("inherited unsupported effort = %#v, %v; want the default effort instead", resolved, err)
 	}
 }
 

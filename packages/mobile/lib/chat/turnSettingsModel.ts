@@ -32,6 +32,8 @@ export type TurnSettingRow = {
 	 * default again, even after that default changes.
 	 */
 	defaultValue?: string;
+	/** The folded model an agent's per-effort id runs: an effort picked here saves it in that id's place. */
+	baseModel?: string;
 	choices: TurnSettingChoice[];
 	target:
 		| { kind: "settings"; key: keyof TurnSettings }
@@ -302,6 +304,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 				value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
 				kind: "select",
 				defaultValue: selectedModel.defaultEffort,
+				...(savedVariant ? { baseModel: savedVariant.id } : {}),
 				choices: selectedModel.efforts.map((value) => ({ value, label: effortChoiceLabel(value), selected: value === effort })),
 				target: { kind: "settings", key: "reasoningEffort" },
 			});
@@ -545,6 +548,7 @@ export function turnSettingWrite(settings: TurnSettings, row: TurnSettingRow, ch
 function applyTurnSettingChoice(settings: TurnSettings, row: TurnSettingRow, value: string): TurnSettings {
 	if (row.target.kind !== "settings") return settings;
 	if (row.target.key === "model") return { ...settings, model: value, reasoningEffort: undefined };
+	if (row.baseModel) settings = { ...settings, model: row.baseModel };
 	if (row.defaultValue !== undefined && value === row.defaultValue) return { ...settings, [row.target.key]: undefined };
 	return { ...settings, [row.target.key]: value } as TurnSettings;
 }

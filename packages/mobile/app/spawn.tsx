@@ -554,14 +554,15 @@ function SpawnPage() {
 	// model's levels. With nothing picked and no default named, the levels are
 	// a stand-in's, which picking one pins.
 	const aliasModel = harness === "claude-code" && runningModel && !runningModel.efforts?.length ? claudeAliasModel(currentModels, runningModel.id) : undefined;
-	const variantModel = variantEffortModel(harness, currentModels, runningModel?.id);
+	// A folded catalog's menu names a model at an effort ("claude-opus-5-5-medium"), an id the catalog does not list.
+	const variantModel = variantEffortModel(harness, currentModels, displayedModel || runningModel?.id);
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
 	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort), [effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
-	const usingStandIn = !runningModel && effortModel !== undefined;
+	const usingStandIn = !runningModel && !variantModel && effortModel !== undefined;
 	// A variant's level is in its model id, so none is sent, as on desktop.
 	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
 	// The level the person picked, of the one sent: what a Start's identity compares.

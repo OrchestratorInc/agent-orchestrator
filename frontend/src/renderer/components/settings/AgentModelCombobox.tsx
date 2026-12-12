@@ -163,9 +163,11 @@ export function AgentModelCombobox({
 	const listedModels = useMemo(() => families
 		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.source)!, id: family.id, label: family.label, provider: family.group }))
 		: concreteModels, [concreteModels, families]);
+	// A saved variant is checked against the catalog entry it comes from.
+	const tunedModel = families ? findModelVariant(families, explicitModel)?.variant.source ?? explicitModel : explicitModel;
 	const { selected: effortModel, invalidEffort } = useModelTuning({
 		models: concreteModels,
-		model: explicitModel,
+		model: tunedModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
@@ -186,7 +188,7 @@ export function AgentModelCombobox({
 	// after the choices were cleared.
 	useApplyEffortDefault(
 		explicitModel,
-		tuning && !explicitEffort && !(preserveDefaultSelection && !explicitModel) ? aoDefaultEffort : undefined,
+		tuning && !explicitEffort && !families && !(preserveDefaultSelection && !explicitModel) ? aoDefaultEffort : undefined,
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
@@ -212,7 +214,8 @@ export function AgentModelCombobox({
 	const shownModel = variant?.family.id ?? effectiveModel;
 	// Cursor's effort is part of its model variant, so it stays in the model menu.
 	const effortChip = effortPlacement === "chip" && !variant;
-	const effortInMenu = showEffort && !effortChip;
+	// A variant's effort is chosen through the variant, so its levels are not offered twice.
+	const effortInMenu = showEffort && !effortChip && !variant;
 	const selected = searchIndex.byID.get(normalizeSearch(shownModel));
 	const hasMultipleProviders = useMemo(
 		() =>
