@@ -3089,6 +3089,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		...(autoRestartIntent ? { crashedPid: autoRestartIntent.crashedPid } : {}),
 	});
 	let child: ChildProcess;
+	const shellEnvFallback = process.platform !== "win32" && cachedShellEnv === null;
 	launchTiming.mark("daemonSpawned");
 	try {
 		child = spawn(spawnLaunch.command, spawnLaunch.args, {
@@ -3164,7 +3165,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		portConfirmed = true;
 		stopDiscovery();
 		lifecycleLog("daemon_ready", { daemonPid: child.pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
-		setDaemonStatus({ state: "ready", port, pid: child.pid });
+		setDaemonStatus({ state: "ready", port, pid: child.pid, ...(shellEnvFallback ? { shellEnvFallback } : {}) });
 		// The renderer opens event streams on a *.localhost name only while the
 		// daemon also serves [::1] at this port; its probe says whether it does.
 		void readDaemonProbe(port, "healthz").then((probe) => {

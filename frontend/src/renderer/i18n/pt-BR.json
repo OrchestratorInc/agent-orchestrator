@@ -3828,6 +3828,7 @@
 	"settings.harness.thisComputer": "Este computador",
 	"settings.harness.runsOn": "Executa em",
 	"settings.harness.remoteBrowserAuthNote": "O login no navegador pode exigir um navegador no host ou encaminhamento da porta de retorno.",
+	"settings.harness.shellEnvFallback": "O Orchestrator não conseguiu ler o ambiente do seu shell de login. Agentes disponíveis apenas no PATH do shell podem aparecer como não instalados.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Atualizar",
 	"settings.harness.updateAll": "Atualizar todos",

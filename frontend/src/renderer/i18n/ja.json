@@ -3742,6 +3742,7 @@
 	"settings.harness.thisComputer": "このコンピューター",
 	"settings.harness.runsOn": "実行場所",
 	"settings.harness.remoteBrowserAuthNote": "ブラウザーでのサインインには、ホスト上のブラウザーまたはコールバックポートの転送が必要な場合があります。",
+	"settings.harness.shellEnvFallback": "Orchestrator はログインシェルの環境を読み取れませんでした。シェルの PATH でのみ利用できるエージェントは、未インストールと表示される場合があります。",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "更新",
 	"settings.harness.updateAll": "すべて更新",

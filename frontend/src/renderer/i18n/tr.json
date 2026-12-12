@@ -2552,6 +2552,7 @@
 	"settings.harness.thisComputer": "Bu bilgisayar",
 	"settings.harness.runsOn": "Çalışacağı yer",
 	"settings.harness.remoteBrowserAuthNote": "Tarayıcıdan oturum açmak için ana makinede bir tarayıcı veya geri çağrı bağlantı noktası yönlendirmesi gerekebilir.",
+	"settings.harness.shellEnvFallback": "Orchestrator, oturum açma kabuğunuzun ortamını okuyamadı. Yalnızca kabuğunuzun PATH değişkeni üzerinden erişilebilen aracılar yüklü değilmiş gibi görünebilir.",
 	"settings.harness.availableWith": "{{method}} ile kullanılabilir",
 	"settings.harness.authFailed": "Kimlik doğrulama başarısız oldu.",
 	"settings.harness.authClosing": "Kimlik doğrulama terminali kapatılıyor…",
