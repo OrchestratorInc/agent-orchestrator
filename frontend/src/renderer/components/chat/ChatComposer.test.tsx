@@ -864,13 +864,19 @@ describe("send keys", () => {
 		expect(screen.queryByText(/draft.*kept|retry/i)).not.toBeInTheDocument();
 	});
 
-	it("makes a newline on Shift+Enter and does not send", async () => {
+	it("inserts a newline on Shift+Enter and waits for a fresh Enter after Shift is released", async () => {
+		const user = userEvent.setup();
 		const { onSend, field } = renderComposer();
 		await typeInComposer(field, "one");
-		await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+		await user.keyboard("{Shift>}{Enter>}{/Shift}");
+		expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false);
+		await user.keyboard("{/Enter}");
 		await typeInComposer(field, "two");
 		expect(onSend).not.toHaveBeenCalled();
 		expect(composerWireText(field)).toBe("one\ntwo");
+
+		await user.keyboard("{Enter}");
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("one\ntwo");
 	});
 
 	it("refuses to send an empty message: there is no keystroke concept here", async () => {
