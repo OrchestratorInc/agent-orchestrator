@@ -78,7 +78,7 @@ describe("GlobalToast", () => {
 		expect(screen.getByText("Broken")).toBeInTheDocument();
 	});
 
-	it("holds auto-dismiss while the window is hidden", () => {
+	it("restores a fading toast when the window is hidden and shown again", () => {
 		vi.useFakeTimers();
 		const setVisibility = (state: DocumentVisibilityState) => {
 			Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
@@ -86,15 +86,21 @@ describe("GlobalToast", () => {
 		};
 		useUiStore.getState().showGlobalToast("Plain");
 		render(<GlobalToast />);
+		const toast = screen.getByRole("status");
 
 		try {
+			act(() => { vi.advanceTimersByTime(3_400); });
+			expect(toast).toHaveClass("toast-exit");
 			setVisibility("hidden");
 			act(() => { vi.advanceTimersByTime(10_000); });
-			expect(screen.getByText("Plain")).toBeInTheDocument();
+			expect(toast).toBeInTheDocument();
 
 			setVisibility("visible");
-			act(() => { vi.advanceTimersByTime(10_000); });
-			expect(screen.queryByText("Plain")).not.toBeInTheDocument();
+			expect(toast).toHaveClass("toast-enter");
+			act(() => { vi.advanceTimersByTime(3_400); });
+			expect(toast).toHaveClass("toast-exit");
+			act(() => { vi.advanceTimersByTime(100); });
+			expect(toast).not.toBeInTheDocument();
 		} finally {
 			setVisibility("visible");
 		}
