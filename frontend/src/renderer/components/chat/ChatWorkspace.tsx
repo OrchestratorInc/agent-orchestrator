@@ -1886,6 +1886,12 @@ function ChatWorkspaceContent({
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);
+	// The agent can stop offering rollback while the confirmation is open, such as
+	// after a switch to another provider; Confirm would then do nothing.
+	const canRollback = Boolean(onRollback);
+	useEffect(() => {
+		if (!canRollback) setConfirming(undefined);
+	}, [canRollback]);
 	const previewRollback = useStableCallback(onPreviewRollback);
 	const surfaceRef = useRef<HTMLElement | null>(null);
 	const ownComposerRef = useRef<ChatComposerHandle>(null);
@@ -3062,7 +3068,7 @@ function ChatWorkspaceContent({
 			</div>
 
 			<RollbackConfirmation
-				open={Boolean(confirming) && !reviewerActive && !shellActive}
+				open={Boolean(confirming) && canRollback && !reviewerActive && !shellActive}
 				turnId={confirming}
 				busy={rollbackPending}
 				error={rollbackError}
