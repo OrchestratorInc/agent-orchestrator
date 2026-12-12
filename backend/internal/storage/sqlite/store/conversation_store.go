@@ -3013,6 +3013,9 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
+			// The preview reports authorship so a queue check can leave
+			// user-written relays alone. Claiming keeps its own mapping.
+			AuthoredByUser: row.AuthoredByUser != 0,
 		})
 	}
 	return batch, nil

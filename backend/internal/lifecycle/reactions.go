@@ -1216,12 +1216,18 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if !due {
 		return sendOnceAccounted, nil
 	}
-	// SCM feedback carries a client message id, so a Chat session can report
-	// when its agent picked the message up; a terminal session sends it as a
-	// plain message.
+	// A PR reaction nudge names its reaction key on the message, so a Chat
+	// session that queues it behind a running turn can ask QueuedNudgeStale
+	// before delivering it. Other SCM feedback carries its own id. Either id
+	// also lets a Chat session report when its agent picked the message up;
+	// a terminal session delivers at once and ignores it.
 	var clientID string
-	if fb.kind != "" {
+	if _, ok := parseNudgeKey(key); ok {
+		clientID = sendOnceNudgeClientID(key, sig)
+	} else if fb.kind != "" {
 		clientID = scmFeedbackClientID()
+	}
+	if clientID != "" {
 		ctx = ports.WithClientMessageID(ctx, clientID)
 	}
 	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)

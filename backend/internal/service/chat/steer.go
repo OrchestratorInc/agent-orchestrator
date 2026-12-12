@@ -500,6 +500,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
+		// The steer folds every queued message into its own; leave out the
+		// automated ones that no longer apply.
+		c.dropStaleQueuedAutomation(ctx)
 		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -660,6 +663,7 @@ func (c *Controller) SteerOrSend(
 		}
 	}
 
+	c.dropStaleQueuedAutomation(ctx)
 	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
