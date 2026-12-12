@@ -3212,8 +3212,11 @@ type ConnectorRequest struct {
 	Env       map[string]string `json:"env,omitempty" description:"Environment values of the local command. An empty value keeps the stored one."`
 	Headers   map[string]string `json:"headers,omitempty" description:"Request headers of the server URL. An empty value keeps the stored one."`
 	Auth      string            `json:"auth,omitempty" enum:"none,oauth,header" description:"Sign-in of a server URL."`
-	ProjectID *string           `json:"projectId,omitempty" description:"Project that gets the connector. Omit for all projects."`
+	ProjectID *string           `json:"projectId,omitempty" description:"Single project that gets the connector."`
 	Enabled   *bool             `json:"enabled,omitempty" description:"Whether new sessions get the connector."`
+
+	ProjectIDs         []string `json:"projectIds,omitempty" description:"Only these projects get the connector."`
+	ExcludedProjectIDs []string `json:"excludedProjectIds,omitempty" description:"All projects except these get the connector, including future projects."`
 }
 
 // ConnectorStatusDetail names the failed step of the last test.
@@ -3236,7 +3239,7 @@ type ConnectorResponse struct {
 	HeaderKeys   []string               `json:"headerKeys" description:"Names of the stored headers."`
 	Auth         string                 `json:"auth" enum:"none,oauth,header"`
 	SignedIn     bool                   `json:"signedIn" description:"Whether a sign-in token is stored."`
-	ProjectID    *string                `json:"projectId,omitempty" description:"Absent when the connector is for all projects."`
+	ProjectID    *string                `json:"projectId,omitempty" description:"Single project that gets the connector."`
 	Enabled      bool                   `json:"enabled"`
 	Status       string                 `json:"status" enum:"unchecked,connected,needs_signin,unavailable"`
 	StatusDetail *ConnectorStatusDetail `json:"statusDetail,omitempty"`
@@ -3244,6 +3247,9 @@ type ConnectorResponse struct {
 	CheckedAt    *time.Time             `json:"checkedAt,omitempty"`
 	CreatedAt    time.Time              `json:"createdAt"`
 	UpdatedAt    time.Time              `json:"updatedAt"`
+
+	ProjectIDs         []string `json:"projectIds,omitempty" description:"Only these projects get the connector."`
+	ExcludedProjectIDs []string `json:"excludedProjectIds,omitempty" description:"All projects except these get the connector, including future projects."`
 }
 
 // ListConnectorsResponse is the body of GET /api/v1/connectors.
