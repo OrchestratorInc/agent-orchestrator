@@ -20,6 +20,7 @@ import {
 	workspaceErrorCode,
 	type ReviewTarget,
 	type WorkspaceDiffScope,
+	type WorkspaceDiffsResponse,
 	type WorkspaceFileSummary,
 } from "../../hooks/useSessionWorkspaceFiles";
 import { cn } from "../../lib/utils";
@@ -366,8 +367,10 @@ export function WorkspaceReviewPane({
 	// batch's new read lands, its files keep the same review's last diffs, and
 	// feedback on those rows names the revision they show.
 	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
-	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
-	const { metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+	type ParsedGroups = WeakMap<WorkspaceDiffsResponse["groups"][number], FileDiffMetadata[]>;
+	const lastParsed = useRef<{ review: string; parsedGroups: ParsedGroups; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { parsedGroups, metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+		const parsedGroups: ParsedGroups = new WeakMap();
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
 		const revisions = new Map<string, DiffRevision>();
@@ -386,7 +389,9 @@ export function WorkspaceReviewPane({
 			}
 			for (const group of query.data?.groups ?? []) {
 				try {
-					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
+					const parsed = last?.parsedGroups.get(group) ?? parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch);
+					parsedGroups.set(group, parsed);
+					for (const metadata of parsed) {
 						result.set(metadata.name, metadata);
 						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
@@ -399,11 +404,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+		return { parsedGroups, metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
 	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
 	useEffect(() => {
-		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths, revisionByPath };
-	}, [endOfFilePaths, metadataByPath, patchReview, revisionByPath]);
+		lastParsed.current = { review: patchReview, parsedGroups, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, parsedGroups, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {
