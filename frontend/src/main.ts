@@ -7,6 +7,7 @@ import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close"
 import { SideCloseController } from "./main/side-close-controller";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
+import { createDaemonStderrForwarder } from "./main/daemon-stderr";
 import { initializeDesktopLog } from "./main/desktop-log";
 import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
@@ -104,6 +105,7 @@ import { pbkdf2, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -3210,11 +3212,25 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			scanStdout(text);
 		});
 
+		// One forwarder per stream: it buffers a line that a chunk ends partway through.
+		const stderrForwarder = createDaemonStderrForwarder({
+			error: (line) => console.error(line),
+			warn: (line) => console.warn(line),
+			passthrough: (line) => process.stderr.write(`${line}\n`),
+		});
+		// A StringDecoder keeps a multi-byte UTF-8 character that a chunk ends in the
+		// middle of, so it is not turned into replacement characters.
+		const stderrDecoder = new StringDecoder("utf8");
 		child.stderr?.on("data", (chunk: Buffer) => {
-			const text = chunk.toString("utf8");
+			const text = stderrDecoder.write(chunk);
 			appendDaemonOutput(text);
-			console.error(text.trimEnd());
+			stderrForwarder.write(text);
 			scanStderr(text);
+		});
+		child.stderr?.on("end", () => {
+			const rest = stderrDecoder.end();
+			if (rest !== "") stderrForwarder.write(rest);
+			stderrForwarder.flush();
 		});
 	}
 
