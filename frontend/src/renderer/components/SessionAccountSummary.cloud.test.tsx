@@ -72,12 +72,16 @@ describe("SessionAccountSummary on a Cloud session", () => {
 	it("shows the current account's usage limits", async () => {
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
 			{ accountId: "a-1", agent: "codex", source: "response_headers", observedAt: "2026-12-01T00:00:00Z",
-				windows: [{ id: "five-hour", label: "5h", usedPercent: 40, resetsAt: "2099-01-01T00:00:00Z", durationMinutes: 300 }] },
+				windows: [
+					{ id: "five-hour", label: "5h", usedPercent: 40, resetsAt: "2099-01-01T00:00:00Z", durationMinutes: 300 },
+					{ id: "weekly", label: "7d", usedPercent: 15, resetsAt: "2099-01-02T00:00:00Z", durationMinutes: 10080 },
+				] },
 		] });
 		renderSummary(session());
 		const bar = await screen.findByRole("progressbar", { name: /5-hour/i });
 		expect(bar).toHaveAttribute("aria-valuenow", "40");
 		expect(bar).toHaveAccessibleName(/40%/);
+		expect(screen.getByRole("progressbar", { name: /weekly/i })).toHaveAttribute("aria-valuenow", "15");
 	});
 
 	it("shows a single account as text, not a picker", async () => {

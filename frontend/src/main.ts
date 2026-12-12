@@ -232,7 +232,8 @@ import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
-import { daemonSentryDsn } from "./shared/sentry-config";
+import { daemonSentryDsn, isPublishedSentryBuild } from "./shared/sentry-config";
+import { claimWebDownload, webDownloadBuild, type WebDownloadMatch } from "./shared/web-download-match";
 import { attachMachineIdHash, boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
 import { detectCiEnvironment, detectInstallSource } from "./shared/install-environment";
 import { readMachineIdHash } from "./main/machine-id";
@@ -313,7 +314,7 @@ import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/
 import { createLifecycleLog, linuxProcessContext, markRunStarted, observeUnhandledRejections, type LifecycleRecord } from "./main/lifecycle-log";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
-import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
+import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunLaunchSync, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
 import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/external-open";
 import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, PRIVACY_GUIDE_HEIGHT, PrivacyGuide, type PrivacyGuideApp, type PrivacyPane } from "./main/privacy-guide";
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
@@ -4345,6 +4346,20 @@ ipcMain.handle("telemetry:claimFirstOpen", async () => {
 	const lifetimeSessions = await daemonLifetimeSessions();
 	return claimFirstOpen(desktopDataDir, { daysSinceInstall, lifetimeSessions: lifetimeSessions ?? undefined });
 });
+// Once, right after ao.app.first_opened: asks orchestrator.inc whether this
+// network just downloaded this build from the website (shared/web-download-match.ts).
+// Published release builds with usage analytics on only; the claim marker makes
+// it once per install, since the renderer asks only after a "claimed".
+let webDownloadClaimed = false;
+ipcMain.handle("telemetry:claimWebDownload", async (event): Promise<WebDownloadMatch | null> => {
+	if (trustedShellWebContents.get(event.sender.id) !== event.sender) return null;
+	if (webDownloadClaimed) return null;
+	webDownloadClaimed = true;
+	if (!exitFeedbackAnalyticsOn() || !isPublishedSentryBuild(app.getVersion(), !app.isPackaged)) return null;
+	const build = webDownloadBuild(process.platform, process.arch);
+	if (!build) return null;
+	return claimWebDownload((url, init) => net.fetch(url, init), build);
+});
 ipcMain.handle("telemetry:getPolicy", () => telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView());
 ipcMain.handle("telemetry:setEventsEnabled", (_event, input: { eventsEnabled?: unknown; expectedGeneration?: unknown }) => {
 	if (!telemetryPolicyController || typeof input?.eventsEnabled !== "boolean" || typeof input.expectedGeneration !== "string") throw new Error("invalid telemetry policy request");
@@ -4701,6 +4716,20 @@ ipcMain.handle("appState:setMigration", async (_event, migration: MigrationState
 	if (!runFile) return;
 	await updateMigration({ stateDir: path.dirname(runFile), migration, now: () => new Date() });
 });
+// Read at module load, before this launch writes the marker or starts the
+// daemon (which creates ao.db). Preload asks for it synchronously so a first
+// run's first frame is the onboarding, not the startup screen.
+let firstRunLaunch = (() => {
+	const runFile = runFilePath();
+	try {
+		return runFile ? readFirstRunLaunchSync(path.dirname(runFile), desktopDataDir) : false;
+	} catch {
+		return false;
+	}
+})();
+ipcMain.on("appState:firstRunLaunch", (event) => {
+	event.returnValue = firstRunLaunch;
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -4713,6 +4742,7 @@ ipcMain.handle("appState:claimFirstRunExperimentExposure", async (): Promise<boo
 	return runFile ? claimFirstRunExperimentExposure(path.dirname(runFile)) : false;
 });
 ipcMain.handle("appState:markFirstRunProjectPromptSeen", async () => {
+	firstRunLaunch = false;
 	const runFile = runFilePath();
 	if (!runFile) return;
 	await markFirstRunProjectPromptSeen(path.dirname(runFile));
