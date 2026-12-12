@@ -453,7 +453,7 @@ func TestTransferTranscriptCleanupIsBoundToExport(t *testing.T) {
 	path := filepath.Join(dir, "abc.jsonl")
 	other := filepath.Join(t.TempDir(), "abc.jsonl")
 	for _, p := range []string{path, other} {
-		if err := os.WriteFile(p, []byte(`{"type":"user","sessionId":"abc","timestamp":"2026-01-01T10:00:00Z","message":{"content":"resume here"}}`), 0600); err != nil {
+		if err := os.WriteFile(p, []byte(`{"type":"user","sessionId":"abc","timestamp":"2026-01-01T10:00:00Z","message":{"content":"resume here"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

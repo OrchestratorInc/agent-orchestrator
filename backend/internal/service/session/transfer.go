@@ -115,6 +115,7 @@ func (s *Service) CancelTransfer(ctx context.Context, id domain.SessionID, trans
 	return transferError(tc.CancelTransfer(ctx, id, transferID))
 }
 
+// CancelReceive blocks a late receive before the source resumes.
 func (s *Service) CancelReceive(ctx context.Context, transferID string) error {
 	tc, err := s.transfers()
 	if err != nil {

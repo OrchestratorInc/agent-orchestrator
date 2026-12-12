@@ -634,12 +634,13 @@ func (m *Manager) CancelReceive(ctx context.Context, transferID string) error {
 		requestID = fmt.Sprintf("transfer-%s-%d", transferID, attempt)
 	}
 	dir := filepath.Join(m.dataDir, "cancelled-receives")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, transferID), nil, 0600)
+	return os.WriteFile(filepath.Join(dir, transferID), nil, 0o600)
 }
 
+// ReceiveTransfer starts one destination session and replays its receipt on retry.
 func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectID, t domain.SessionTransfer, prompt string) (rec domain.SessionRecord, err error) {
 	dir, err := m.transferDir(t.TransferID)
 	if err != nil {
