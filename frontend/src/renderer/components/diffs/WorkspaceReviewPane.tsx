@@ -50,6 +50,7 @@ import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
 const MAX_PARSED_GROUPS = 24;
+const MAX_PARSED_PATCH_CODE_UNITS = 8 * 1024 * 1024;
 // Height of the custom per-file header row below (h-9).
 const FILE_HEADER_HEIGHT_PX = 36;
 // Keeps an item's version (a 32-bit content hash, two flag bits, then this) a safe integer.
@@ -116,18 +117,27 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	const cached = parsedPatchCache.get(key);
 	// The bounded key is only a lookup hint: same-sized edits can preserve
 	// both outer slices and the metadata-based workspace version.
-	if (cached?.patch === patch) return cached.files;
+	if (cached?.patch === patch) {
+		parsedPatchCache.delete(key);
+		parsedPatchCache.set(key, cached);
+		return cached.files;
+	}
 	const prefix = repository ? `${repository}/` : "";
 	const files = parsePatchFiles(patch, key, true).flatMap((entry) => entry.files);
 	for (const file of files) {
 		if (prefix && !file.name.startsWith(prefix)) file.name = prefix + file.name;
 		if (prefix && file.prevName && !file.prevName.startsWith(prefix)) file.prevName = prefix + file.prevName;
 	}
-	parsedPatchCache.set(key, { patch, files });
-	if (parsedPatchCache.size > MAX_PARSED_GROUPS) {
-		const oldest = parsedPatchCache.keys().next().value;
-		if (oldest) parsedPatchCache.delete(oldest);
+	parsedPatchCache.delete(key);
+	if (patch.length > MAX_PARSED_PATCH_CODE_UNITS) return files;
+	let length = patch.length;
+	for (const entry of parsedPatchCache.values()) length += entry.patch.length;
+	for (const [oldest, entry] of parsedPatchCache) {
+		if (parsedPatchCache.size < MAX_PARSED_GROUPS && length <= MAX_PARSED_PATCH_CODE_UNITS) break;
+		parsedPatchCache.delete(oldest);
+		length -= entry.patch.length;
 	}
+	parsedPatchCache.set(key, { patch, files });
 	return files;
 }
 
