@@ -780,6 +780,91 @@ func TestReconcileBranchStateWritesNothingWhenAncestryIsUnknown(t *testing.T) {
 	}
 }
 
+func TestAttachPRRefsUsesEachWorktreeConfig(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	worktree := filepath.Join(t.TempDir(), "linked")
+	runGit(t, repo, "config", "extensions.worktreeConfig", "true")
+	runGit(t, repo, "worktree", "add", "-b", "linked", worktree)
+	const url = "https://github.com/acme/app.git"
+	runGit(t, repo, "config", "--worktree", "remote.origin.url", url)
+
+	svc := &Service{branchRemotes: map[string]branchRemoteURLs{}}
+	targets := []branchTarget{
+		{rec: domain.SessionRecord{Metadata: domain.SessionMetadata{WorkspacePath: repo}}, pr: acmePR(""), hasPR: true},
+		{rec: domain.SessionRecord{Metadata: domain.SessionMetadata{WorkspacePath: worktree}}, pr: acmePR(""), hasPR: true},
+	}
+	commonDir := filepath.Join(repo, ".git")
+	svc.attachPRRefs(context.Background(), commonDir, targets)
+	if targets[0].prRef != "refs/remotes/origin/main" || targets[1].prRef != "" {
+		t.Fatalf("initial refs = %q, %q; want only the main worktree's origin", targets[0].prRef, targets[1].prRef)
+	}
+
+	runGit(t, worktree, "config", "--worktree", "remote.upstream.url", url)
+	svc.attachPRRefs(context.Background(), commonDir, targets)
+	if targets[0].prRef != "refs/remotes/origin/main" || targets[1].prRef != "refs/remotes/upstream/main" {
+		t.Fatalf("updated refs = %q, %q; want origin and upstream respectively", targets[0].prRef, targets[1].prRef)
+	}
+}
+
+func TestRepoRemoteURLsFollowsOnBranchInclude(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo := newWorkspaceRepo(t)
+	commonDir := filepath.Join(repo, ".git")
+	included := filepath.Join(t.TempDir(), "remotes.cfg")
+	const url = "https://github.com/acme/app.git"
+	runGit(t, repo, "config", "--file", included, "remote.upstream.url", url)
+	runGit(t, repo, "config", "includeIf.onbranch:pr-target.path", included)
+	svc := &Service{branchRemotes: map[string]branchRemoteURLs{}}
+	read := func(want string) {
+		t.Helper()
+		urls, ok := svc.repoRemoteURLs(context.Background(), commonDir, repo)
+		if !ok || urls["upstream"] != want {
+			t.Fatalf("upstream = %q, ok %v; want %q", urls["upstream"], ok, want)
+		}
+	}
+
+	read("")
+	runGit(t, repo, "checkout", "-b", "pr-target")
+	read(url)
+	gitCalls := countGitCalls(t)
+	read(url)
+	if calls := gitCalls(); calls != 0 {
+		t.Fatalf("unchanged branch ran %d git processes, want a cache hit", calls)
+	}
+	runGit(t, repo, "checkout", "--detach")
+	read("")
+}
+
+func TestReconcileBranchStateKeepsFactsWhenSnapshotLookupFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fails git through a shell wrapper")
+	}
+	repo, trackingTip := newStaleForkRepo(t, 2)
+	snapshot := advanceUpstream(t, repo, trackingTip)
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	svc := &Service{store: st}
+	before := reconcileWith(t, svc, st, "ao-1")
+	if before == nil {
+		t.Fatal("expected branch facts before the snapshot lookup")
+	}
+	writes := st.writes
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(snapshot)}
+
+	restore := failGitWhenArg(t, "cat-file")
+	if got := reconcileWith(t, svc, st, "ao-1"); got != before || st.writes != writes {
+		t.Fatalf("after snapshot lookup fails: branch state = %+v (%d writes), want %+v (%d writes)", got, st.writes, before, writes)
+	}
+	restore()
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || got.BaseRef != "upstream/main" || got.Behind != 1 || !got.Conflicts {
+		t.Fatalf("after snapshot lookup recovers: branch state = %+v, want 1 behind upstream/main with conflicts", got)
+	}
+}
+
 // addBareRemote adds a bare repository as remote name of repo.
 func addBareRemote(t *testing.T, repo, name string) {
 	t.Helper()

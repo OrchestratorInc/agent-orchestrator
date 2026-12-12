@@ -272,7 +272,7 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
-	// branchRemotes caches each repository's remote URLs for matching a PR to
+	// branchRemotes caches each worktree's remote URLs for matching a PR to
 	// its remote, keyed by common git dir. Guarded by branchStateMu.
 	branchRemotes map[string]branchRemoteURLs
 	// branchMissingBases holds, per session, a PR base snapshot whose commit
