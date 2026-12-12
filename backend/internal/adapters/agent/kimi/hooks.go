@@ -480,22 +480,56 @@ func stripKimiProviderSections(existing string, providers map[string]any) string
 }
 
 // kimiMultilineStringStart reports whether line opens a TOML multiline string
-// that does not close on the same line.
+// that does not close on the same line. Delimiters inside basic strings,
+// literal strings, or comments do not open one.
 func kimiMultilineStringStart(line string) (string, bool) {
-	best := -1
-	var delim string
-	for _, candidate := range []string{`"""`, `'''`} {
-		idx := strings.Index(line, candidate)
-		if idx < 0 || (best >= 0 && idx >= best) {
-			continue
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '#':
+			return "", false
+		case '"':
+			if strings.HasPrefix(line[i:], `"""`) {
+				rest := line[i+3:]
+				if idx := strings.Index(rest, `"""`); idx >= 0 {
+					i += 3 + idx + 3
+					continue
+				}
+				return `"""`, true
+			}
+			i++
+			for i < len(line) {
+				if line[i] == '\\' {
+					i += 2
+					continue
+				}
+				if line[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+		case '\'':
+			if strings.HasPrefix(line[i:], `'''`) {
+				rest := line[i+3:]
+				if idx := strings.Index(rest, `'''`); idx >= 0 {
+					i += 3 + idx + 3
+					continue
+				}
+				return `'''`, true
+			}
+			i++
+			for i < len(line) {
+				if line[i] == '\'' {
+					i++
+					break
+				}
+				i++
+			}
+		default:
+			i++
 		}
-		if strings.Contains(line[idx+len(candidate):], candidate) {
-			continue
-		}
-		best = idx
-		delim = candidate
 	}
-	return delim, delim != ""
+	return "", false
 }
 
 func isManagedProviderHeader(header string, providers map[string]any) bool {
