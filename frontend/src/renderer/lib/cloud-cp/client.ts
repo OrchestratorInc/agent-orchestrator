@@ -128,6 +128,8 @@ import type { CloudCpCreditLedger,
 	CloudCpSteerTurnResponse,
 	CloudCpEditQueuedMessageRequest,
 	CloudCpEditQueuedMessageResponse,
+	CloudCpChatBranches,
+	CloudCpRerunEditedMessageResponse,
 	CloudCpComposerAnswer,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
@@ -714,6 +716,16 @@ export interface CloudCpClient {
 		body: { composerEpoch?: number },
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSteerTurnResponse>;
+	/** Send a failed turn's message again as a new turn (offering turn-retry); a second retry answers the first. */
+	retryTurn(orgId: string, sessionId: string, turnId: string, body: { composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<{ event: CloudCpClientEvent }>;
+	/** Edit an answered message and run it again on a new conversation branch (offering message-rerun). */
+	rerunEditedMessage(orgId: string, sessionId: string, turnId: string, body: { text: string; composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<CloudCpRerunEditedMessageResponse>;
+	/** The session's conversation branches (offering message-rerun). */
+	getChatBranches(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatBranches>;
+	/** Show another conversation branch (offering message-rerun). */
+	activateChatBranch(orgId: string, sessionId: string, branchId: string, options?: CloudCpRequestOptions): Promise<{ branchId: string; event?: CloudCpClientEvent }>;
+	/** Reclaim the agent's context: its next turn starts from a condensed record (offering chat-compact). */
+	compactChat(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ event: CloudCpClientEvent }>;
 	/** Take back a message still queued, never stopping a turn that left the queue; 409 TURN_NOT_QUEUED once it has (offering queued-delete). */
 	deleteQueuedMessage(
 		orgId: string,
@@ -1651,6 +1663,24 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		retryTurn: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/retry`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		rerunEditedMessage: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/rerun`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		getChatBranches: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches`, { signal: o?.signal }),
+		activateChatBranch: (orgId, sessionId, branchId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches/${seg(branchId)}/activate`, { signal: o?.signal }),
+		compactChat: (orgId, sessionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/compact`, { signal: o?.signal }),
 		deleteQueuedMessage: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/delete`, {
 				signal: o?.signal,

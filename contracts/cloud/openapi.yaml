@@ -5466,6 +5466,248 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/retry:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/TurnId"
+    post:
+      operationId: retryTurn
+      tags: [Sessions]
+      description: >-
+        Send a failed turn's message again as a new turn, as the desktop's
+        Retry does. The new message (chat.user_message with
+        payload.retryOfTurnId) carries the failed one's text, files and
+        settings. Only a turn the agent started that failed, on the
+        conversation branch shown, may be retried, and only once: a second
+        retry of it answers the first one's message. Refused while another
+        turn is queued or running (409 SESSION_BUSY). Offered when
+        offering.features lists turn-retry.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetryTurnInput"
+      responses:
+        "202":
+          description: The message was queued again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event]
+                properties:
+                  event:
+                    $ref: "#/components/schemas/UserMessageEvent"
+        "403":
+          description: forbidden. The caller only watches the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            TURN_NOT_RETRYABLE: the turn did not fail after the agent started
+            on it, or it is not on the conversation branch shown.
+            SESSION_BUSY: another turn is queued or running. NOT_CHAT_SESSION:
+            the session runs in the terminal. SESSION_TERMINATED: the session
+            ended. COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds
+            the composer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/rerun:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/TurnId"
+    post:
+      operationId: rerunEditedMessage
+      tags: [Sessions]
+      description: >-
+        Edit a message the agent already answered and run it again on a new
+        conversation branch, as the desktop's message edit does. The turn and
+        every turn after it stay on their branch, which getChatBranches still
+        lists; the new branch is shown (chat.branch_activated, then the
+        edited message as chat.user_message with payload.editOfTurnId). The
+        edited message keeps the original's files and settings. The agent
+        starts a new conversation for it, given the turns before the edited
+        message as a record, so it remembers what the branch shows and
+        nothing after it. Only the message's author may edit it (403
+        NOT_MESSAGE_AUTHOR). Refused while a turn is queued or running (409
+        SESSION_BUSY). Use editQueuedMessage for a message still queued.
+        Offered when offering.features lists message-rerun.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RerunEditedMessageInput"
+      responses:
+        "202":
+          description: The edited message was queued on its new branch.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event, branchId]
+                properties:
+                  event:
+                    $ref: "#/components/schemas/UserMessageEvent"
+                  branchId:
+                    type: string
+        "403":
+          description: >-
+            forbidden: the caller only watches the session.
+            NOT_MESSAGE_AUTHOR: someone else sent the message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            TURN_NOT_EDITABLE: the agent has not finished the turn, it is not
+            a person's message, or it is not on the conversation branch shown.
+            SESSION_BUSY: a turn is queued or running. NOT_CHAT_SESSION: the
+            session runs in the terminal. SESSION_TERMINATED: the session
+            ended. COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds
+            the composer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-branches:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getChatBranches
+      tags: [Sessions]
+      description: >-
+        The session's conversation branches: which is shown, the turns of
+        the other branches (a client leaves their events out of the
+        conversation), and where the shown conversation can switch to another
+        branch. Read it again after a chat.branch_activated event. Anyone who
+        can open the session may read it. Offered when offering.features
+        lists message-rerun.
+      responses:
+        "200":
+          description: The session's branches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatBranches"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-branches/{branchId}/activate:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: branchId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    post:
+      operationId: activateChatBranch
+      tags: [Sessions]
+      description: >-
+        Show another conversation branch (from a ChatBranchPoint). Answers
+        chat.branch_activated; activating the branch shown answers no event.
+        The agent's next turn starts a new conversation given the branch's
+        turns as a record, so it remembers what the branch shows. Refused
+        while a turn is queued or running (409 SESSION_BUSY). Offered when
+        offering.features lists message-rerun.
+      responses:
+        "200":
+          description: The branch is shown.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [branchId]
+                properties:
+                  branchId:
+                    type: string
+                  event:
+                    $ref: "#/components/schemas/ChatBranchActivatedEvent"
+        "403":
+          description: forbidden. The caller only watches the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The session has no such branch.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            SESSION_BUSY: a turn is queued or running. NOT_CHAT_SESSION: the
+            session runs in the terminal. SESSION_TERMINATED: the session
+            ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/compact:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: compactChat
+      tags: [Sessions]
+      description: >-
+        Reclaim the agent's context. The agent's next turn starts a new
+        conversation given a condensed record of the conversation shown (the
+        latest turn in full, earlier ones shortened), whichever agent runs.
+        Answers chat.compacted, which a client shows as the compaction.
+        Refused while a turn is queued or running (409 SESSION_BUSY).
+        Offered when offering.features lists chat-compact.
+      responses:
+        "202":
+          description: The next turn starts from the condensed record.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event]
+                properties:
+                  event:
+                    $ref: "#/components/schemas/ChatCompactedEvent"
+        "403":
+          description: forbidden. The caller only watches the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            SESSION_BUSY: a turn is queued or running. NOTHING_TO_COMPACT: no
+            turn has finished yet. NOT_CHAT_SESSION: the session runs in the
+            terminal. SESSION_TERMINATED: the session ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/approvals/{requestId}/decide:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -9983,7 +10225,12 @@ components:
             edited (editQueuedMessage), queued-delete when a queued message can
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
-            turn (steerQueuedMessage), automations when cloud automations can
+            turn (steerQueuedMessage), turn-retry when a failed turn can be
+            sent again (retryTurn), message-rerun when an answered message
+            can be edited and run again on a new conversation branch and the
+            branches switched (rerunEditedMessage, getChatBranches,
+            activateChatBranch), chat-compact when the agent's context can be
+            reclaimed (compactChat), automations when cloud automations can
             be scheduled (createAutomation), service-keys when members make
             API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
@@ -17838,6 +18085,14 @@ components:
                 captures inlined into text.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
+            retryOfTurnId:
+              type: string
+              format: uuid
+              description: The failed turn this message sends again (retryTurn).
+            editOfTurnId:
+              type: string
+              format: uuid
+              description: The turn whose message this one edits, on a new conversation branch (rerunEditedMessage).
         createdAt:
           type: string
           format: date-time
@@ -17929,6 +18184,129 @@ components:
           type: string
         targetBranch:
           type: string
+    RetryTurnInput:
+      type: object
+      additionalProperties: false
+      properties:
+        composerEpoch:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The composer lease the caller holds, as sendMessage takes it.
+    RerunEditedMessageInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+        composerEpoch:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The composer lease the caller holds, as sendMessage takes it.
+    ChatBranches:
+      type: object
+      additionalProperties: false
+      required: [activeBranchId, hiddenTurnIds, branchPoints]
+      properties:
+        activeBranchId:
+          type: string
+          description: The branch shown; main until a message is edited.
+        hiddenTurnIds:
+          type: array
+          description: >-
+            Turns of the branches not shown. A client leaves every event of
+            these turns out of the conversation.
+          items:
+            type: string
+            format: uuid
+        branchPoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatBranchPoint"
+    ChatBranchPoint:
+      type: object
+      additionalProperties: false
+      required: [turnId, position, total]
+      description: >-
+        A message of the shown conversation that was edited: it is position
+        of total versions, and the neighbouring versions' branches are
+        previousBranchId and nextBranchId.
+      properties:
+        turnId:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 2
+        previousBranchId:
+          type: string
+        nextBranchId:
+          type: string
+    ChatBranchActivatedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        Another conversation branch is shown (rerunEditedMessage,
+        activateChatBranch). A client reads getChatBranches again.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.branch_activated
+        payload:
+          type: object
+          additionalProperties: false
+          required: [branchId, reason]
+          properties:
+            branchId:
+              type: string
+            reason:
+              type: string
+              enum: [edit, switch]
+            sourceTurnId:
+              type: string
+              format: uuid
+              description: With reason edit, the turn whose message was edited.
+        createdAt:
+          type: string
+          format: date-time
+    ChatCompactedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The agent's context was reclaimed (compactChat): its next turn starts
+        a new conversation from a condensed record of this one.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.compacted
+        payload:
+          type: object
+          additionalProperties: false
+          properties:
+            byUserId:
+              type: string
+              format: uuid
+        createdAt:
+          type: string
+          format: date-time
     UserMessageEditedEvent:
       type: object
       additionalProperties: false
@@ -18827,6 +19205,8 @@ components:
       oneOf:
         - $ref: "#/components/schemas/UserMessageEvent"
         - $ref: "#/components/schemas/UserMessageEditedEvent"
+        - $ref: "#/components/schemas/ChatBranchActivatedEvent"
+        - $ref: "#/components/schemas/ChatCompactedEvent"
         - $ref: "#/components/schemas/AssistantDeltaEvent"
         - $ref: "#/components/schemas/TurnStartedEvent"
         - $ref: "#/components/schemas/TurnCompletedEvent"
