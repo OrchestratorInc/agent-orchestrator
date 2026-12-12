@@ -90,6 +90,17 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 	}
 
 	var inputs []rollbackInput
+	// batchStoredOn holds the turns whose recorded provider input is a batch
+	// steered into them rather than their own opening message.
+	batchStoredOn := map[string]bool{}
+	for _, activity := range activities {
+		if steer, ok := steerInput(activity); ok && activity.TurnID != "" {
+			inputs = append(inputs, rollbackInput{turnID: activity.TurnID, sequence: activity.Sequence, text: steer.text, steer: true})
+			if steer.storedOnTurn {
+				batchStoredOn[activity.TurnID] = true
+			}
+		}
+	}
 	for _, message := range messages {
 		if message.Role != domain.MessageRoleUser || message.TurnID == "" {
 			continue
@@ -98,11 +109,6 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 			turnID: message.TurnID, sequence: message.Sequence, text: message.Text,
 			clientMessageID: message.ClientMessageID,
 		})
-	}
-	for _, activity := range activities {
-		if text, ok := steerText(activity); ok && activity.TurnID != "" {
-			inputs = append(inputs, rollbackInput{turnID: activity.TurnID, sequence: activity.Sequence, text: text, steer: true})
-		}
 	}
 
 	// A turn's place is its first input's; its inputs stay together after it.
@@ -122,6 +128,7 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 
 	uncertain := false
 	started := false
+	opened := map[string]bool{}
 	for _, input := range inputs {
 		if !started {
 			// The turn starts at its opening message; a steer is never first.
@@ -138,8 +145,18 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 		if inputOwner.ProviderTurnID == "" {
 			continue
 		}
+		text := input.text
+		if !input.steer && !opened[input.turnID] {
+			// What the provider was sent for the turn's opening message, which can
+			// differ from what the user wrote: a shared skill expanded, or a queued
+			// batch sent as one prompt. An older turn has none recorded.
+			opened[input.turnID] = true
+			if inputOwner.ProviderInputText != "" && !batchStoredOn[input.turnID] {
+				text = inputOwner.ProviderInputText
+			}
+		}
 		maybe := input.steer || inputOwner.State == domain.TurnStateFailed
-		target.UserMessages = append(target.UserMessages, input.text)
+		target.UserMessages = append(target.UserMessages, text)
 		target.MaybeUndelivered = append(target.MaybeUndelivered, maybe)
 		uncertain = uncertain || maybe
 	}
@@ -149,19 +166,33 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 	return target, nil
 }
 
-// steerText is the guidance a steer activity delivered, as the user wrote it.
-func steerText(activity domain.ConversationActivity) (string, bool) {
+// steeredInput is what a steer activity delivered to the provider.
+type steeredInput struct {
+	text string
+	// storedOnTurn is set when the steer carried a queued batch whose provider
+	// input AO recorded on the turn it was steered into.
+	storedOnTurn bool
+}
+
+// steerInput is the input a steer activity delivered: the text the provider was
+// sent when AO captured it, as the user wrote it otherwise.
+func steerInput(activity domain.ConversationActivity) (steeredInput, bool) {
 	if activity.Kind != domain.ActivityKindSystem || len(activity.Detail) == 0 {
-		return "", false
+		return steeredInput{}, false
 	}
 	var detail struct {
-		Event string `json:"event"`
-		Text  string `json:"text"`
+		Event                     string `json:"event"`
+		Text                      string `json:"text"`
+		ProviderInputText         string `json:"providerInputText"`
+		ProviderInputStoredOnTurn bool   `json:"providerInputStoredOnTurn"`
 	}
 	if json.Unmarshal(activity.Detail, &detail) != nil || detail.Event != "steer" {
-		return "", false
+		return steeredInput{}, false
 	}
-	return detail.Text, true
+	if detail.ProviderInputText != "" {
+		return steeredInput{text: detail.ProviderInputText, storedOnTurn: detail.ProviderInputStoredOnTurn}, true
+	}
+	return steeredInput{text: detail.Text}, true
 }
 
 // RollbackPendingError names, by AO's turn, the rollback a provider has not

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -508,5 +509,120 @@ func TestRefusedSendNamesThePendingRollbackTurn(t *testing.T) {
 	}
 	if pending.TurnID != first || pending.Text != "first" {
 		t.Fatalf("pending = %+v, want turn %s beginning \"first\"", pending, first)
+	}
+}
+
+// The provider holds what AO sent it, not what the user wrote: a shared skill
+// named by the opening message or a steer goes as its instructions instead.
+func TestMessageAnchoredRollbackNamesInputsAsTheProviderReceivedThem(t *testing.T) {
+	caps := rollbackCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	recorder := newMessageRollbackRecorder(caps)
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	shareSkills(t, h, shareSkill(t, "deploy", "Ship it with ./ship.sh"))
+
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "/deploy to staging", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+		Text: "/deploy to production too", Origin: domain.MessageOriginHuman, ClientMessageID: "steer-1",
+	}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{
+			Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1",
+			ProviderItemID: "msg-provider-turn-1", Text: "deployed",
+		},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	first := ""
+	sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-1" {
+				first = turn.ID
+			}
+		}
+		return len(s.Messages) == 4
+	})
+	h.conv.mu.Lock()
+	sent := h.conv.sent[0].Text
+	h.conv.mu.Unlock()
+	if !strings.HasPrefix(sent, "Use the \"deploy\" skill.\n\nto staging") {
+		t.Fatalf("sent %q, want the skill expanded", sent)
+	}
+
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 || len(targets[0].UserMessages) != 3 {
+		t.Fatalf("rollback targets = %+v, want one with three inputs", targets)
+	}
+	got := targets[0].UserMessages
+	if got[0] != sent {
+		t.Fatalf("opening input = %q, want what the provider was sent %q", got[0], sent)
+	}
+	if !strings.HasPrefix(got[1], "Use the \"deploy\" skill.\n\nto production too") {
+		t.Fatalf("steer input = %q, want what the provider was sent", got[1])
+	}
+	if got[2] != "second" {
+		t.Fatalf("later input = %q, want %q", got[2], "second")
+	}
+}
+
+// Queued messages that drained into one prompt are one input to the provider.
+func TestMessageAnchoredRollbackNamesADrainedBatchAsOneInput(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	for _, msg := range []ports.ChatUserMessage{
+		{Text: "from worker one", ClientMessageID: "batch-one", Origin: domain.MessageOriginAutomation,
+			SenderSessionID: "worker-one", SenderProjectID: "project-one", SenderDisplayName: "Worker One"},
+		{Text: "from worker two", ClientMessageID: "batch-two", Origin: domain.MessageOriginAutomation,
+			SenderSessionID: "worker-two", SenderProjectID: "project-two", SenderDisplayName: "Worker Two"},
+	} {
+		if turn, err := h.svc.Send(ctx, testSession, msg); err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("queue %q: turn=%+v err=%v", msg.Text, turn, err)
+		}
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	batch := ""
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-2" && turn.State == domain.TurnStateCompleted {
+				batch = turn.ID
+			}
+		}
+		return batch != ""
+	})
+
+	if _, err := h.svc.Rollback(ctx, testSession, batch, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{h.conv.sentTexts()[1]}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want the one prompt the batch was sent as %q", targets[0].UserMessages, want)
 	}
 }
