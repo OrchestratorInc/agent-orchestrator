@@ -11,13 +11,14 @@ type AgentAccountProvider string
 
 // Account providers and the harness each one launches.
 const (
-	AgentAccountProviderClaude AgentAccountProvider = "claude"
-	AgentAccountProviderCodex  AgentAccountProvider = "codex"
-	AgentAccountProviderAgy    AgentAccountProvider = "agy"
+	AgentAccountProviderClaude   AgentAccountProvider = "claude"
+	AgentAccountProviderCodex    AgentAccountProvider = "codex"
+	AgentAccountProviderAgy      AgentAccountProvider = "agy"
+	AgentAccountProviderOpencode AgentAccountProvider = "opencode"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -29,6 +30,8 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
 		return AgentAccountProviderAgy, true
+	case HarnessOpenCode, HarnessOpenCodeV2:
+		return AgentAccountProviderOpencode, true
 	}
 	return "", false
 }
@@ -42,6 +45,8 @@ func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
 		return HarnessCodex, true
 	case AgentAccountProviderAgy:
 		return HarnessAgy, true
+	case AgentAccountProviderOpencode:
+		return HarnessOpenCode, true
 	}
 	return "", false
 }
