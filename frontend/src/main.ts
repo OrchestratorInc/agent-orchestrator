@@ -225,6 +225,10 @@ import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { ShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
+import { createAgentDevTools } from "./main/agent-devtools-window";
+
+// In memory: DevTools windows keep nothing between runs.
+const AGENT_DEVTOOLS_PARTITION = "ao-agent-devtools";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
@@ -1630,6 +1634,13 @@ async function createWindowInternal(): Promise<void> {
 		// Agent tabs: only a connected host's or a cloud session's own
 		// agent-browser viewer may report the remote page a Browser tab shows.
 		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
+		// DevTools (toolbar button, Cmd+Option+I) on a cloud agent tab open the
+		// remote page's, in a window of their own.
+		agentDevTools: createAgentDevTools({
+			createWindow: (options) => new BrowserWindow(options),
+			session: () => session.fromPartition(AGENT_DEVTOOLS_PARTITION),
+			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
+		}),
 		mainWindow,
 		shellWebContents,
 		ipcMain,

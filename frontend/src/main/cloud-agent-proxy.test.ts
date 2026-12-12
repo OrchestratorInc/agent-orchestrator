@@ -88,7 +88,7 @@ function send(agent: URL, method: string, target: string, headers: Record<string
 }
 
 // The raw handshake, so a refused upgrade shows as the socket closing unanswered.
-function upgrade(agent: URL, origin?: string, host = agent.host): Promise<string> {
+function upgrade(agent: URL, origin?: string, host = agent.host, target = "/ws/cdp?token=null"): Promise<string> {
 	return new Promise((resolve) => {
 		const socket = tlsConnect({ host: "127.0.0.1", port: Number(agent.port), ...trust(agent) });
 		let data = "";
@@ -98,7 +98,7 @@ function upgrade(agent: URL, origin?: string, host = agent.host): Promise<string
 		});
 		socket.on("close", () => resolve(data));
 		socket.on("error", () => undefined);
-		socket.on("secureConnect", () => socket.write(`GET /ws/cdp?token=null HTTP/1.1\r\nHost: ${host}\r\n${origin ? `Origin: ${origin}\r\n` : ""}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+		socket.on("secureConnect", () => socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\n${origin ? `Origin: ${origin}\r\n` : ""}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
 	});
 }
 
@@ -229,6 +229,26 @@ describe("cloud agent proxy", () => {
 		expect((await send(agent, "GET", "/download/..%2F..%2Fx")).status).toBe(404);
 		expect((await send(agent, "GET", "/upload")).status).toBe(404);
 		expect(seen).toHaveLength(count);
+	});
+
+	it("serves DevTools for one page, never the browser's other debugging routes", async () => {
+		const { baseUrl, seen } = await startCp();
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const count = seen.length;
+		for (const target of ["/devtools/browser/0123456789ABCDEF0123456789ABCDEF", "/devtools/page/0123456789ABCDEF0123456789ABCDEF", "/devtools/page", "/devtools/", "/json/version", "/json/list"]) {
+			expect((await send(agent, "GET", target)).status, target).toBe(404);
+		}
+		const page = "/devtools/page/0123456789ABCDEF0123456789ABCDEF";
+		// Its socket: from the viewer's origin or the built-in front end only, and never the browser's.
+		expect(await upgrade(agent, "https://evil.example", agent.host, page)).toBe("");
+		expect(await upgrade(agent, undefined, agent.host, page)).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/browser/0123456789ABCDEF0123456789ABCDEF")).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/page/0123456789abcdef0123456789abcdef")).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/ws/cdp")).toBe("");
+		expect(seen).toHaveLength(count);
+		expect((await send(agent, "GET", "/devtools/inspector.html?wss=x")).status).toBe(200);
+		expect(seen.at(-1)?.url).toContain("/agent-browser/devtools/inspector.html?wss=x");
 	});
 
 	it("answers 502 when the control plane is unreachable", async () => {
