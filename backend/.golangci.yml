@@ -189,6 +189,7 @@ linters:
       # nolint at the call site.
       - path: internal/process/
         linters: [forbidigo]
+        text: "use internal/process Command or CommandContext"
       # status.go deliberately reports probe failures in the result struct
       # (st.State/st.Error) and returns nil — a down daemon is the status being
       # reported, not a failure of the status command itself.
