@@ -13482,6 +13482,35 @@ paths:
       summary: Summarize earlier history to reclaim context in a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/composer-draft:
+    put:
+      operationId: putSessionComposerDraft
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersComposerDraftRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Report whether a chat composer holds unsent text
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/config-options:
     get:
       operationId: listSessionConversationConfigOptions
@@ -27911,6 +27940,13 @@ components:
       - signIn
       - progress
       - overrides
+      type: object
+    ControllersComposerDraftRequest:
+      properties:
+        hasDraft:
+          type: boolean
+      required:
+      - hasDraft
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:

@@ -2444,3 +2444,8 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
 }
+
+// The composer draft route reaches the Chat service through this wrapper.
+var _ interface {
+	SetComposerDraft(domain.SessionID, bool)
+} = sessionConversationService{}
