@@ -98,6 +98,26 @@ func TestCanonicalizeScheduleWeeklyKeepsWallClockAcrossDST(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeScheduleMixedCasePreservesTimezoneAnchor(t *testing.T) {
+	now := time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
+	input := ScheduleInput{
+		RRule:    "DTSTART;TZID=America/New_York:20260306T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO;WKST=SU",
+		Timezone: "America/New_York",
+	}
+	want, err := CanonicalizeSchedule(input, now)
+	if err != nil {
+		t.Fatalf("canonicalize uppercase rule: %v", err)
+	}
+	input.RRule = "dtstart;tzid=America/New_York:20260306t090000\nrrule:freq=WeEkLy;byday=mO;wkst=su"
+	got, err := CanonicalizeSchedule(input, now)
+	if err != nil {
+		t.Fatalf("canonicalize mixed-case rule: %v", err)
+	}
+	if got.RRuleText != want.RRuleText || !got.NextRunAt.Equal(want.NextRunAt) {
+		t.Fatalf("mixed-case schedule = %+v, want %+v", got, want)
+	}
+}
+
 func TestCanonicalizeScheduleAllowsLowFrequencySecondOffsets(t *testing.T) {
 	now := time.Date(2026, time.January, 1, 8, 0, 0, 0, time.UTC)
 	for _, input := range []ScheduleInput{

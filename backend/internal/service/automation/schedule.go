@@ -52,6 +52,15 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 		if err != nil {
 			return Schedule{}, err
 		}
+	} else {
+		// Recurrence keywords are case-insensitive, but DTSTART's IANA TZID isn't.
+		header, body, hasHeader := strings.Cut(rruleText, ":")
+		key, tzid, hasTZID := strings.Cut(header, "=")
+		if hasHeader && hasTZID && strings.EqualFold(key, "DTSTART;TZID") {
+			rruleText = "DTSTART;TZID=" + tzid + ":" + strings.ToUpper(body)
+		} else {
+			rruleText = strings.ToUpper(rruleText)
+		}
 	}
 	if anchorZone := strings.TrimSpace(input.AnchorTimezone); anchorZone != "" && anchorZone != zone {
 		rruleText, err = rebaseRRule(rruleText, anchorZone, loc, now)
