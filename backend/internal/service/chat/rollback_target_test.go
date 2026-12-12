@@ -729,3 +729,101 @@ func TestMessageAnchoredRollbackFollowsAReorderedQueue(t *testing.T) {
 		t.Fatalf("user messages = %q, want the order the provider took them %q", targets[0].UserMessages, want)
 	}
 }
+
+// A retry while a rollback is unsettled is refused before its attempt is
+// recorded, so the failed turn can still be retried once the rollback settles.
+func TestRetryWhileARollbackIsUnsettledKeepsTheRetry(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "first", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateFailed},
+	)
+	failed := ""
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-1" && turn.State == domain.TurnStateFailed {
+				failed = turn.ID
+			}
+		}
+		return failed != ""
+	})
+
+	recorder.block(fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed))
+	if _, err := h.svc.RetryTurn(ctx, testSession, failed); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("RetryTurn err = %v, want the unsettled rollback", err)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := h.st.RetryTurnIDForSource(ctx, conversation.ID, failed); err != nil || found {
+		t.Fatalf("refused retry recorded an attempt: found=%v err=%v", found, err)
+	}
+
+	recorder.block(nil)
+	retried, err := h.svc.RetryTurn(ctx, testSession, failed)
+	if err != nil {
+		t.Fatalf("RetryTurn once settled: %v", err)
+	}
+	if retried.ID == failed || retried.State == domain.TurnStateFailed {
+		t.Fatalf("retry = %+v, want a new attempt sent", retried)
+	}
+	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "first" {
+		t.Fatalf("sent %q, want the retried prompt sent", got)
+	}
+}
+
+// Work queued behind a turn waits while a rollback is unsettled instead of
+// being claimed and failed, and goes once the provider can take it.
+func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "first", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued", Origin: domain.MessageOriginHuman, ClientMessageID: "client-queued",
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue: turn=%+v err=%v", queued, err)
+	}
+
+	recorder.block(fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed))
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-1" {
+				return turn.State == domain.TurnStateCompleted
+			}
+		}
+		return false
+	})
+	if got, err := h.st.TurnByID(ctx, queued.ID); err != nil || got.State != domain.TurnStateQueued {
+		t.Fatalf("queued turn = %+v, %v, want it still queued", got, err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("sent %q while the rollback was unsettled", got)
+	}
+
+	recorder.block(nil)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "later", Origin: domain.MessageOriginHuman, ClientMessageID: "client-later",
+	}); err != nil {
+		t.Fatalf("Send once settled: %v", err)
+	}
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	if got := h.conv.sentTexts(); got[1] != "queued" {
+		t.Fatalf("sent %q, want the waiting message next", got)
+	}
+}

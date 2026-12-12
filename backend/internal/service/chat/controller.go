@@ -1779,10 +1779,9 @@ func (c *Controller) sendLocked(
 	// A retry of a message AO already recorded gets its usual answer; anything
 	// new is refused here, before it is recorded, while the provider cannot
 	// take it. sendMu, held here, is what a rollback holds too.
-	if gate, ok := c.conv.(ports.ChatSendGate); ok &&
-		(msg.ClientMessageID == "" || !messageAlreadyRecorded(ctx, c.store, c.conversation.ID, msg.ClientMessageID)) {
-		if err := gate.SendBlocked(); err != nil {
-			return domain.ConversationTurn{}, c.withPendingRollback(ctx, classify(err))
+	if msg.ClientMessageID == "" || !messageAlreadyRecorded(ctx, c.store, c.conversation.ID, msg.ClientMessageID) {
+		if err := c.sendBlocked(ctx); err != nil {
+			return domain.ConversationTurn{}, err
 		}
 	}
 
@@ -1922,6 +1921,19 @@ func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.Conve
 	return c.retryTurnLocked(ctx, turnID, false)
 }
 
+// sendBlocked is why the provider cannot take a prompt now, such as a rollback
+// it has not settled, naming that rollback's turn; nil when it can.
+func (c *Controller) sendBlocked(ctx context.Context) error {
+	gate, ok := c.conv.(ports.ChatSendGate)
+	if !ok {
+		return nil
+	}
+	if err := gate.SendBlocked(); err != nil {
+		return c.withPendingRollback(ctx, classify(err))
+	}
+	return nil
+}
+
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
 	if c.handoffActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
@@ -1979,6 +1991,11 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 
 	if c.busy() {
 		return domain.ConversationTurn{}, ErrTurnRunning
+	}
+	// A new attempt is refused before it is recorded while the provider cannot
+	// take it, so the retry stays available for once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return domain.ConversationTurn{}, err
 	}
 
 	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
@@ -2575,6 +2592,13 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	if held, err := c.queueHeld(ctx); err != nil || held {
 		return err
+	}
+	// The provider cannot take a prompt while a rollback is unsettled. Queued work
+	// waits for it rather than being claimed and failed; asking again here, at the
+	// next drain, is also what lets the provider settle the rollback.
+	if err := c.sendBlocked(ctx); err != nil {
+		c.log.Info("chat: queued messages wait for an unsettled rollback", "session", c.sessionID, "error", err)
+		return nil
 	}
 
 	take := limit
@@ -3551,6 +3575,12 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		return 0, errors.Errorf("record rollback of %s: %w", turnID, err)
 	}
 	recorded()
+	if _, gated := c.conv.(ports.ChatSendGate); gated {
+		// Queued work this rollback kept may have waited for it to settle.
+		if err := c.drainLocked(ctx, true); err != nil {
+			c.log.Warn("chat rollback: queued messages could not be sent after it", "session", c.sessionID, "error", err)
+		}
+	}
 	return discarded, nil
 }
 
