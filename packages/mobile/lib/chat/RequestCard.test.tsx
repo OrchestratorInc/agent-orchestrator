@@ -93,6 +93,42 @@ it("offers an answer of several as a radio, and says which one was chosen", asyn
 	expect(props.onResolveInput).not.toHaveBeenCalled();
 });
 
+it("keeps answers across navigation until Skip clears the choice and its Other answer", async () => {
+	const props = render({ model: model({ pages: [
+		page({ required: false, freeText: { name: "question_1_custom", placeholder: "Other", numeric: false } }),
+		page({ propertyName: "question_2" }),
+	] }) });
+	const other = () => renderer!.root.findByProps({ accessibilityLabel: "Other" });
+	act(() => byLabel("develop").props.onPress());
+	act(() => byLabel("Previous question").props.onPress());
+	act(() => byLabel("Next question").props.onPress());
+	act(() => byLabel("Previous question").props.onPress());
+	expect(byLabel("develop").props.accessibilityState.checked).toBe(true);
+	act(() => other().props.onChangeText("feature"));
+	act(() => byLabel("Send answer").props.onPress());
+	act(() => byLabel("Previous question").props.onPress());
+	expect(other().props.value).toBe("feature");
+
+	act(() => byLabel("Skip this question").props.onPress());
+	act(() => byLabel("Previous question").props.onPress());
+	expect(byLabel("develop").props.accessibilityState.checked).toBe(false);
+	expect(other().props.value).toBe("");
+	act(() => byLabel("Next question").props.onPress());
+	await act(async () => byLabel("main").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_2: "main" });
+});
+
+it("skips the last question without submitting its checked options", async () => {
+	const props = render({ model: model({ pages: [
+		page(),
+		page({ propertyName: "question_2", multi: true, required: false }),
+	] }) });
+	act(() => byLabel("main").props.onPress());
+	act(() => byLabel("develop").props.onPress());
+	await act(async () => byLabel("Skip this question").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_1: "main" });
+});
+
 it("toggles several answers as checkboxes and sends them as a list", async () => {
 	const props = render({ model: model({ pages: [page({ multi: true, options: [{ id: "read", label: "Read" }, { id: "write", label: "Write" }] })] }) });
 	const send = () => byLabel("Send answers");
