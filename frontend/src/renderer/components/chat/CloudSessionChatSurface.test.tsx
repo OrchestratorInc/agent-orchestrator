@@ -1123,14 +1123,17 @@ describe("CloudSessionChatSurface", () => {
 		expect(offered()).toBeUndefined();
 
 		await mount(["turn-continue"]);
-		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
 		await act(async () => { await offered()!(); });
 		await act(async () => { await offered()!(); });
-		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(2);
-		const [first, second] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(3);
+		const [first, second, third] = cloudMocks.sendSessionMessage.mock.calls;
 		expect(first.slice(0, 3)).toEqual(["org-1", session.id, expect.objectContaining({ text: "Continue from where you stopped.", continuation: true })]);
-		// The same stopped turn keeps one idempotency key, so a retry cannot continue twice.
+		// A retry of an unanswered Continue keeps its idempotency key, so it cannot continue twice.
 		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
+		// Once accepted, a later Continue of the same Stop (its continuation deleted from the queue) is a new message.
+		expect(third[3].idempotencyKey).not.toBe(second[3].idempotencyKey);
 	});
 
 	// A turn its session's end cut off (an orchestrator's ao kill, a person's

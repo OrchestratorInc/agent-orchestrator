@@ -2670,7 +2670,7 @@ export function CloudSessionChatSurface({
 	// control plane that cannot record it would leave the message queued.
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
-	// One id per stopped turn, so a click after an unanswered Continue cannot send it twice.
+	// One id per stopped turn until the control plane answers, so a click after an unanswered Continue cannot send it twice.
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string }>(undefined);
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
@@ -3188,12 +3188,17 @@ export function CloudSessionChatSurface({
 			onContinueTurn={continueOffered ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
 				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID() };
+				const intent = continueIntent.current;
 				return send.mutateAsync({
 					sessionId: session.id,
 					orgId: cloud?.orgId,
 					text: CONTINUE_STOPPED_TURN_PROMPT,
 					continuation: true,
-					clientMessageId: continueIntent.current.clientMessageId,
+					clientMessageId: intent.clientMessageId,
+				}).then((sent) => {
+					// Accepted: a later Continue of the same Stop (after this one is deleted from the queue) is a new message.
+					if (continueIntent.current === intent) continueIntent.current = undefined;
+					return sent;
 				});
 			} : undefined}
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
