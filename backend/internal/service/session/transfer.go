@@ -145,7 +145,13 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if err != nil {
 		return domain.Session{}, false, nil, err
 	}
+	// Starting an orchestrator holds this lock too, so the project gets only one.
+	unlock := func() {}
+	if t.Kind == domain.KindOrchestrator {
+		unlock = s.lockOrchestratorProject(projectID)
+	}
 	rec, err := tc.ReceiveTransfer(ctx, projectID, t, transferResumeNote(t, orchestrator))
+	unlock()
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
 	}
@@ -171,6 +177,9 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 // transferResumeNote is the first turn of a resumed moved conversation.
 // orchestrator is this project's live orchestrator, empty when it has none.
 func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID) string {
+	if t.Kind == domain.KindOrchestrator {
+		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached. Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "This session just moved to another computer from %s.", t.Source.Label)
 	b.WriteString(" File paths in this conversation were updated to this computer's worktree.")
@@ -224,6 +233,8 @@ func transferError(err error) error {
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case errors.Is(err, sessionmanager.ErrTransferAgentBusy):
 		return apierr.Conflict("TRANSFER_AGENT_BUSY", msg, nil)
+	case errors.Is(err, sessionmanager.ErrTransferOrchestratorExists):
+		return apierr.Conflict("TRANSFER_ORCHESTRATOR_EXISTS", "That computer already runs an orchestrator for this project.", nil)
 	case errors.Is(err, sessionmanager.ErrTransferRepoMismatch):
 		return apierr.Conflict("TRANSFER_REPO_MISMATCH", "The project on that computer is a different repository.", nil)
 	case errors.Is(err, ports.ErrTransferBranchDiverged):

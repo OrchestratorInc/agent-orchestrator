@@ -23,6 +23,14 @@ func TestTransferResumeNoteNamesTheOrchestrator(t *testing.T) {
 	}
 }
 
+func TestTransferResumeNoteForAnOrchestrator(t *testing.T) {
+	transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Branch: "orchestrator/web-orchestrator", Kind: domain.KindOrchestrator}
+	note := transferResumeNote(transfer, "")
+	if !strings.Contains(note, "This orchestrator just moved to another computer from MacBook A") || strings.Contains(note, "orchestrator/web-orchestrator") {
+		t.Fatalf("orchestrator note:\n%s", note)
+	}
+}
+
 // receivingCommander receives a moved session the way the session manager
 // does and records interface switches.
 type receivingCommander struct {
@@ -85,5 +93,27 @@ func TestReceiveTransferReturnsAChatSessionToChat(t *testing.T) {
 		if got := slices.Contains(warnings, movedChatInTerminal); got != (switchErr != nil) {
 			t.Fatalf("switch err %v: warnings %q", switchErr, warnings)
 		}
+	}
+}
+
+func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
+	st := newFakeStore()
+	rec := domain.SessionRecord{ID: "mer-orchestrator", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions[rec.ID] = rec
+	svc := NewWithDeps(Deps{Manager: &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}, Store: st})
+	unlock := svc.lockOrchestratorProject("mer")
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.ReceiveTransfer(context.Background(), "mer", domain.SessionTransfer{Kind: domain.KindOrchestrator})
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("an orchestrator arrived while an orchestrator start held the project")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

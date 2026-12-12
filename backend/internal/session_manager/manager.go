@@ -3508,14 +3508,14 @@ type KillResult struct {
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, false)
+	result, err := m.kill(ctx, id, cleanupNow)
 	return result.Freed, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, true)
+	return m.kill(ctx, id, cleanupInBackground)
 }
 
 // stopSessionController tears down a session's one controller for a kill,
@@ -3540,7 +3540,15 @@ func (m *Manager) stopSessionController(ctx context.Context, rec domain.SessionR
 	return nil
 }
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool) (KillResult, error) {
+type killCleanup uint8
+
+const (
+	cleanupNow killCleanup = iota
+	cleanupInBackground
+	keepWorkspace
+)
+
+func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -3650,7 +3658,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err := m.recordTermination(ctx, id, !workspaceProject); err != nil {
 			return KillResult{}, err
 		}
-		if backgroundCleanup {
+		if cleanup == keepWorkspace {
+			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
+			return KillResult{}, nil
+		}
+		if cleanup == cleanupInBackground {
 			project, err := m.loadProject(ctx, rec.ProjectID)
 			if err != nil {
 				return KillResult{}, err

@@ -427,3 +427,60 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 		}
 	}
 }
+
+// An orchestrator moves without its branch: it starts on the destination's own
+// orchestrator branch, and only when that project has no live orchestrator.
+func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	ws.head = strings.Repeat("b", 40)
+	rec := store.sessions["mer-1"]
+	rec.Kind = domain.KindOrchestrator
+	store.sessions["mer-1"] = rec
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Kind != domain.KindOrchestrator || tr.Branch != "" || tr.Bundle || tr.PreservedRef != "" || tr.HeadSHA != ws.head {
+		t.Fatalf("orchestrator transfer = kind %q branch %q bundle %v preserved %q head %q", tr.Kind, tr.Branch, tr.Bundle, tr.PreservedRef, tr.HeadSHA)
+	}
+	done := toB
+	done.SessionID = "web-2"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trorch001", done); err != nil {
+		t.Fatal(err)
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") || len(ws.released) > 0 {
+		t.Fatalf("destroyed %d, calls %v, released %v", ws.destroyed, ws.calls, ws.released)
+	}
+
+	dest, destStore, _, _ := newMoveManager(t)
+	dest.agents = singleAgent{agent: &recordingAgent{}}
+	chat := &recordingLauncher{}
+	dest.chat = chat
+	origin := "https://github.com/o/r"
+	destStore.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+	destStore.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindOrchestrator}
+	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin),
+		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, HandoffNote: "NOTE"}
+	withRef := arriving
+	withRef.PreservedRef = "refs/ao/preserved/web-7"
+	if _, err := dest.ReceiveTransfer(ctx, "web", withRef, "resume"); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("orchestrator with git work err = %v, want ErrTransferUnsupported", err)
+	}
+	if _, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume"); !errors.Is(err, ErrTransferOrchestratorExists) {
+		t.Fatalf("second orchestrator err = %v, want ErrTransferOrchestratorExists", err)
+	}
+	old := destStore.sessions["web-1"]
+	old.IsTerminated = true
+	destStore.sessions["web-1"] = old
+	got, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != domain.KindOrchestrator {
+		t.Fatalf("received kind %q; want an orchestrator", got.Kind)
+	}
+	// No conversation came, so Chat starts from the handoff note.
+	if !slices.Contains(chat.turns, "NOTE") {
+		t.Fatalf("chat turns = %q; want the handoff note", chat.turns)
+	}
+}

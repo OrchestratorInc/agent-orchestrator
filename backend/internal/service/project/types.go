@@ -19,7 +19,8 @@ type Summary struct {
 	Repo string `json:"repo"`
 	// RepoKey identifies the repository across machines (see domain.RepositoryKey).
 	// It is empty for workspace and scratch projects.
-	RepoKey string `json:"repoKey"`
+	RepoKey           string `json:"repoKey"`
+	IntakeMovePending bool   `json:"intakeMovePending,omitempty"`
 }
 
 // Project is the full read-model returned by GET /api/v1/projects/{id}.

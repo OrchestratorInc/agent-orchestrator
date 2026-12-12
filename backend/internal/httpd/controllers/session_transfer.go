@@ -161,7 +161,9 @@ func (c *SessionsController) receiveTransfer(w http.ResponseWriter, r *http.Requ
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if in.ProjectID == "" || in.Transfer.TransferID == "" || in.Transfer.Branch == "" || in.Transfer.HeadSHA == "" {
+	// An orchestrator moves without a branch; a worker needs one.
+	if in.ProjectID == "" || in.Transfer.TransferID == "" || in.Transfer.HeadSHA == "" ||
+		(in.Transfer.Branch == "") != (in.Transfer.Kind == domain.KindOrchestrator) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "TRANSFER_INCOMPLETE", "projectId, transfer.transferId, transfer.branch and transfer.headSha are required", nil)
 		return
 	}

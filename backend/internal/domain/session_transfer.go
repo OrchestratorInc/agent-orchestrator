@@ -29,8 +29,11 @@ type SessionTransfer struct {
 	Mode SessionMode `json:"mode,omitempty"`
 	// HandoffNote starts the agent on a new conversation when the moved one
 	// cannot be resumed.
-	HandoffNote     string          `json:"handoffNote"`
-	Harness         AgentHarness    `json:"harness"`
+	HandoffNote string       `json:"handoffNote"`
+	Harness     AgentHarness `json:"harness"`
+	// Kind is the moved session's kind. An orchestrator arrives as the
+	// project's orchestrator, on the destination's own orchestrator branch.
+	Kind            SessionKind     `json:"kind,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	Effort          string          `json:"effort,omitempty"`
 	Permissions     PermissionMode  `json:"permissions,omitempty"`

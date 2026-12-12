@@ -28,6 +28,7 @@ func TestTransferErrorNamesWhatBlocksTheMove(t *testing.T) {
 		{fmt.Errorf("transfer s1: bundle: %w: a merge", ports.ErrTransferGitBusy), "TRANSFER_GIT_BUSY", "in the middle of a merge"},
 		{fmt.Errorf("transfer s1: bundle: %w: unresolved conflicts", ports.ErrTransferGitBusy), "TRANSFER_GIT_BUSY", "unresolved conflicts here"},
 		{fmt.Errorf("transfer s1: bundle: %w: vendor/inner", ports.ErrTransferNestedRepo), "TRANSFER_NESTED_REPO", "vendor/inner"},
+		{sessionmanager.ErrTransferOrchestratorExists, "TRANSFER_ORCHESTRATOR_EXISTS", "already runs an orchestrator"},
 		{fmt.Errorf("transfer s1: %w: libs/core", ports.ErrTransferSubmodule), "TRANSFER_SUBMODULE", "The submodule libs/core has work"},
 		{fmt.Errorf("transfer s1: bundle: %w", ports.ErrTransferLFS), "TRANSFER_LFS", "Git LFS"},
 		{fmt.Errorf("transfer s1: %w: 120 MB", sessionmanager.ErrTransferTooLarge), "TRANSFER_TOO_LARGE", "is 120 MB, over the 90 MB"},
