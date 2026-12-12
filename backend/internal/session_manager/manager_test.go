@@ -14012,6 +14012,8 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 	for _, want := range []string{
 		"call Orchestrator's `ao` tool `browser_run` directly",
 		"`display()` for screenshots",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
 		"Read `commands/browser.md` only for Chrome mode (`--target chrome`) or the shell `ao browser` fallback",
 		"Do not use a Codex/host in-app browser connector",
 		"Network capture is off by default",

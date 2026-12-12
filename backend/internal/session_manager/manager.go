@@ -7721,7 +7721,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
 	if chat && m.agentBrowserURL == "" {
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
-			"To inspect or interact with a page, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots): it drives the same live page the user sees in this panel. " + ownBrowser +
+			"To inspect or control the page the user sees, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots). " + ownBrowser +
+			"Scope reads to the requested records. For authorized writes, check state first, act once and verify a fresh change on the target. Never automatically repeat a write. " +
 			"Read `commands/browser.md` only for Chrome mode (`--target chrome`) or the shell `ao browser` fallback, used if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`. " +
 			"Network capture is off by default; never enable it for routine actions. "
 	}

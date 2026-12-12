@@ -165,20 +165,23 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"sandbox non-GET fetch()",
 			"page scripts run without prompting",
 			"in-page fetch/XHR inside page.evaluate",
-			"snapshot(page, opts?) -> { tree, diff, refs }",
-			"s.tree always holds the full tree (or pass { full: true })",
-			"const s1, const s2",
+			"snapshot(page, opts?) -> { tree, diff, refs, truncated }",
+			"s.truncated",
+			".evaluateAll(",
+			"Promise.allSettled",
+			"page.waitForFunction(predicate, arg,",
+			"Never automatically repeat a write",
 			"NEVER truncate or filter snapshots with .split(), .slice(), or .substring()",
-			"page.ref('e14').click()",
+			"page.ref(ref).click()",
 			"comma-separated selectors",
 			"STRICT_MODE_VIOLATION",
 			"page.url(), page.viewportSize(), and locator builders (getByRole, locator, ref, first, nth) are synchronous",
 		} {
-			if !strings.Contains(browserRunToolDescription, want) {
+			if !strings.Contains(got.Description, want) {
 				t.Fatalf("browser_run description missing %q", want)
 			}
 		}
-		if strings.Contains(browserRunToolDescription, "dialogs, page scripts") {
+		if strings.Contains(got.Description, "dialogs, page scripts") {
 			t.Fatalf("browser_run description should not claim page scripts pause for approval")
 		}
 	})
