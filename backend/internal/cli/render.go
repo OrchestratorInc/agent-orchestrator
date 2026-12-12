@@ -53,8 +53,8 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if check {
-				if width < 240 || width > 1600 {
-					return usageError{fmt.Errorf("--width must be from 240 to 1600, got %d", width)}
+				if width != 0 && (width < mcpserver.MinRenderCheckWidth || width > mcpserver.MaxRenderCheckWidth) {
+					return usageError{fmt.Errorf("--width must be from %d to %d, got %d", mcpserver.MinRenderCheckWidth, mcpserver.MaxRenderCheckWidth, width)}
 				}
 				return ctx.checkRender(cmd, args[0], width, out)
 			}
