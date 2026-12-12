@@ -136,3 +136,49 @@ func TestMessageAnchoredRollbackIsRefusedWhenNotAdvertised(t *testing.T) {
 		t.Fatalf("provider was asked to roll back: %+v", targets)
 	}
 }
+
+// replyWithItem sends text and has the provider answer it with reply under
+// itemID, the way agy names a reply after its step number.
+func replyWithItem(t *testing.T, h *harness, text, clientMessageID, providerTurn, itemID, reply string) string {
+	t.Helper()
+	turn, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: text, Origin: domain.MessageOriginHuman, ClientMessageID: clientMessageID,
+	})
+	if err != nil {
+		t.Fatalf("Send %q: %v", text, err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn, ProviderItemID: itemID, Text: reply},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
+	)
+	return turn.ID
+}
+
+// A provider that names items by position reuses a rolled-back reply's id for
+// its next reply. That reply must show, not fold into the hidden row.
+func TestReplyReusingARolledBackItemIDShowsInTheTimeline(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	replyWithItem(t, h, "APPLE", "client-1", "provider-turn-1", "step-1", "OK apple")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	banana := replyWithItem(t, h, "BANANA", "client-2", "provider-turn-2", "step-3", "OK banana")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, banana, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	replyWithItem(t, h, "which words?", "client-3", "provider-turn-3", "step-3", "APPLE")
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, message := range s.Messages {
+			if message.Text == "APPLE" && message.Role == domain.MessageRoleAssistant {
+				return true
+			}
+		}
+		return false
+	})
+	requireMessageTexts(t, snapshot.Messages, []string{"APPLE", "OK apple", "which words?", "APPLE"})
+}

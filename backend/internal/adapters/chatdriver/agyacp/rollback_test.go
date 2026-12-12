@@ -119,6 +119,12 @@ func fruitConversation() []trajectoryStep {
 	}
 }
 
+// rollbackErr runs a rollback for its error alone.
+func rollbackErr(ctx context.Context, req acpdriver.RollbackRequest) error {
+	_, err := newRewinder().run(ctx, req)
+	return err
+}
+
 func requireRefusal(t *testing.T, err error) {
 	t.Helper()
 	var refusal interface{ ChatRefusal() bool }
@@ -132,8 +138,12 @@ func TestRollbackRevertsToTheStepBeforeTheTurn(t *testing.T) {
 	req := startRollback(t, server,
 		"Remember the word BANANA. Reply with just OK.", "Remember the word CHERRY. Reply with just OK.")
 
-	if err := newRewinder().run(context.Background(), req); err != nil {
+	result, err := newRewinder().run(context.Background(), req)
+	if err != nil {
 		t.Fatalf("rollback: %v", err)
+	}
+	if result.Emptied {
+		t.Fatal("a middle-turn rollback reported an emptied conversation")
 	}
 	if len(server.reverts) != 1 {
 		t.Fatalf("reverts = %v, want one", server.reverts)
@@ -154,8 +164,12 @@ func TestRollbackOfTheFirstTurnEmptiesTheConversation(t *testing.T) {
 		"Remember the word BANANA. Reply with just OK.",
 		"Remember the word CHERRY. Reply with just OK.")
 
-	if err := newRewinder().run(context.Background(), req); err != nil {
+	result, err := newRewinder().run(context.Background(), req)
+	if err != nil {
 		t.Fatalf("rollback: %v", err)
+	}
+	if !result.Emptied {
+		t.Fatal("rolling back the first turn did not report an emptied conversation")
 	}
 	if server.reverts[0]["stepIndex"] != float64(-1) || len(server.steps) != 0 {
 		t.Fatalf("revert = %v leaving %d steps, want step -1 leaving none", server.reverts[0], len(server.steps))
@@ -170,7 +184,7 @@ func TestRollbackTellsRepeatedMessagesApartByPosition(t *testing.T) {
 	}}
 	req := startRollback(t, server, "Remember APPLE", "Remember BANANA")
 
-	if err := newRewinder().run(context.Background(), req); err != nil {
+	if err := rollbackErr(context.Background(), req); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	if server.reverts[0]["stepIndex"] != float64(1) {
@@ -186,7 +200,7 @@ func TestRollbackFindsTextAfterStandingInstructions(t *testing.T) {
 	}}
 	req := startRollback(t, server, "Remember the word APPLE. Reply with just OK.", "Remember the word BANANA.")
 
-	if err := newRewinder().run(context.Background(), req); err != nil {
+	if err := rollbackErr(context.Background(), req); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	if server.reverts[0]["stepIndex"] != float64(-1) {
@@ -202,7 +216,7 @@ func TestRollbackRefusesAHistoryThatDoesNotLineUp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
-			err := newRewinder().run(context.Background(), startRollback(t, server, sent...))
+			err := rollbackErr(context.Background(), startRollback(t, server, sent...))
 			requireRefusal(t, err)
 			if len(server.reverts) != 0 {
 				t.Fatalf("agy was asked to revert: %v", server.reverts)
@@ -213,7 +227,7 @@ func TestRollbackRefusesAHistoryThatDoesNotLineUp(t *testing.T) {
 
 func TestRollbackRefusesATurnWithoutAMessage(t *testing.T) {
 	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
-	requireRefusal(t, newRewinder().run(context.Background(), startRollback(t, server)))
+	requireRefusal(t, rollbackErr(context.Background(), startRollback(t, server)))
 	if len(server.reverts) != 0 {
 		t.Fatalf("agy was asked to revert: %v", server.reverts)
 	}
@@ -223,7 +237,7 @@ func TestRollbackReportsARevertThatTookTheWrongSteps(t *testing.T) {
 	server := &fakeLanguageServer{cascade: "cascade-1", dropReverted: true, steps: fruitConversation()}
 	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
 
-	err := newRewinder().run(context.Background(), req)
+	err := rollbackErr(context.Background(), req)
 	if err == nil || !strings.Contains(err.Error(), "the timeline was left unchanged") {
 		t.Fatalf("err = %v, want the unexpected revert reported", err)
 	}
@@ -234,7 +248,7 @@ func TestRollbackRefusesAnotherProcessesConversation(t *testing.T) {
 	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
 	req.SessionID = "cascade-of-another-process"
 
-	err := newRewinder().run(context.Background(), req)
+	err := rollbackErr(context.Background(), req)
 	requireRefusal(t, err)
 	if !strings.Contains(err.Error(), "trajectory not found") {
 		t.Fatalf("err = %v, want agy's not-found message", err)
@@ -243,7 +257,7 @@ func TestRollbackRefusesAnotherProcessesConversation(t *testing.T) {
 
 func TestRollbackRefusesWithoutALoggedPort(t *testing.T) {
 	launch := acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "session-1"}
-	requireRefusal(t, newRewinder().run(context.Background(), acpdriver.RollbackRequest{
+	requireRefusal(t, rollbackErr(context.Background(), acpdriver.RollbackRequest{
 		Launch: launch, SessionID: "cascade-1",
 		Target: ports.ChatRollbackTarget{UserMessages: []string{"hello"}},
 	}))

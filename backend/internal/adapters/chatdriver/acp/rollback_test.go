@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -26,7 +27,7 @@ func closeAndResume() acpsdk.InitializeResponse {
 func runsRollback(supported bool) *Rollback {
 	return &Rollback{
 		Supported: func(acpsdk.InitializeResponse) bool { return supported },
-		Run:       func(context.Context, RollbackRequest) error { return nil },
+		Run:       func(context.Context, RollbackRequest) (RollbackResult, error) { return RollbackResult{}, nil },
 	}
 }
 
@@ -50,7 +51,7 @@ func TestRollbackIsAdvertisedOnlyWhenTheBindingSupportsTheServer(t *testing.T) {
 
 // rollbackTestDriver starts a conversation on a fake agent that can close and
 // resume sessions, with run as the binding's rollback.
-func rollbackTestDriver(t *testing.T, agent *fakeAgent, run func(context.Context, RollbackRequest) error) (ports.ChatConversation, string) {
+func rollbackTestDriver(t *testing.T, agent *fakeAgent, run func(context.Context, RollbackRequest) (RollbackResult, error)) (ports.ChatConversation, string) {
 	t.Helper()
 	caps := closeAndResume().AgentCapabilities
 	agent.capabilities = &caps
@@ -60,10 +61,13 @@ func rollbackTestDriver(t *testing.T, agent *fakeAgent, run func(context.Context
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		Rollback:     &Rollback{Supported: func(acpsdk.InitializeResponse) bool { return true }, Run: run},
+		SessionPreamble: func(cfg LaunchConfig) []acpsdk.ContentBlock {
+			return []acpsdk.ContentBlock{acpsdk.TextBlock(cfg.SystemPrompt)}
+		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	driver.useTestProcess(fakeSpawn(agent))
 	workspace := t.TempDir()
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: workspace})
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: workspace, SystemPrompt: rollbackStanding})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -76,11 +80,11 @@ func TestRollbackToMessageReopensTheSessionAfterTheBindingRewinds(t *testing.T) 
 	agent := &fakeAgent{}
 	var mu sync.Mutex
 	var got RollbackRequest
-	opened, workspace := rollbackTestDriver(t, agent, func(_ context.Context, req RollbackRequest) error {
+	opened, workspace := rollbackTestDriver(t, agent, func(_ context.Context, req RollbackRequest) (RollbackResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		got = req
-		return nil
+		return RollbackResult{}, nil
 	})
 	if !opened.Capabilities().Has(ports.ChatCapabilityRollback) {
 		t.Fatal("rollback not advertised")
@@ -114,7 +118,7 @@ func TestRollbackToMessageReopensTheSessionAfterTheBindingRewinds(t *testing.T) 
 func TestRollbackToMessageLeavesTheSessionAloneWhenTheBindingRefuses(t *testing.T) {
 	agent := &fakeAgent{}
 	refusal := &providerRefusal{err: errors.New("no such turn")}
-	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) error { return refusal })
+	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) (RollbackResult, error) { return RollbackResult{}, refusal })
 
 	err := opened.(ports.ChatMessageRollbacker).RollbackToMessage(context.Background(), ports.ChatRollbackTarget{UserMessages: []string{"x"}})
 	if !errors.Is(err, refusal) {
@@ -129,7 +133,7 @@ func TestRollbackToMessageLeavesTheSessionAloneWhenTheBindingRefuses(t *testing.
 
 func TestRollbackToMessageStandsWhenTheSessionCannotBeReopened(t *testing.T) {
 	agent := &fakeAgent{blockResume: true}
-	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) error { return nil })
+	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) (RollbackResult, error) { return RollbackResult{}, nil })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the resume blocks until this context ends
@@ -143,7 +147,10 @@ func TestRollbackToMessageRefusesWhenUnsupportedOrBusy(t *testing.T) {
 	ran := false
 	binding := &Rollback{
 		Supported: func(acpsdk.InitializeResponse) bool { return true },
-		Run:       func(context.Context, RollbackRequest) error { ran = true; return nil },
+		Run: func(context.Context, RollbackRequest) (RollbackResult, error) {
+			ran = true
+			return RollbackResult{}, nil
+		},
 	}
 	unsupported := &conversation{sessionID: "s", capabilities: ports.ChatCapabilities{}, rollback: binding}
 	if err := unsupported.RollbackToMessage(context.Background(), ports.ChatRollbackTarget{}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
@@ -159,5 +166,39 @@ func TestRollbackToMessageRefusesWhenUnsupportedOrBusy(t *testing.T) {
 	}
 	if ran {
 		t.Fatal("the binding ran for a refused rollback")
+	}
+}
+
+const rollbackStanding = "STANDING INSTRUCTIONS: be brief."
+
+// leadsWithStanding reports whether a prompt carried the standing instructions.
+func leadsWithStanding(prompt []acpsdk.ContentBlock) bool {
+	return len(prompt) > 1 && prompt[0].Text != nil && prompt[0].Text.Text == rollbackStanding
+}
+
+// The standing instructions ride on the first prompt, so a rollback that takes
+// the first turn takes them too: the next prompt must carry them again, and
+// only then.
+func TestRollbackThatEmptiesTheConversationRearmsTheStandingInstructions(t *testing.T) {
+	for _, emptied := range []bool{true, false} {
+		t.Run(fmt.Sprintf("emptied=%v", emptied), func(t *testing.T) {
+			agent := &fakeAgent{promptNoPermission: true}
+			opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) (RollbackResult, error) {
+				return RollbackResult{Emptied: emptied}, nil
+			})
+			if !leadsWithStanding(runOneTurn(t, agent, opened, "first")) {
+				t.Fatal("the first prompt did not carry the standing instructions")
+			}
+			if leadsWithStanding(runOneTurn(t, agent, opened, "second")) {
+				t.Fatal("a later prompt carried the standing instructions again")
+			}
+			if err := opened.(ports.ChatMessageRollbacker).RollbackToMessage(context.Background(),
+				ports.ChatRollbackTarget{UserMessages: []string{"first", "second"}}); err != nil {
+				t.Fatalf("RollbackToMessage: %v", err)
+			}
+			if got := leadsWithStanding(runOneTurn(t, agent, opened, "after")); got != emptied {
+				t.Fatalf("prompt after rollback carries the standing instructions = %v, want %v", got, emptied)
+			}
+		})
 	}
 }

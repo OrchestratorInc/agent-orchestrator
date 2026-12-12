@@ -22,7 +22,14 @@ type Rollback struct {
 	Supported func(acpsdk.InitializeResponse) bool
 	// Run discards the turn the target names and everything after it. A nil
 	// error means the agent no longer holds those turns.
-	Run func(context.Context, RollbackRequest) error
+	Run func(context.Context, RollbackRequest) (RollbackResult, error)
+}
+
+// RollbackResult is what a rollback left behind.
+type RollbackResult struct {
+	// Emptied reports that no history is left: the first turn went too, and
+	// with it the standing instructions that rode on its prompt.
+	Emptied bool
 }
 
 // RollbackRequest is one rollback, with what the binding needs to find the
@@ -77,8 +84,19 @@ func (c *conversation) RollbackToMessage(ctx context.Context, target ports.ChatR
 	if sessionID == "" {
 		return errors.New("ACP rollback needs a live session")
 	}
-	if err := c.rollback.Run(ctx, RollbackRequest{Launch: c.rollbackLaunch, SessionID: sessionID, Target: target}); err != nil {
+	result, err := c.rollback.Run(ctx, RollbackRequest{Launch: c.rollbackLaunch, SessionID: sessionID, Target: target})
+	if err != nil {
 		return err
+	}
+	if result.Emptied {
+		// The standing instructions went with the first prompt, so the next
+		// prompt carries them again, as after a reset.
+		c.mu.Lock()
+		if len(c.standingPreamble) > 0 {
+			c.preamble = c.standingPreamble
+			c.preambleSpent = false
+		}
+		c.mu.Unlock()
 	}
 	// The agent has forgotten the turns, so the rollback stands whatever
 	// happens next: AO must hide them too, or the timeline would show turns the
