@@ -750,6 +750,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/browser-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has a saved cloud browser profile in this organization: the sign-ins their Cloud sessions' browsers start with. Present when CurrentAccount reports browserProfiles. */
+        get: operations["getMyBrowserProfile"];
+        put?: never;
+        post?: never;
+        /** @description Wipes the caller's cloud browser profile in this organization: every saved version and its key. The next session starts signed out. Sessions already running keep the sign-ins they loaded until they end and can no longer save them, not even into a profile re-created after the wipe: a session is only ever issued one profile (getWorkerBrowserProfileKey). Idempotent. */
+        delete: operations["wipeMyBrowserProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/agents": {
         parameters: {
             query?: never;
@@ -3487,6 +3507,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/browser-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns the sealed browser profile snapshot of the person who started
+         *     the worker's session, in the session's organization. The person is
+         *     derived from the session and cannot be supplied by the sandbox. The
+         *     body is ciphertext: the control plane stores and serves it as is,
+         *     and the worker decrypts it in the sandbox with the key from
+         *     getWorkerBrowserProfileKey. The worker fetches
+         *     the key first, then the snapshot. A wipe deletes the profile and its
+         *     key together, and the next key request creates a new key: so a wipe
+         *     between the two calls leaves no snapshot (204), and a snapshot that
+         *     does not open with the key the worker holds was sealed under a newer
+         *     key (the profile was wiped and re-created since). The worker then
+         *     starts the session's browser signed out and saves nothing, and the
+         *     next session fetches both again. Requires `worker:connect`. Absent
+         *     when the deployment does not keep browser profiles.
+         *      */
+        get: operations["getWorkerBrowserProfile"];
+        /** @description Saves a sealed snapshot as the generation after
+         *     X-AO-Browser-Profile-Base-Generation. Fails with 409
+         *     BROWSER_PROFILE_CONFLICT when another session saved first: the worker
+         *     fetches the newer snapshot, reapplies its changes and saves again.
+         *     A save never creates or re-creates a profile: once the person wipes
+         *     it (wipeMyBrowserProfile), every save fails with that 409, whatever
+         *     its base, so a session that loaded the profile before the wipe cannot
+         *     write its sign-ins back. That holds after the profile is re-created
+         *     too: a save names the profile it extends (X-AO-Browser-Profile-Id,
+         *     from getWorkerBrowserProfileKey), and a save naming a profile that
+         *     no longer exists fails with the same 409 even when its base
+         *     generation matches the new profile's. When the refetch after a 409
+         *     returns 204, or a snapshot the session's key cannot open, the
+         *     profile was wiped: the worker stops saving for the rest of the
+         *     session instead of retrying. Content-Length is required. Requires
+         *     `worker:connect`. A session can only name the one profile it was
+         *     issued (getWorkerBrowserProfileKey), so after a wipe its saves fail
+         *     with this 409 whatever profile ID it sends. A PUT when the person has no profile (never
+         *     created, or wiped) is this 409 too. A temporary session's save is
+         *     refused with 404 BROWSER_PROFILE_TEMPORARY.
+         *      */
+        put: operations["putWorkerBrowserProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/browser-profile/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns the data key that seals the session creator's browser profile.
+         *     This is the one operation that creates a profile: when the person has
+         *     none in the organization (their first persistent session, or the first
+         *     after a wipe), it creates an empty one at generation 0 with a new key
+         *     and profileId, which the session's first save extends with base
+         *     generation 0. Concurrent first calls agree on one profile. A session
+         *     is only ever issued one profile: once it has been given a profile's
+         *     key, a later call returns that same profile's key, and when that
+         *     profile has been wiped it answers 409 BROWSER_PROFILE_CONFLICT
+         *     instead of creating or returning a new one. So a session that loaded
+         *     sign-ins before a wipe can never name the re-created profile in a
+         *     save; sessions started after the wipe get the new profile. The
+         *     control plane keeps it only wrapped by
+         *     its key-management key and records every unwrap (person, session,
+         *     time). POST because each call is audited. The key must never be
+         *     logged, persisted, or put in the coding agent's environment.
+         *     Requires `worker:connect`.
+         *      */
+        post: operations["getWorkerBrowserProfileKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/children": {
         parameters: {
             query?: never;
@@ -5197,6 +5303,8 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /** @description Cloud sessions' browsers keep the person's sign-ins across sessions (getMyBrowserProfile, wipeMyBrowserProfile), and createSession accepts browserProfile. Absent or false otherwise. */
+            browserProfiles?: boolean;
             /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
             serviceKey?: {
                 /** Format: uuid */
@@ -5384,9 +5492,55 @@ export interface components {
             /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
             source?: string;
             layout?: components["schemas"]["ProjectLayout"];
+            /** @description Every session in the project opens its browser in a temporary profile: signed out, and cleared when the session ends. A session's own browserProfile choice wins. Absent means off. */
+            browserTemporary?: boolean;
             defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * @description The session's browser profile. persistent starts with the creator's saved sign-ins and saves new ones; temporary starts signed out and saves nothing. The control plane enforces temporary itself: the worker's browser-profile snapshot, key and save routes answer a temporary session with 404 BROWSER_PROFILE_TEMPORARY, so it can neither load nor write the person's profile. A project whose agents can use sudo (agentsCanUseSudo, as read when the worker launches) never gets saved sign-ins, persistent or not: the control plane treats every session there as temporary, and the same routes answer it with 404 BROWSER_PROFILE_SUDO. Omitted follows the project's browserTemporary, else persistent. Send only to a control plane whose CurrentAccount reports browserProfiles.
+         * @enum {string}
+         */
+        SessionBrowserProfile: "persistent" | "temporary";
+        CloudBrowserProfileStatus: {
+            saved: boolean;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+        };
+        CloudBrowserProfileWiped: {
+            /** @description False when there was nothing to wipe. */
+            wiped: boolean;
+            /** @description Sessions still running with the sign-ins they loaded. */
+            runningSessions: number;
+        };
+        WorkerBrowserProfileSaved: {
+            /** Format: int64 */
+            generation: number;
+        };
+        WorkerBrowserProfileKey: {
+            /**
+             * Format: uuid
+             * @description The profile this key seals. A profile re-created after a wipe has a new id and a new key; saves send it as X-AO-Browser-Profile-Id.
+             */
+            profileId: string;
+            /**
+             * Format: uuid
+             * @description The organization whose profile the key seals.
+             */
+            orgId: string;
+            /**
+             * Format: uuid
+             * @description The person whose profile the key seals; snapshots are bound to them.
+             */
+            userId: string;
+            /**
+             * Format: byte
+             * @description The 32-byte AES-256 data key, base64.
+             */
+            key: string;
         };
         /**
          * @description "workspace" lays the project out like a local workspace: every session checks the main repository and each additional one (repos) out side by side inside one workspace folder, and the agent starts in that folder (agentStartsIn is treated as parent). Set only when the project is created; any settings write that includes layout is refused (422), even with the project's current value. A standalone project has no repository, so creating one with this layout is refused (422).
@@ -5546,6 +5700,8 @@ export interface components {
         /** @description Names new Coder workspaces <prefix>-<short session id> (at most 32 characters). Lowercase letters, digits and single hyphens, starting with a letter and not ending with a hyphen. Empty keeps the default ao-<id>; existing sessions keep their workspace. */
         CoderWorkspaceNamePrefix: string;
         ProjectSettingsConfigPatch: {
+            /** @description Every session in the project opens its browser in a temporary profile: signed out, and cleared when the session ends. A session's own browserProfile choice wins. Omit it to keep the project's current value; false turns it off. */
+            browserTemporary?: boolean;
             /** @description Prefix for new session branches. Empty uses ao; existing sessions are unchanged. */
             sessionPrefix?: string;
             /** @description Null removes the worker override and uses the session agent selection. */
@@ -5587,7 +5743,7 @@ export interface components {
         ProjectCoAuthorCommits: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectSandboxDocker: boolean;
-        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins, and saved Cloud browser sign-ins (SessionBrowserProfile, persistent or not), are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
         /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
@@ -7968,6 +8124,7 @@ export interface components {
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            browserProfile?: components["schemas"]["SessionBrowserProfile"];
             /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
             computeConnectionId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
@@ -7985,6 +8142,7 @@ export interface components {
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
         CreateStandaloneAgentInput: {
+            browserProfile?: components["schemas"]["SessionBrowserProfile"];
             harness: string;
             displayName: string;
             prompt: string;
@@ -11095,6 +11253,52 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's profile status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudBrowserProfileStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    wipeMyBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile is wiped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudBrowserProfileWiped"];
                 };
             };
             default: components["responses"]["Error"];
@@ -16309,6 +16513,141 @@ export interface operations {
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
             default: components["responses"]["Error"];
+        };
+    };
+    getWorkerBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest snapshot. */
+            200: {
+                headers: {
+                    /** @description The snapshot's generation, the base for the next save. */
+                    "X-AO-Browser-Profile-Generation": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The person has no snapshot yet (generation 0). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            /** @description Browser profiles are off on this deployment, the session has no person to own one (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): the worker then uses a temporary profile. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putWorkerBrowserProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The profile this snapshot extends: profileId from the key the session sealed it with. */
+                "X-AO-Browser-Profile-Id": string;
+                /** @description The generation this snapshot was made from; 0 for the first save. */
+                "X-AO-Browser-Profile-Base-Generation": number;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The saved generation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerBrowserProfileSaved"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): nothing is saved. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BROWSER_PROFILE_CONFLICT: another session saved first (refetch, reapply and save again), or the profile was wiped, re-created or not, since the session fetched its key (X-AO-Browser-Profile-Id names a profile that no longer exists; stop saving). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            411: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerBrowserProfileKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The data key. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerBrowserProfileKey"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): no key is created or returned. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BROWSER_PROFILE_CONFLICT: the profile this session was issued has been wiped. The session gets no new key; it keeps a temporary profile and saves nothing. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: components["responses"]["Error"];
         };
     };
     listWorkerChildren: {
