@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,56 @@ func TestIsCoordinationMessage(t *testing.T) {
 	for _, tt := range tests {
 		if got := IsCoordinationMessage(tt.message); got != tt.want {
 			t.Errorf("IsCoordinationMessage(%q) = %v, want %v", tt.message, got, tt.want)
+		}
+	}
+}
+
+func TestEventFromReportKindDedupeAndPayload(t *testing.T) {
+	base := ReportRecord{
+		ID: "rpt_1", SessionID: "worker-1", ProjectID: "proj", State: ReportCheckpoint, Note: "tests pass",
+		Outputs:   []ReportOutput{{Kind: ReportOutputPRCreated, Reference: "https://github.com/o/r/pull/1"}},
+		CreatedAt: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+	}
+	event := func(rec ReportRecord) OrchestratorEvent {
+		t.Helper()
+		e, err := EventFromReport(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	got := event(base)
+	var payload ReportEventPayload
+	if err := json.Unmarshal(got.Payload, &payload); err != nil || payload.ReportID != "rpt_1" || payload.Outputs[0].Reference != base.Outputs[0].Reference {
+		t.Fatalf("payload = %s (%v)", got.Payload, err)
+	}
+	if got.Source != OrchestratorEventSourceWorkerReport || got.ProjectID != "proj" || !got.OccurredAt.Equal(base.CreatedAt) {
+		t.Fatalf("event = %+v", got)
+	}
+
+	for state, want := range map[ReportState]OrchestratorEventKind{
+		ReportCheckpoint: OrchestratorEventCheckpoint, ReportNeedsInput: OrchestratorEventNeedsInput,
+		ReportStuck: OrchestratorEventStuck, ReportDone: OrchestratorEventDone, "": OrchestratorEventCheckpoint,
+	} {
+		if kind := ReportEventKind(state); kind != want {
+			t.Errorf("ReportEventKind(%q) = %q, want %q", state, kind, want)
+		}
+	}
+
+	repeat := base
+	repeat.ID, repeat.CreatedAt = "rpt_2", base.CreatedAt.Add(time.Minute)
+	if event(repeat).DedupeKey != got.DedupeKey {
+		t.Fatal("an exact repeat got a different dedupe key")
+	}
+	for name, change := range map[string]func(*ReportRecord){
+		"state":  func(r *ReportRecord) { r.State = ReportDone },
+		"output": func(r *ReportRecord) { r.Outputs = nil },
+		"split":  func(r *ReportRecord) { r.Note, r.Message = "tests", " pass" },
+	} {
+		changed := base
+		change(&changed)
+		if event(changed).DedupeKey == got.DedupeKey {
+			t.Errorf("%s: a different report got the same dedupe key", name)
 		}
 	}
 }

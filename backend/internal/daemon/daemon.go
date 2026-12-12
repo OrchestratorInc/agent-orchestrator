@@ -97,6 +97,7 @@ import (
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
+	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -1031,11 +1032,19 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return err
 	}
 	var reportCoordinator *reportsvc.Coordinator
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
+	wakeReportCoordinator := func() {
 		if reportCoordinator != nil {
 			reportCoordinator.Wake()
 		}
-	}})
+	}
+	// Until the V2 wake filter exists, V2 events wake the coordinator as V1 reports do.
+	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
+		Mode:     settingsSvc.OrchestratorMode,
+		Sink:     func(context.Context, domain.OrchestratorEvent) { wakeReportCoordinator() },
+		V1Report: func(context.Context, domain.ReportRecord) { wakeReportCoordinator() },
+		Logger:   log,
+	})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated})
 	reportCoordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
