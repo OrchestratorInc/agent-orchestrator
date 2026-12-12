@@ -2,10 +2,13 @@ package controllers_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -347,4 +350,109 @@ func btoi(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+// This credential-free fixture models a native provider cache the size of a
+// real one (~10,000 models), of which ACP session/new offers a few hundred.
+func TestOpenCodePickerPayloadKeepsRunnableModels(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	usedAt := time.Date(2026, 10, 18, 1, 0, 0, 0, time.UTC)
+	newCatalog := func(agentID string, runnable int) ports.AgentModelCatalog {
+		catalog := ports.AgentModelCatalog{AgentID: agentID, Providers: []string{"provider-0"}, BinaryVersion: "fixture-version", InputFingerprint: "fixture-fingerprint", Models: []ports.AgentModelInfo{}, Metadata: map[string]string{"source": "fixture"}}
+		for i := 0; i < 10000; i++ {
+			id := fmt.Sprintf("provider-%d/model-%d", i%100, i)
+			catalog.Models = append(catalog.Models, ports.AgentModelInfo{ID: id, Label: fmt.Sprintf("Model %d", i), Provider: fmt.Sprintf("provider-%d", i%100), ContextWindow: 200000, Inputs: []string{"text", "image"}, Efforts: []string{"low", "high"}, DefaultEffort: "low", SupportsFast: true, LastUsedAt: &usedAt, IsDefault: i == 0})
+			if i < runnable {
+				catalog.RunnableModels = append(catalog.RunnableModels, id)
+			}
+		}
+		return catalog
+	}
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		name, agentID, query   string
+		runnable               int
+		browsing, withoutUsage bool
+		wantModels             int
+	}{
+		{name: "picker", agentID: "opencode", runnable: 200, wantModels: 200},
+		{name: "picker v2", agentID: "opencode-v2", runnable: 200, wantModels: 200},
+		{name: "refresh", agentID: "opencode", query: "/refresh", runnable: 200, wantModels: 200},
+		{name: "settings", agentID: "opencode", query: "?catalogOnly=true", runnable: 200, browsing: true, wantModels: 10000},
+		// A picker with nothing to show paints from this before recency arrives.
+		{name: "first paint", agentID: "opencode-v2", query: "?catalogOnly=true&runnableOnly=true", runnable: 200, withoutUsage: true, wantModels: 200},
+		// A credential-scoped catalog names no runnable models, so every model stays.
+		{name: "credential scope", agentID: "opencode", wantModels: 10000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := newCatalog(tc.agentID, tc.runnable)
+			service := &fakeAgentCatalog{models: catalog}
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: service}, httpd.ControlDeps{}))
+			defer srv.Close()
+			original, err := json.Marshal(catalog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			method := http.MethodGet
+			if tc.query == "/refresh" {
+				method = http.MethodPost
+			}
+			req, err := http.NewRequest(method, srv.URL+"/api/v1/agents/"+tc.agentID+"/models"+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			raw, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("status: %d", res.StatusCode)
+			}
+			var got ports.AgentModelCatalog
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Models) != tc.wantModels {
+				t.Fatalf("models: got %d want %d", len(got.Models), tc.wantModels)
+			}
+			for i, model := range got.Models {
+				want := catalog.Models[i]
+				if !tc.browsing {
+					want.ContextWindow = 0
+					want.Inputs = nil
+				}
+				if !reflect.DeepEqual(model, want) {
+					t.Fatalf("model %d changed: %#v want %#v", i, model, want)
+				}
+			}
+			if !got.Models[0].IsDefault {
+				t.Fatal("default model dropped")
+			}
+			if !reflect.DeepEqual(got.RunnableModels, catalog.RunnableModels) {
+				t.Fatal("runnable options changed")
+			}
+			if !tc.browsing && (got.Metadata != nil || got.Providers != nil || got.BinaryVersion != "" || got.InputFingerprint != "") {
+				t.Fatal("picker received unused discovery metadata")
+			}
+			if !tc.browsing && len(raw) >= len(original) {
+				t.Fatal("picker JSON did not shrink")
+			}
+			if tc.runnable > 0 && !tc.browsing && len(raw) >= 100*1024 {
+				t.Fatalf("picker JSON is %d bytes, want under 100 KB", len(raw))
+			}
+			if catalog.Models[0].ContextWindow != 200000 || len(catalog.Models[0].Inputs) != 2 || len(catalog.Models) != 10000 {
+				t.Fatal("shared catalog mutated")
+			}
+			if tc.withoutUsage && (service.modelCalls != 0 || service.catalogCalls != 1) {
+				t.Fatalf("first paint read session-history recency: Models=%d ModelCatalog=%d", service.modelCalls, service.catalogCalls)
+			}
+			t.Logf("10000-model fixture, %d runnable: before JSON=%d after JSON=%d", tc.runnable, len(original), len(raw))
+		})
+	}
 }

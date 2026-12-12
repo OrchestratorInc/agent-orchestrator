@@ -11,8 +11,15 @@ function cachePrefix(agentId: string, hostId?: string): string {
 	return `${SNAPSHOT_PREFIX}${JSON.stringify([hostId || LOCAL_HOST, agentId])}:`;
 }
 
-function cacheKey(agentId: string, scope: string, hostId?: string): string {
-	return cachePrefix(agentId, hostId) + JSON.stringify(scope);
+/**
+ * A picker variant is saved separately from the full catalog. OpenCode pickers
+ * receive only runnable models without Settings metadata, and must not replace
+ * the snapshot Settings opens on.
+ */
+export type AgentModelSnapshotVariant = "picker";
+
+function cacheKey(agentId: string, scope: string, hostId?: string, variant?: AgentModelSnapshotVariant): string {
+	return cachePrefix(agentId, hostId) + JSON.stringify(scope) + (variant ? `:${variant}` : "");
 }
 
 /** Refresh catalog facts without dropping recency while history is pending. */
@@ -29,9 +36,9 @@ export function withCachedModelUsage(catalog: AgentModelCatalog, cached: AgentMo
 }
 
 /** A display snapshot only; the daemon DB remains the catalog authority. */
-export function readCachedAgentModels(agentId: string, scope: string, hostId?: string): AgentModelCatalog | undefined {
+export function readCachedAgentModels(agentId: string, scope: string, hostId?: string, variant?: AgentModelSnapshotVariant): AgentModelCatalog | undefined {
 	try {
-		const catalog = JSON.parse(window.localStorage.getItem(cacheKey(agentId, scope, hostId)) ?? "null") as (AgentModelCatalog & { snapshotWrittenAt?: number }) | null;
+		const catalog = JSON.parse(window.localStorage.getItem(cacheKey(agentId, scope, hostId, variant)) ?? "null") as (AgentModelCatalog & { snapshotWrittenAt?: number }) | null;
 		if (!catalog || catalog.agentId !== agentId || !Array.isArray(catalog.models)
 			|| !catalog.models.every((model) => model && typeof model.id === "string" && typeof model.label === "string"
 				&& (model.provider === undefined || typeof model.provider === "string")
@@ -48,9 +55,9 @@ export function readCachedAgentModels(agentId: string, scope: string, hostId?: s
 	}
 }
 
-export function cacheAgentModels(catalog: AgentModelCatalog, agentId: string, scope: string, hostId?: string): void {
+export function cacheAgentModels(catalog: AgentModelCatalog, agentId: string, scope: string, hostId?: string, variant?: AgentModelSnapshotVariant): void {
 	try {
-		const key = cacheKey(agentId, scope, hostId);
+		const key = cacheKey(agentId, scope, hostId, variant);
 		const snapshots: { key: string; bytes: number; writtenAt: number }[] = [];
 		for (let index = 0; index < window.localStorage.length; index++) {
 			const savedKey = window.localStorage.key(index);

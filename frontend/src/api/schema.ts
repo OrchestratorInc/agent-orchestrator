@@ -15759,6 +15759,8 @@ export interface operations {
                 catalogOnly?: boolean;
                 /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project. */
                 projectId?: string;
+                /** @description With catalogOnly, return only the models pickers offer. */
+                runnableOnly?: boolean;
             };
             header?: never;
             path: {

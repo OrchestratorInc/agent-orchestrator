@@ -2445,8 +2445,9 @@ type AgentAuthenticationObservation = domain.AgentAuthenticationObservation
 // ID is accepted for compatibility and ignored; only a cloud credential scope
 // caches separately.
 type AgentModelsQuery struct {
-	CatalogOnly bool   `query:"catalogOnly,omitempty" description:"Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background."`
-	ProjectID   string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project."`
+	CatalogOnly  bool   `query:"catalogOnly,omitempty" description:"Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background."`
+	ProjectID    string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project."`
+	RunnableOnly bool   `query:"runnableOnly,omitempty" description:"With catalogOnly, return only the models pickers offer."`
 }
 
 // AgentSkillsQuery names the project whose own skill folders are scanned
