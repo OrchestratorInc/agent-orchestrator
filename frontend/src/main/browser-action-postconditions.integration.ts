@@ -633,38 +633,57 @@ async function run(): Promise<void> {
 			assert.ok(ref, `Missing ${name} in snapshot: ${snapshot}`);
 			return ref;
 		}
+		// One panel runtime numbers tabs across every session it serves and never
+		// recycles an ID, so read each tab's ID from the host instead of assuming t1.
+		const seenNativeTabIds = new Set<string>();
+		function claimFreshTabId(tabId: string | undefined, label: string): string {
+			assert.ok(tabId, `${label} must have a tab ID`);
+			assert.ok(!seenNativeTabIds.has(tabId), `${label} reused tab ID ${tabId} from an earlier tab or session`);
+			seenNativeTabIds.add(tabId);
+			return tabId;
+		}
 		for (const name of ["Open report link", "Open report window"]) {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const sessionId = `native-popup-${name.endsWith("link") ? "link" : "window"}-${attempt}`;
 				await nativeCommand(sessionId, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
-				const openerSnapshot = await nativeSnapshot(sessionId, name, "t1");
+				const openedState = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
+				assert.equal(openedState.tabs.length, 1, "a fresh session opens exactly one tab");
+				const openerId = claimFreshTabId(openedState.activeTabId, `${name} attempt ${attempt + 1} opener`);
+				assert.equal(openedState.tabs[0]?.id, openerId);
+				const openerSnapshot = await nativeSnapshot(sessionId, name, openerId);
 				window.show();
 				window.focus();
 				await waitForFirstFrame(activeWebContents());
 				await nativeCommand(sessionId, "click", { ref: refFor(openerSnapshot, name) });
+				let childTabId: string | undefined;
 				try {
-					await deadline((async () => {
+					childTabId = await deadline((async () => {
 						for (;;) {
 							const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
-							if (state.activeTabId === "t2" && state.tabs.length === 2) return;
+							if (state.tabs.length === 2 && state.tabs[0]?.id === openerId &&
+								state.activeTabId && state.activeTabId !== openerId && state.tabs[1]?.id === state.activeTabId) {
+								return state.activeTabId;
+							}
 							await new Promise(resolve => setTimeout(resolve, 10));
 						}
 					})());
 				} catch (error) {
 					throw new Error(`${name} attempt ${attempt + 1}: ${String(error)}; last created view URL=${activeWebContents().getURL()}; tabs=${JSON.stringify(await nativeCommand(sessionId, "tabs"))}`);
 				}
-				const childSnapshot = await nativeSnapshot(sessionId, "Change child", "t2");
+				const childId = claimFreshTabId(childTabId, `${name} attempt ${attempt + 1} popup`);
+				const childSnapshot = await nativeSnapshot(sessionId, "Change child", childId);
 				assert.equal((await nativeCommand(sessionId, "get", { property: "title" }) as { value: string }).value, "Native popup child");
 				await nativeCommand(sessionId, "click", { ref: refFor(childSnapshot, "Change child") });
 				await nativeCommand(sessionId, "wait", { text: "Child changed", timeoutMs: 2_500 });
-				await nativeSnapshot(sessionId, "Child changed", "t2");
-				await nativeCommand(sessionId, "tab-select", { tabId: "t1" });
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				await nativeSnapshot(sessionId, "Child changed", childId);
+				await nativeCommand(sessionId, "tab-select", { tabId: openerId });
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 				assert.equal((await nativeCommand(sessionId, "get", { property: "title" }) as { value: string }).value, "Native popup opener");
-				await nativeCommand(sessionId, "tab-select", { tabId: "t2" });
-				await nativeSnapshot(sessionId, "Child changed", "t2");
-				await nativeCommand(sessionId, "tab-close", { tabId: "t2" });
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				await nativeCommand(sessionId, "tab-select", { tabId: childId });
+				await nativeSnapshot(sessionId, "Child changed", childId);
+				await nativeCommand(sessionId, "tab-close", { tabId: childId });
+				await waitForTabs(sessionId, [openerId], openerId);
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 				await nativeCommand(sessionId, "__destroy-session");
 				process.stdout.write(`browser native popup ${name.endsWith("link") ? "link" : "window"} attempt ${attempt + 1} passed\n`);
 			}
@@ -711,18 +730,31 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab gap ${restart ? "restart" : "queued selection"} scenario starting\n`);
 			await nativeCommand(sessionId, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
 			const gapOpener = activeWebContents();
-			async function openGapPopup(name: "Third" | "Fourth" | "Transient", ids: string[]) {
+			const gapOpened = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
+			assert.equal(gapOpened.tabs.length, 1, "a fresh session opens exactly one tab");
+			const openerId = claimFreshTabId(gapOpened.activeTabId, `${sessionId} opener`);
+			// Returns the popup's contents and the one new tab ID the host reports.
+			async function openGapPopup(name: "Third" | "Fourth" | "Transient", previousIds: string[]) {
 				await gapOpener.executeJavaScript(`window.open(${JSON.stringify(new URL(`/native-tab?name=${name}`, fixtureURL).href)}, '_blank'); undefined`, true);
 				// The popup comes to the front of the panel. It becomes the agent's
 				// tab only when its opener is the agent's tab (not for Fourth: the
-				// agent is on t3 by then).
-				await waitForTabs(sessionId, ids, undefined, ids[ids.length - 1]);
+				// agent is on Third by then).
+				const tabId = await deadline((async () => {
+					for (;;) {
+						const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState & { panelTabId?: string };
+						const ids = state.tabs.map(tab => tab.id);
+						const added = ids.at(-1);
+						if (ids.length === previousIds.length + 1 && previousIds.every((id, index) => ids[index] === id) &&
+							added && state.panelTabId === added) return added;
+						await new Promise(resolve => setTimeout(resolve, 10));
+					}
+				})());
 				const contents = activeWebContents();
 				await deadline((async () => {
 					while (await contents.executeJavaScript("document.title") !== `${name} tab`)
 						await new Promise(resolve => setTimeout(resolve, 10));
 				})());
-				return contents;
+				return { contents, tabId: claimFreshTabId(tabId, `${sessionId} ${name} popup`) };
 			}
 			// Popup activation also queues a native synchronization. Hold that
 			// boundary until t2 is gone so the daemon cannot discover it early.
@@ -742,56 +774,63 @@ async function run(): Promise<void> {
 			};
 			let third: WebContentsView["webContents"];
 			let fourth: WebContentsView["webContents"];
+			let thirdId: string;
+			let fourthId: string;
 			try {
-				const transient = await openGapPopup("Transient", ["t1", "t2"]);
+				const transient = await openGapPopup("Transient", [openerId]);
 				await deadline(backgroundStarted);
-				const transientClosed = new Promise<void>(resolve => transient.once("destroyed", () => resolve()));
-				void transient.executeJavaScript("window.close()").catch(() => undefined);
+				const transientClosed = new Promise<void>(resolve => transient.contents.once("destroyed", () => resolve()));
+				void transient.contents.executeJavaScript("window.close()").catch(() => undefined);
 				await deadline(transientClosed);
-				await waitForTabs(sessionId, ["t1"], "t1");
-				third = await openGapPopup("Third", ["t1", "t3"]);
-				fourth = await openGapPopup("Fourth", ["t1", "t3", "t4"]);
+				await waitForTabs(sessionId, [openerId], openerId);
+				// claimFreshTabId also proves the closed transient's ID is never reused.
+				({ contents: third, tabId: thirdId } = await openGapPopup("Third", [openerId]));
+				({ contents: fourth, tabId: fourthId } = await openGapPopup("Fourth", [openerId, thirdId]));
 			} finally {
 				releaseBackground?.();
 				nativeRuntime.runAction = originalRunAction;
 			}
-			await nativeCommand(sessionId, "tab-select", { tabId: "t3" });
-			// The agent's selection moves only the agent; the person brings t3
+			await nativeCommand(sessionId, "tab-select", { tabId: thirdId });
+			// The agent's selection moves only the agent; the person brings Third
 			// into the panel themselves.
 			{
 				const ensure = ipcHandlers.get("browser:ensure");
 				const select = ipcHandlers.get("browser:selectTab");
 				assert.ok(ensure && select);
 				const { viewId } = await ensure({ sender: shellWebContents }, sessionId) as { viewId: string };
-				await select({ sender: shellWebContents }, { viewId, tabId: "t3" });
+				await select({ sender: shellWebContents }, { viewId, tabId: thirdId });
 			}
-			assert.equal(browserViews.get(third.id)?.getBounds().x, 0, "AO t3 must occupy the visible panel");
-			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, "inactive AO t4 must be parked outside the panel");
+			assert.equal(browserViews.get(third.id)?.getBounds().x, 0, `AO ${thirdId} (Third) must occupy the visible panel`);
+			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, `inactive AO ${fourthId} (Fourth) must be parked outside the panel`);
 			assert.ok(targetProvider, "background synchronization must expose this session's real target provider");
 			const nativeTabs = (await nativeRuntime.runAction(sessionId, "tabs", {}, targetProvider)).tabs as Array<{ tabId: string; targetId: string }>;
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t3")?.tabId, "t2", "fixture must prove AO t3 differs from native t2");
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t4")?.tabId, "t3", "fixture must prove native t3 means AO t4");
-			let snapshot = await nativeSnapshot(sessionId, "Change Third", "t3");
+			// Native IDs are positional; AO IDs are not. Third is native t2 and Fourth is
+			// native t3, and neither AO ID may equal its native position.
+			assert.equal(nativeTabs.find(tab => tab.targetId === thirdId)?.tabId, "t2", `fixture must prove AO ${thirdId} (Third) is native t2`);
+			assert.equal(nativeTabs.find(tab => tab.targetId === fourthId)?.tabId, "t3", `fixture must prove native t3 means AO ${fourthId} (Fourth)`);
+			assert.notEqual(thirdId, "t2", "AO Third must differ from its native position t2");
+			assert.notEqual(fourthId, "t3", "AO Fourth must differ from its native position t3");
+			let snapshot = await nativeSnapshot(sessionId, "Change Third", thirdId);
 			if (restart) {
 				await stopNativeDaemon(sessionId);
-				// Read before explicit selection: the host still caches t3 while
-				// a freshly connected native daemon may default to opener t1.
+				// Read before explicit selection: the host still caches Third while
+				// a freshly connected native daemon may default to the opener.
 				try {
 					const result = await nativeCommand(sessionId, "get", { property: "title" }) as { value: string; target: { tabId: string } };
-					assert.equal(result.target.tabId, "t3");
+					assert.equal(result.target.tabId, thirdId);
 					assert.equal(result.value, "Third tab", "restart must not read the opener under the cached child identity");
 				} catch (error) {
 					assert.equal((error as { code?: string }).code, "BROWSER_TARGET_MISMATCH", "a restart may fail closed, but must not return another page");
 				}
-				await nativeCommand(sessionId, "tab-select", { tabId: "t3" });
-				snapshot = await nativeSnapshot(sessionId, "Change Third", "t3");
+				await nativeCommand(sessionId, "tab-select", { tabId: thirdId });
+				snapshot = await nativeSnapshot(sessionId, "Change Third", thirdId);
 			}
-			assert.equal(browserViews.get(third.id)?.getVisible(), true, "selected AO t3 must be drawn");
-			assert.equal(browserViews.get(fourth.id)?.getVisible(), false, "inactive AO t4 must not cover the selected page");
+			assert.equal(browserViews.get(third.id)?.getVisible(), true, `selected AO ${thirdId} (Third) must be drawn`);
+			assert.equal(browserViews.get(fourth.id)?.getVisible(), false, `inactive AO ${fourthId} (Fourth) must not cover the selected page`);
 			await nativeCommand(sessionId, "click", { ref: refFor(snapshot, "Change Third") });
 			try {
 				await nativeCommand(sessionId, "wait", { text: "Third changed", timeoutMs: 2_500 });
-				await nativeSnapshot(sessionId, "Third changed", "t3");
+				await nativeSnapshot(sessionId, "Third changed", thirdId);
 			} catch (error) {
 				const pages = await Promise.all([third, fourth].map(async (contents) => ({
 					state: await contents.executeJavaScript("({button: document.querySelector('button').textContent, focused: document.hasFocus()})"),
@@ -814,20 +853,20 @@ async function run(): Promise<void> {
 				const started = new Promise<void>(resolve => { entered = resolve; });
 				const held = new Promise<void>(resolve => { release = resolve; });
 				nativeRuntime.runAction = async (...args: Parameters<AgentBrowserRuntime["runAction"]>) => {
-					if (args[0] === sessionId && args[1] === "tab-select" && args[2].tabId === "t4") {
+					if (args[0] === sessionId && args[1] === "tab-select" && args[2].tabId === fourthId) {
 						entered?.();
 						await held;
 					}
 					return runAction(...args);
 				};
-				const first = nativeCommand(sessionId, "tab-select", { tabId: "t4" });
+				const first = nativeCommand(sessionId, "tab-select", { tabId: fourthId });
 				try {
 					await deadline(started);
-					const second = nativeCommand(sessionId, "tab-select", { tabId: "t1" });
+					const second = nativeCommand(sessionId, "tab-select", { tabId: openerId });
 					// Let the admitted command enqueue behind the held native operation
 					// before the independent renderer selects its final page.
 					await new Promise<void>(resolve => setImmediate(resolve));
-					const human = Promise.resolve(select({ sender: shellWebContents }, { viewId: state.viewId, tabId: "t3" }));
+					const human = Promise.resolve(select({ sender: shellWebContents }, { viewId: state.viewId, tabId: thirdId }));
 					release?.();
 					await Promise.all([first, second, human]);
 				} finally {
@@ -835,20 +874,20 @@ async function run(): Promise<void> {
 					nativeRuntime.runAction = runAction;
 				}
 				// The person's selection takes the panel at once; the agent's own
-				// queued selections still run in order and leave it on t1.
-				await waitForTabs(sessionId, ["t1", "t3", "t4"], "t1", "t3");
-				await nativeSnapshot(sessionId, "Open report link", "t1");
+				// queued selections still run in order and leave it on the opener.
+				await waitForTabs(sessionId, [openerId, thirdId, fourthId], openerId, thirdId);
+				await nativeSnapshot(sessionId, "Open report link", openerId);
 			}
 			const thirdClosed = new Promise<void>(resolve => third.once("destroyed", () => resolve()));
-			await nativeCommand(sessionId, "tab-close", { tabId: "t3" });
+			await nativeCommand(sessionId, "tab-close", { tabId: thirdId });
 			await deadline(thirdClosed);
-			assert.equal(third.isDestroyed(), true, "close must remove exact AO t3 despite native numbering drift");
-			assert.equal(fourth.isDestroyed(), false, "closing AO t3 must leave native t3 / AO t4 intact");
-			await waitForTabs(sessionId, ["t1", "t4"]);
-			await nativeCommand(sessionId, "tab-select", { tabId: "t4" });
-			await nativeSnapshot(sessionId, "Change Fourth", "t4");
-			await nativeCommand(sessionId, "tab-select", { tabId: "t1" });
-			await nativeSnapshot(sessionId, "Open report link", "t1");
+			assert.equal(third.isDestroyed(), true, `close must remove exact AO ${thirdId} (Third) despite native numbering drift`);
+			assert.equal(fourth.isDestroyed(), false, `closing AO ${thirdId} must leave native t3 / AO ${fourthId} (Fourth) intact`);
+			await waitForTabs(sessionId, [openerId, fourthId]);
+			await nativeCommand(sessionId, "tab-select", { tabId: fourthId });
+			await nativeSnapshot(sessionId, "Change Fourth", fourthId);
+			await nativeCommand(sessionId, "tab-select", { tabId: openerId });
+			await nativeSnapshot(sessionId, "Open report link", openerId);
 			await nativeCommand(sessionId, "__destroy-session");
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
