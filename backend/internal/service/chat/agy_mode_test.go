@@ -51,6 +51,9 @@ func TestSetConfigOptionHonorsAgyAcceptEditsSelection(t *testing.T) {
 		{"explicit from bypass", domain.PermissionModeBypassPermissions, "mode", "accept-edits", domain.PermissionModeAcceptEdits},
 		{"passive echo keeps auto", domain.PermissionModeAuto, "model", "model-pick", domain.PermissionModeAuto},
 		{"passive echo keeps bypass", domain.PermissionModeBypassPermissions, "model", "model-pick", domain.PermissionModeBypassPermissions},
+		{"AO auto-approve from accept-edits", domain.PermissionModeAcceptEdits, "mode", "ao-auto-approve", domain.PermissionModeAuto},
+		{"AO auto-approve from default", domain.PermissionModeDefault, "mode", "ao-auto-approve", domain.PermissionModeAuto},
+		{"AO auto-approve keeps bypass", domain.PermissionModeBypassPermissions, "mode", "ao-auto-approve", domain.PermissionModeBypassPermissions},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -85,6 +88,9 @@ func TestSetConfigOptionHonorsAgyAcceptEditsSelection(t *testing.T) {
 			}
 			if stored.Settings.ApprovalMode != tc.want {
 				t.Fatalf("stored approval = %q, want %q", stored.Settings.ApprovalMode, tc.want)
+			}
+			if tc.value == "ao-auto-approve" && conv.mode != "accept-edits" {
+				t.Fatalf("agy mode = %q, want AO's choice kept from Antigravity", conv.mode)
 			}
 		})
 	}

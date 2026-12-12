@@ -212,7 +212,7 @@ export function TurnSettingsBar({
 	);
 	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
-		() => (harness === "agy" ? agyComposerOptions(configOptions ?? [], onChange ? settings.approvalMode : undefined) : configOptions ?? []).map((option) => isModelOption(option) ? {
+		() => (harness === "agy" ? agyComposerOptions(configOptions ?? [], settings.approvalMode) : configOptions ?? []).map((option) => isModelOption(option) ? {
 			...option,
 			// Claude Code can list one model twice (alias and start id); it shows once.
 			choices: dedupeChoicesByName(option.choices.map((choice) => providerQualifiedChoice(choice, harness ?? "")).map((choice) => ({
@@ -223,7 +223,7 @@ export function TurnSettingsBar({
 					: choice.description,
 			})), option.currentValue),
 		} : option),
-		[claudeLabels, configOptions, harness, onChange, settings.approvalMode],
+		[claudeLabels, configOptions, harness, settings.approvalMode],
 	);
 	const selected = displayModels.find((model) => model.id === settings.model);
 	const fallback = settings.model ? undefined : displayModels.find((model) => model.default);
@@ -264,7 +264,7 @@ export function TurnSettingsBar({
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
-		if (harness === "agy" && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
+		if (harness === "agy" && onChange && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
 			if (settings.approvalMode !== "auto" && settings.approvalMode !== "bypass-permissions") pickApprovalMode("auto");
 			return;
 		}
@@ -692,20 +692,17 @@ const AGY_MODEL_EFFORT = "ao-agy-model-effort";
 
 // Antigravity encodes reasoning levels in model IDs. Present the same model /
 // effort menu as Codex while sending only the original, advertised model IDs.
-// agy acp has no mode that never asks: AO runs its auto tiers in accept-edits and
-// approves the rest itself, so this choice stands for them and sets AO's approval.
+// The daemon's Auto-approve choice for agy acp, which has no mode that never asks:
+// AO runs its auto tiers in accept-edits and approves the rest itself.
 const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
 
+// Under AO's auto tiers agy acp reports accept-edits; show the session's own tier.
 function agyApprovalMode(option: ChatConfigOption, approvalMode: ApprovalMode | undefined): ChatConfigOption {
 	const aoTier = approvalMode === "auto" || approvalMode === "bypass-permissions";
-	let choices = option.choices;
-	let auto = choices.find((choice) => choice.permissionMode === "auto");
-	if (!auto && approvalMode) {
-		auto = { value: AGY_AO_APPROVAL_CHOICE, name: AGY_APPROVAL_COPY.auto.label, permissionMode: aoTier ? approvalMode : "auto" };
-		choices = [...choices, auto];
-	}
+	const choices = option.choices;
+	const auto = choices.find((choice) => choice.permissionMode === "auto");
 	const echoed = choices.find((choice) => choice.value === option.currentValue)?.permissionMode === "accept-edits";
-	if (!aoTier || !echoed || !auto) return { ...option, choices };
+	if (!aoTier || !echoed || !auto) return option;
 	const shown = { ...auto, permissionMode: approvalMode };
 	return { ...option, choices: choices.map((choice) => choice === auto ? shown : choice), currentValue: shown.value };
 }

@@ -459,3 +459,19 @@ func TestPermissionConfigOptionsMapsAgyACPModesOntoApprovalTiers(t *testing.T) {
 		t.Fatalf("settings approval = %q, want auto kept over the accept-edits echo", settings.ApprovalMode)
 	}
 }
+
+func TestPermissionConfigOptionsAddsAutoApproveWhenAgyACPHasNoAutoMode(t *testing.T) {
+	got := permissionConfigOptions(domain.HarnessAgy, []ports.ChatConfigOption{{
+		ID:      "mode",
+		Current: ports.ChatConfigOptionValue{Select: "accept-edits"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "accept-edits"}, {Value: "plan"}},
+	}})
+	last := got[0].Choices[len(got[0].Choices)-1]
+	if len(got[0].Choices) != 4 || last.Value != agyAOApprovalChoice || last.PermissionMode != domain.PermissionModeAuto {
+		t.Fatalf("choices = %+v, want AO's Auto-approve appended", got[0].Choices)
+	}
+	settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}, got)
+	if settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings approval = %q, want auto kept over the accept-edits echo", settings.ApprovalMode)
+	}
+}
