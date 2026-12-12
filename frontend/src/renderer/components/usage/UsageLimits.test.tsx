@@ -45,8 +45,8 @@ describe("UsageLimits", () => {
 				id: "device-opencode",
 				provider: "opencode",
 				device: true,
-				email: "opencode-user@example.com",
-				plan: "OpenCode Zen",
+				email: "",
+				plan: "Marban",
 				kind: "subscription",
 				default: false,
 				signedIn: true,
@@ -54,7 +54,9 @@ describe("UsageLimits", () => {
 				limits: {
 					fetchedAt: "2026-11-30T11:58:00Z",
 					windows: [
-						{ id: "opencode-5h", label: "OpenCode · Session (5h)", usedPercent: 34, durationMinutes: 300, resetsAt: "2026-11-30T15:10:00Z" },
+						{ id: "rolling", label: "Rolling", usedPercent: 13, resetsAt: "2026-11-30T15:00:00Z" },
+						{ id: "weekly", label: "Weekly", usedPercent: 70, resetsAt: "2026-12-02T00:00:00Z" },
+						{ id: "monthly", label: "Monthly", usedPercent: 84, resetsAt: "2026-12-21T00:00:00Z" },
 					],
 				},
 			},
@@ -71,10 +73,12 @@ describe("UsageLimits", () => {
 		];
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
 		expect(screen.getByRole("heading", { name: "OpenCode" })).toBeInTheDocument();
-		expect(screen.getByText("opencode-user@example.com")).toBeInTheDocument();
-		expect(screen.getByText("This computer's login · OpenCode Zen plan")).toBeInTheDocument();
-		expect(screen.getByText("OpenCode · Session (5h)")).toBeInTheDocument();
-		expect(screen.getByRole("progressbar", { name: "OpenCode · Session (5h): 34% used" })).toHaveAttribute("aria-valuenow", "34");
+		expect(screen.getByText("OpenCode CLI login")).toBeInTheDocument();
+		expect(screen.getByText("This computer's login · Marban plan")).toBeInTheDocument();
+		expect(screen.getByText("Rolling")).toBeInTheDocument();
+		expect(screen.getByText("Weekly")).toBeInTheDocument();
+		expect(screen.getByText("Monthly")).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "Rolling: 13% used" })).toHaveAttribute("aria-valuenow", "13");
 		expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Codex", "OpenCode"]);
 	});
 
