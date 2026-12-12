@@ -233,18 +233,30 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
   // The engine queues `repl.run()` itself, but the host's per-run prep (reset,
   // tab activation, `activeRun` for approvals) must not interleave with an
   // earlier run either, so each session's prep + run share one FIFO slot.
-  const runQueues = new Map<string, { queue: SerialTaskQueue; pending: number }>();
+  const runQueues = new Map<string, {
+    queue: SerialTaskQueue;
+    lifetime: AbortController;
+    pending: number;
+  }>();
 
   const enqueueRun = async <T>(
     sessionId: string,
     signal: AbortSignal | undefined,
-    task: () => Promise<T>,
+    task: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> => {
-    const slot = runQueues.get(sessionId) ?? { queue: new SerialTaskQueue(), pending: 0 };
+    const slot = runQueues.get(sessionId) ?? {
+      queue: new SerialTaskQueue(),
+      lifetime: new AbortController(),
+      pending: 0,
+    };
     runQueues.set(sessionId, slot);
     slot.pending++;
     try {
-      return await slot.queue.run(task, signal);
+      const live = signal ? AbortSignal.any([signal, slot.lifetime.signal]) : slot.lifetime.signal;
+      return await slot.queue.run(() => {
+        throwIfAborted(live);
+        return task(live);
+      }, live);
     } finally {
       if (--slot.pending === 0) runQueues.delete(sessionId);
     }
@@ -278,18 +290,29 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     managed.explicitViewportTabs.clear();
   };
 
+  const checkTarget = (session: BrowserSessionEntry, entry: BrowserEntry, signal?: AbortSignal) => {
+    throwIfAborted(signal);
+    if (session.tabs.get(entry.tabId) !== entry || entry.view.webContents.isDestroyed?.()) {
+      throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while preparing it");
+    }
+  };
+
   const prepareEntryForRepl = async (
     session: BrowserSessionEntry,
     entry: BrowserEntry,
     frameManager: ReturnType<PanelBrowserRuntimeContract["getFrameManager"]>,
+    signal?: AbortSignal,
   ): Promise<void> => {
     await entry.ready;
+    checkTarget(session, entry, signal);
     const hasPendingDialog = Boolean(frameManager.getPendingDialog(entry.tabId));
     const emulateFocus = needsAgentFocusEmulation(session, entry);
     if (emulateFocus && !hasPendingDialog) {
       await unlessUnanswered(ensureDebugger(entry));
+      checkTarget(session, entry, signal);
     }
     await keepAgentTabPainted(session, entry);
+    checkTarget(session, entry, signal);
     reconcileZoom(session, entry);
     if (emulateFocus && !hasPendingDialog) {
       await unlessUnanswered(emulateAgentFocus(entry));
@@ -320,10 +343,10 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     const focusAgentTab = async (liveSession: BrowserSessionEntry, entry: BrowserEntry) => {
       const run = managed.activeRun;
       throwIfAborted(run?.signal);
-      await prepareEntryForRepl(liveSession, entry, frameManager);
+      await prepareEntryForRepl(liveSession, entry, frameManager, run?.signal);
       assertOpen();
-      throwIfAborted(run?.signal);
-      if (managed.activeRun !== run || liveSession.tabs.get(entry.tabId) !== entry)
+      checkTarget(liveSession, entry, run?.signal);
+      if (managed.activeRun !== run)
         throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while selecting it");
       liveSession.agentTargetTabId = entry.tabId;
       liveSession.nativeActiveTabId = entry.tabId;
@@ -543,6 +566,8 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
   };
 
   const dispose = async (sessionId: string): Promise<void> => {
+    // Preparation and queued work may predate the managed REPL or activeRun.
+    runQueues.get(sessionId)?.lifetime.abort();
     const managed = sessions.get(sessionId);
     if (!managed) return;
     sessions.delete(sessionId);
@@ -576,11 +601,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     const approvalMode = parseApprovalMode(args._approvalMode);
     const siteRules = parseSiteRules(args._approvalSiteRules);
 
-    return enqueueRun(session.sessionId, signal, async () => {
+    return enqueueRun(session.sessionId, signal, async (signal) => {
       const managed = getOrCreateSession(session, runtime);
       if (reset) {
         await managed.repl.reset();
         clearExplicitViewports(managed, session);
+        throwIfAborted(signal);
         if (!code.trim()) {
           return {
             ok: true,
@@ -601,7 +627,8 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
           : undefined) ?? (session.tabs.size > 0 ? agentEntry(session) : undefined);
       let retargetNote: string | undefined;
       if (entry) {
-        await prepareEntryForRepl(session, entry, runtime.getFrameManager());
+        await prepareEntryForRepl(session, entry, runtime.getFrameManager(), signal);
+        checkTarget(session, entry, signal);
         if (
           session.agentRetargetPending ||
           !currentRuntimeTarget ||
@@ -620,11 +647,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         }
       }
 
+      throwIfAborted(signal);
       const over = new AbortController();
       const activeRun: ActiveReplRun = {
         session,
         requestApproval: context?.requestApproval,
-        signal: signal ? AbortSignal.any([signal, over.signal]) : over.signal,
+        signal: AbortSignal.any([signal, over.signal]),
         notes: retargetNote ? [retargetNote] : [],
       };
       managed.activeRun = activeRun;
@@ -683,7 +711,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       managed.explicitViewportTabs.delete(tabId);
       managed.repl.emitPageEvent(tabId, "close");
     },
-    hasSessions: () => sessions.size > 0,
+    hasSessions: () => sessions.size > 0 || runQueues.size > 0,
     isRunDrivingTab: (sessionId, tabId) => {
       const managed = sessions.get(sessionId);
       if (!managed?.activeRun || managed.disposed) return false;
@@ -692,7 +720,8 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     },
     dispose,
     disposeAll: async () => {
-      await Promise.all([...sessions.keys()].map((id) => dispose(id)));
+      const ids = new Set([...sessions.keys(), ...runQueues.keys()]);
+      await Promise.all([...ids].map(dispose));
     },
   };
 }

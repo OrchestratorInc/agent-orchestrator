@@ -8,6 +8,7 @@ type Provider = import("./engine-contract").AgentBrowserTargetProvider;
 const engine = vi.hoisted(() => {
 	const state = { register: vi.fn(async (_debug: unknown, _signal?: AbortSignal) => "guard-id"), prompt: undefined as import("./engine-contract").BrowserReplSessionOptions["approvalPrompt"], events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
 	class PanelBrowserRuntime {
+		closeSession = async () => {};
 		getFrameManager = () => ({ registerPressGuard: state.register, getPendingDialog: () => undefined });
 		getActiveTargetId = () => undefined;
 		setActiveTargetId = () => undefined;
@@ -15,6 +16,7 @@ const engine = vi.hoisted(() => {
 		runAction = (_session: string, _action: "tab-new", { url }: { url: string }, provider: Provider) => provider.createTarget(url);
 	}
 	class BrowserReplSession {
+		dispose = async () => {};
 		constructor(private readonly options: import("./engine-contract").BrowserReplSessionOptions) { state.prompt = options.approvalPrompt; }
 		emitPageEvent = (...args: unknown[]) => state.events.push(args);
 		run = async () => {
@@ -121,6 +123,31 @@ describe("browser_run openTab", () => {
 		expect(opened.value).toMatchObject({ url: FAST });
 	});
 	afterEach(() => void vi.useRealTimers());
+
+	it.each(["cancel", "close", "destroy"])("never dispatches after %s during pending preparation", async how => {
+		const page = test.last();
+		let release!: () => void;
+		const delayed = new Promise<object>(resolve => { release = () => resolve({}); });
+		const debug = vi.spyOn(page.debugger, "sendCommand").mockImplementationOnce(() => delayed);
+		const script = vi.fn(async () => undefined);
+		engine.state.script = script;
+		const cancel = new AbortController();
+		const run = track(test.host.execute("sess-1", "run", { code: "script" }, cancel.signal));
+		await tick();
+		expect(debug).toHaveBeenCalled();
+		expect(script).not.toHaveBeenCalled();
+		if (how === "cancel") cancel.abort();
+		if (how === "close") page.emit("destroyed");
+		if (how === "destroy") await test.host.execute("sess-1", "__destroy-session", {});
+		release();
+		await tick(5000);
+		expect(script).not.toHaveBeenCalled();
+		expect(run.error).toBeDefined();
+		if (how === "cancel") {
+			await test.host.execute("sess-1", "run", { code: "next" });
+			expect(script).toHaveBeenCalledTimes(1);
+		}
+	});
 
 	it("requires a separate guard acknowledgement per tab before either first URL", async () => {
 		let first!: FakeContents;
