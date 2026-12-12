@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -16,7 +17,13 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-var kimiAPIKeyLineRE = regexp.MustCompile(`(?m)^\s*api_key\s*=\s*("([^"]*)"|'([^']*)'|([^\s#]+))`)
+var (
+	kimiAPIKeyLineRE     = regexp.MustCompile(`(?m)^\s*api_key\s*=\s*("([^"]*)"|'([^']*)'|([^\s#]+))`)
+	kimiProviderAssignRE = regexp.MustCompile(`(?m)^[ \t]*providers[ \t]*=`)
+)
+
+// kimiConfigMu serializes the read-modify-write of AO's managed Kimi config.
+var kimiConfigMu sync.Mutex
 
 const (
 	kimiInstructionsDirName = ".kimi"
@@ -138,6 +145,8 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err := seedKimiCredentials(home); err != nil {
 		return err
 	}
+	kimiConfigMu.Lock()
+	defer kimiConfigMu.Unlock()
 	path := filepath.Join(home, "config.toml")
 	data, err := os.ReadFile(path) //nolint:gosec // path is the AO-managed Kimi config under KIMI_CODE_HOME.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -149,6 +158,9 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 		data = seeded
 	}
 	body := mergeKimiHooksConfig(string(data))
+	if body == string(data) {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
 	}
@@ -280,35 +292,35 @@ func shareKimiNativeDirectory(sourceHome, targetHome, name string) (bool, error)
 
 // seedKimiProviderConfig writes only the provider tables whose OAuth login AO
 // shares into the AO-managed Kimi config, so Kimi resolves the same credential
-// file. User hooks and other config stay out.
+// file. It is best-effort: an unreadable source config or credential leaves the
+// chat launch to report sign-in needed instead of failing to start.
 func seedKimiProviderConfig(targetHome string) error {
 	sourceHome, ok := kimiCodeHome()
 	if !ok {
 		return nil
 	}
+	targetPath := filepath.Join(targetHome, "config.toml")
 	sourcePath := filepath.Join(sourceHome, "config.toml")
-	source, err := os.ReadFile(sourcePath) //nolint:gosec // user Kimi config seeds AO's isolated home.
-	if errors.Is(err, os.ErrNotExist) {
+	if sameKimiConfigPath(sourcePath, targetPath) {
 		return nil
 	}
+	source, err := os.ReadFile(sourcePath) //nolint:gosec // user Kimi config seeds AO's isolated home.
 	if err != nil {
-		return errors.Errorf("read source Kimi config %s: %w", sourcePath, err)
+		return nil //nolint:nilerr // Nothing to seed; the user's login is still linked below.
 	}
-	providers, err := kimiSharedOAuthProviders(sourceHome, source)
-	if err != nil {
-		return err
-	}
+	providers := kimiSharedOAuthProviders(sourceHome, source)
 	if len(providers) == 0 {
 		return nil
 	}
-	targetPath := filepath.Join(targetHome, "config.toml")
+	kimiConfigMu.Lock()
+	defer kimiConfigMu.Unlock()
 	existing, err := os.ReadFile(targetPath) //nolint:gosec // path is the AO-managed Kimi config.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.Errorf("read %s: %w", targetPath, err)
+		return nil //nolint:nilerr // Leave an unreadable config alone rather than fail the launch.
 	}
 	body, err := mergeKimiProviderConfig(string(existing), providers)
-	if err != nil {
-		return err
+	if err != nil || body == string(existing) {
+		return nil //nolint:nilerr // The shared login still works without the provider seed.
 	}
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
@@ -319,17 +331,16 @@ func seedKimiProviderConfig(targetHome string) error {
 	return nil
 }
 
-func kimiSharedOAuthProviders(sourceHome string, data []byte) (map[string]any, error) {
+func kimiSharedOAuthProviders(sourceHome string, data []byte) map[string]any {
 	var config map[string]any
 	if err := toml.Unmarshal(data, &config); err != nil {
-		return nil, errors.Errorf("parse source Kimi config: %w", err)
+		return nil
 	}
 	providers, ok := config["providers"].(map[string]any)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	shared := make(map[string]any)
-	var firstErr error
 	for id, value := range providers {
 		table, ok := value.(map[string]any)
 		if !ok {
@@ -345,41 +356,98 @@ func kimiSharedOAuthProviders(sourceHome string, data []byte) (map[string]any, e
 			continue
 		}
 		status, found, err := kimiCredentialsAuthStatus(credentialPath)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if !found || status != ports.AgentAuthStatusAuthorized {
+		if err != nil || !found || status != ports.AgentAuthStatusAuthorized {
 			continue
 		}
 		shared[id] = table
 	}
-	if len(shared) == 0 {
-		return nil, firstErr
-	}
-	return shared, nil
+	return shared
 }
 
 func mergeKimiProviderConfig(existing string, providers map[string]any) (string, error) {
+	if kimiProvidersAlreadySeeded(existing, providers) {
+		return existing, nil
+	}
+	if kimiProviderAssignRE.MatchString(existing) {
+		return mergeKimiInlineProviderConfig(existing, providers)
+	}
 	block, err := toml.Marshal(map[string]any{"providers": providers})
 	if err != nil {
 		return "", errors.Errorf("encode Kimi providers: %w", err)
 	}
-	return joinKimiConfigParts(stripKimiProviderSections(existing), string(block), ""), nil
+	return joinKimiConfigParts(stripKimiProviderSections(existing, providers), string(block), ""), nil
 }
 
-// stripKimiProviderSections drops any existing provider tables so the seeded
-// ones replace them without touching other config text.
-func stripKimiProviderSections(existing string) string {
+// kimiProvidersAlreadySeeded reports whether every shared provider is already
+// present in the AO-managed config and points at the same OAuth key.
+func kimiProvidersAlreadySeeded(existing string, providers map[string]any) bool {
+	var config map[string]any
+	if err := toml.Unmarshal([]byte(existing), &config); err != nil {
+		return false
+	}
+	current, ok := config["providers"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for id, value := range providers {
+		table, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		seeded, ok := current[id].(map[string]any)
+		if !ok || kimiProviderOAuthKey(seeded) != kimiProviderOAuthKey(table) {
+			return false
+		}
+	}
+	return true
+}
+
+func kimiProviderOAuthKey(table map[string]any) string {
+	oauth, _ := table["oauth"].(map[string]any)
+	key, _ := oauth["key"].(string)
+	return key
+}
+
+// mergeKimiInlineProviderConfig handles a config that declares providers as an
+// inline table, which cannot be extended with a [providers.*] header.
+func mergeKimiInlineProviderConfig(existing string, providers map[string]any) (string, error) {
+	hadHooks := strings.Contains(existing, kimiHooksSentinelStart)
+	text := removeKimiManagedHooks(existing)
+	config := map[string]any{}
+	if strings.TrimSpace(text) != "" {
+		if err := toml.Unmarshal([]byte(text), &config); err != nil {
+			return existing, nil
+		}
+	}
+	current, _ := config["providers"].(map[string]any)
+	if current == nil {
+		current = map[string]any{}
+	}
+	for id, table := range providers {
+		current[id] = table
+	}
+	config["providers"] = current
+	encoded, err := toml.Marshal(config)
+	if err != nil {
+		return "", errors.Errorf("encode Kimi config: %w", err)
+	}
+	body := string(encoded)
+	if hadHooks {
+		body = joinKimiConfigParts(body, kimiHooksConfigBlock(), "")
+	}
+	return body, nil
+}
+
+// stripKimiProviderSections drops the provider tables being reseeded so they
+// replace them without touching unrelated providers or other config text.
+func stripKimiProviderSections(existing string, providers map[string]any) string {
 	lines := strings.Split(existing, "\n")
 	kept := make([]string, 0, len(lines))
 	skip := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") {
-			skip = strings.HasPrefix(trimmed, "[providers") || strings.HasPrefix(trimmed, "[[providers")
+			skip = isManagedProviderHeader(trimmed, providers)
 		}
 		if trimmed == kimiHooksSentinelStart {
 			skip = false
@@ -390,6 +458,21 @@ func stripKimiProviderSections(existing string) string {
 		kept = append(kept, line)
 	}
 	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
+}
+
+func isManagedProviderHeader(header string, providers map[string]any) bool {
+	for id := range providers {
+		for _, prefix := range []string{
+			`[providers."` + id + `"`,
+			`[providers.'` + id + `'`,
+			"[providers." + id,
+		} {
+			if strings.HasPrefix(header, prefix) || strings.HasPrefix(header, "["+prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func seedKimiCredential(sourcePath, targetPath string) error {
