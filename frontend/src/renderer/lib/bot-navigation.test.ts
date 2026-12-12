@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { reads, chatRead, botRead, lastRead } = vi.hoisted(() => ({ reads: { chat: true }, chatRead: vi.fn(), botRead: vi.fn(), lastRead: vi.fn() }));
+const { reads, chatRead, botRead, lastRead, sessionRead } = vi.hoisted(() => ({ reads: { chat: true }, chatRead: vi.fn(), botRead: vi.fn(), lastRead: vi.fn(), sessionRead: vi.fn() }));
 
 vi.mock("../hooks/useSwitchHistoryRead", () => ({ readsChatHistory: () => reads.chat }));
 vi.mock("../hooks/useConversation", () => ({
@@ -13,6 +13,10 @@ vi.mock("../hooks/useBots", () => ({
 	botQueryOptions: (id: string) => ({ queryKey: ["bots", id], queryFn: () => botRead(id) }),
 	botLastMessageQueryKey: (id: string) => ["bots", "last-message", id],
 	botLastMessageQueryOptions: (id: string) => ({ queryKey: ["bots", "last-message", id], queryFn: () => lastRead(id) }),
+}));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKey: ["workspaces"],
+	directSessionQueryOptions: (_queryClient: unknown, id: string) => ({ queryKey: ["session", id], queryFn: () => sessionRead(id) }),
 }));
 vi.mock("./session-view-chunk", () => ({ loadSessionView: () => Promise.resolve({}) }));
 
@@ -28,6 +32,7 @@ describe("bot navigation reads", () => {
 		chatRead.mockReset().mockResolvedValue({ messages: [] });
 		botRead.mockReset().mockResolvedValue({ id: "b1", homeSessionId: "home-1" });
 		lastRead.mockReset().mockResolvedValue(null);
+		sessionRead.mockReset().mockResolvedValue({ id: "home-1" });
 	});
 	afterEach(() => {
 		vi.useRealTimers();
@@ -59,20 +64,40 @@ describe("bot navigation reads", () => {
 		expect(chatRead).not.toHaveBeenCalled();
 	});
 
-	it("reads the bot, its last message and its chat before the bot's page opens", async () => {
+	it("reads the bot, its home session, its last message and its chat before the bot's page opens", async () => {
 		await readBotPageAhead(queryClient, "b1");
 		expect(botRead).toHaveBeenCalledWith("b1");
+		expect(sessionRead).toHaveBeenCalledWith("home-1");
 		expect(lastRead).toHaveBeenCalledWith("home-1");
 		expect(chatRead).toHaveBeenCalledWith("home-1");
 	});
 
 	it("coming back to a bot already read waits for nothing", async () => {
 		queryClient.setQueryData(["bots"], [{ id: "b1", homeSessionId: "home-1" }]);
+		queryClient.setQueryData(["workspaces"], [{ id: "p1", sessions: [{ id: "home-1" }] }]);
 		queryClient.setQueryData(["bots", "last-message", "home-1"], null);
 		queryClient.setQueryData(["conversation", "home-1"], { pages: [] });
 		await readBotPageAhead(queryClient, "b1");
 		expect(botRead).not.toHaveBeenCalled();
+		expect(sessionRead).not.toHaveBeenCalled();
 		expect(lastRead).not.toHaveBeenCalled();
 		expect(chatRead).not.toHaveBeenCalled();
+	});
+
+	it("does not read a home session again that an earlier read by id holds", async () => {
+		queryClient.setQueryData(["session", "home-1"], { id: "home-1" });
+		await readBotPageAhead(queryClient, "b1");
+		expect(sessionRead).not.toHaveBeenCalled();
+	});
+
+	it("opens the bot's page at the limit when the home session's read is slow", async () => {
+		vi.useFakeTimers();
+		sessionRead.mockReturnValue(never());
+		let done = false;
+		void readBotPageAhead(queryClient, "b1").then(() => (done = true));
+		await vi.advanceTimersByTimeAsync(499);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(done).toBe(true);
 	});
 });

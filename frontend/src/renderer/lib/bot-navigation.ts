@@ -3,6 +3,8 @@ import { type Bot, botLastMessageQueryKey, botLastMessageQueryOptions, botQueryO
 import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
 import { SESSION_HOLD_LIMIT_MS } from "../hooks/useHeldSession";
 import { readsChatHistory } from "../hooks/useSwitchHistoryRead";
+import { directSessionQueryOptions, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import type { WorkspaceSummary } from "../types/workspace";
 import { loadSessionView } from "./session-view-chunk";
 
 /**
@@ -29,14 +31,22 @@ function readChatAhead(queryClient: QueryClient, sessionId: string): Promise<unk
 	return queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
 }
 
+/** Reads a session by its id once, when neither the workspace list nor an earlier read holds it. */
+function readSessionAhead(queryClient: QueryClient, sessionId: string): Promise<unknown> {
+	const listed = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.some((workspace) => workspace.sessions.some((session) => session.id === sessionId));
+	const options = directSessionQueryOptions(queryClient, sessionId);
+	if (listed || queryClient.getQueryData(options.queryKey) !== undefined) return Promise.resolve();
+	return queryClient.prefetchQuery(options);
+}
+
 /** What a session a bot started needs before it opens from the bot's list: the session view and its chat. */
 export function readBotSessionAhead(queryClient: QueryClient, sessionId: string): Promise<void> {
 	return withinSwitchLimit(Promise.all([loadSessionView(), readChatAhead(queryClient, sessionId)]));
 }
 
 /**
- * What the bot page needs to draw its chat at once: the bot, its last message
- * (which says whether setup is open) and its home chat. Anything already read
+ * What the bot page needs to draw its chat at once: the bot, its home session,
+ * its last message (which says whether setup is open) and its home chat. Anything already read
  * is used as it is, so coming back to a bot waits for nothing.
  */
 export function readBotPageAhead(queryClient: QueryClient, botId: string): Promise<void> {
@@ -47,6 +57,7 @@ export function readBotPageAhead(queryClient: QueryClient, botId: string): Promi
 		const homeSessionId = bot?.homeSessionId;
 		if (!homeSessionId) return;
 		await Promise.all([
+			readSessionAhead(queryClient, homeSessionId),
 			queryClient.getQueryData(botLastMessageQueryKey(homeSessionId)) === undefined ? queryClient.prefetchQuery(botLastMessageQueryOptions(homeSessionId)) : undefined,
 			readChatAhead(queryClient, homeSessionId),
 		]);
