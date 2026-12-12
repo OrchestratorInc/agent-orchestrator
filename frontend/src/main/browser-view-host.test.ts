@@ -1463,6 +1463,7 @@ function setupTabHost(
 	});
 	const onNativeViewAdded = vi.fn();
 	const onTabCloseFailure = vi.fn();
+	const shellView = { listeners: new Map<string, (...args: never[]) => void>() };
 	const host = createBrowserViewHost({
 		mainWindow: {
 			contentView: { addChildView, removeChildView: () => undefined, children: childViews },
@@ -1471,6 +1472,7 @@ function setupTabHost(
 			webContents: {
 				id: 1,
 				focus: () => undefined,
+				on: (event: string, handler: (...args: never[]) => void) => shellView.listeners.set(event, handler),
 				send: (channel: string, payload: unknown) => sent.push({ channel, payload }),
 			},
 		} as never,
@@ -1545,6 +1547,7 @@ function setupTabHost(
 		runtime,
 		sendFromTab,
 		sent,
+		shellView,
 		views,
 		clearBrowserProfileData,
 	};
@@ -5494,7 +5497,6 @@ describe("agent browser runtime", () => {
 			expect(await tabs()).toHaveLength(2);
 		});
 
-		// A key pressed in a tab's page (the tab's own before-input-event).
 		const press = (view: { listeners: Map<string, (...args: never[]) => void> }, input: Record<string, unknown>) => {
 			const listener = view.listeners.get("before-input-event") as unknown as (
 				event: { preventDefault: () => void },
@@ -5833,16 +5835,27 @@ describe("agent browser runtime", () => {
 			expect(tabs[0]?.preview).toBe(true);
 		});
 
-		it("leaves Cmd+F in an agent tab to its viewer, whose find searches the agent's page", async () => {
-			const { invoke, views, viewId, sent } = await openAgent();
+		it("routes Find to the agent viewer from both the page and the shell", async () => {
+			const { invoke, emit, views, viewId, sent, shellView, agent } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:panelUsed", viewId);
 			sent.length = 0;
 			const findOpened = () => sent.some(({ channel }) => channel === "browser:findOpen");
-			expect(press(views[1], { key: "f", control: true }).preventDefault).not.toHaveBeenCalled();
+			const shortcut = { key: "f", control: true };
+			expect(press(views[1], shortcut).preventDefault).not.toHaveBeenCalled();
+			expect(findOpened()).toBe(false);
+			agent.executeJavaScript.mockClear();
+			expect(press(shellView, shortcut).preventDefault).toHaveBeenCalled();
+			expect(agent.executeJavaScript).toHaveBeenCalledWith(
+				expect.stringMatching(/document\.dispatchEvent\(new KeyboardEvent\("keydown", .*ctrlKey: true/),
+			);
 			expect(findOpened()).toBe(false);
 			// A person's tab opens AO's own find, as before.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
-			expect(press(views[0], { key: "f", control: true }).preventDefault).toHaveBeenCalled();
+			expect(press(views[0], shortcut).preventDefault).toHaveBeenCalled();
+			expect(findOpened()).toBe(true);
+			sent.length = 0;
+			expect(press(shellView, shortcut).preventDefault).toHaveBeenCalled();
 			expect(findOpened()).toBe(true);
 		});
 
