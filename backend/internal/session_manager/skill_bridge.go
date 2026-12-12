@@ -103,12 +103,8 @@ func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.S
 }
 
 func (m *Manager) writeSkillIndex(id domain.SessionID, catalog *skillbridge.Catalog) {
-	missing, err := catalog.Missing()
-	if err == nil {
-		err = skillbridge.WriteIndex(m.dataDir, string(id), missing)
-	}
-	if err != nil {
-		m.logger.Warn("skills: index not written", "session", id, "err", err)
+	if err := catalog.RefreshIndex(m.dataDir, string(id)); err != nil {
+		m.logger.Warn("skills: index refresh incomplete", "session", id, "err", err)
 	}
 }
 

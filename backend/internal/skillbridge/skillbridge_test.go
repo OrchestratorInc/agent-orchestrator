@@ -2,6 +2,8 @@ package skillbridge
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -279,6 +281,75 @@ func TestSyncInterruptedKeepsOnlyWhatMayStay(t *testing.T) {
 	}
 }
 
+func TestSyncRefreshAfterSourceRootChanges(t *testing.T) {
+	for _, state := range []string{"unreadable", "missing", "file"} {
+		t.Run(state, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "skills")
+			before, after, project, data := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			stale := writeSkill(t, before, "stale", "stale", "")
+			writeSkill(t, root, "shared", "shared", "")
+			writeSkill(t, root, "claimed", "claimed", "")
+			ctx := context.Background()
+			cfg := Config{Dir: SessionDir(data, "codex", "existing"), Layout: AgentsLayout,
+				Sources: []string{before, root, after}, Native: []string{project}}
+			cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
+			sync(t, cfg)
+			if err := cfg.Catalog.RefreshIndex(data, "existing"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(stale); err != nil {
+				t.Fatal(err)
+			}
+			writeSkill(t, after, "fresh", "fresh", "")
+			writeSkill(t, project, "other-folder", "claimed", "")
+
+			want := []string{"fresh"}
+			var wantErr error
+			if state == "unreadable" {
+				if err := os.Chmod(root, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+				if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
+					t.Skipf("directory permissions do not deny reads: %v", err)
+				}
+				want = append(want, "shared")
+				wantErr = fs.ErrPermission
+			} else {
+				if err := os.RemoveAll(root); err != nil {
+					t.Fatal(err)
+				}
+				if state == "file" {
+					writeFile(t, root, "")
+				}
+			}
+
+			cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
+			for _, session := range []struct {
+				id   string
+				want []string
+			}{
+				{id: "existing", want: want},
+				{id: "new", want: []string{"fresh"}},
+			} {
+				cfg.Dir = SessionDir(data, "codex", session.id)
+				_, syncErr := Sync(ctx, cfg)
+				if got := bridged(t, cfg.Dir); !reflect.DeepEqual(got, session.want) || !errors.Is(syncErr, wantErr) {
+					t.Errorf("%s Sync left %v with error %v, want %v with error %v", session.id, got, syncErr, session.want, wantErr)
+				}
+				indexErr := cfg.Catalog.RefreshIndex(data, session.id)
+				var names []string
+				for _, skill := range ReadIndex(data, session.id) {
+					names = append(names, skill.Name)
+				}
+				if !reflect.DeepEqual(names, session.want) || !errors.Is(indexErr, wantErr) {
+					t.Errorf("%s index contains %v with error %v, want %v with error %v", session.id, names, indexErr, session.want, wantErr)
+				}
+			}
+		})
+	}
+}
+
 func TestSyncInterruptedKeepsOneCopyOfEachName(t *testing.T) {
 	preferred, other := t.TempDir(), t.TempDir()
 	writeSkill(t, other, "old-folder", "shared", "old")
@@ -378,6 +449,51 @@ func TestMissingListsWhatTheSessionLacksWithoutCopying(t *testing.T) {
 	}
 	if err := WriteIndex(data, "s-1", nil); err != nil || ReadIndex(data, "s-1") != nil {
 		t.Fatalf("an empty index was kept: %v", err)
+	}
+}
+
+func TestRefreshIndexRetainsSkillsWithoutKnownConflicts(t *testing.T) {
+	root, data := t.TempDir(), t.TempDir()
+	target := writeSkill(t, t.TempDir(), "actual", "shared", "")
+	symlink(t, target, filepath.Join(root, "deploy"))
+	ctx := context.Background()
+	sources := []string{root}
+	skills, err := Missing(ctx, sources, nil)
+	if err != nil || len(skills) != 1 || skills[0].SourceFolder != "deploy" || filepath.Base(skills[0].Path) != "actual" {
+		t.Fatalf("initial skills = %+v, %v", skills, err)
+	}
+	legacy := []Skill{{Name: skills[0].Name, Description: skills[0].Description, Path: skills[0].Path}}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("directory permissions do not deny reads: %v", err)
+	}
+	for _, test := range []struct {
+		name          string
+		previous      []Skill
+		projectFolder string
+		projectName   string
+		want          []Skill
+	}{
+		{name: "legacy with a matching resolved basename", previous: legacy, projectFolder: "actual", projectName: "local", want: legacy},
+		{name: "legacy with a matching declared name", previous: legacy, projectFolder: "local", projectName: "shared"},
+		{name: "known source folder matches project folder", previous: skills, projectFolder: "deploy", projectName: "local"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			project := t.TempDir()
+			writeSkill(t, project, test.projectFolder, test.projectName, "")
+			if err := WriteIndex(data, "s-1", test.previous); err != nil {
+				t.Fatal(err)
+			}
+			if err := Scan(ctx, sources, []string{project}).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("refresh = %v", err)
+			}
+			if got := ReadIndex(data, "s-1"); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("index = %+v, want %+v", got, test.want)
+			}
+		})
 	}
 }
 
