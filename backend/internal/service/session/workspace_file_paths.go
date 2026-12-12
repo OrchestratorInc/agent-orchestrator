@@ -36,7 +36,7 @@ func (s *Service) ListWorkspaceFilePaths(ctx context.Context, id domain.SessionI
 		return WorkspaceFilePaths{}, err
 	}
 	if scratch {
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceFilePaths{}, err
 		}

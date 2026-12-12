@@ -656,7 +656,7 @@ func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID,
 	var truncated bool
 	var scratchFiles map[string]WorkspaceFileSummary
 	if scratch {
-		files, scratchTruncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, scratchTruncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceFileSearch{}, err
 		}

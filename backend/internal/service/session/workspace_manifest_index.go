@@ -216,24 +216,43 @@ func (s *Service) refreshWorkspaceManifestOnce(ctx context.Context, id domain.Se
 	type refreshResult struct {
 		manifest WorkspaceManifest
 		fresh    bool
+		retry    bool
 	}
-	v, err, _ := s.manifestGroup.Do(string(id), func() (any, error) {
+	load := func() (any, error) {
 		generation := s.workspaceManifests.beginRefresh(id)
 		manifest, err := s.computeWorkspaceManifest(ctx, id)
 		if err != nil {
 			s.workspaceManifests.fail(id)
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+				// Live callers can start another scan with their own context.
+				return refreshResult{retry: true}, nil
+			}
 			return refreshResult{}, err
 		}
 		return refreshResult{manifest: manifest, fresh: s.workspaceManifests.publish(id, manifest, generation)}, nil
-	})
-	if err != nil {
-		return WorkspaceManifest{}, false, err
 	}
-	result, ok := v.(refreshResult)
-	if !ok {
-		return WorkspaceManifest{}, false, errors.Errorf("refresh workspace manifest: unexpected singleflight result type %T", v)
+	for ctx.Err() == nil {
+		done := s.manifestGroup.DoChan(string(id), load)
+		select {
+		case <-ctx.Done():
+			return WorkspaceManifest{}, false, ctx.Err()
+		case r := <-done:
+			if err := ctx.Err(); err != nil {
+				return WorkspaceManifest{}, false, err
+			}
+			if r.Err != nil {
+				return WorkspaceManifest{}, false, r.Err
+			}
+			result, ok := r.Val.(refreshResult)
+			if !ok {
+				return WorkspaceManifest{}, false, errors.Errorf("refresh workspace manifest: unexpected singleflight result type %T", r.Val)
+			}
+			if !result.retry {
+				return result.manifest, result.fresh, nil
+			}
+		}
 	}
-	return result.manifest, result.fresh, nil
+	return WorkspaceManifest{}, false, ctx.Err()
 }
 
 func (s *Service) refreshWorkspaceManifestInBackground(id domain.SessionID) {
