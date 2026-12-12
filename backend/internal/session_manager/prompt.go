@@ -78,7 +78,7 @@ func buildTaskPrompt(cfg taskPromptConfig) string {
 
 func issueTaskPrompt(cfg taskPromptConfig) string {
 	issueContext := strings.TrimSpace(cfg.IssueContext)
-	if cfg.Prompt != "" {
+	if strings.TrimSpace(cfg.Prompt) != "" {
 		if cfg.Role == sessionPromptRoleWorker && issueContext != "" {
 			return strings.TrimRight(cfg.Prompt, "\n") + "\n\n" + issueContextSection(issueContext)
 		}
