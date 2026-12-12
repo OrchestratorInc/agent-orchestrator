@@ -148,6 +148,14 @@ linters:
             - "**/internal/adapters/**/*.go"
             - "**/pkg/agentcreds/*.go"
             - "**/pkg/agentruntime/*.go"
+            - "**/internal/mcpserver/*.go"
+            - "**/internal/filesnapshot/*.go"
+            - "**/internal/browserchrome/*.go"
+            - "**/internal/browserruntime/*.go"
+            - "**/internal/browserstream/*.go"
+            - "**/internal/process/*.go"
+            - "**/internal/workspacewatch/*.go"
+            - "**/internal/terminal/*.go"
             - "!$test"
           deny:
             - pkg: errors
@@ -169,7 +177,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: (internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?|nativetransfer|sessionmove|procmem|providerkeys|config|harnessendpoint|canvas|agentlaunch|approval|artifactversions|access|datadirlock|gitdefault|attribution|notify|cdc|devices|devimport|hostupdate|legacyimport|preview|previewserver|push|runfile|sessionartifacts|sessionguard|skillassets|skillbridge|tmuxbin|webhook|adapters(/[\w.-]+)*)/[\w.-]+$)|pkg/(agentcreds|agentruntime)/[\w.-]+$)
+      - path-except: (internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?|nativetransfer|sessionmove|procmem|providerkeys|config|harnessendpoint|canvas|agentlaunch|approval|artifactversions|access|datadirlock|gitdefault|attribution|notify|cdc|devices|devimport|hostupdate|legacyimport|preview|previewserver|push|runfile|sessionartifacts|sessionguard|skillassets|skillbridge|tmuxbin|webhook|adapters(/[\w.-]+)*|mcpserver|filesnapshot|browserchrome|browserruntime|browserstream|process|workspacewatch|terminal)/[\w.-]+$)|pkg/(agentcreds|agentruntime)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
@@ -181,6 +189,7 @@ linters:
       # nolint at the call site.
       - path: internal/process/
         linters: [forbidigo]
+        text: "use internal/process Command or CommandContext"
       # status.go deliberately reports probe failures in the result struct
       # (st.State/st.Error) and returns nil — a down daemon is the status being
       # reported, not a failure of the status command itself.

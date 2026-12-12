@@ -3,10 +3,11 @@
 package process
 
 import (
-	"errors"
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func configureProcessGroup(cmd *exec.Cmd) {

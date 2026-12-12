@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -149,11 +149,11 @@ func readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
 	var args mcpToolArgs
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return args, "", fmt.Errorf("invalid arguments: %w", err)
+			return args, "", errors.Errorf("invalid arguments: %w", err)
 		}
 	}
 	if utf8.RuneCountInString(args.HTML) > maxMCPHTMLChars || len(args.HTML) > MaxRenderFileBytes {
-		return args, "", fmt.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
+		return args, "", errors.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
 	}
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
@@ -214,7 +214,7 @@ func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) 
 	}
 	screenshot, err := base64.StdEncoding.DecodeString(resp.Screenshot.Data)
 	if err != nil {
-		return mcpToolError(fmt.Errorf("decode screenshot: %w", err)), nil
+		return mcpToolError(errors.Errorf("decode screenshot: %w", err)), nil
 	}
 	note := ""
 	if resp.Network == "none" {

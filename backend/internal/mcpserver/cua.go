@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -109,7 +111,7 @@ func (s *server) callCua(ctx context.Context, tool string, raw json.RawMessage) 
 	var arguments map[string]any
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &arguments); err != nil {
-			return mcpToolError(fmt.Errorf("invalid arguments: %w", err))
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err))
 		}
 	}
 	request := cuaCallRequest{
@@ -152,7 +154,7 @@ func mcpImage(image cuaImage) (*mcp.ImageContent, error) {
 		return nil, err
 	}
 	if info.Size() > maxMCPImageBytes {
-		return nil, fmt.Errorf("%d bytes is over the %d-byte limit", info.Size(), maxMCPImageBytes)
+		return nil, errors.Errorf("%d bytes is over the %d-byte limit", info.Size(), maxMCPImageBytes)
 	}
 	data, err := os.ReadFile(image.Path)
 	if err != nil {
