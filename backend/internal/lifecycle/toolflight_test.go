@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,21 @@ func seedSignaled(st *fakeStore, id domain.SessionID, state domain.ActivityState
 		Activity:      domain.Activity{State: state, LastActivityAt: time.Now()},
 		FirstSignalAt: time.Now(),
 	}
+}
+
+// sigAt builds a signal stamped with its hook-emission time, the way hook
+// clients post; sig() keeps the zero-timestamp old-CLI semantics.
+func sigAt(state domain.ActivityState, event string, firedAt time.Time) ports.ActivitySignal {
+	s := sig(state, event, "", "")
+	s.Timestamp = firedAt
+	return s
+}
+
+// sigAtL is sigAt with the runtime launch tag production hooks carry.
+func sigAtL(state domain.ActivityState, event string, firedAt time.Time, launchID string) ports.ActivitySignal {
+	s := sigAt(state, event, firedAt)
+	s.LaunchID = launchID
+	return s
 }
 
 // mustApply applies a signal and fails the test on error.
@@ -441,6 +457,369 @@ func TestToolPrecedence_LegacySignalsKeepLastWriterWins(t *testing.T) {
 	mustApply(t, m, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive})
 	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
 		t.Fatalf("legacy active over blocked = %q, want active (last-writer-wins preserved)", got)
+	}
+}
+
+func TestNeedsInput_PhantomPostStopNotificationSuppressed(t *testing.T) {
+	// #3738: claude-family CLIs fire Notification(agent_needs_input) on a ~60s
+	// client-side idle timer even when the finished turn asked no question.
+	// Suppression requires affirmative current-launch evidence that a turn end
+	// was observed (this launch's receipt is stamped) and a notification that
+	// fired at or after the Stop that entered idle. Grok routes its
+	// Notification hook through the claudecode deriver, continue wraps the
+	// claude CLI, and kimchi mirrors its semantics, so all four share the
+	// phantom-timer exposure.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(time.Second+time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+				t.Fatalf("state after phantom agent_needs_input = %q, want idle", got)
+			}
+
+			// A genuine agent_needs_input arrives mid-turn (a question tool
+			// holds the turn open), so it still lands once a new prompt is in
+			// flight: the state itself contradicts the idle-timer story.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(2*time.Minute)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(2*time.Minute+10*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine agent_needs_input = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_SeededIdleWithoutTurnEndReceiptPreserved(t *testing.T) {
+	// Seeded idle is not proof Stop was observed: spawn/restore seed idle with
+	// no receipt and no turn-end evidence, and hook delivery is best-effort, so
+	// a restored session may genuinely be waiting on input. Suppression keys on
+	// an accepted stop of THIS launch, and markSpawned forgets it per launch, so
+	// one launch's observed turn end can never suppress the next launch's input
+	// request.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			// The previous launch observed a turn end; spawn/restore then seeds
+			// idle and forgets that evidence, so the relaunch's request lands
+			// even though it is post-Stop relative to the old launch.
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{}); err != nil {
+				t.Fatal(err)
+			}
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", time.Now().Add(time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after needs_input on a relaunched seeded idle = %q, want waiting_input", got)
+			}
+
+			// Same shape with no prior turn at all: a fresh seeded idle.
+			m, st, _ = newManager()
+			seedSignaled(st, "mer-1", domain.ActivityIdle)
+			seeded = st.sessions["mer-1"]
+			seeded.Harness = harness
+			st.sessions["mer-1"] = seeded
+			if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{}); err != nil {
+				t.Fatal(err)
+			}
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", time.Now().Add(time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after needs_input on a fresh seeded idle = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_ReceiptWithoutTurnEndDoesNotSuppress(t *testing.T) {
+	// A stamped receipt is not turn-end evidence: any accepted signal —
+	// including an idle-preserving notification such as idle_prompt — stamps
+	// FirstSignalAt without proving a turn ever ended in this launch. Until an
+	// accepted stop lands, a needs-input notification must keep the existing
+	// behavior and land, or a restored session genuinely waiting on input
+	// would be silenced by its own housekeeping signals.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityIdle)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after needs_input with no observed turn end = %q, want waiting_input", got)
+			}
+
+			// An idle-preserving notification stamps the receipt on a seeded
+			// idle row; the next needs_input still lands.
+			m, st, _ = newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Harness: harness,
+				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: base},
+			}
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "notification", base.Add(5*time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(10*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after needs_input following an idle_prompt receipt = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_StalePhantomFromEarlierIdlePeriodStillDropped(t *testing.T) {
+	// A phantom that fired during an EARLIER idle period stays dropped even
+	// when it arrives after a later turn has come and gone: stop at t=1, the
+	// timer fires at t=61, another prompt lands at t=62 and its stop at t=63.
+	// The notification stamped t=61 predates the current turn's prompt
+	// boundary (t=62), so it is stale, not a late question. A genuine question
+	// of the later turn (stamped between its prompt and its stop) still lands.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(62*time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(63*time.Second)))
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+				t.Fatalf("state after stale phantom from the earlier idle period = %q, want idle", got)
+			}
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(62*time.Second+500*time.Millisecond)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after a genuine turn question delivered late = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_StalePhantomWhileNextTurnActiveDropped(t *testing.T) {
+	// A phantom that fired during the earlier idle period stays dropped even
+	// when it arrives after the next prompt already made the session active:
+	// the client's idle timer only runs while its CLI is idle, so a
+	// notification stamped before the current turn's prompt boundary cannot be
+	// that turn's question. It must not drag the active session into
+	// waiting_input, move LastActivityAt backward, or ping the user. A
+	// notification stamped after the boundary is a genuine mid-turn ask and
+	// lands.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(62*time.Second)))
+
+			// The t=61 phantom arrives while turn 2 is in flight.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
+				t.Fatalf("state after stale phantom arriving mid-turn = %q, want active", got)
+			}
+			if laa := st.sessions["mer-1"].Activity.LastActivityAt; !laa.Equal(base.Add(62 * time.Second)) {
+				t.Fatalf("LastActivityAt after stale phantom = %v, want %v (unchanged)", laa, base.Add(62*time.Second))
+			}
+
+			// A notification stamped after the prompt boundary is the turn's
+			// own question and lands.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine mid-turn question = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_PhantomSuppressionDoesNotContaminateSubagentFacts(t *testing.T) {
+	// The phantom is rejected before subagent reduction: reduceSubagentActivity
+	// would otherwise fold the notification into the parent facts
+	// (ParentState=waiting_input), the invalid-signal metadata path would
+	// persist them, and a later child signal would inherit the false
+	// needs-input parent state instead of recovering active. A suppressed
+	// phantom must leave the stored facts byte-for-byte untouched.
+	base := time.Unix(1700000000, 0)
+	m, st, _ := newManager()
+	seedSignaled(st, "mer-1", domain.ActivityActive)
+	seeded := st.sessions["mer-1"]
+	seeded.Harness = domain.HarnessClaudeCode
+	seeded.Activity.LastActivityAt = base
+	seeded.Metadata.RuntimeLaunchID = "L1"
+	seeded.Metadata.ClaudeActivityFacts = `{"launchId":"L1","parentState":"active","parentAt":` +
+		strconv.FormatInt(base.UnixNano(), 10) + `}`
+	st.sessions["mer-1"] = seeded
+
+	mustApply(t, m, "mer-1", sigAtL(domain.ActivityIdle, "stop", base.Add(time.Second), "L1"))
+	afterStop := st.sessions["mer-1"].Metadata.ClaudeActivityFacts
+
+	mustApply(t, m, "mer-1", sigAtL(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second), "L1"))
+	if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+		t.Fatalf("state after suppressed phantom = %q, want idle", got)
+	}
+	if facts := st.sessions["mer-1"].Metadata.ClaudeActivityFacts; facts != afterStop {
+		t.Fatalf("suppressed phantom changed subagent facts: %s -> %s", afterStop, facts)
+	}
+}
+
+func TestNeedsInput_StalePhantomAfterCoordinationPromptDropped(t *testing.T) {
+	// Coordination prompts deliberately leave LatestUserPromptAt at the last
+	// human prompt; the gate's activity boundary is the per-launch
+	// accepted-prompt stamp instead. A phantom fired between the stop and a
+	// coordination prompt cannot drag the active session into waiting_input,
+	// move LastActivityAt backward, or ping the user; a question stamped after
+	// the coordination prompt is genuine and lands.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", ports.ActivitySignal{
+				Valid:                        true,
+				State:                        domain.ActivityActive,
+				Event:                        "user-prompt-submit",
+				Timestamp:                    base.Add(62 * time.Second),
+				ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination,
+			})
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
+				t.Fatalf("state after stale phantom arriving mid-turn = %q, want active", got)
+			}
+			if laa := st.sessions["mer-1"].Activity.LastActivityAt; !laa.Equal(base.Add(62 * time.Second)) {
+				t.Fatalf("LastActivityAt after stale phantom = %v, want %v (unchanged)", laa, base.Add(62*time.Second))
+			}
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine mid-turn question = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_MidTurnAskSurvivesLateDelivery(t *testing.T) {
+	// Hook delivery is best-effort, so a question asked mid-turn can arrive
+	// after the Stop that ended its turn. Emission order, not arrival order,
+	// separates it from the phantom: a notification stamped before the idle
+	// entry is a real ask and must land even though the session went idle
+	// first — the generic late-signal rule must not silence a question the
+	// user still has to answer.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			// The ask fired half a second before the Stop; both hooks arrive
+			// late, the Stop first.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(500*time.Millisecond)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after late-delivered mid-turn ask = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_LostSubmitTurnStillDeliversQuestion(t *testing.T) {
+	// The new turn's user-prompt-submit hook is lost (delivery is
+	// best-effort), but its tool traffic drives the session back to active and
+	// the turn ends in a question: with the state no longer idle, the
+	// notification must land despite the launch having an observed turn end.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+
+			// Turn 2: submit lost; tool signals still flow.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "pre-tool-use", base.Add(30*time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "post-tool-use", base.Add(45*time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after turn-2 question with lost submit = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_SuppressionScopedToClaudeFamily(t *testing.T) {
+	// The phantom 60s timer is claude-family-specific. Harnesses whose
+	// notification → waiting_input is genuine must keep it even in the exact
+	// shape the family suppresses — idle with a stamped receipt and a
+	// post-Stop emission: aider's completion notification is its ONLY activity
+	// signal (markSpawned seeds idle, so suppression would freeze it at
+	// idle/no_signal forever), and droid deliberately upgrades its post-Stop
+	// idle Notification to sticky waiting_input to suppress nudges
+	// (droid/activity.go).
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessAider, domain.HarnessDroid, domain.AgentHarness(""),
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityIdle)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(time.Minute)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine post-idle notification = %q, want waiting_input", got)
+			}
+		})
 	}
 }
 
