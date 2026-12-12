@@ -26,6 +26,7 @@ import CornerDownRight from "lucide-react-native/icons/corner-down-right";
 import Delete from "lucide-react-native/icons/delete";
 import Disc from "lucide-react-native/icons/disc";
 import CloudDownload from "lucide-react-native/icons/cloud-download";
+import Download from "lucide-react-native/icons/download";
 import PenLine from "lucide-react-native/icons/pen-line";
 import File from "lucide-react-native/icons/file";
 import FileText from "lucide-react-native/icons/file-text";
@@ -125,6 +126,7 @@ export const glyphs = {
 	"corner-down-right": CornerDownRight,
 	"delete": Delete,
 	"disc": Disc,
+	"download": Download,
 	"download-cloud": CloudDownload,
 	"edit-3": PenLine,
 	"external-link": ExternalLink,

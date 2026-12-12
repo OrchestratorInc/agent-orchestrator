@@ -30,7 +30,8 @@ vi.mock("expo-router", () => ({
 	useRouter: () => fixtures.router,
 }));
 vi.mock("./ArtifactPoster", () => ({ ArtifactPoster: () => null }));
-vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn(), menu: null }) }));
+vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn(), menu: null, toast: { current: undefined, show: vi.fn(), hide: vi.fn() } }) }));
+vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, cloud: false }) }));
