@@ -33,7 +33,6 @@ const (
 	cursorHookCommandPrefix           = "ao hooks cursor "
 	cursorLegacyPermissionHookCommand = cursorHookCommandPrefix + "permission-request"
 
-	cursorRulesDirName       = "rules"
 	cursorStandingRuleName   = "ao-agent-orchestrator.mdc"
 	cursorStandingRuleMarker = "agent-orchestrator: managed cursor standing instructions"
 )
@@ -42,7 +41,7 @@ const (
 // instructions. Cursor has no inline or file system-prompt flag: it reads
 // workspace rule files, so this is the only launch-time channel it honors.
 func cursorStandingRulePath(workspacePath string) string {
-	return filepath.Join(workspacePath, ".cursor", cursorRulesDirName, cursorStandingRuleName)
+	return filepath.Join(workspacePath, filepath.FromSlash(hookutil.CursorStandingRulePath))
 }
 
 // cursorHookFile is the on-disk shape of .cursor/hooks.json. It is used by tests
@@ -243,6 +242,9 @@ func installCursorStandingRule(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(rulePath), cursorStandingRuleName); err != nil {
 		return errors.Errorf("gitignore: %w", err)
+	}
+	if err := hookutil.RecordCursorStandingRule(ctx, cfg.WorkspacePath, []byte(body)); err != nil {
+		slog.Default().Warn("cursor: could not record generated rule for worktree teardown", "sessionID", cfg.SessionID, "error", err)
 	}
 	return ctx.Err()
 }
