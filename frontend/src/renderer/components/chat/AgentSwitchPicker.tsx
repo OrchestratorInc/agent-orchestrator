@@ -206,11 +206,16 @@ function variantSource(
 	fallbackLabel: string,
 	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
 	t: TFunction,
+	savedEffort?: string,
 ): PickerSource {
 	const families = collapseModelVariants(models);
 	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
 	const unavailable = new Set(models.filter((model) => model.unavailableReason).map((model) => model.id));
-	const selected = findModelVariant(families, selectedId);
+	const found = findModelVariant(families, selectedId);
+	// A folded model saved with its effort apart shows at that effort; a variant id keeps its own.
+	const selected = found && savedEffort && found.family.id === selectedId && found.family.efforts.includes(savedEffort)
+		? { family: found.family, variant: pickModelVariant(found.family, { ...found.variant, effort: savedEffort }) }
+		: found;
 	const family = selected?.family;
 	const variant = selected?.variant;
 	const choose = onPick && family
@@ -357,7 +362,7 @@ export function AgentModelPicker({
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
-		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t)
+		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t, current.effort)
 		: listsModelVariants(currentHarness) ? { ...current, models: groupModelsByVendor(current.models) }
 		: nameSharedModels(current);
 	// The agent's list is shared by every session, so it names the saved model at once.
