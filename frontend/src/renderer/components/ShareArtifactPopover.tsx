@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, Share } from "@/components/app-icons";
@@ -432,6 +432,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 	children: ReactElement;
 }) {
 	useCloseWhenFrameFocused(open, () => onOpenChange(false));
+	const titleId = useId();
 	const anchorRef = useRef<HTMLDivElement>(null);
 	const openedAt = useRef(0);
 	useEffect(() => {
@@ -442,6 +443,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 			<PopoverAnchor asChild ref={anchorRef}>{children}</PopoverAnchor>
 			<PopoverContent
 				align="end"
+				aria-labelledby={titleId}
 				className={POPOVER_CLASS}
 				data-browser-native-overlay="true"
 				// The menu that opened this panel hands focus back as it finishes
@@ -459,7 +461,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 					if (dialogOverSharePopover()) event.preventDefault();
 				}}
 			>
-				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} unpublishOnOpen={intent === "unpublish"} /> : null}
+				{open ? <SharePanel file={file} name={name} titleId={titleId} onClose={() => onOpenChange(false)} unpublishOnOpen={intent === "unpublish"} /> : null}
 			</PopoverContent>
 		</Popover>
 	);
@@ -540,6 +542,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
+	const titleId = useId();
 	const [open, setOpen] = useState(false);
 	// Checked again when the panel changes the link and when it closes.
 	const [checks, setChecks] = useState(0);
@@ -571,6 +574,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const panel = (
 		<PopoverContent
 			align="end"
+			aria-labelledby={titleId}
 			className={POPOVER_CLASS}
 			data-browser-native-overlay="true"
 			// New team, opened from the panel, is a dialog outside it.
@@ -578,7 +582,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 				if (dialogOverSharePopover()) event.preventDefault();
 			}}
 		>
-			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} /> : null}
+			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} titleId={titleId} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} /> : null}
 		</PopoverContent>
 	);
 	// Not offered where the control plane does not serve share links.
@@ -630,6 +634,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 function SharePanel({
 	file,
 	name,
+	titleId,
 	onClose,
 	onChanged,
 	republishOnOpen = false,
@@ -638,6 +643,7 @@ function SharePanel({
 }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
+	titleId: string;
 	onClose: () => void;
 	/** The file had an active link when Publish was clicked, as its button showed. */
 	alreadyPublished?: boolean;
@@ -1075,9 +1081,9 @@ function SharePanel({
 
 	// Every state is a title, its body, and one action row whose primary
 	// action sits at the right; its left holds the plan count or Unpublish.
-	const heading = (text: string) => <p className="truncate text-control font-medium text-foreground">{text}</p>;
+	const heading = (text: string) => <p id={titleId} className="truncate text-control font-medium text-foreground">{text}</p>;
 	const titled = (action: string) => (
-		<p className="truncate text-control text-foreground" data-share-title="">
+		<p id={titleId} className="truncate text-control text-foreground" data-share-title="">
 			<span className="font-semibold">{action}</span> <span className="text-muted-foreground">{publishTitle(name)}</span>
 		</p>
 	);
