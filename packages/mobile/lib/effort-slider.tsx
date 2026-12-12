@@ -63,7 +63,7 @@ const CATCH_MS = 60;
 /**
  * Over the keyboard, the slider sits clear of the keys' top edge, level with
  * the composer's own effort control (the row it opens from), rather than
- * reaching down over the suggestion strip.
+ * reaching down over the suggestion strip as the wheels do.
  */
 const SLIDER_KEYS_OVERLAP = -10;
 

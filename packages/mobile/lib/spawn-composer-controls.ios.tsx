@@ -22,11 +22,11 @@ import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
 import { haptics } from "./haptics";
 import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { ModelWheelHost } from "./model-wheel";
 import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { useSpawnPickers } from "./spawnPickers";
-import { defaultModelChoice, listedModels } from "./spawnModel";
 import type { IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
@@ -53,7 +53,6 @@ export function SpawnComposerControls({
 	modelLabel,
 	usesDefaultModel,
 	onSelectAgentModel,
-	onBrowseModels,
 	approvalModes,
 	approvalMode,
 	onSelectApprovalMode,
@@ -78,11 +77,11 @@ export function SpawnComposerControls({
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	// The chat's own effort slider and permission picker, over the keyboard;
-	// typing puts them away.
-	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	// The chat's own model wheels, effort slider and permission picker, over
+	// the keyboard; typing puts them away.
+	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
 	const effortSlider = pickers.effortSlider;
-	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
@@ -90,30 +89,7 @@ export function SpawnComposerControls({
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
-	// An agent's models as menu choices: the default first, named when the
-	// catalog says which it is; then the newest of each family, older versions
-	// one level down as in chat; then the whole catalog.
-	const modelChoice = (agentId: string) => (model: { id: string; label: string }) => (
-		<Choice
-			key={model.id}
-			label={model.label}
-			selected={agentId === harness && model.id === modelSelection}
-			onChoose={() => onSelectAgentModel(agentId, model.id)}
-		/>
-	);
-	const modelChoices = (agentId: string) => (
-		<>
-			{[{ id: "__auto__", label: defaultModelChoice(agentModels[agentId]?.defaultLabel) }, ...(agentModels[agentId]?.models ?? [])].map(modelChoice(agentId))}
-			{agentModels[agentId]?.older?.length ? (
-				<Menu label="Older models" systemImage="clock.arrow.circlepath">
-					{agentModels[agentId]!.older!.map(modelChoice(agentId))}
-				</Menu>
-			) : null}
-			{(agentModels[agentId]?.total ?? 0) > listedModels(agentModels[agentId]) ? (
-				<Button label={`All models (${agentModels[agentId]!.total.toLocaleString()})`} systemImage="magnifyingglass" onPress={() => onBrowseModels(agentId)} />
-			) : null}
-		</>
-	);
+	const capsuleModifiers = useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy });
 
 	return (
 		<View style={styles.stack}>
@@ -159,6 +135,7 @@ export function SpawnComposerControls({
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
 			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
+			<ModelWheelHost {...pickers.model} busy={busy} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
@@ -182,34 +159,18 @@ export function SpawnComposerControls({
 						// end beside the round button; the space between gives way first.
 						<Host ignoreSafeArea="all" colorScheme={scheme} style={styles.settingsHost}>
 							<HStack spacing={space.none} modifiers={[controlsRowTypeSize()]}>
-								{/* The harness's mark and the model it runs (the harness's
-								    name only when the catalog names no default). Each agent in
-								    its menu opens one level down onto its models, so this is
-								    also where the task's agent is switched. */}
-								<Menu
-									label={<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />}
-									modifiers={useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy })}
+								{/* The harness's mark and the model it runs; a tap opens the
+								    chat's model wheels, agent and model, over the keyboard. */}
+								<Button
+									onPress={() => {
+										haptics.tap();
+										pickers.closeAllBut("model");
+										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
+									}}
+									modifiers={capsuleModifiers}
 								>
-									{/* The task's own agent's models at the top, the current one
-									    checked, so changing just the model is one tap; the other
-									    agents below, each opening one level down. */}
-									<Section title={harnessLabel}>
-										{modelChoices(harness)}
-									</Section>
-									{agents.some((agent) => agent.id !== harness) ? (
-										<Section title="Other agents">
-											{agents.filter((agent) => agent.id !== harness).map((agent) => (
-												<Menu
-													key={agent.id}
-													label={<Label title={agent.label} icon={<HarnessImage harness={agent.id} />} />}
-													modifiers={[accessibilityIdentifier(`spawn-model-${agent.id}`)]}
-												>
-													{modelChoices(agent.id)}
-												</Menu>
-											))}
-										</Section>
-									) : null}
-								</Menu>
+									<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />
+								</Button>
 								{/* The effort as a speedometer lit to the chosen level; a tap
 								    opens the effort slider over the keyboard. A model with no
 								    levels still has it while the slider carries a switch. */}
