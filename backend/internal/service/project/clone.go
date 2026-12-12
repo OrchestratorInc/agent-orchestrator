@@ -467,6 +467,9 @@ func cloneRepositoryName(raw string) (string, error) {
 	if match := scpStyleGitURL.FindStringSubmatch(raw); len(match) == 2 {
 		remotePath = match[1]
 	} else {
+		if scheme, _, _ := strings.Cut(raw, ":"); strings.EqualFold(scheme, "file") {
+			raw = strings.ReplaceAll(raw, "#", "%23")
+		}
 		parsed, err := url.Parse(raw)
 		if err != nil || parsed.Scheme == "" {
 			return "", invalidCloneURL()

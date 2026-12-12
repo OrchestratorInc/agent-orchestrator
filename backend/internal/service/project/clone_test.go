@@ -15,6 +15,9 @@ func TestCloneRepositoryNameDecodesURLPathOnce(t *testing.T) {
 		want string
 	}{
 		{name: "space", url: "file:///tmp/my%20repo.git", want: "my repo"},
+		{name: "literal hash", url: "file:///tmp/firmware#2.git", want: "firmware#2"},
+		{name: "escaped hash", url: "file:///tmp/firmware%232.git", want: "firmware#2"},
+		{name: "remote fragment", url: "https://git.example.com/firmware.git#readme", want: "firmware"},
 		{name: "path separator", url: "https://github.com/acme/nested%2Frepo.git", want: "repo"},
 		{name: "escaped percent", url: "file:///tmp/literal%252Frepo.git", want: "literal%2Frepo"},
 	}
