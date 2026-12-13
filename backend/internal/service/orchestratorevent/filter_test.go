@@ -162,16 +162,75 @@ func TestExactRepeatsCollapseIntoOneReport(t *testing.T) {
 	}
 }
 
-func TestDefaultDecisionsKeepUrgentAndDoneTiming(t *testing.T) {
+func (f *flow) setDoneReports(mode domain.DoneReportsMode) {
+	f.t.Helper()
+	project, ok, err := f.store.GetProject(f.ctx, "proj")
+	if err != nil || !ok {
+		f.t.Fatalf("get project: %v %v", ok, err)
+	}
+	project.Config.DoneReports = mode
+	if err := f.store.UpsertProject(f.ctx, project); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *flow) childWorker(parent domain.SessionID) domain.SessionID {
+	f.t.Helper()
+	rec, err := f.store.CreateSession(f.ctx, domain.SessionRecord{
+		ProjectID: "proj", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		ParentSessionID: parent, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: f.now},
+		CreatedAt: f.now, UpdatedAt: f.now,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return rec.ID
+}
+
+func TestDefaultDecisionsKeepUrgentAndDoneWaits(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	needs := f.report(worker, domain.ReportNeedsInput, "pick one")
-	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
 	if needs.FilterDecision != domain.ReportFilterWake || !needs.AvailableAt.Equal(needs.CreatedAt) {
 		t.Fatalf("needs_input = %s at %v", needs.FilterDecision, needs.AvailableAt)
 	}
+	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
+	if done.FilterDecision != domain.ReportFilterRideAlong || !done.AvailableAt.After(done.CreatedAt.Add(RideAlongLimit)) {
+		t.Fatalf("done = %s at %v, want ride_along by default", done.FilterDecision, done.AvailableAt)
+	}
+}
+
+func TestDoneReportsWakeSettingKeepsTheSettleWindow(t *testing.T) {
+	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsWake)
+	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
 	if done.FilterDecision != domain.ReportFilterWake || !done.AvailableAt.Equal(done.CreatedAt.Add(domain.ReportSettlementWindow)) {
 		t.Fatalf("done = %s at %v, want the settle window", done.FilterDecision, done.AvailableAt)
+	}
+}
+
+func TestWaitingDoneDoesNotStartTheSettleFlushOrGetReplaced(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	done := f.report(worker, domain.ReportDone, "merged")
+	f.report(worker, domain.ReportCheckpoint, "cleaning up")
+	f.now = f.now.Add(10 * time.Minute)
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a waiting done woke the orchestrator: %+v", f.delivery.sent)
+	}
+	if got := f.get(done.ID); got.DeliveryState != domain.ReportPending {
+		t.Fatalf("a later checkpoint replaced the done: %+v", got)
+	}
+}
+
+func TestReportsToAParentWorkerKeepTheirTiming(t *testing.T) {
+	f := newFlow(t)
+	parent := f.session(domain.KindWorker)
+	child := f.childWorker(parent)
+	done := f.report(child, domain.ReportDone, "subtask merged")
+	if done.TargetSessionID != parent || done.FilterDecision != "" || !done.AvailableAt.Equal(done.CreatedAt.Add(domain.ReportSettlementWindow)) {
+		t.Fatalf("done to parent = target %s, %q at %v; want the parent's settle window", done.TargetSessionID, done.FilterDecision, done.AvailableAt)
 	}
 }
 

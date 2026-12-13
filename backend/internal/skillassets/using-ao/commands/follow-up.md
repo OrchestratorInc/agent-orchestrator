@@ -22,7 +22,8 @@ ao follow-up cancel <id>
   instruction. With no live orchestrator in the project it waits until there is
   one.
 - `watch`: the first matching report from that worker wakes you at once, even a
-  checkpoint that would otherwise wait, with the instruction beside the report.
+  checkpoint or done report that would otherwise wait, with the instruction
+  beside the report.
 
 A follow-up fires once. `list` shows open ones; `--all` adds fired and canceled
 ones. Cancel one you no longer need.

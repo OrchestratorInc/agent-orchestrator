@@ -513,6 +513,15 @@ func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff ti
 	return ids, nil
 }
 
+// ListWaitingDoneReports returns pending done reports the wake filter set to ride along.
+func (s *Store) ListWaitingDoneReports(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListWaitingDoneReports(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list waiting done reports: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
 func retireParams(id string, decision domain.ReportFilterDecision, reason string, at time.Time) gen.RetireFilteredReportParams {
 	return gen.RetireFilteredReportParams{
 		ClaimToken: "filter:" + id, RetiredAt: nullTime(at.UTC()),

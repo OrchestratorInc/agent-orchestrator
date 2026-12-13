@@ -18,6 +18,7 @@ const RideAlongLimit = 23 * time.Hour
 // FilterStore is what the wake filter reads and decides on.
 type FilterStore interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 	AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error)
 	ListOpenOrchestratorWatches(ctx context.Context, id domain.SessionID) ([]domain.OrchestratorFollowUp, error)
@@ -129,19 +130,32 @@ func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, kind
 }
 
 func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) error {
+	if self.TargetSessionID != "" {
+		return nil
+	}
 	switch kind {
 	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck:
 		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes now", self.AvailableAt)
 		return err
 	case domain.OrchestratorEventDone:
-		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "settles with the project's other workers", self.AvailableAt)
-		return err
+		mode, err := f.doneReports(ctx, self.ProjectID)
+		if err != nil {
+			return err
+		}
+		if mode == domain.DoneReportsWake {
+			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "settles with the project's other workers", self.AvailableAt)
+			return err
+		}
 	}
-	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, "rides along on the next wake", self.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
+	reason := "rides along on the next wake"
+	if kind == domain.OrchestratorEventDone {
+		reason = "rides along on the next wake, or wakes once no worker is running"
+	}
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, reason, self.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
 		return err
 	}
 	for _, older := range earlier {
-		if older.FilterDecision != domain.ReportFilterRideAlong || len(older.Outputs) > 0 {
+		if older.FilterDecision != domain.ReportFilterRideAlong || older.State != domain.ReportCheckpoint || len(older.Outputs) > 0 {
 			continue
 		}
 		if _, err := f.store.RetireFilteredReport(ctx, older.ID, domain.ReportFilterHold, "superseded by "+self.ID, now); err != nil {
@@ -149,6 +163,17 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		}
 	}
 	return nil
+}
+
+func (f *Filter) doneReports(ctx context.Context, id domain.ProjectID) (domain.DoneReportsMode, error) {
+	project, ok, err := f.store.GetProject(ctx, string(id))
+	if err != nil {
+		return "", errors.Errorf("read project %s for doneReports: %w", id, err)
+	}
+	if !ok {
+		return domain.DoneReportsLog, nil
+	}
+	return project.Config.DoneReports.WithDefault(), nil
 }
 
 func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (string, error) {
@@ -161,6 +186,16 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 		quiet := event.OccurredAt.Sub(p.LastActivityAt).Round(time.Minute)
 		return fmt.Sprintf("Worker %s has had no activity for %s and has not reported done or needs input. Check on it.",
 			f.sessionLink(ctx, event.ProjectID, p.SessionID), quiet), nil
+	case domain.OrchestratorEventWorkersIdle:
+		var p domain.WorkersIdlePayload
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return "", errors.Errorf("decode workers.idle event: %w", err)
+		}
+		reports := "1 done report is"
+		if p.DoneReports != 1 {
+			reports = fmt.Sprintf("%d done reports are", p.DoneReports)
+		}
+		return fmt.Sprintf("No worker is running and no follow-up timer is set. %s below.", reports), nil
 	case domain.OrchestratorEventFollowUpDue:
 		var p domain.FollowUpDuePayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {

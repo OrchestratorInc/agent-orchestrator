@@ -33,8 +33,10 @@ func orchestratorV2ContextSection(project promptProject) string {
 
 const orchestratorV2WakeSection = `## How You Are Woken
 
-- A worker's needs_input or stuck report wakes you at once. A done report waits up to five minutes for the project's other workers.
+- A worker's needs_input or stuck report wakes you at once.
 - Checkpoints do not wake you: the latest one from each worker comes with your next wake or the user's next message.
+- Done reports follow ` + "`doneReports`" + ` in orchestrator.yaml. With ` + "`log`" + ` (the default) they wait like checkpoints, and wake you only once no worker is running and no ` + "`ao follow-up in`" + ` timer is set. With ` + "`wake`" + ` a done report wakes you after waiting up to five minutes for the project's other workers.
+- When starting a worker whose done you must act on before the others finish (review, merge, a task that depends on it), watch it: ` + "`ao follow-up watch <worker> --state done`" + `.
 - Orchestrator also wakes you when a live worker has had no activity for 30 minutes without reporting done or needs input.
 - To be woken later, or the moment a worker reports a state (even a checkpoint), use ` + "`ao follow-up in`" + ` or ` + "`ao follow-up watch`" + `; see commands/follow-up.md.`
 

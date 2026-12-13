@@ -39,6 +39,7 @@ const (
 	OrchestratorEventStuck        OrchestratorEventKind = "stuck"
 	OrchestratorEventDone         OrchestratorEventKind = "done"
 	OrchestratorEventWorkerSilent OrchestratorEventKind = "worker.silent"
+	OrchestratorEventWorkersIdle  OrchestratorEventKind = "workers.idle"
 	OrchestratorEventFollowUpDue  OrchestratorEventKind = "follow_up.due"
 	OrchestratorEventRoutineDue   OrchestratorEventKind = "routine.due"
 )
@@ -147,5 +148,20 @@ func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,
 		DedupeKey: "follow_up:" + f.ID, Payload: payload, OccurredAt: now,
+	}
+}
+
+// WorkersIdlePayload is the payload of a workers.idle event.
+type WorkersIdlePayload struct {
+	LastReportID string `json:"lastReportId"`
+	DoneReports  int    `json:"doneReports"`
+}
+
+// WorkersIdleEvent is the event of a project with no worker running and done reports waiting.
+func WorkersIdleEvent(projectID ProjectID, lastReportID string, doneReports int, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(WorkersIdlePayload{LastReportID: lastReportID, DoneReports: doneReports})
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventWorkersIdle, ProjectID: projectID,
+		DedupeKey: "health:idle:" + lastReportID, Payload: payload, OccurredAt: now,
 	}
 }

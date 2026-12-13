@@ -23,6 +23,8 @@ type HealthStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
+	ListWaitingDoneReports(ctx context.Context) ([]domain.ReportRecord, error)
+	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 }
 
 // HealthLoop turns quiet workers and due follow-ups into events for the filter.
@@ -85,7 +87,8 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 			orchestrated[rec.ProjectID] = true
 		}
 	}
-	return errors.Join(sweepErr, h.checkSilent(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, now))
+	return errors.Join(sweepErr, h.checkSilent(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, now),
+		h.checkWorkersIdle(ctx, sessions, orchestrated, now))
 }
 
 func (h *HealthLoop) sweepRideAlong(ctx context.Context, now time.Time) error {
@@ -155,4 +158,54 @@ func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.Pro
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (h *HealthLoop) checkWorkersIdle(ctx context.Context, sessions []domain.SessionRecord, orchestrated map[domain.ProjectID]bool, now time.Time) error {
+	waiting, err := h.store.ListWaitingDoneReports(ctx)
+	if err != nil {
+		return err
+	}
+	byProject := map[domain.ProjectID][]domain.ReportRecord{}
+	for _, rec := range waiting {
+		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
+	}
+	working := map[domain.ProjectID]bool{}
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation &&
+			(rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
+			working[rec.ProjectID] = true
+		}
+	}
+	var errs []error
+	for projectID, done := range byProject {
+		last := done[len(done)-1]
+		if !orchestrated[projectID] || working[projectID] || now.Sub(last.CreatedAt) < domain.ReportEarlyFlushDebounce {
+			continue
+		}
+		scheduled, err := h.timerSet(ctx, projectID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if scheduled {
+			continue
+		}
+		if err := h.handle(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), now)); err != nil {
+			errs = append(errs, errors.Errorf("project %s workers idle: %w", projectID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (h *HealthLoop) timerSet(ctx context.Context, projectID domain.ProjectID) (bool, error) {
+	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range followUps {
+		if f.Kind == domain.FollowUpTimer && f.Status == domain.FollowUpOpen {
+			return true, nil
+		}
+	}
+	return false, nil
 }

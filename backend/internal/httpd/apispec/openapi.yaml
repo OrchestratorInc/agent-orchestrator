@@ -35085,6 +35085,8 @@ components:
           $ref: '#/components/schemas/ContainerReapConfig'
         defaultBranch:
           type: string
+        doneReports:
+          type: string
         env:
           additionalProperties:
             type: string

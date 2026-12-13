@@ -126,6 +126,27 @@ type ProjectConfig struct {
 	// (Settings, Advanced) is on; then every part is on unless disabled here.
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
+
+	// DoneReports says whether a done report wakes a V2 orchestrator; empty means log.
+	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
+}
+
+// DoneReportsMode is what a done report does in Orchestrator V2.
+type DoneReportsMode string
+
+const (
+	// DoneReportsLog waits for the next turn unless watched or no worker is running.
+	DoneReportsLog DoneReportsMode = "log"
+	// DoneReportsWake wakes on done reports, grouped over the settle window as in V1.
+	DoneReportsWake DoneReportsMode = "wake"
+)
+
+// WithDefault resolves an empty mode to DoneReportsLog.
+func (m DoneReportsMode) WithDefault() DoneReportsMode {
+	if m == "" {
+		return DoneReportsLog
+	}
+	return m
 }
 
 // AttributionConfig is the per-project opt-out for Orchestrator attribution.
@@ -339,6 +360,9 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
+	}
+	if m := c.DoneReports; m != "" && m != DoneReportsLog && m != DoneReportsWake {
+		return errors.Errorf("doneReports: must be %q or %q, not %q", DoneReportsLog, DoneReportsWake, m)
 	}
 	return nil
 }

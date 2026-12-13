@@ -12166,6 +12166,7 @@ export interface components {
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
+            doneReports?: string;
             env?: {
                 [key: string]: string;
             };

@@ -22,6 +22,7 @@ func (f *flow) tick(h *HealthLoop) {
 
 func TestHealthLoopWakesOnceForASilentWorker(t *testing.T) {
 	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsWake)
 	quiet := f.session(domain.KindWorker)
 	finished := f.session(domain.KindWorker)
 	f.report(finished, domain.ReportDone, "merged")
@@ -86,5 +87,73 @@ func TestHealthLoopRetiresUnclaimedCheckpointsBeforeExpiry(t *testing.T) {
 	f.runDue()
 	if len(f.delivery.sent) != 0 {
 		t.Fatalf("a retired checkpoint was delivered: %+v", f.delivery.sent)
+	}
+}
+
+func (f *flow) setActivity(id domain.SessionID, state domain.ActivityState) {
+	f.t.Helper()
+	rec, ok, err := f.store.GetSession(f.ctx, id)
+	if err != nil || !ok {
+		f.t.Fatalf("get session %s: %v %v", id, ok, err)
+	}
+	rec.Activity = domain.Activity{State: state, LastActivityAt: f.now}
+	if err := f.store.UpdateSession(f.ctx, rec); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestHealthLoopWakesOnceWhenNoWorkerIsRunning(t *testing.T) {
+	f := newFlow(t)
+	first := f.session(domain.KindWorker)
+	second := f.session(domain.KindWorker)
+	f.setActivity(second, domain.ActivityActive)
+	f.report(first, domain.ReportDone, "PR merged")
+	h := f.healthLoop(domain.OrchestratorModeV2)
+
+	f.now = f.now.Add(time.Minute)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke while a worker is running: %+v", f.delivery.sent)
+	}
+
+	f.setActivity(second, domain.ActivityIdle)
+	f.report(second, domain.ReportDone, "docs updated")
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke before the last done settled: %+v", f.delivery.sent)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.tick(h)
+	f.tick(h)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one idle wake", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	for _, want := range []string{"No worker is running", "2 done reports", "PR merged", "docs updated"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("idle wake is missing %q:\n%s", want, msg)
+		}
+	}
+}
+
+func TestHealthLoopLeavesWaitingDoneToAnOpenTimer(t *testing.T) {
+	f := newFlow(t)
+	f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
+	if _, err := f.store.CreateOrchestratorFollowUp(f.ctx, domain.OrchestratorFollowUp{
+		ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, DueAt: f.now.Add(time.Hour),
+		Instruction: "review the batch", CreatedAt: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = f.now.Add(5 * time.Minute)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke although a timer is set: %+v", f.delivery.sent)
+	}
+	f.now = f.now.Add(time.Hour)
+	f.tick(h)
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "review the batch") || !strings.Contains(f.delivery.sent[0].message, "merged") {
+		t.Fatalf("submissions = %+v, want the timer wake carrying the done", f.delivery.sent)
 	}
 }

@@ -37,7 +37,9 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		addScalar(doc, "repo_origin_url", project.RepoOriginURL)
 	}
 
-	config, err := jsonAsYAML(project.Config)
+	settings := project.Config
+	settings.DoneReports = settings.DoneReports.WithDefault()
+	config, err := jsonAsYAML(settings)
 	if err != nil {
 		return nil, errors.Errorf("render project config: %w", err)
 	}

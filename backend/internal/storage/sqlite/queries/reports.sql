@@ -43,7 +43,8 @@ LIMIT ?;
 -- name: ListPendingReportsOfDoneProjects :many
 SELECT * FROM reports
 WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
-  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+  SELECT project_id, target_session_id FROM reports
+  WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision IS NOT 'ride_along'
 )
 ORDER BY project_id, target_session_id, available_at, created_at, id;
 
@@ -210,3 +211,8 @@ WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 SELECT id FROM reports
 WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= ?
 ORDER BY created_at, id;
+
+-- name: ListWaitingDoneReports :many
+SELECT * FROM reports
+WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision = 'ride_along'
+ORDER BY project_id, created_at, id;

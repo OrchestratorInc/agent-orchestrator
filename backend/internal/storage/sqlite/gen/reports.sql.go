@@ -894,7 +894,8 @@ func (q *Queries) ListPendingReportsBySession(ctx context.Context, sessionID str
 const listPendingReportsOfDoneProjects = `-- name: ListPendingReportsOfDoneProjects :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, filter_decision, filter_reason, delivered_turn_id FROM reports
 WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
-  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+  SELECT project_id, target_session_id FROM reports
+  WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision IS NOT 'ride_along'
 )
 ORDER BY project_id, target_session_id, available_at, created_at, id
 `
@@ -1127,6 +1128,57 @@ func (q *Queries) ListRideAlongReportsCreatedBefore(ctx context.Context, created
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitingDoneReports = `-- name: ListWaitingDoneReports :many
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, filter_decision, filter_reason FROM reports
+WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision = 'ride_along'
+ORDER BY project_id, created_at, id
+`
+
+func (q *Queries) ListWaitingDoneReports(ctx context.Context) ([]Report, error) {
+	rows, err := q.db.QueryContext(ctx, listWaitingDoneReports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Report{}
+	for rows.Next() {
+		var i Report
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.State,
+			&i.Note,
+			&i.Message,
+			&i.CreatedAt,
+			&i.DeliveryState,
+			&i.AvailableAt,
+			&i.SettlementDeadline,
+			&i.RepeatCount,
+			&i.ClaimToken,
+			&i.ClaimedAt,
+			&i.DeliveryAttempts,
+			&i.AcknowledgedAt,
+			&i.LastError,
+			&i.DeliveryBatchID,
+			&i.UnacknowledgedAttempts,
+			&i.TargetSessionID,
+			&i.FilterDecision,
+			&i.FilterReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

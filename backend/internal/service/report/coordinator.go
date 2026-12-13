@@ -310,11 +310,16 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 // names the batch a claim takes, and unbatched reports join a new batch.
 func claimsDone(pending []domain.ReportRecord) bool {
 	for _, report := range pending {
-		if report.DeliveryBatchID == pending[0].DeliveryBatchID && report.State == domain.ReportDone {
+		if report.DeliveryBatchID == pending[0].DeliveryBatchID && settlesDone(report) {
 			return true
 		}
 	}
 	return false
+}
+
+// settlesDone excludes a done the V2 filter set to ride along.
+func settlesDone(report domain.ReportRecord) bool {
+	return report.State == domain.ReportDone && report.FilterDecision != domain.ReportFilterRideAlong
 }
 
 // earlyFlushAt reports when a lane's pending done batch may flush early.
@@ -332,7 +337,7 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 	reporters := map[domain.SessionID]bool{}
 	var settled time.Time
 	for _, report := range pending {
-		if report.State != domain.ReportDone {
+		if !settlesDone(report) {
 			continue
 		}
 		reporters[report.SessionID] = true
