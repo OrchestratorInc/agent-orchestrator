@@ -19055,8 +19055,11 @@ components:
           properties:
             requestId:
               type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
             turnId:
               type: string
+              format: uuid
             mode:
               type: string
               enum: [form, url]
@@ -19095,8 +19098,11 @@ components:
           properties:
             requestId:
               type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
             turnId:
               type: string
+              format: uuid
             action:
               type: string
               enum: [accept, decline, cancel]

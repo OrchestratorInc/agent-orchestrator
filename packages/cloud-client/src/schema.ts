@@ -9133,7 +9133,12 @@ export interface components {
             /** @constant */
             type: "chat.input_requested";
             payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
                 requestId: string;
+                /** Format: uuid */
                 turnId: string;
                 /** @enum {string} */
                 mode: "form" | "url";
@@ -9156,7 +9161,12 @@ export interface components {
             /** @constant */
             type: "chat.input_resolved";
             payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
                 requestId: string;
+                /** Format: uuid */
                 turnId: string;
                 /** @enum {string} */
                 action: "accept" | "decline" | "cancel";
