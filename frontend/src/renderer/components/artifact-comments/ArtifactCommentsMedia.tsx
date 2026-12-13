@@ -29,6 +29,7 @@ import type { SharedMediaSource } from "../SharedArtifactFrame";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
 import { bufferedRanges, dropQueuedSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
+import { Pressable } from "../ui/pressable";
 
 const percent = (value: number) => `${value * 100}%`;
 const regionStyle = (region: ArtifactCommentRegion) => ({ left: percent(region.x), top: percent(region.y), width: percent(region.w), height: percent(region.h) });
@@ -450,9 +451,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				const count = group.openCount > 99 ? "99+" : String(group.openCount);
 				const stop = (event: ReactPointerEvent) => event.stopPropagation();
 				const pin = (
-					<button
+					<Pressable
 						aria-label={markerLabel(group)}
-						className={cn(PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+						className={cn("text-center", PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
 						data-selection-target={isSelected && isPointRegion(region) ? "" : undefined}
 						key={group.path}
 						onClick={() => onSelect(group.path)}
@@ -462,7 +463,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						type="button"
 					>
 						{count}
-					</button>
+					</Pressable>
 				);
 				if (isPointRegion(region)) return pin;
 				return (
@@ -565,9 +566,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			const isSelected = !pickedHere && point.groups.some((group) => highlighted.has(group.path));
 			const first = point.groups[0]!;
 			return (
-				<button
+				<Pressable
 					aria-label={t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
-					className={cn(PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+					className={cn("text-center", PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
 					data-selected={isSelected ? "" : undefined}
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
@@ -579,7 +580,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				>
 					{/* Like a text page's marker: how many comments are at this moment. */}
 					{point.count > 99 ? "99+" : point.count}
-				</button>
+				</Pressable>
 			);
 		})
 		: null;
