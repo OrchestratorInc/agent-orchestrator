@@ -59,8 +59,6 @@ describe("session menu Move to Orchestrator Cloud", () => {
 		expect(cloud()).toMatchObject({ label: "Move to cloud…" });
 	});
 
-	// The move runs through the remote host's daemon, under this computer's
-	// Cloud sign-in (useSessionMove), so a remote worker moves to Cloud too.
 	it("is offered for a live worker on a remote host", () => {
 		expect(moveDestinations({ ...worker, hostId: "other" })).toEqual(["session-move-to-cloud"]);
 	});
