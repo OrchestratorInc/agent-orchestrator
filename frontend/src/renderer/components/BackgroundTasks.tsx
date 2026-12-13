@@ -372,7 +372,9 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					aria-expanded={open}
 					aria-controls={open ? listId : undefined}
 					onClick={() => setOpen((value) => !value)}
-					className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+					data-tasks-toggle=""
+					// Inset like the task rows, so it lightens as the same rounded row (styles.css).
+					className="-mx-1.5 my-0.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-lg px-1.5 focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{/* Leads the row like the queued-messages toggle above it. */}
 					<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
@@ -390,10 +392,10 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					) : null}
 				</Pressable>
 			) : null}
-			<ul key="task-rows" id={listId} role={several ? "list" : "presentation"} className={several ? "chat-composer-tasks-list" : undefined}>
+			<ul key="task-rows" id={listId} role={several ? "list" : "presentation"} className={several ? "chat-composer-tasks-list" : undefined} data-clickable={onOpenTask ? "" : undefined}>
 				{!several || open
 					? tasks.map((task) => (
-							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="flex h-8 min-w-0 items-center gap-2">
+							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="my-0.5 flex h-7 min-w-0 items-center gap-2">
 								{!several ? <SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /> : null}
 								{opener(task, <>
 									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={task.description?.trim() || name(task)}>
