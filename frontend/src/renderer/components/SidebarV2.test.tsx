@@ -512,6 +512,20 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		});
 	});
 
+	it("keeps a new empty thread below pins and above streaming workers in flat and folder views", () => {
+		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
+		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };
+		const empty = { ...session, id: "new", title: "new", createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" };
+		useSidebarViewStore.setState({ groupBy: "none", folders: [{ id: "work", name: "Work", sessionKeys: ["pin", "busy", "new"] }] });
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
+		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
+
+		act(() => useSidebarViewStore.setState({ groupBy: "folders" }));
+		expect(flatTitles()).toEqual(["Open baby"]);
+		const folder = within(screen.getByTestId("session-list-folder-work"));
+		expect(folder.getAllByLabelText(/^Open /).map((row) => row.getAttribute("aria-label"))).toEqual(["Open pin", "Open new", "Open busy"]);
+	});
+
 	it("opens a project's board from the collapsed rail's Projects menu", async () => {
 		const user = userEvent.setup();
 		// With "Open orchestrator on project click" off, a project opens its board.
