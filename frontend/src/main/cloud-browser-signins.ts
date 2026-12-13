@@ -12,6 +12,8 @@ export const CLOUD_SIGNINS_PREPARE_CHANNEL = "cloudSignins:prepare";
 export const CLOUD_SIGNINS_SEND_CHANNEL = "cloudSignins:send";
 export const CLOUD_SIGNINS_DISCARD_CHANNEL = "cloudSignins:discard";
 export const CLOUD_SIGNINS_CLEAR_CHANNEL = "cloudSignins:clear";
+export const CLOUD_SIGNINS_STATUS_CHANNEL = "cloudSignins:status";
+export const CLOUD_SIGNINS_KEEP_CHANNEL = "cloudSignins:keep";
 
 const HOLD_MS = 10 * 60 * 1_000;
 const ID = /^[\w-]{1,128}$/;
@@ -29,6 +31,8 @@ export type CloudSigninsSaved = {
 	skippedOrigins: number;
 	siteDataRefused: boolean;
 };
+export type CloudSigninsStatus = { keepFromSessions: boolean | null };
+export type CloudSigninsKept = { keepFromSessions: boolean; sessions: number; failed: number };
 
 type WireCookie = {
 	name: string;
@@ -167,10 +171,18 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		});
 	};
 
-	type Answer = { sites?: number; cookies?: number; storageOrigins?: number; sessions?: string[]; message?: string } | null;
+	type Answer = { sites?: number; cookies?: number; storageOrigins?: number; keepFromSessions?: boolean; sessions?: string[]; message?: string } | null;
 
-	const write = async (orgId: string, projectId: string, body?: SigninsBody): Promise<{ response: Response; answer: Answer }> => {
-		const response = await call(body ? "PUT" : "DELETE", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins`, body);
+	const refresh = async (orgId: string, answer: Answer): Promise<{ sessions: number; failed: number }> => {
+		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
+		const refreshed = await Promise.all(sessions.map((id) =>
+			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)
+				.then((reply) => reply.ok || reply.status === 409, () => false)));
+		return { sessions: sessions.length, failed: refreshed.filter((ok) => !ok).length };
+	};
+
+	const write = async (orgId: string, projectId: string, body?: SigninsBody, method = body ? "PUT" : "DELETE"): Promise<{ response: Response; answer: Answer }> => {
+		const response = await call(method, `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins`, body);
 		return { response, answer: (await response.json().catch(() => null)) as Answer };
 	};
 
@@ -192,16 +204,13 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		}
 		if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
 		if (!answer || !Array.isArray(answer.sessions ?? [])) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
-		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
-		const refreshed = await Promise.all(sessions.map((id) =>
-			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)
-				.then((reply) => reply.ok || reply.status === 409, () => false)));
+		const { sessions, failed } = await refresh(orgId, answer);
 		return {
 			sites: answer?.sites ?? 0,
 			cookies: answer?.cookies ?? 0,
 			origins: answer?.storageOrigins ?? 0,
-			sessions: sessions.length,
-			failed: refreshed.filter((ok) => !ok).length,
+			sessions,
+			failed,
 			skippedOrigins: siteDataRefused ? 0 : prepared?.skippedOrigins ?? 0,
 			siteDataRefused,
 		};
@@ -249,6 +258,25 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		clear(input: unknown): Promise<CloudSigninsSaved> {
 			return save(input);
 		},
+		async status(input: unknown): Promise<CloudSigninsStatus> {
+			const { orgId, projectId } = target(input);
+			const { response, answer } = await write(orgId, projectId, undefined, "GET");
+			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+			return { keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null };
+		},
+		async keep(input: unknown): Promise<CloudSigninsKept> {
+			const { orgId, projectId } = target(input);
+			const keep = (input as { keep?: unknown }).keep;
+			if (typeof keep !== "boolean") throw new AoError("CLOUD_SIGNINS_KEEP_INVALID", "Say whether to keep sign-ins.");
+			const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, { keep });
+			const answer = (await response.json().catch(() => null)) as Answer;
+			if (response.status === 404 || response.status === 405) {
+				throw new AoError("CLOUD_SIGNINS_KEEP_UNSUPPORTED", "This Orchestrator Cloud cannot keep sign-ins from sessions yet.");
+			}
+			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+			if (answer?.keepFromSessions !== keep) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
+			return { keepFromSessions: keep, ...(await refresh(orgId, answer)) };
+		},
 	};
 }
 
@@ -268,4 +296,6 @@ export function registerCloudSigninsIpc(
 	ipcMain.handle(CLOUD_SIGNINS_SEND_CHANNEL, guard((input) => signins.send(input)));
 	ipcMain.handle(CLOUD_SIGNINS_DISCARD_CHANNEL, guard(() => signins.discard()));
 	ipcMain.handle(CLOUD_SIGNINS_CLEAR_CHANNEL, guard((input) => signins.clear(input)));
+	ipcMain.handle(CLOUD_SIGNINS_STATUS_CHANNEL, guard((input) => signins.status(input)));
+	ipcMain.handle(CLOUD_SIGNINS_KEEP_CHANNEL, guard((input) => signins.keep(input)));
 }

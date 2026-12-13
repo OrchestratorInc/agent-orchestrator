@@ -664,6 +664,8 @@ if (typeof window !== "undefined") {
 			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
 			discardBrowserSignins: async () => undefined,
 			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
+			browserSigninsStatus: async () => ({ keepFromSessions: null }),
+			keepBrowserSignins: async ({ keep }: { keep: boolean }) => ({ keepFromSessions: keep, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

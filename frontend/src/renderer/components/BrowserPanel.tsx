@@ -53,6 +53,7 @@ import {
 	Download,
 	Eye,
 	ExternalLink,
+	History,
 	Maximize2,
 	Minimize2,
 	RotateCcw,
@@ -87,6 +88,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSwitchItem,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { SETTINGS_MENU_ROW, SETTINGS_MENU_SURFACE } from "./settings/SettingsMenuTrigger";
@@ -733,6 +735,33 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
+		} catch (reason) {
+			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+		}
+	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
+	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
+	useEffect(() => {
+		setKeepSignins(null);
+		setKeepConfirmOpen(false);
+		if (!signinsTarget) return;
+		let live = true;
+		aoBridge.cloud.browserSigninsStatus(signinsTarget).then(
+			(status) => live && setKeepSignins(status.keepFromSessions),
+			() => undefined,
+		);
+		return () => {
+			live = false;
+		};
+	}, [signinsTarget?.orgId, signinsTarget?.projectId]);
+	const changeKeepSignins = useCallback(async (keep: boolean) => {
+		if (!signinsTarget) return;
+		const project = session?.workspaceName;
+		try {
+			const kept = await aoBridge.cloud.keepBrowserSignins({ ...signinsTarget, keep });
+			setKeepSignins(kept.keepFromSessions);
+			const done = t(keep ? "browser.signins.keepOn" : "browser.signins.keepOff", { project });
+			showGlobalToast(kept.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: kept.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
@@ -1781,6 +1810,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 											<CircleMinus aria-hidden="true" className="size-icon-md shrink-0" />
 											<span className="flex-1">{t("browser.signins.menuClear")}</span>
 										</DropdownMenuItem>
+										{keepSignins !== null ? (
+											<DropdownMenuSwitchItem
+												checked={keepSignins}
+												className="gap-2"
+												onSelect={() => (keepSignins ? void changeKeepSignins(false) : setKeepConfirmOpen(true))}
+											>
+												<History aria-hidden="true" className="size-icon-md shrink-0" />
+												<span className="flex-1">{t("browser.signins.menuKeep")}</span>
+											</DropdownMenuSwitchItem>
+										) : null}
 									</>
 								) : null}
 								{closedTabs.length > 0 ? (
@@ -1944,6 +1983,22 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					) : null}
 				</div>
 			</div>
+			<ConfirmDialog
+				open={keepConfirmOpen}
+				title={t("browser.signins.keepTitle")}
+				description={
+					<>
+						<p>{t("browser.signins.keepBody", { project: session?.workspaceName })}</p>
+						<p className="mt-1">{t("browser.signins.keepShared")}</p>
+					</>
+				}
+				confirmLabel={t("browser.signins.keepConfirm")}
+				onConfirm={() => {
+					setKeepConfirmOpen(false);
+					void changeKeepSignins(true);
+				}}
+				onOpenChange={setKeepConfirmOpen}
+			/>
 			<ConfirmDialog
 				open={pendingProfileSwitch !== null}
 				title={t("browser.profile.switchTitle")}

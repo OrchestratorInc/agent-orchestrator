@@ -124,6 +124,34 @@ describe("browser sign-ins for Cloud", () => {
 		await expect(signins.send({ token: again.token, sites: ["only.example"], orgId: "o", projectId: "p" })).rejects.toThrow(/unknown field/);
 	});
 
+	it("reads and changes keeping session sign-ins, and says when the Cloud cannot keep them", async () => {
+		const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+		let keeping = false;
+		const cloud = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			calls.push({ method: init?.method ?? "GET", url: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+			if (String(input).endsWith("/browser-signins/keep")) {
+				keeping = (JSON.parse(String(init?.body)) as { keep: boolean }).keep;
+				return Response.json({ saved: false, sites: 0, cookies: 0, keepFromSessions: keeping, sessions: ["s1"] });
+			}
+			if (String(input).endsWith("/browser-signins")) return Response.json({ saved: false, sites: 0, cookies: 0, keepFromSessions: keeping });
+			return new Response(null, { status: 204 });
+		}) as unknown as typeof fetch;
+		const signins = createCloudSignins(deps({ fetch: cloud }).value);
+		await expect(signins.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: false });
+		await expect(signins.keep({ orgId: "o", projectId: "p", keep: true })).resolves.toEqual({ keepFromSessions: true, sessions: 1, failed: 0 });
+		expect(calls.slice(1).map((c) => `${c.method} ${c.url.replace("https://cp.example.test/api/cloud/v1/orgs/", "")}`)).toEqual([
+			"PUT o/projects/p/browser-signins/keep",
+			"POST o/sessions/s1/agent-browser/signins/refresh",
+		]);
+		await expect(signins.keep({ orgId: "o", projectId: "p", keep: "yes" })).rejects.toThrow(/whether/);
+
+		const older = createCloudSignins(deps({ fetch: (async (input: RequestInfo | URL) => String(input).endsWith("/keep")
+			? new Response("404 page not found", { status: 404 })
+			: Response.json({ saved: true, sites: 1, cookies: 2 })) as unknown as typeof fetch }).value);
+		await expect(older.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: null });
+		await expect(older.keep({ orgId: "o", projectId: "p", keep: true })).rejects.toThrow(/cannot keep/);
+	});
+
 	it("drops what it read after ten minutes, on discard, and refuses an empty pick", async () => {
 		const { value, calls } = deps();
 		const signins = createCloudSignins(value);

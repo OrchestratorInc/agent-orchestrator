@@ -1989,6 +1989,38 @@ paths:
                 $ref: "#/components/schemas/BrowserSignins"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins/keep:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    put:
+      operationId: putBrowserSigninsKeep
+      tags: [Projects]
+      description: >-
+        Turn keeping the sign-ins of the caller's Cloud sessions in the project
+        on or off. While on, what the agent browser of a session the caller
+        started holds (every cookie, and the localStorage of the sites it showed
+        and the sign-ins filled) replaces the caller's browser sign-ins, every
+        few minutes and when the session stops, so the next session starts
+        signed in. That includes what people the session is shared with sign in
+        to. The response lists the caller's live sessions in the project, whose
+        workers learn the change when told to refresh. A control plane that
+        predates keeping answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutBrowserSigninsKeepInput"
+      responses:
+        "200":
+          description: The caller's browser sign-ins, with the new setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11625,6 +11657,9 @@ components:
         storageOrigins:
           type: integer
           description: How many origins' localStorage the sign-ins hold. Absent from a control plane that predates storage.
+        keepFromSessions:
+          type: boolean
+          description: Whether the sign-ins of the caller's Cloud sessions in the project replace these. Absent from a control plane that predates keeping.
         updatedAt:
           type: string
           format: date-time
@@ -11633,6 +11668,13 @@ components:
           description: The caller's live sessions in the project, returned by PUT and DELETE.
           items:
             type: string
+    PutBrowserSigninsKeepInput:
+      type: object
+      additionalProperties: false
+      required: [keep]
+      properties:
+        keep:
+          type: boolean
     BrowserSigninCookie:
       type: object
       additionalProperties: false

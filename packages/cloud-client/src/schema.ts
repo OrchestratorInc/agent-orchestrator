@@ -870,6 +870,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turn keeping the sign-ins of the caller's Cloud sessions in the project on or off. While on, what the agent browser of a session the caller started holds (every cookie, and the localStorage of the sites it showed and the sign-ins filled) replaces the caller's browser sign-ins, every few minutes and when the session stops, so the next session starts signed in. That includes what people the session is shared with sign in to. The response lists the caller's live sessions in the project, whose workers learn the change when told to refresh. A control plane that predates keeping answers 404. */
+        put: operations["putBrowserSigninsKeep"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake": {
         parameters: {
             query?: never;
@@ -5626,10 +5646,15 @@ export interface components {
             cookies: number;
             /** @description How many origins' localStorage the sign-ins hold. Absent from a control plane that predates storage. */
             storageOrigins?: number;
+            /** @description Whether the sign-ins of the caller's Cloud sessions in the project replace these. Absent from a control plane that predates keeping. */
+            keepFromSessions?: boolean;
             /** Format: date-time */
             updatedAt?: string;
             /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
             sessions?: string[];
+        };
+        PutBrowserSigninsKeepInput: {
+            keep: boolean;
         };
         BrowserSigninCookie: {
             name: string;
@@ -11492,6 +11517,34 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSigninsKeep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsKeepInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's browser sign-ins, with the new setting. */
             200: {
                 headers: {
                     [name: string]: unknown;
