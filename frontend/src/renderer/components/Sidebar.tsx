@@ -2303,20 +2303,10 @@ const ProjectItem = memo(function ProjectItem({
 		// The graph button brings the lanes and Gantt buttons.
 		2 * Number(clickOpensOrchestrator) +
 		Number(showMenuAction);
-	// At most five: pin, lanes, graph, Gantt and the menu. Literal class
-	// names, so the design lint can read them.
-	const projectActionsPaddingClass =
-		actionCount >= 5
-			? "pr-sidebar-project-actions-five"
-			: actionCount === 4
-				? "pr-sidebar-project-actions-four"
-				: actionCount === 3
-					? "pr-sidebar-project-actions-pinned"
-					: actionCount === 2
-						? "pr-sidebar-project-actions"
-						: actionCount === 1
-							? "pr-sidebar-project-actions-single"
-							: undefined;
+	// At most five: pin, lanes, graph, Gantt and the menu. The row reserves
+	// their width through data-project-action-count (styles.css), so the button
+	// keeps one padding class whatever the count.
+	const projectActions = actionCount > 0 ? Math.min(actionCount, 5) : undefined;
 
 	return (
 		<ContextMenu>
@@ -2365,13 +2355,14 @@ const ProjectItem = memo(function ProjectItem({
 									isActive={projectActive}
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
+									data-project-action-count={projectActions}
 									className={cn(
 										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										projectActionsPaddingClass,
+										projectActions && "pr-(--sidebar-project-actions)",
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
 									)}
