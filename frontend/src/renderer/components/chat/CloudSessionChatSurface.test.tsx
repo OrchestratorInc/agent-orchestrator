@@ -4543,6 +4543,26 @@ describe("Cloud side chats", () => {
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeUndefined();
 	});
 
+	it("does not report the previous session's side chats to the next session's inspector", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const container = document.createElement("div");
+		const cloudSession = (id: string) => ({ ...session, id, cloud: { orgId: "org-1", createdByUserId: "user-1", sideChats: { available: true } } }) as WorkspaceSession;
+		const surface = (id: string, report: (state: SideChatsState) => void) =>
+			<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession(id)} sideChatContainer={container} onSideChatsChange={report} /></QueryClientProvider>;
+		const reportA = vi.fn();
+		const view = render(surface("session-a", reportA));
+		await waitFor(() => expect(reportA).toHaveBeenCalledWith({ present: false, creating: false }));
+		let listB!: (value: { sideChats: unknown[] }) => void;
+		cloudMocks.listSideChats.mockImplementation(() => new Promise((resolve) => { listB = resolve; }));
+		const reportB = vi.fn();
+		view.rerender(surface("session-b", reportB));
+		await waitFor(() => expect(listB).toBeTypeOf("function"));
+		expect(reportB).not.toHaveBeenCalledWith(expect.objectContaining({ present: false }));
+		await act(async () => { listB({ sideChats: [{ ...sideChat, sessionId: "session-b" }] }); });
+		await waitFor(() => expect(reportB).toHaveBeenCalledWith({ present: true, creating: false }));
+		expect(reportB).not.toHaveBeenCalledWith(expect.objectContaining({ present: false }));
+	});
+
 	it("reports its side chats to the inspector for a person who can compose", async () => {
 		const reported = vi.fn();
 		renderSurface({ available: true }, { onSideChatsChange: reported });

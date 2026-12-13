@@ -443,8 +443,10 @@ export function useIndependentSideChats(
 		setSidesState(next);
 		setActiveId(selected => selectedSideAfterUpdate(selected, previous, next));
 	}, []);
-	// False until the session's side list has loaded once, so "none yet" is not read as "none".
-	const [loaded, setLoaded] = useState(false);
+	// The session whose side list has loaded, so "none yet" is not read as "none". A
+	// surface reused for another session reads as unloaded until that session's list lands,
+	// rather than reporting the previous session's list for one render.
+	const [loadedFor, setLoadedFor] = useState<string>();
 	const [activeId, setActiveId] = useState<string>();
 	const [visible, setVisible] = useState(false);
 	const [liveSnapshot, setSnapshot] = useState<Snapshot>();
@@ -742,7 +744,7 @@ export function useIndependentSideChats(
 		setSideError(undefined);
 		lifecycleRevision.current++;
 		setSides([]);
-		setLoaded(false);
+		setLoadedFor(undefined);
 		setActiveId(undefined);
 		setVisible(false);
 		setSnapshot(undefined);
@@ -848,7 +850,7 @@ export function useIndependentSideChats(
 			}
 			// The 2 s poll returns a fresh array; an unchanged list must not re-render the chat surface.
 			if (!sameSides(sidesRef.current, nextSides)) setSides(nextSides);
-			setLoaded(true);
+			setLoadedFor(sessionId);
 		} catch (cause) {
 			if (current()) { appliedListRequest.current = request; if (reportErrors) setListError(apiErrorMessage(cause)); }
 		}
@@ -2420,7 +2422,7 @@ export function useIndependentSideChats(
 		replaceDraft,
 		addReference,
 		sides,
-		loaded,
+		loaded: loadedFor === sessionId,
 		activeId: currentActiveId,
 		visible,
 		show: (sideId?: string) => {
