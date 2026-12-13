@@ -69,12 +69,17 @@ func (c *ConnectorsController) Register(r chi.Router) {
 	r.Post("/connectors/{connectorId}/connect/finish", c.finishConnect)
 	r.Post("/connectors/{connectorId}/disconnect", c.disconnect)
 	r.Get("/sessions/{sessionId}/connectors", c.forSession)
-	r.Get("/desktop/connectors/cloud", c.cloudExport)
 	r.Post("/connectors/proposals", c.propose)
 	r.Get("/connectors/proposals/{proposalId}", c.proposal)
 	r.Post("/connectors/proposals/{proposalId}/approve", c.approveProposal)
 	r.Post("/connectors/proposals/{proposalId}/decline", c.declineProposal)
 	r.Get("/sessions/{sessionId}/connectors/proposals", c.sessionProposals)
+	c.registerDesktop(r)
+}
+
+// registerDesktop mounts the loopback-only route Electron main reads the Cloud export from.
+func (c *ConnectorsController) registerDesktop(r chi.Router) {
+	r.Get("/desktop/connectors/cloud", c.cloudExport)
 }
 
 // RegisterRoot mounts the two routes outside /api/v1: the page a sign-in server sends the browser back to, and the address agents call.
