@@ -309,10 +309,10 @@ func DeriveGoalStepStatus(step GoalStep, goalState GoalState, depsSatisfied bool
 		return StepWorking
 	case worker.LatestReport == ReportDone && !worker.HasOpenPR:
 		return StepDone
-	case worker.Status == StatusNeedsInput || worker.LatestReport == ReportNeedsInput || worker.LatestReport == ReportStuck:
-		return StepNeedsYou
 	case worker.Gone || worker.Status == StatusTerminated || worker.Status == StatusExited || worker.StartFailed:
 		return StepFailed
+	case worker.Status == StatusNeedsInput || worker.LatestReport == ReportNeedsInput || worker.LatestReport == ReportStuck:
+		return StepNeedsYou
 	case worker.KanbanColumn == KanbanReady:
 		return StepReadyToMerge
 	case worker.HasOpenPR:

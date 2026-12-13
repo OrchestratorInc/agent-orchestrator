@@ -479,6 +479,11 @@ func TestGoalStepWaitsForAReportedPR(t *testing.T) {
 		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone, HasOpenPR: true}, domain.StepInReview},
 		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone}, domain.StepDone},
 		{domain.GoalWorkerFacts{Status: domain.StatusMerged, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepDone},
+		{domain.GoalWorkerFacts{Status: domain.StatusExited, LatestReport: domain.ReportNeedsInput}, domain.StepFailed},
+		{domain.GoalWorkerFacts{Status: domain.StatusTerminated, LatestReport: domain.ReportStuck}, domain.StepFailed},
+		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportNeedsInput}, domain.StepNeedsYou},
+		{domain.GoalWorkerFacts{Status: domain.StatusNeedsInput}, domain.StepNeedsYou},
+		{domain.GoalWorkerFacts{Status: domain.StatusExited, LatestReport: domain.ReportDone}, domain.StepDone},
 	} {
 		if got := domain.DeriveGoalStepStatus(step, domain.GoalRunning, true, &tc.facts); got != tc.want {
 			t.Fatalf("%+v = %s, want %s", tc.facts, got, tc.want)
