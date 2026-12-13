@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -47,6 +48,16 @@ type codexFrame struct {
 	Params json.RawMessage `json:"params,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  json.RawMessage `json:"error,omitempty"`
+}
+
+func mcpServerName(params json.RawMessage) string {
+	var server struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(params, &server) != nil {
+		return ""
+	}
+	return server.Name
 }
 
 func (s *pooledSession) writeCodex(data []byte) (int, error) {
@@ -93,6 +104,12 @@ func (s *pooledSession) writeCodex(data []byte) (int, error) {
 	if err := json.NewEncoder(p.owner.stdin).Encode(f); err != nil {
 		return 0, err
 	}
+	if f.Method == "mcpServer/oauth/login" && len(f.ID) > 0 {
+		if s.mcpLogins == nil {
+			s.mcpLogins = make(map[string]int64)
+		}
+		s.mcpLogins[mcpServerName(f.Params)] = p.next
+	}
 	return len(data), nil
 }
 
@@ -113,6 +130,9 @@ func (p *providerPool) dispatchCodex(data []byte) {
 			return
 		}
 		delete(p.calls, id)
+		if call.method == "mcpServer/oauth/login" && len(f.Error) > 0 {
+			maps.DeleteFunc(call.session.mcpLogins, func(_ string, pending int64) bool { return pending == id })
+		}
 		if call.method == "thread/resume" && len(f.Error) > 0 && p.threads[call.thread] == call.session {
 			delete(p.threads, call.thread)
 		}
@@ -155,7 +175,25 @@ func (p *providerPool) dispatchCodex(data []byte) {
 			p.threads[id] = owner
 		}
 	}
-	if owner := p.threads[id]; owner != nil {
+	owner := p.threads[id]
+	if f.Method == "mcpServer/oauthLogin/completed" && len(f.ID) == 0 {
+		name := mcpServerName(f.Params)
+		if id == "" && name != "" {
+			for _, s := range p.sessions {
+				if s.mcpLogins[name] == 0 {
+					continue
+				}
+				if owner != nil {
+					return
+				}
+				owner = s
+			}
+		}
+		if owner != nil {
+			delete(owner.mcpLogins, name)
+		}
+	}
+	if owner != nil {
 		switch f.Method {
 		case "turn/started":
 			p.active[id] = params.Turn.ID

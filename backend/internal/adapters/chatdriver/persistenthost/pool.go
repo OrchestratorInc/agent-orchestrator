@@ -91,6 +91,8 @@ type providerPool struct {
 }
 
 type pooledSession struct {
+	mcpLogins map[string]int64
+
 	channel int64
 	env     map[string]string
 	pool    *providerPool

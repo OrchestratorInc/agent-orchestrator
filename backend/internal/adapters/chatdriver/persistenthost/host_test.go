@@ -52,6 +52,10 @@ func TestProviderHelper(t *testing.T) {
 			continue
 		}
 		switch frame.Method {
+		case "mcpServer/oauth/login":
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"authorizationUrl":"https://example.invalid/"}}`+"\n", frame.ID)
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"mcpServer/oauthLogin/completed","params":{"name":"tracker","success":true}}`)
+			continue
 		case "account-change":
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"account/updated","params":{"planType":"pro"}}`)
 			continue
@@ -1294,7 +1298,10 @@ func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
 	if requestProviderPID(t, a, 2, "pid") != requestProviderPID(t, b, 2, "pid") {
 		t.Fatal("compatible chats started two providers")
 	}
+	sendFrame(t, a, `{"id":8,"method":"mcpServer/oauth/login","params":{"name":"tracker","threadId":"a"}}`)
+	read(a, "authorizationUrl")
 	sendFrame(t, a, `{"method":"account-change"}`)
+	read(a, "mcpServer/oauthLogin/completed")
 	read(a, "account/updated")
 	read(b, "account/updated")
 	sendFrame(t, a, `{"id":3,"method":"approval-a"}`)
