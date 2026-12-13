@@ -3034,8 +3034,10 @@ describe("CloudSessionChatSurface", () => {
 		);
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("h"));
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi"));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("restored draft", 3, false));
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("h", 1, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", session.id));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
@@ -3447,7 +3449,7 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello"));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError)
 			.toBe("This session was deleted. Restore it to continue."));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
