@@ -271,6 +271,7 @@ export default function FleetScreen() {
 			: cloudInView && cloudFailed ? "cloud"
 			: selectedHost && selectedHost.reach.phase !== "connected" ? "machine"
 				: fleetError && !cloud ? "error"
+					: query.trim() ? "search"
 					: workerProjectId !== ALL_WORKER_PROJECTS ? "project"
 						: workerEnvironmentId !== ALL_WORKER_ENVIRONMENTS ? "environment"
 							: "idle";
@@ -450,6 +451,8 @@ export default function FleetScreen() {
 								</View>
 							}
 						/>
+					) : emptyView === "search" ? (
+						<EmptyState icon="search" title="No matching workers" message={`Nothing on the board matches “${query.trim()}”.`} />
 					) : emptyView === "project" ? (
 						<EmptyState
 							icon="folder"
