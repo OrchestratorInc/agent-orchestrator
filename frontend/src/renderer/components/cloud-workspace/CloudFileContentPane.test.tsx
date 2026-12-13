@@ -10,6 +10,7 @@ import type { CloudErrorCopy } from "../../lib/cloud-error-copy";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
+import { cloudWorkspaceReviewFileQueryOptions } from "../../hooks/useCloudWorkspaceReview";
 import { CloudFileContentPane } from "./CloudFileContentPane";
 
 vi.mock("../ReadOnlyFileView", () => ({ ReadOnlyFileView: ({ annotationRange, chatReferences, commitSha, detail, editing, onEditChange, source }: { annotationRange?: { line: number }; chatReferences?: boolean; commitSha?: string; detail: { content: string }; editing: boolean; onEditChange?: (value: string) => void; source?: { kind: string } }) => editing ? <textarea aria-label="editor" defaultValue={detail.content} onChange={(event) => onEditChange?.(event.target.value)} /> : <pre data-chat={String(chatReferences)} data-commit={commitSha ?? ""} data-range={annotationRange?.line ?? ""} data-source={source?.kind ?? ""}>{detail.content}</pre> }));
@@ -47,6 +48,23 @@ describe("CloudFileContentPane", () => {
 		outside.unmount();
 		renderPane(client, { initialMode: "diff", initialLine: 1, initialRequestKey: 2 });
 		expect(await screen.findByTestId("cloud-diff")).toBeInTheDocument();
+	});
+
+	it("asks for a wake while paused only when the File view needs a revision it has not read", () => {
+		const client = { getWorkspaceReviewFile: vi.fn(), getWorkspaceReviewRevision: vi.fn() } as unknown as CloudCpClient;
+		const cached = (fileDetail: typeof detail) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl: "https://cloud.test", orgId: "org-1", sessionId: "session-1", path: "README.md", scope: "combined" }).queryKey, fileDetail);
+			return queryClient;
+		};
+		const complete = vi.fn();
+		const view = renderPane(client, { initialMode: "file", onNeedsData: complete, ready: false }, cached(detail));
+		expect(screen.getByText("# Hello")).toBeInTheDocument();
+		expect(complete).not.toHaveBeenCalled();
+		view.unmount();
+		const deleted = vi.fn();
+		renderPane(client, { initialMode: "file", onNeedsData: deleted, ready: false }, cached({ ...detail, deleted: true, content: "" }));
+		expect(deleted).toHaveBeenCalled();
 	});
 
 	it("saves edits with the current fingerprint and reports dirty state", async () => {
