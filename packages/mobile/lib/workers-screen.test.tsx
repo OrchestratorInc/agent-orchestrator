@@ -338,7 +338,8 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
 
-	it("keeps the iOS search in the header, focuses it from the filter each time, and clears it on Cancel", () => {
+	it.each(["ios", "android"] as const)("keeps the %s search in the header, focuses it from the filter each time, and clears it on close", (platform) => {
+		fixtures.platform = platform;
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		const focus = vi.fn();
 		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus } : null }); });
@@ -348,42 +349,24 @@ describe("Workers filter menu", () => {
 		expect(focus).toHaveBeenCalledTimes(2);
 		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
-		act(() => searchBar()[0].props.onCancelButtonPress());
+		act(() => searchBar()[0].props[platform === "ios" ? "onCancelButtonPress" : "onClose"]());
 		expect(searchBar()).toHaveLength(1);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
-	});
-
-	it("adds the Android search only while it is open, and focuses it on every open", () => {
-		fixtures.platform = "android";
-		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		const focus = vi.fn();
-		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus } : null }); });
-		expect(searchBar()).toHaveLength(0);
-		act(() => searchAction().props.onPress());
-		expect(searchBar()).toHaveLength(1);
-		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
-		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
-		act(() => searchBar()[0].props.onClose());
-		expect(searchBar()).toHaveLength(0);
-		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
-		act(() => searchAction().props.onPress());
-		expect(focus).toHaveBeenCalledTimes(2);
 	});
 
 	it("ends the search when the board is unpaired", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		act(() => searchAction().props.onPress());
 		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
 		const { configured, hostStates } = fixtures;
 		fixtures.configured = false;
 		fixtures.hostStates = [];
 		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchBar()).toHaveLength(0);
 		fixtures.configured = configured;
 		fixtures.hostStates = hostStates;
 		act(() => { renderer.update(<FleetScreen />); });
-		expect(searchBar()).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
