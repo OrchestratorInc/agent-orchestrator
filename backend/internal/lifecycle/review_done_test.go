@@ -187,6 +187,27 @@ func TestReviewDoneNotice_FailedAndCancelledSendImmediately(t *testing.T) {
 	}
 }
 
+func TestReviewDoneNotice_FailedRunUsesLiveSettingAfterTriggerEnablesIt(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	run := doneRun("run-f", domain.ReviewRunFailed, domain.VerdictNone, "", "reviewer exited before submitting a result")
+	run.AutoInjectReview = false
+	st.runs = []domain.ReviewRun{run}
+
+	worker := st.sessions["w-1"]
+	worker.AutoInjectReview = false
+	st.sessions["w-1"] = worker
+	worker.AutoInjectReview = true
+	st.sessions["w-1"] = worker
+
+	if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want failed notice after enabling live setting, got %v", msg.msgs)
+	}
+	assertContains(t, msg.msgs[0], "AO review done: failed", "Run: run-f")
+}
+
 // A failed run whose detail came from the reviewer's last assistant message
 // keeps the failure type and shows the detail as the reviewer's own words, so
 // the worker can tell a reviewer explanation from an AO error string (#9164).

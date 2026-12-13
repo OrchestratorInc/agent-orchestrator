@@ -119,7 +119,7 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	chat, chatOK := m.store.(reviewNoticeChatStore)
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
-		if !run.AutoInjectReview {
+		if run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview {
 			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
 				return err
 			}
