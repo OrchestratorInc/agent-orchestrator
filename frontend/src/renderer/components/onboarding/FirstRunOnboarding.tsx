@@ -25,7 +25,9 @@ import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
+	useEnsureAgentReadiness,
 } from "../../hooks/useAgentReadinessQuery";
+import { useWindowAttention } from "../../hooks/useWindowAttention";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import {
@@ -424,6 +426,13 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
 	const agentReadiness = useAgentReadinessQuery();
+	const attentive = useWindowAttention();
+	useEnsureAgentReadiness({
+		agentIds: ["opencode-v2"],
+		enabled: daemonReady && attentive && step !== "signin" && agentReadiness.data?.agents.some(
+			(agent) => agent.id === "opencode-v2" && agent.installation.state === "installed",
+		) === true,
+	});
 	const ghReady = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied === true && ghAuth.data?.satisfied === true;
 	const agentReady = agentReadiness.data?.agents.some((agent) => agent.effectiveReadiness === "ready") ?? false;
 	const skips = (candidate: Step) =>
@@ -1399,9 +1408,14 @@ function ToolsStep({ onNext, onSkip, login }: {
 		setChecking(true);
 		try {
 			// Installed harnesses still waiting on sign-in are verified afresh.
-			const awaitingSignIn = [...agents, ...more].filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const rows = [...agents, ...more];
+			const awaitingSignIn = rows.filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const refreshIds = rows
+				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
+					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
+				.map(({ agent }) => agent.id);
 			await Promise.all([
-				awaitingSignIn.length ? verify(awaitingSignIn) : refresh(),
+				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);

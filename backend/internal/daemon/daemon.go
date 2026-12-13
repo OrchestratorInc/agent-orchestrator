@@ -2260,7 +2260,8 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 			return ""
 		}
 		snapshot := readiness.Agents
-		noInstalled := domain.PreferredInstalledProjectAgent(snapshot) == ""
+		preferred := domain.PreferredInstalledProjectAgent(snapshot)
+		noInstalled := preferred == ""
 		if domain.PreferredProjectAgentNeedsChecks(snapshot) || noInstalled {
 			if noInstalled {
 				for _, item := range snapshot {
@@ -2273,7 +2274,11 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 				}
 			}
 			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			checked, err := agents.EnsureReadiness(checkCtx, nil, domain.AgentReadinessPurposeDisplay)
+			ids := make([]string, len(snapshot))
+			for i, agent := range snapshot {
+				ids[i] = agent.ID
+			}
+			checked, err := agents.EnsureReadiness(checkCtx, ids, domain.AgentReadinessPurposeDisplay)
 			cancel()
 			if err == nil && len(checked.Agents) > 0 {
 				snapshot = checked.Agents
@@ -2281,6 +2286,18 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 				// The checks keep running after the wait ends and record each
 				// agent as it finishes, so rank what they found so far.
 				snapshot = latest.Agents
+			}
+		} else if preferred == domain.HarnessOpenCodeV2 {
+			for i, item := range snapshot {
+				if item.ID != string(preferred) || item.Authentication.Freshness == domain.AgentReadinessFresh {
+					continue
+				}
+				checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				checked, err := agents.EnsureAgentReadiness(checkCtx, item.ID, domain.AgentReadinessPurposeDisplay)
+				cancel()
+				if err == nil {
+					snapshot[i] = checked
+				}
 			}
 		}
 		return domain.PreferredInstalledProjectAgent(snapshot)
