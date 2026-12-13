@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1567,7 +1568,7 @@ case "$XDG_DATA_HOME" in
     /bin/cat "$HOME/response"
     if [ -f "$HOME/login" ]; then
       /bin/mv "$HOME/login" "$HOME/response"
-      echo login >> "$XDG_DATA_HOME/opencode/opencode.db-wal"
+      /bin/mv "$HOME/login.db" "$XDG_DATA_HOME/opencode/opencode.db"
     fi ;;
   "$HOME/other/opencode-v2-home") echo '[]' ;;
   *) exit 98 ;;
@@ -1634,30 +1635,59 @@ esac
 	t.Setenv("XDG_DATA_HOME", data)
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(8, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	login, err := sql.Open("sqlite", filepath.Join(dir, "login.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = login.Exec(`
+		CREATE TABLE credential (id TEXT, active INTEGER, time_updated INTEGER);
+		CREATE TABLE account (id TEXT, time_updated INTEGER);
+		CREATE TABLE control_account (active INTEGER, time_updated INTEGER);
+		CREATE TABLE account_state (active_account_id TEXT, active_org_id TEXT);
+		CREATE TABLE session_message (data TEXT);
+		INSERT INTO credential VALUES ('synthetic', 1, 1);`)
+	if closeErr := login.Close(); err != nil || closeErr != nil {
+		t.Fatalf("prepare login: %v, %v", err, closeErr)
+	}
 	write(response, "[]")
 	write(filepath.Join(dir, "login"), connected)
 	write(config, "{}")
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(9, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
-	now = now.Add(5 * time.Minute)
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
-	wal := filepath.Join(store, "opencode.db-wal")
-	for i := range 29 {
-		write(wal, strings.Repeat("message", i+1))
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	message := func() {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO session_message VALUES ('message')"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 37 {
+		message()
 		now = now.Add(10 * time.Second)
 		ensure(nil, domain.AgentReadinessPurposeDisplay)
 	}
-	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
-	now = now.Add(10 * time.Second)
+	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	write(response, "[]")
+	if _, err := db.Exec("DELETE FROM credential"); err != nil {
+		t.Fatal(err)
+	}
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
-	check(11, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	check(11, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
 	write(response, "invalid")
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	write(response, connected)
-	write(wal, "next message")
+	message()
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	ensure(ids, domain.AgentReadinessPurposeLaunch)

@@ -7,6 +7,7 @@ import (
 
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -437,14 +438,37 @@ func AuthConfigFingerprint() string {
 	return authFingerprint(os.Environ(), paths)
 }
 
-// AuthStoreFingerprint tracks the isolated database and WAL without opening or migrating them.
-func AuthStoreFingerprint() string {
+// AuthStoreFingerprint tracks login metadata without reading tokens or hashing session writes.
+func AuthStoreFingerprint(ctx context.Context) string {
 	home, err := opencode.V2DataHome()
 	if err != nil {
 		return ""
 	}
-	db := filepath.Join(home, "opencode", "opencode.db")
-	return authFingerprint(nil, []string{db, db + "-wal", filepath.Join(home, "opencode", "auth.json")})
+	path := filepath.Join(home, "opencode", "opencode.db")
+	metadata := "[]"
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if err != nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		db, err := sql.Open("sqlite", opencode.ReadOnlyDSN(path, 100))
+		if err != nil {
+			return ""
+		}
+		defer func() { _ = db.Close() }()
+		const query = `SELECT json_group_array(json_array(source, id, active, updated)) FROM (
+			SELECT 1 AS source, id, active, time_updated AS updated FROM credential
+			UNION ALL SELECT 2, id, NULL, time_updated FROM account
+			UNION ALL SELECT 3, rowid, active, time_updated FROM control_account
+			UNION ALL SELECT 4, active_account_id, active_org_id, NULL FROM account_state
+			ORDER BY 1, 2
+		)`
+		if err := db.QueryRowContext(ctx, query).Scan(&metadata); err != nil {
+			return ""
+		}
+	}
+	return authFingerprint([]string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")})
 }
 
 func authFingerprint(env, paths []string) string {

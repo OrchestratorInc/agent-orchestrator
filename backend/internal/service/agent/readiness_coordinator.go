@@ -374,7 +374,10 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	trackAuth := id == string(domain.HarnessOpenCodeV2) && requested&readinessInvalidateAuthentication != 0
 	var config, store string
 	if trackAuth {
-		config, store = opencodev2.AuthConfigFingerprint(), opencodev2.AuthStoreFingerprint()
+		config, store = opencodev2.AuthConfigFingerprint(), opencodev2.AuthStoreFingerprint(ctx)
+		if err := ctx.Err(); err != nil {
+			return domain.AgentReadinessSnapshot{}, err
+		}
 	}
 	c.mu.Lock()
 	entry := c.entries[id]
@@ -382,16 +385,15 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
 	}
-	if trackAuth && entry.authConfig != config {
-		entry.authConfig = config
+	if trackAuth && (entry.authConfig != config || (store != "" && entry.authStore != store)) {
+		entry.authConfig, entry.authStore = config, store
 		if entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil {
 			entry.invalidate(readinessInvalidateAuthentication)
 		}
 	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
 	auth := entry.snapshot.Authentication
-	// Session writes also change the store. Only extend reuse when it matches the pre-probe state.
-	if passive && config != "" && store != "" && entry.authStore == store && entry.invalidated == 0 && auth.CheckedAt != nil &&
+	if passive && config != "" && store != "" && entry.invalidated == 0 && auth.CheckedAt != nil &&
 		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
 		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
 		needed &^= readinessInvalidateAuthentication
@@ -470,6 +472,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	}
 	c.calls[key] = call
 	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
+		// A login during the probe must invalidate its result on the next check.
 		entry.authStore = store
 	}
 	entry.checking = needed
