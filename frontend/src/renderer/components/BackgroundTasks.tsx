@@ -330,7 +330,8 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 				type="button"
 				variant="quiet"
 				size="icon-xs"
-				className="shrink-0"
+				// Above the opener's row-wide hit area.
+				className="relative z-[1] shrink-0"
 				aria-label={t("backgroundTasks.stop", { name: name(task) })}
 				data-task-stop=""
 				disabled={stopping.has(task.id)}
@@ -342,9 +343,10 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 	};
 
 	// The task's name and time open it in the side panel; the stop square stays its own control.
+	// Its hit area covers the whole row (icon and edges too), which is what lightens on hover.
 	const opener = (task: BackgroundTask, content: ReactNode) => onOpenTask ? (
 		<Pressable
-			className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+			className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm after:absolute after:inset-0 after:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
 			onClick={() => onOpenTask(task)}
 		>
 			{content}
@@ -374,7 +376,7 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					onClick={() => setOpen((value) => !value)}
 					data-tasks-toggle=""
 					// Inset like the task rows, so it lightens as the same rounded row (styles.css).
-					className="-mx-1.5 my-0.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-lg px-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+					className="my-0.5 flex h-7 min-w-0 items-center gap-2 rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{/* Leads the row like the queued-messages toggle above it. */}
 					<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
@@ -395,7 +397,7 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 			<ul key="task-rows" id={listId} role={several ? "list" : "presentation"} className={several ? "chat-composer-tasks-list" : undefined} data-clickable={onOpenTask ? "" : undefined}>
 				{!several || open
 					? tasks.map((task) => (
-							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="my-0.5 flex h-7 min-w-0 items-center gap-2">
+							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="relative my-0.5 flex h-7 min-w-0 items-center gap-2">
 								{!several ? <SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /> : null}
 								{opener(task, <>
 									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={task.description?.trim() || name(task)}>

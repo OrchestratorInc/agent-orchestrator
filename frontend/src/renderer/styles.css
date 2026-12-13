@@ -4283,7 +4283,16 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
  * the text stays put. The fill is the strip's with a little more ink, so it
  * stays opaque. */
 .chat-composer-tasks > ul {
+	/* A column of flex items, so the rows' margins add up (4px apart) instead of collapsing. */
+	display: flex;
+	flex-direction: column;
 	margin-inline: -0.75rem;
+}
+
+.chat-composer-tasks [data-tasks-toggle] {
+	margin-inline: -0.375rem;
+	padding-inline: 0.375rem;
+	width: calc(100% + 0.75rem);
 }
 
 .chat-composer-tasks > ul > li {
