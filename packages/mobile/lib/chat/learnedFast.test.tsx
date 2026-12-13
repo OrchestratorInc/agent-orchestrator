@@ -53,6 +53,11 @@ describe("learned Fast mode", () => {
 		expect(JSON.parse(store.get("ao.fastModels.mac.claude-code")!)).toEqual(["opus 5.5", "haiku 5"]);
 	});
 
+	it("keeps every model learned by saves made at once", async () => {
+		await Promise.all([rememberFastModel("mac", "claude-code", "Opus 5.5"), rememberFastModel("mac", "claude-code", "Sonnet 5.5")]);
+		expect(JSON.parse(store.get("ao.fastModels.mac.claude-code")!)).toEqual(["opus 5.5", "sonnet 5.5"]);
+	});
+
 	// The chat a Fast task opens turns Claude's Fast on once it shows, once.
 	it("turns the chat's Fast on from New task's note, once, and drops a note with no Fast to turn on", async () => {
 		const key = fastPendingKey("mac", "s1");

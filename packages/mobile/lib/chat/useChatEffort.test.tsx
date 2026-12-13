@@ -540,6 +540,51 @@ describe("chat effort", () => {
 		expect(onSettings).not.toHaveBeenLastCalledWith(expect.objectContaining({ reasoningEffort: "high" }));
 	});
 
+	describe("held settings", () => {
+		let held: ReturnType<typeof useHeldSettings>;
+		const mount = (onSettings: () => Promise<void>, onOption: OptionWrite = () => Promise.resolve([])) => {
+			function Held({ current, options = [] }: { current: ConversationSnapshot; options?: ChatConfigOption[] }) {
+				held = useHeldSettings(current, options, onSettings, onOption);
+				return null;
+			}
+			act(() => { renderer = create(<Held current={snapshot()} />); });
+			return (current: ConversationSnapshot, options?: ChatConfigOption[]) => act(() => renderer!.update(<Held current={current} options={options} />));
+		};
+
+		it("keeps a queued model pick when the conversation reports an earlier pick of its own", async () => {
+			const answers: (() => void)[] = [];
+			const onSettings = vi.fn(() => new Promise<void>((resolve) => { answers.push(resolve); }));
+			const update = mount(onSettings);
+			act(() => { void held.onSettings({ model: "sonnet", approvalMode: "auto" }).catch(() => {}); });
+			act(() => { void held.onSettings({ model: "haiku", approvalMode: "auto" }).catch(() => {}); });
+			update(snapshot({ settings: { model: "sonnet", approvalMode: "auto" } }));
+			await act(async () => answers[0]());
+			expect(onSettings).toHaveBeenCalledTimes(2);
+			expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ model: "haiku" }));
+		});
+
+		it("drops picks made for the old model when another client switches to a model whose own pick failed", async () => {
+			let calls = 0;
+			const update = mount(() => (++calls === 1 ? Promise.reject(new Error("refused")) : new Promise<void>(() => {})));
+			await act(async () => { await held.onSettings({ model: "sonnet", approvalMode: "auto" }).catch(() => {}); });
+			act(() => { void held.onSettings({ model: "opus", approvalMode: "bypass-permissions" }).catch(() => {}); });
+			update(snapshot({ settings: { model: "sonnet", approvalMode: "default" } }));
+			expect(held.snapshot.settings.approvalMode).toBe("default");
+		});
+
+		it("lets go of an option pick its save confirmed, so a later value shows at once", async () => {
+			const option = (currentValue: string) => [{ id: "mode", name: "Mode", type: "select", currentValue, choices: [{ value: "a", name: "A" }, { value: "b", name: "B" }, { value: "c", name: "C" }] }] as ChatConfigOption[];
+			let answer: (options: ChatConfigOption[]) => void = () => {};
+			const update = mount(() => Promise.resolve(), () => new Promise((resolve) => { answer = resolve; }));
+			update(snapshot(), option("a"));
+			act(() => { void held.onOption("mode", { value: "b" }); });
+			update(snapshot(), option("b"));
+			await act(async () => answer(option("b")));
+			update(snapshot(), option("c"));
+			expect(held.options[0].currentValue).toBe("c");
+		});
+	});
+
 	it("carries an effort save slower than its hold into a Fast save queued behind it", async () => {
 		vi.useFakeTimers();
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
