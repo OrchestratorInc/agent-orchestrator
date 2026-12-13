@@ -1974,3 +1974,78 @@ func TestOpenCodeV2DelayedDisplay(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestOpenCodeV2DisplayWaitsForLateRetry(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, invalidate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("invalidate=%t", invalidate), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hermesDone, retryDone := make(chan struct{}), make(chan struct{})
+				openCode := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+				openCode.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+					if openCode.authCalls.Load() == 1 {
+						return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+					}
+					<-retryDone
+					return ports.AgentAuthStatusUnknown, nil
+				}
+				slow := &readinessTestAgent{
+					resolve: func(context.Context) (string, error) { return "/bin/hermes", nil },
+					auth: func(context.Context) (ports.AgentAuthStatus, error) {
+						<-hermesDone
+						return ports.AgentAuthStatusAuthorized, nil
+					},
+				}
+				c := newReadinessCoordinator(readinessCoordinatorConfig{
+					Context: t.Context(), RetryDelays: []time.Duration{time.Second},
+					Agents: []agentregistry.HarnessAgent{
+						readinessHarness("opencode-v2", "OpenCode 2", openCode),
+						readinessHarness("hermes", "Hermes", slow),
+					},
+				})
+				if _, err := c.Ensure(t.Context(), []string{"opencode-v2"}, domain.AgentReadinessPurposeDisplay); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				cancelled := make(chan error, 1)
+				go func() {
+					_, err := c.Ensure(ctx, nil, domain.AgentReadinessPurposeDisplay)
+					cancelled <- err
+				}()
+				go func() {
+					batch, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+					want := domain.AgentReadinessReasonAuthNoConnections
+					if invalidate {
+						want = domain.AgentReadinessReasonNotChecked
+					}
+					if err != nil || batch[1].Authentication.ReasonCode != want {
+						t.Errorf("late retry: %+v, %v, want %s", batch, err, want)
+					}
+				}()
+				synctest.Wait()
+				time.Sleep(time.Second)
+				synctest.Wait()
+				close(hermesDone)
+				synctest.Wait()
+				cancel()
+				if err := <-cancelled; !errors.Is(err, context.Canceled) {
+					t.Errorf("cancelled batch returned %v", err)
+				}
+				if _, err := c.Ensure(t.Context(), []string{"hermes"}, domain.AgentReadinessPurposeDisplay); err != nil {
+					t.Error(err)
+				}
+				if invalidate {
+					c.Invalidate("opencode-v2", readinessInvalidateAuthentication)
+					c.Invalidate("opencode-v2", readinessInvalidateAuthentication)
+				}
+				close(retryDone)
+				synctest.Wait()
+				if got := openCode.authCalls.Load(); got != 2 {
+					t.Fatalf("got %d probes, want only the first check and its retry", got)
+				}
+			})
+		})
+	}
+}

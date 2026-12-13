@@ -364,10 +364,22 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		}
 		out[res.index] = res.item
 	}
-	if purpose == domain.AgentReadinessPurposeDisplay && len(ids) > 1 {
+	if purpose == domain.AgentReadinessPurposeDisplay && len(ids) > 1 && requested&readinessInvalidateAuthentication != 0 {
 		if i, ok := slices.BinarySearch(ids, string(domain.HarnessOpenCodeV2)); ok {
 			c.mu.Lock()
-			out[i] = c.snapshotLocked(c.entries[ids[i]], purpose)
+			if call := c.calls[readinessCallKey{id: ids[i]}]; call != nil && call.checks&readinessInvalidateAuthentication != 0 {
+				c.mu.Unlock()
+				select {
+				case <-call.done:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				c.mu.Lock()
+			}
+			// A later check must not leave the renderer caching a transient checking state.
+			completed := *c.entries[ids[i]]
+			completed.checking = 0
+			out[i] = c.snapshotLocked(&completed, purpose)
 			c.mu.Unlock()
 		}
 	}
