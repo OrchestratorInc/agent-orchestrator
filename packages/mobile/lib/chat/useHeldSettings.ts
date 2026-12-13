@@ -6,29 +6,22 @@ import type { ChatConfigOption, ConversationSnapshot, TurnSettings } from "./typ
 export const SETTINGS_CONFIRM_MS = 8_000;
 
 type Field = keyof TurnSettings;
-type Held = { value: TurnSettings[Field]; write: number; settled: boolean };
+type Held = { value: TurnSettings[Field]; write: number; settled: boolean; expired?: boolean };
 type Picks = Partial<Record<Field, Held>>;
-type HeldOption = { optionId: string; value: string };
+type HeldOption = { value: string; write: number; settled: boolean };
+type HeldOptions = Record<string, HeldOption>;
 
 const NO_PICKS: Picks = {};
+const NO_HELD_OPTIONS: HeldOptions = {};
 const same = (a: unknown, b: unknown) => a === b || (!a && !b);
 
-function pickedValues(picks: Picks): TurnSettings {
-	return Object.fromEntries(Object.entries(picks).map(([field, pick]) => [field, pick.value]));
+function pickedValues(picks: Picks, shownOnly = false): TurnSettings {
+	return Object.fromEntries(Object.entries(picks).filter(([, pick]) => !shownOnly || !pick.expired).map(([field, pick]) => [field, pick.value]));
 }
 
 /**
- * The settings picked in the composer, shown at once rather than when the
- * agent reports them: the save is a round trip, and the pill, the list and the
- * pickers kept the old value the whole way, which read as lag. A pick is held
- * until the conversation reports it after its save, the save fails, or
- * SETTINGS_CONFIRM_MS passes; the effort slider holds a level the same way.
- *
- * Each save replaces the whole set, so every control builds its write on the
- * snapshot returned here, with every pick still on its way in it, and the
- * saves go one at a time, each sent with the picks made before it: a Fast
- * flip, an effort, a permission or a model picked in a row never undoes
- * another. A model picked from the agent's own option is held the same way.
+ * Picks shown at once and carried into every later save until the conversation
+ * reports them. Saves go one at a time and belong to the agent and model they were made for.
  */
 export function useHeldSettings(
 	snapshot: ConversationSnapshot,
@@ -49,56 +42,81 @@ export function useHeldSettings(
 		const kept = Object.entries(current).filter(([field, pick]) => !drop(field as Field, pick));
 		return kept.length === Object.keys(current).length ? current : Object.fromEntries(kept);
 	}), [change]);
-	const [heldOption, setHeldOption] = useState<HeldOption | null>(null);
+	const [heldOptions, setHeldOptions] = useState<HeldOptions>(NO_HELD_OPTIONS);
 	const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
-	const optionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => {
 		for (const timer of timers.current) clearTimeout(timer);
-		clearTimeout(optionTimer.current);
+	}, []);
+	const after = useCallback((ms: number, run: () => void) => {
+		const timer = setTimeout(() => {
+			timers.current.delete(timer);
+			run();
+		}, ms);
+		timers.current.add(timer);
 	}, []);
 	const writes = useRef(0);
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const saving = useRef(0);
+	const generation = useRef(0);
+	const ownModel = useRef<string | undefined>(undefined);
 
-	const shownSnapshot = useMemo(
-		() => (Object.keys(picks).length ? { ...snapshot, settings: { ...snapshot.settings, ...pickedValues(picks) } } : snapshot),
-		[picks, snapshot],
-	);
+	const shownSnapshot = useMemo(() => {
+		const shown = pickedValues(picks, true);
+		return Object.keys(shown).length ? { ...snapshot, settings: { ...snapshot.settings, ...shown } } : snapshot;
+	}, [picks, snapshot]);
 	const modelOptionIds = useMemo(() => new Set(partitionConfigOptions(options).model.map((option) => option.id)), [options]);
 	const latest = useRef({ snapshot, shown: shownSnapshot, modelOptionIds, onSettings, onOption });
 	latest.current = { snapshot, shown: shownSnapshot, modelOptionIds, onSettings, onOption };
 
+	const enqueue = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+		const made = generation.current;
+		const send = () => (generation.current === made ? run() : Promise.reject(new Error("The chat's agent or model changed before this setting was saved.")));
+		const sent = saving.current ? queue.current.then(send) : send();
+		saving.current++;
+		queue.current = sent.catch(() => {}).finally(() => {
+			if (--saving.current === 0) dropWhere((_field, pick) => Boolean(pick.expired && pick.settled));
+		});
+		return sent;
+	}, [dropWhere]);
+
+	// Picks belong to the agent and model they were made for: another, set elsewhere, starts on its own.
+	const harness = snapshot.harness;
+	const model = snapshot.settings.model;
+	const scope = useRef({ harness, model });
+	useEffect(() => {
+		const previous = scope.current;
+		scope.current = { harness, model };
+		if (previous.harness === harness && (same(previous.model, model) || same(model, ownModel.current))) return;
+		generation.current++;
+		ownModel.current = undefined;
+		change(() => NO_PICKS);
+		setHeldOptions(NO_HELD_OPTIONS);
+	}, [harness, model, change]);
 	// Reported after its save: the conversation's own value stands again.
 	useEffect(() => {
 		dropWhere((field, pick) => pick.settled && same(snapshot.settings[field], pick.value));
 	}, [snapshot.settings, dropWhere]);
-	// Picks belong to the agent that took them: another agent starts on its own.
-	const harness = snapshot.harness;
-	useEffect(() => {
-		change(() => NO_PICKS);
-		clearTimeout(optionTimer.current);
-		setHeldOption(null);
-	}, [harness, change]);
 
 	const heldOnSettings = useCallback((settings: TurnSettings) => {
 		const shown = latest.current.shown.settings;
 		const write = ++writes.current;
 		const fields = [...new Set([...Object.keys(settings), ...Object.keys(shown)])] as Field[];
 		const changed = fields.filter((field) => !same(settings[field], shown[field]));
+		if (changed.includes("model")) ownModel.current = settings.model;
 		change((current) => changed.length
 			? { ...current, ...Object.fromEntries(changed.map((field) => [field, { value: settings[field], write, settled: false }])) }
 			: current);
-		const timer = setTimeout(() => {
-			timers.current.delete(timer);
-			dropWhere((_field, pick) => pick.write === write);
-		}, SETTINGS_CONFIRM_MS);
-		timers.current.add(timer);
+		// Shown no longer, but still carried into saves queued behind it.
+		after(SETTINGS_CONFIRM_MS, () => change((current) => {
+			const mine = Object.entries(current).filter(([, pick]) => pick.write === write);
+			if (!mine.length) return current;
+			const done = mine.every(([, pick]) => pick.settled) && saving.current === 0;
+			return done
+				? Object.fromEntries(Object.entries(current).filter(([, pick]) => pick.write !== write))
+				: Object.fromEntries(Object.entries(current).map(([field, pick]) => [field, pick.write === write ? { ...pick, expired: true } : pick]));
+		}));
 		const own = Object.fromEntries(changed.map((field) => [field, settings[field]]));
-		const send = () => latest.current.onSettings({ ...latest.current.snapshot.settings, ...own, ...pickedValues(picksNow.current) });
-		const sent = saving.current ? queue.current.then(send) : send();
-		saving.current++;
-		queue.current = sent.catch(() => {}).finally(() => { saving.current--; });
-		return sent.then(() => {
+		return enqueue(() => latest.current.onSettings({ ...latest.current.snapshot.settings, ...own, ...pickedValues(picksNow.current) })).then(() => {
 			const reported = latest.current.snapshot.settings;
 			dropWhere((field, pick) => pick.write === write && same(reported[field as Field], pick.value));
 			change((current) => Object.values(current).some((pick) => pick.write === write)
@@ -108,26 +126,39 @@ export function useHeldSettings(
 			dropWhere((_field, pick) => pick.write === write);
 			throw cause;
 		});
-	}, [change, dropWhere]);
+	}, [after, change, dropWhere, enqueue]);
 	const heldOnOption = useCallback((id: string, value: { value: string } | { enabled: boolean }) => {
-		const { modelOptionIds: ids, onOption: save } = latest.current;
-		const next = ids.has(id) && "value" in value ? { optionId: id, value: value.value } : null;
-		if (next) {
-			setHeldOption(next);
-			clearTimeout(optionTimer.current);
-			optionTimer.current = setTimeout(() => setHeldOption(null), SETTINGS_CONFIRM_MS);
+		const write = ++writes.current;
+		const held = "value" in value ? { value: value.value, write, settled: false } : undefined;
+		const release = (settle: boolean) => setHeldOptions((current) => {
+			if (current[id]?.write !== write) return current;
+			if (settle) return { ...current, [id]: { ...current[id], settled: true } };
+			const { [id]: _released, ...rest } = current;
+			return rest;
+		});
+		if (held) {
+			if (latest.current.modelOptionIds.has(id)) ownModel.current = held.value;
+			setHeldOptions((current) => ({ ...current, [id]: held }));
+			after(SETTINGS_CONFIRM_MS, () => release(false));
 		}
-		return save(id, value).catch((cause: unknown) => {
-			if (next) setHeldOption((current) => (current === next ? null : current));
+		return enqueue(() => latest.current.onOption(id, value)).then((reported) => {
+			if (held) release(true);
+			return reported;
+		}, (cause: unknown) => {
+			if (held) release(false);
 			throw cause;
 		});
-	}, []);
+	}, [after, enqueue]);
 
-	const reportedOption = heldOption ? options.find((option) => option.id === heldOption.optionId)?.currentValue : undefined;
-	useEffect(() => { if (heldOption && reportedOption === heldOption.value) setHeldOption(null); }, [heldOption, reportedOption]);
+	useEffect(() => {
+		setHeldOptions((current) => {
+			const kept = Object.entries(current).filter(([id, held]) => !(held.settled && options.find((option) => option.id === id)?.currentValue === held.value));
+			return kept.length === Object.keys(current).length ? current : Object.fromEntries(kept);
+		});
+	}, [options]);
 	const shownOptions = useMemo(
-		() => (heldOption ? options.map((option) => (option.id === heldOption.optionId ? { ...option, currentValue: heldOption.value } : option)) : options),
-		[heldOption, options],
+		() => (Object.keys(heldOptions).length ? options.map((option) => (heldOptions[option.id] ? { ...option, currentValue: heldOptions[option.id].value } : option)) : options),
+		[heldOptions, options],
 	);
 	return { snapshot: shownSnapshot, options: shownOptions, onSettings: heldOnSettings, onOption: heldOnOption };
 }

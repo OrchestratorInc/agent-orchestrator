@@ -15,7 +15,7 @@ vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remov
 import { useEffortSliderOpen, withPick } from "../useEffortSlider";
 import { EFFORT_CONFIRM_MS, useChatEffort } from "./useChatEffort";
 import { useChatPermissions } from "./useChatPermissions";
-import { useHeldSettings } from "./useHeldSettings";
+import { SETTINGS_CONFIRM_MS, useHeldSettings } from "./useHeldSettings";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -45,19 +45,20 @@ let composerRenders = 0;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); stored.clear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
-function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; models?: ChatModel[]; onSettings?: () => Promise<void>; ultracodeKey?: string; cloud?: boolean } = {}) {
+type OptionWrite = (id: string, value: { value: string } | { enabled: boolean }) => Promise<ChatConfigOption[]>;
+function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; models?: ChatModel[]; onSettings?: () => Promise<void>; ultracodeKey?: string; cloud?: boolean; options?: ChatConfigOption[]; onOption?: OptionWrite } = {}) {
 	const onSettings = vi.fn(over.onSettings ?? (() => Promise.resolve()));
-	const onOption = vi.fn(() => Promise.resolve([] as ChatConfigOption[]));
+	const onOption = vi.fn<OptionWrite>(over.onOption ?? (() => Promise.resolve([])));
 	// The slider's side as EffortSliderHost has it: subscribed to the
 	// composer's switch on its own.
 	function SliderHost({ chat }: { chat: ReturnType<typeof useChatEffort> }) {
 		slider = useEffortSliderOpen(chat.choices, chat.busy, chat.commit, chat.slider);
 		return null;
 	}
-	function Harness({ current }: { current: ConversationSnapshot }) {
+	function Harness({ current, options = over.options ?? [] }: { current: ConversationSnapshot; options?: ChatConfigOption[] }) {
 		composerRenders += 1;
 		// The composer's own arrangement: every save goes through its held settings.
-		const held = useHeldSettings(current, [], onSettings, onOption);
+		const held = useHeldSettings(current, options, onSettings, onOption);
 		effort = useChatEffort({ snapshot: held.snapshot, models: over.models ?? models, options: held.options, disabled: over.disabled, onSettings: held.onSettings, onOption: held.onOption, ultracodeKey: over.ultracodeKey, cloud: over.cloud });
 		permissions = useChatPermissions({ snapshot: held.snapshot, models: over.models ?? models, options: held.options, disabled: over.disabled, onSettings: held.onSettings, onOption: held.onOption });
 		return <SliderHost chat={effort} />;
@@ -67,7 +68,7 @@ function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; mod
 	// The conversation reporting a new level.
 	const report = (reasoningEffort: string) => act(() => renderer!.update(<Harness current={snapshot({ settings: { model: "opus", approvalMode: "auto", reasoningEffort } })} />));
 	// The conversation reporting any snapshot.
-	const update = (current: ConversationSnapshot) => act(() => renderer!.update(<Harness current={current} />));
+	const update = (current: ConversationSnapshot, options?: ChatConfigOption[]) => act(() => renderer!.update(<Harness current={current} options={options} />));
 	return { onSettings, onOption, report, update };
 }
 
@@ -497,6 +498,59 @@ describe("chat effort", () => {
 		expect(effort.fast?.on).toBe(false);
 		update(snapshot({ settings: { model: "opus", approvalMode: "auto" } }));
 		expect(effort.fast?.on).toBe(false);
+	});
+
+	it("keeps the newest effort option pick through the reports of older ones", async () => {
+		const effortOption = (currentValue: string): ChatConfigOption[] => [{ id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue, choices: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }] }];
+		const answers: (() => void)[] = [];
+		const current = snapshot({ capabilities: ["config_options"] });
+		const { onOption, update } = render({ snapshot: current, models: [], options: effortOption("low"), onOption: () => new Promise((resolve) => { answers.push(() => resolve([])); }) });
+		act(() => slider.toggle());
+		for (const level of ["high", "medium", "high"]) act(() => { effort.choose(level); effort.commit(); });
+		expect(onOption).toHaveBeenCalledTimes(1);
+		for (const [index, level] of ["high", "medium", "high"].entries()) {
+			await act(async () => answers[index]());
+			update(current, effortOption(level));
+			expect(shown()).toBe("high");
+		}
+		expect(onOption.mock.calls.map(([, value]) => value)).toEqual([{ value: "high" }, { value: "medium" }, { value: "high" }]);
+	});
+
+	it("sends no save queued for the agent the chat ran before", async () => {
+		const answers: (() => void)[] = [];
+		const { onSettings, update } = render({ onSettings: () => new Promise<void>((resolve) => { answers.push(resolve); }) });
+		act(() => permissions.choose("accept-edits"));
+		act(() => permissions.choose("bypass-permissions"));
+		update(snapshot({ harness: "codex", settings: { model: "gpt-6", approvalMode: "default" } }));
+		await act(async () => answers[0]());
+		expect(onSettings).toHaveBeenCalledOnce();
+	});
+
+	it("drops a held effort when another client changes the model, so a Fast flip does not carry it", async () => {
+		const fastModels = [
+			{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true },
+			{ id: "sonnet", displayName: "Sonnet", efforts: ["low", "high"], supportsFast: true },
+		] as ChatModel[];
+		const { onSettings, update } = render({ models: fastModels });
+		act(() => slider.toggle());
+		await act(async () => { effort.choose("high"); effort.commit(); });
+		update(snapshot({ settings: { model: "sonnet", approvalMode: "auto" } }));
+		await act(async () => effort.fast!.toggle());
+		expect(onSettings).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "auto", fastMode: true });
+	});
+
+	it("carries an effort save slower than its hold into a Fast save queued behind it", async () => {
+		vi.useFakeTimers();
+		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
+		const answers: (() => void)[] = [];
+		const { onSettings } = render({ models: fastModels, onSettings: () => new Promise<void>((resolve) => { answers.push(resolve); }) });
+		act(() => slider.toggle());
+		act(() => { effort.choose("high"); effort.commit(); });
+		act(() => { effort.fast!.toggle(); });
+		act(() => { vi.advanceTimersByTime(SETTINGS_CONFIRM_MS); });
+		await act(async () => answers[0]());
+		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", reasoningEffort: "high", fastMode: true });
+		vi.useRealTimers();
 	});
 
 	it("lets only the newest Fast flip's failure drop it", async () => {
