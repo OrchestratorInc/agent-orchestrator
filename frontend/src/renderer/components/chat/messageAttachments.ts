@@ -74,6 +74,8 @@ const SPAWN_ATTACHMENT_EXTENSIONS: Record<string, string> = {
 	"application/gzip": ".gz",
 	"application/x-gzip": ".gz",
 	"application/x-tar": ".tar",
+	"application/x-powershell": ".ps1",
+	"application/x-bat": ".bat",
 };
 
 function spawnAttachmentExtension(mimeType: string): string {
@@ -98,6 +100,15 @@ export function withSpawnAttachmentReferences(text: string, paths: readonly stri
 	if (paths.length === 0) return text;
 	const lead = text.trim() === "" ? text : `${text}\n\n`;
 	return `${lead}Attached files (read these files in the workspace for context):${paths.map((path) => `\n- ${path}`).join("")}`;
+}
+
+// Browsers report no type for these scripts, which the daemon would stage as .bin.
+const SCRIPT_MIME_TYPES: Record<string, string> = { ps1: "application/x-powershell", bat: "application/x-bat", cmd: "application/x-bat" };
+
+/** The type a file is staged with, which names the extension the daemon gives it. */
+export function attachmentMimeType(file: { name: string; type: string }): string {
+	const extension = /\.([A-Za-z0-9]+)$/.exec(file.name)?.[1]?.toLowerCase();
+	return (extension && SCRIPT_MIME_TYPES[extension]) || file.type || "application/octet-stream";
 }
 
 export function attachmentName(path: string): string {
@@ -143,6 +154,12 @@ export function attachmentPreviewKind(path: string): AttachmentPreviewKind | und
 	const media = fileMediaKind(path);
 	if (media === "video" || media === "pdf") return media;
 	return TEXT_PREVIEW_PATH.test(path) ? "text" : undefined;
+}
+
+// A UTF-16 byte order mark (Windows PowerShell's default) selects UTF-16.
+export function decodeTextBytes(bytes: Uint8Array, stream = false): string {
+	const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+	return new TextDecoder(encoding).decode(bytes, { stream });
 }
 
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {
