@@ -1,6 +1,7 @@
 package persistenthost
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"strconv"
@@ -15,30 +16,29 @@ type codexCall struct {
 	thread  string
 }
 
-func (p *providerPool) releaseThreads(s *pooledSession) bool {
+func (p *providerPool) releaseThreads(s *pooledSession) []byte {
 	for id, call := range p.calls {
 		if call.session == s && call.method != "thread/start" && call.method != "thread/fork" {
 			delete(p.calls, id)
 		}
 	}
-	waiting := false
+	var frames bytes.Buffer
 	for thread, owner := range p.threads {
 		if owner == s {
 			if turn := p.active[thread]; turn != "" {
 				p.next++
-				_ = json.NewEncoder(p.owner.stdin).Encode(map[string]any{"id": p.next, "method": "turn/interrupt", "params": map[string]string{"threadId": thread, "turnId": turn}})
+				_ = json.NewEncoder(&frames).Encode(map[string]any{"id": p.next, "method": "turn/interrupt", "params": map[string]string{"threadId": thread, "turnId": turn}})
 				delete(p.active, thread)
 			}
-			p.unsubscribe(thread)
-			waiting = true
+			p.unsubscribe(&frames, thread)
 		}
 	}
-	return waiting
+	return frames.Bytes()
 }
 
-func (p *providerPool) unsubscribe(id string) {
+func (p *providerPool) unsubscribe(w io.Writer, id string) {
 	p.next++
-	_ = json.NewEncoder(p.owner.stdin).Encode(map[string]any{"id": p.next, "method": "thread/unsubscribe", "params": map[string]string{"threadId": id}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": p.next, "method": "thread/unsubscribe", "params": map[string]string{"threadId": id}})
 }
 
 type codexFrame struct {
@@ -124,7 +124,7 @@ func (p *providerPool) dispatchCodex(data []byte) {
 			}
 			if json.Unmarshal(f.Result, &result) == nil && result.Thread.ID != "" {
 				if call.method == "thread/fork" || p.sessions[call.session.host.token] != call.session {
-					p.unsubscribe(result.Thread.ID)
+					p.unsubscribe(p.owner.stdin, result.Thread.ID)
 				} else {
 					p.threads[result.Thread.ID] = call.session
 				}
@@ -177,7 +177,7 @@ func (p *providerPool) dispatchCodex(data []byte) {
 		}
 	} else if len(f.ID) > 0 {
 		_ = json.NewEncoder(p.owner.stdin).Encode(map[string]any{"id": f.ID, "error": map[string]any{"code": -32603, "message": "No session owns this request"}})
-	} else if f.Method == "account/rateLimits/updated" {
+	} else if id == "" && (f.Method == "account/updated" || f.Method == "account/rateLimits/updated") {
 		for _, s := range p.sessions {
 			s.send(data)
 		}

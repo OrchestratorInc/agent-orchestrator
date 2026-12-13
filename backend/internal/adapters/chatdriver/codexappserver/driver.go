@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -649,6 +650,10 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 			entry["tool_timeout_sec"] = aoToolTimeoutSec
 			if server.Type != "http" && server.Env["AO_SESSION_ID"] != "" {
 				entry["env_vars"] = []string{"AO_BROWSER_CAPABILITY", "AO_AGENT_BROWSER_URL"}
+				if capability := c.shellEnv["AO_BROWSER_CAPABILITY"]; capability != "" {
+					server.Env = maps.Clone(server.Env)
+					server.Env["AO_BROWSER_CAPABILITY"] = capability
+				}
 			}
 		}
 		if server.Type == "http" {

@@ -52,6 +52,9 @@ func TestProviderHelper(t *testing.T) {
 			continue
 		}
 		switch frame.Method {
+		case "account-change":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"account/updated","params":{"planType":"pro"}}`)
+			continue
 		case "approval-a":
 			_, _ = fmt.Fprintln(os.Stdout, `{"id":700,"method":"item/commandExecution/requestApproval","params":{"threadId":"a","turnId":"ta"}}`)
 			continue
@@ -1168,6 +1171,48 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	return attachSession(ctx, d, reconnected, nil)
 }
 
+func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	owner := &host{ctx: ctx, listener: listener, shutdown: make(chan struct{})}
+	dir := t.TempDir()
+	owner.pool = newProviderPool(owner, dir, Descriptor{Address: listener.Addr().String(), PID: os.Getpid()})
+	defer owner.pool.close()
+	go func() { _ = owner.accept() }()
+	for _, id := range []string{"other", "blocked"} {
+		if _, err := owner.pool.session(hello{Action: "attach", NewSession: &poolRequest{ID: id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go owner.handle(server)
+	d := awaitDescriptor(t, dir, "blocked")
+	if err := json.NewEncoder(client).Encode(hello{Version: ProtocolVersion, Action: "attach", Token: d.Token}); err != nil {
+		t.Fatal(err)
+	}
+	var reply helloResponse
+	if err := json.NewDecoder(client).Decode(&reply); err != nil || !reply.OK {
+		t.Fatalf("attach: %v, %v", reply, err)
+	}
+	owner.pool.dispatch([]byte(`{"method":"account/rateLimits/updated","params":{}}`))
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := client.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Shutdown(ctx, dir, "blocked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDescriptor(dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -1200,6 +1245,9 @@ func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
 	if requestProviderPID(t, a, 2, "pid") != requestProviderPID(t, b, 2, "pid") {
 		t.Fatal("compatible chats started two providers")
 	}
+	sendFrame(t, a, `{"method":"account-change"}`)
+	read(a, "account/updated")
+	read(b, "account/updated")
 	sendFrame(t, a, `{"id":3,"method":"approval-a"}`)
 	read(a, "requestApproval")
 	_ = a.Stdin.Close()

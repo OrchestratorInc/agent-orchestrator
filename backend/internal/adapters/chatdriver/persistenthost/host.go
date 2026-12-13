@@ -979,6 +979,10 @@ func (h *host) handle(conn net.Conn) {
 	h.clientGeneration++
 	generation := h.clientGeneration
 	_, shared := h.stdin.(*pooledSession)
+	if shared {
+		stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
+		defer stop()
+	}
 	response := helloResponse{
 		OK: true, NextRequestID: h.maxRequestID,
 		SharedCodex: shared && h.acp == nil, SharedClaude: shared && h.acp != nil,

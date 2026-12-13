@@ -63,7 +63,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 	defer cancel()
 	for {
 		tr, err := ConnectOrStart(ctx, pool)
-		if !errors.Is(err, ErrNotRunning) {
+		if !errors.Is(err, ErrNotRunning) && !errors.Is(err, ErrOwnershipInconclusive) {
 			return tr, err
 		}
 		select {
@@ -86,6 +86,7 @@ type providerPool struct {
 	active   map[string]string
 	calls    map[int64]codexCall
 	next     int64
+	cleanup  sync.WaitGroup
 	closing  bool
 }
 
@@ -168,7 +169,6 @@ func (p *providerPool) session(req hello) (*host, error) {
 	s := &pooledSession{
 		pool: p, host: h, ready: make(chan struct{}, 1), drained: make(chan struct{}, 1),
 		release: func() {
-			cancel()
 			if current, err := readDescriptor(p.dir, id); err == nil && current.Token == token {
 				_ = os.Remove(path)
 			}
@@ -180,6 +180,7 @@ func (p *providerPool) session(req hello) (*host, error) {
 	if p.claude != nil {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
+			cancel()
 			s.release()
 			return nil, err
 		}
@@ -194,9 +195,7 @@ func (p *providerPool) session(req hello) (*host, error) {
 	go s.run()
 	go func() {
 		<-h.shutdown
-		h.mu.Lock()
-		h.cond.Broadcast()
-		h.mu.Unlock()
+		cancel()
 		p.remove(s)
 	}()
 	return h, nil
@@ -255,24 +254,27 @@ func (s *pooledSession) send(frame []byte) {
 
 func (p *providerPool) close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.closing = true
-	for token, s := range p.sessions {
-		delete(p.sessions, token)
+	sessions := p.sessions
+	p.sessions = nil
+	p.mu.Unlock()
+	for _, s := range sessions {
+		_ = s.Close()
+	}
+	for _, s := range sessions {
 		s.finish()
 	}
+	p.cleanup.Wait()
 }
 
 func (s *pooledSession) finish() {
-	_ = s.Close()
 	h := s.host
 	h.mu.Lock()
-	if h.client != nil {
-		_ = h.client.Close()
-	}
 	h.cond.Broadcast()
 	if h.acp != nil {
-		_ = h.acp.close(context.WithoutCancel(h.ctx))
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 3*time.Second)
+		_ = h.acp.close(ctx)
+		cancel()
 	}
 	h.mu.Unlock()
 	s.release()
@@ -285,31 +287,29 @@ func (p *providerPool) stop() {
 
 func (p *providerPool) remove(s *pooledSession) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.sessions[s.host.token] != s {
+		p.mu.Unlock()
 		return
 	}
 	if len(p.sessions) == 1 {
 		p.owner.quickStop.Store(s.host.quickStop.Load())
 		p.stop()
+		p.mu.Unlock()
 		return
 	}
-	waiting := false
+	var frames []byte
 	if s.channel == 0 {
-		waiting = p.releaseThreads(s)
+		frames = p.releaseThreads(s)
 	}
 	p.mu.Unlock()
-	if s.channel != 0 {
-		waiting = s.writeClaude(nil) == nil
-	}
-	if waiting {
-		select {
-		case <-s.drained:
-		case <-time.After(3 * time.Second):
-		}
+	if s.channel != 0 || len(frames) > 0 {
+		ctx, cancel := context.WithTimeout(p.owner.ctx, 3*time.Second)
+		s.drain(ctx, frames)
+		cancel()
 	}
 	p.mu.Lock()
 	if p.sessions[s.host.token] != s {
+		p.mu.Unlock()
 		return
 	}
 	for id, owner := range p.threads {
@@ -319,9 +319,33 @@ func (p *providerPool) remove(s *pooledSession) {
 	}
 	delete(p.claude, s.channel)
 	delete(p.sessions, s.host.token)
-	s.finish()
+	p.cleanup.Add(1)
 	if len(p.sessions) == 0 {
 		p.stop()
+	}
+	p.mu.Unlock()
+	s.finish()
+	p.cleanup.Done()
+}
+
+func (s *pooledSession) drain(ctx context.Context, frames []byte) {
+	go func() {
+		var err error
+		if s.channel != 0 {
+			err = s.writeClaude(ctx, nil)
+		} else {
+			_, err = s.pool.owner.stdin.Write(frames)
+		}
+		if err != nil {
+			select {
+			case s.drained <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	select {
+	case <-s.drained:
+	case <-ctx.Done():
 	}
 }
 
@@ -330,7 +354,7 @@ func (s *pooledSession) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	if s.channel != 0 {
-		if err := s.writeClaude(data); err != nil {
+		if err := s.writeClaude(s.host.ctx, data); err != nil {
 			return 0, err
 		}
 		return len(data), nil
@@ -345,10 +369,13 @@ type claudeMessage struct {
 	Closed  bool              `json:"closed,omitempty"`
 }
 
-func (s *pooledSession) writeClaude(frame []byte) error {
+func (s *pooledSession) writeClaude(ctx context.Context, frame []byte) error {
 	p := s.pool
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if frame != nil {
 		select {
 		case <-s.host.shutdown:

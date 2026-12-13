@@ -31,9 +31,14 @@ async function close(channel) {
 	if (!chat) return;
 	chats.delete(channel);
 	const queries = Object.values(chat.agent.sessions).map(session => session.query);
+	let timer;
 	try {
-		await chat.agent.dispose();
+		await Promise.race([
+			chat.agent.dispose(),
+			new Promise(resolve => { timer = setTimeout(resolve, 1000); }),
+		]);
 	} finally {
+		clearTimeout(timer);
 		chat.controller.abort();
 		await Promise.allSettled(queries.map(query => query.return()));
 		chat.input.close();
