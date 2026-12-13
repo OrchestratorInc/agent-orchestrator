@@ -98,16 +98,31 @@ var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
 	`)$`)
 
 // ReviewerReadCommandAllowed reports whether command is an RTK-rewritten
-// read-only git/gh command. Any word starting with -o or --o is refused: git's
-// --output (and its abbreviations) writes a file.
+// read-only git/gh command. It refuses git options that write a file
+// (--output) or run a configured helper program (--ext-diff, --textconv), in
+// any abbreviation git accepts, and a short -o option.
 func ReviewerReadCommandAllowed(command string) bool {
 	command = strings.TrimSpace(command)
 	if !reviewerRTKReadCommand.MatchString(command) {
 		return false
 	}
 	for _, tok := range strings.Fields(command) {
-		if strings.HasPrefix(tok, "--o") || strings.HasPrefix(tok, "-o") {
+		if strings.HasPrefix(tok, "-o") && !strings.HasPrefix(tok, "--") {
 			return false
+		}
+		if !strings.HasPrefix(tok, "--") {
+			continue
+		}
+		name, _, _ := strings.Cut(tok, "=")
+		if strings.HasPrefix(name, "--output") {
+			return false
+		}
+		if len(name) >= 3 {
+			for _, banned := range []string{"--output", "--ext-diff", "--textconv"} {
+				if strings.HasPrefix(banned, name) {
+					return false
+				}
+			}
 		}
 	}
 	return true

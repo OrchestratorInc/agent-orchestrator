@@ -71,6 +71,13 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 		{"rtk gh api repos/a/b/c&&reboot", false},
 		{"rtk gh api repos/a/b/c&ls", false},
 		{"rtk gh api repos/a/b/c?x=1", false},
+		{"rtk git log --oneline -1", true},
+		{"rtk git diff --stat --name-only abc...def", true},
+		{"rtk git diff --ext-diff abc", false},
+		{"rtk git diff --ext abc", false},
+		{"rtk git show --textconv abc", false},
+		{"rtk git show --text abc", false},
+		{"rtk git show --no-ext-diff --no-textconv abc", true},
 		{"rtk rm -rf /", false},
 		{"rtk git diff\ntouch /tmp/x", false},
 	}
