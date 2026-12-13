@@ -2597,6 +2597,7 @@ const ProjectItem = memo(function ProjectItem({
 								// last leaf, so the rail's elbow ends on it.
 								<div className="sidebar-tree-item" data-tree-more="">
 									<ShowMoreRow
+										// oxlint-disable-next-line shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive
 										className={cn("px-2", TREE_ROW_HIT_CLASS)}
 										expanded={showAllSessions}
 										label={
@@ -2942,7 +2943,7 @@ function ScratchpadSection({
 					/>
 				) : null}
 				{showArchivedRow ? (
-					<button
+					<Pressable
 						type="button"
 						data-telemetry-id="sidebar.archived_sessions"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
@@ -2953,7 +2954,7 @@ function ScratchpadSection({
 						<Archive aria-hidden="true" className="size-icon-sm shrink-0" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
 						<span className="tabular-nums">{archivedCount}</span>
-					</button>
+					</Pressable>
 				) : null}
 			</SectionBody>
 		</div>
@@ -4183,7 +4184,7 @@ function ShowMoreRow({
 	// One button that relabels in place: the label flips in the same frame as
 	// the rows it reveals or hides, and keyboard focus stays on it.
 	return (
-		<button
+		<Pressable
 			aria-label={label}
 			className={cn(
 				SECTION_ROW_CLASS,
@@ -4196,7 +4197,7 @@ function ShowMoreRow({
 		>
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
-		</button>
+		</Pressable>
 	);
 }
 

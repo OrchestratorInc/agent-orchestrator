@@ -19,6 +19,7 @@ import { PRCommentComposer } from "./PRCommentComposer";
 import { PRMarkdown } from "./PRMarkdown";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 
 type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
@@ -101,6 +102,7 @@ export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boole
 	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
 	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-caption" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
+		// oxlint-disable-next-line ao/no-uppercase-labels -- a single-letter avatar initial, not a label
 		return <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold uppercase text-muted-foreground", box)}>{login.slice(0, 1)}</span>;
 	}
 	return (
@@ -132,9 +134,9 @@ export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }
 			</div>
 			{long ? (
 				<span className="mt-0.5 text-caption">
-					<button aria-controls={id} aria-expanded={open} className={showMoreClass} onClick={() => setOpen(!open)} type="button">
+					<Pressable aria-controls={id} aria-expanded={open} className={cn("text-center", showMoreClass)} onClick={() => setOpen(!open)} type="button">
 						{open ? t("inspector.showLess") : t("inspector.showMore")}
-					</button>
+					</Pressable>
 				</span>
 			) : null}
 		</div>
@@ -147,10 +149,10 @@ function Fold({ children, count, defaultOpen, label, testId }: { children: React
 	if (count === 0) return null;
 	return (
 		<section className="min-w-0 text-xs" data-testid={testId}>
-			<button aria-controls={open ? id : undefined} aria-expanded={open} className={foldHeaderClass} onClick={() => setOpen(!open)} type="button">
+			<Pressable aria-controls={open ? id : undefined} aria-expanded={open} className={cn("text-center", foldHeaderClass)} onClick={() => setOpen(!open)} type="button">
 				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 				<span>{label} · {count}</span>
-			</button>
+			</Pressable>
 			{open ? <div className="flex min-w-0 flex-col gap-2 pt-1" id={id}>{children}</div> : null}
 		</section>
 	);
