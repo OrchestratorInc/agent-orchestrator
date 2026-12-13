@@ -190,6 +190,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
 			RepoKey:           summaryRepoKey(row),
+			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 		})
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
@@ -1446,4 +1447,28 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	return m.projectFromRow(ctx, row), nil
+}
+
+// TrackerIntake returns a project's issue intake settings.
+func (m *Service) TrackerIntake(ctx context.Context, id domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	got, err := m.Get(ctx, id)
+	if err != nil || got.Project.Config == nil {
+		return domain.TrackerIntakeConfig{}, err
+	}
+	return got.Project.Config.TrackerIntake, nil
+}
+
+// SetTrackerIntake replaces a project's issue intake settings and keeps its other settings.
+func (m *Service) SetTrackerIntake(ctx context.Context, id domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	got, err := m.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	var cfg domain.ProjectConfig
+	if got.Project.Config != nil {
+		cfg = *got.Project.Config
+	}
+	cfg.TrackerIntake = intake
+	_, err = m.UpdateSettings(ctx, id, UpdateSettingsInput{DisplayName: got.Project.Name, Config: cfg})
+	return err
 }
