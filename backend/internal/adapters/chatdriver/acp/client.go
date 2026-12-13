@@ -1127,9 +1127,6 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
 		changed := c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
-		// Clients with the chat open read them again: a mode switched from
-		// another client, or by the agent, shows at once. An agent that sends
-		// the same set again (some do every turn) changes nothing to announce.
 		if changed && !c.historyReplayActive() {
 			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
 		}

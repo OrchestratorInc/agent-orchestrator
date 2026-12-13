@@ -144,9 +144,13 @@ export function useEffortSlider(choices: readonly EffortChoice[], onChoose: (val
 		show(next);
 		choose(next);
 	};
+	const sync = (next: number) => {
+		indexRef.current = next;
+		setIndex(next);
+	};
 	// The level kept from before the choices changed can point past them (a
 	// model with fewer levels, or none) until the effect above catches up; the
 	// slider stays mounted across model changes, so fall back to the chosen one.
 	const current = index < choices.length ? index : chosen;
-	return { index: current, label: current >= 0 ? choices[current].label : "Default", show, choose, pick };
+	return { index: current, chosen, label: current >= 0 ? choices[current].label : "Default", show, choose, pick, sync };
 }

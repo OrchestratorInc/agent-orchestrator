@@ -12,10 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// The agent's options live in the driver's memory: a new set it pushes (its
-// permission mode switched from another client, say) is announced, so the
-// controller can tell every client with the chat open to read them again. The
-// same set pushed again changes nothing and is not announced.
 func TestACPDriverAnnouncesPushedConfigOptions(t *testing.T) {
 	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default", "dontAsk")}}
 	driver := New(Config{

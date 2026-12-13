@@ -1,15 +1,6 @@
 import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel } from "../models/agent-model-choices";
 import { providerQualifiedChoice } from "../models/model-variants";
 
-/*
- * How AO reads the settings an agent advertises for a live chat (ACP session
- * config options): which is the model, the effort, Fast mode, a plan mode, the
- * permission modes, and what is left over. One copy, shared by the desktop's
- * turn settings bar and the mobile composer, so the two never read the same
- * catalog two ways.
- */
-
-/** One value offered by a select option. */
 export interface ConfigChoice {
 	value: string;
 	name: string;
@@ -25,7 +16,6 @@ export interface ConfigChoice {
 	hint?: string;
 }
 
-/** One provider-owned setting advertised for a live chat session. */
 export interface ConfigOption {
 	id: string;
 	name: string;
@@ -74,11 +64,7 @@ export function isThinkingToggle(option: ConfigOption): boolean {
 	return option.id === "thinking" && isOnOffSelect(option);
 }
 
-/**
- * A select that reads as an on/off: one choice is on and the other off
- * (Claude Code's Fast mode as On/Off, Cursor's as true/false). A third choice
- * (Auto) keeps it a select, or the switch could never pick it again.
- */
+// A third choice (Auto) keeps it a select, or a switch could never pick it again.
 export function isOnOffSelect(option: ConfigOption): boolean {
 	return option.type === "select" && option.choices.length === 2 && option.choices.some(choiceIsEnabled) && option.choices.some((choice) => !choiceIsEnabled(choice));
 }
@@ -101,11 +87,6 @@ export function choiceIsEnabled(choice: ConfigChoice | undefined): boolean {
 	return Boolean(choice && /(?:^|[\s_-])(on|enabled|true)(?:[\s_-]|$)/i.test(`${choice.name} ${choice.value}`));
 }
 
-/**
- * What turning an on/off setting on or off sends: a boolean option's state, or
- * the choice of a select that reads as on or off (Fast mode as On/Off). None
- * when the select has no such choice.
- */
 export function toggleValue(option: ConfigOption, enabled: boolean): ConfigOptionValue | undefined {
 	if (option.type === "boolean") return { enabled };
 	const next = option.choices.find((choice) => choiceIsEnabled(choice) === enabled);
@@ -228,12 +209,6 @@ export function resolveImplicitChoice<O extends ConfigOption>(option: O): O {
 	};
 }
 
-/**
- * Claude's Don't Ask: it refuses whatever is not already allowed and never
- * asks. AO has no mode for it, so it carries no permission mode, yet it is the
- * opposite of Manual, whose hand it would otherwise share: both clients give
- * it a mark of its own.
- */
 export function isDontAskChoice(choice: Pick<ConfigChoice, "name" | "value">): boolean {
 	return /^dont[\s_-]?ask$/i.test(choice.value.trim()) || /^don['’]?t ask$/i.test(choice.name.trim());
 }
@@ -424,12 +399,6 @@ export function claudeChoiceLabels(catalog: { id: string; displayName: string }[
 	return choiceModel && ((value: string, name?: string) => choiceModel(value, name)?.label);
 }
 
-/**
- * The options as a composer shows them: Antigravity's effort drawn out of its
- * model ids, and every model choice named as the agent's catalog names it
- * ("Opus 5.5", not "Claude Opus 5.5" or "opus"), under its provider, listed
- * once. `catalog` is the agent's model catalog, already named for display.
- */
 export function displayConfigOptions<O extends ConfigOption>(
 	options: O[],
 	harness: string | undefined,

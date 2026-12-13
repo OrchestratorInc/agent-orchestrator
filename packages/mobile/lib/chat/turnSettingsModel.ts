@@ -174,8 +174,8 @@ function sentValue(value: string | undefined): string | undefined {
  */
 function isPermissionModeOption(option: ChatConfigOption): boolean {
 	if (option.category !== "mode" && option.id !== "mode") return false;
-	return option.choices.some((choice) =>
-		![choice.value, choice.name].some((text) => /^(?:plan|agent|build)(?:[\s_-]mode)?$/i.test(text.trim())));
+	const execution = executionChoiceValues(option.choices);
+	return option.choices.some((choice) => !execution.has(choice.value));
 }
 
 /**
@@ -298,7 +298,10 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const modeOption = options.find((option) => isModeOption(option) && isPermissionModeOption(option));
 	if (modeOption) rows.push(providerRow(permissionModes(harness === "agy" ? shown.find((option) => option.id === modeOption.id) ?? modeOption : modeOption), "permissions", false));
 	// Plan, which the permission picker leaves out, is a switch of its own beside it, as desktop's Plan Mode.
-	if (grouped.executionMode && modeOption && isPlanBinary(grouped.executionMode)) rows.push(planModeRow(grouped.executionMode));
+	if (grouped.executionMode && modeOption && isPlanBinary(grouped.executionMode)) {
+		const saved = modeOption.choices.find((choice) => choice.permissionMode && choice.permissionMode === snapshot.settings.approvalMode && !isPlanChoice(choice));
+		rows.push(planModeRow(grouped.executionMode, saved?.value));
+	}
 	else if (grouped.executionMode && !modeOption) rows.push(providerRow(grouped.executionMode, "other", false));
 	// What is left: a second model or effort, and anything else the agent offers.
 	for (const option of [...otherModels, ...otherEfforts, ...grouped.extra]) rows.push(providerRow(option, "other", false));
@@ -481,12 +484,7 @@ function providerEffortRow(option: ChatConfigOption, sendAs = option.id): TurnSe
 	};
 }
 
-/**
- * An on/off the agent offers: a boolean option, or a select whose choices read
- * as on and off (Fast mode as On/Off, Cursor's thinking). Fast mode is told
- * apart from the rest, so the effort slider carries it as its bolt.
- */
-function planModeRow(option: ChatConfigOption): TurnSettingRow {
+function planModeRow(option: ChatConfigOption, savedOff?: string): TurnSettingRow {
 	const on = isPlanMode(option);
 	return {
 		id: `plan:${option.id}`,
@@ -494,7 +492,7 @@ function planModeRow(option: ChatConfigOption): TurnSettingRow {
 		value: on ? "On" : "Off",
 		kind: "boolean",
 		enabled: on,
-		toggle: { on: option.choices.find(isPlanChoice)?.value, off: option.choices.find((choice) => !isPlanChoice(choice))?.value },
+		toggle: { on: option.choices.find(isPlanChoice)?.value, off: savedOff ?? option.choices.find((choice) => !isPlanChoice(choice))?.value },
 		choices: [],
 		target: { kind: "option", optionId: option.id },
 		providerKind: "other",

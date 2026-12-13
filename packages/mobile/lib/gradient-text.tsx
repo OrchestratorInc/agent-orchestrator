@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View, type TextStyle } from "react-native";
+import { PixelRatio, Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedProps, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Mask, Rect, Stop, Text as SvgText } from "react-native-svg";
 import { ultraGradient } from "./tokens";
@@ -37,12 +37,13 @@ export function GradientText({ children, style, testID, paused = false }: { chil
 	}, [width, reduceMotion, sweep, paused]);
 	const band = useAnimatedProps(() => ({ x: sweep.value }));
 	const flat = StyleSheet.flatten(style);
-	const fontSize = flat.fontSize ?? 14;
-	const lineHeight = flat.lineHeight ?? fontSize * 1.25;
+	// Android's SVG text ignores the system text size that the measured Text follows.
+	const scale = Platform.OS === "android" ? PixelRatio.getFontScale() : 1;
+	const fontSize = (flat.fontSize ?? 14) * scale;
+	const lineHeight = flat.lineHeight ? flat.lineHeight * scale : fontSize * 1.25;
 
 	return (
 		<View testID={testID}>
-			{/* Sizes the gradient, and holds the text's place; never seen. */}
 			<Text style={[style, styles.measure]} numberOfLines={1} onLayout={(event) => setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
 				{children}
 			</Text>

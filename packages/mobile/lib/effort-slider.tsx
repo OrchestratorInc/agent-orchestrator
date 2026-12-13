@@ -80,7 +80,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const styles = useThemedStyles(makeStyles);
 	const reduceMotion = useReducedMotion();
 	const [width, setWidth] = useState(0);
-	const { index, label, show, choose, pick } = useEffortSlider(choices, onChoose, haptics.detent);
+	const { index, chosen, label, show, choose, pick, sync } = useEffortSlider(choices, onChoose, haptics.detent);
 	const count = choices.length;
 	// No wider than the screen leaves it, in from the sides by the card's pad
 	// and a gutter: a model with many levels would run the track off a narrow
@@ -114,14 +114,19 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const shown = useRef(Math.max(index, 0));
 	const midDrag = useRef(false);
 
-	// The level the finger was on when the levels changed under it (a model
-	// change mid-drag), so the release saves that level, not whatever the new
-	// list has at its index.
-	const dragValue = useRef<string>(undefined);
+	// Levels changed mid-drag: keep the level under the finger, or end the drag unsaved if it is gone.
+	const abandoned = useRef(false);
 	const lastKeys = useRef(keys);
 	useEffect(() => {
-		if (dragging.value && dragValue.current === undefined) dragValue.current = lastKeys.current[held.value];
+		const was = lastKeys.current[held.value];
 		lastKeys.current = keys;
+		if (!dragging.value || abandoned.current) return;
+		const moved = was === undefined ? -1 : keys.indexOf(was);
+		abandoned.current = moved < 0;
+		const at = moved >= 0 ? moved : Math.max(chosen, 0);
+		held.value = at;
+		shown.current = at;
+		sync(moved >= 0 ? moved : chosen);
 	}, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
 	useEffect(() => {
 		trackW.value = laidOut;
@@ -146,14 +151,18 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// in a window that holds no views yet, and a level that came in meanwhile
 	// moved a blob nothing drew: it opened on the first stop. Placed again as
 	// it shows.
+	// Reopened, it shows the owner's level again, not a pick the owner did not keep.
 	useEffect(() => {
 		if (!open || dragging.value) return;
+		shown.current = Math.max(chosen, 0);
+		held.value = shown.current;
+		sync(chosen);
 		blobX.value = stopX(shown.current);
 	}, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const onLevel = (stop: number) => {
 		midDrag.current = true;
-		dragValue.current = undefined;
+		abandoned.current = false;
 		shown.current = stop;
 		show(stop);
 	};
@@ -164,12 +173,10 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const onEnd = (stop: number) => {
 		if (gone.current) return;
 		midDrag.current = false;
-		const kept = dragValue.current === undefined ? -1 : keys.indexOf(dragValue.current);
-		dragValue.current = undefined;
-		if (kept >= 0 && kept !== stop) {
-			held.value = kept;
-			blobX.value = stopX(kept);
-			stop = kept;
+		if (abandoned.current) {
+			abandoned.current = false;
+			onRelease?.();
+			return;
 		}
 		shown.current = stop;
 		choose(stop);
@@ -423,7 +430,6 @@ function FastBolt({ on, toggle }: FastToggle) {
 	);
 }
 
-// The card's pad around the track.
 const CARD_PAD = space.xs;
 // The bolt's room, and the reach of a touch past it, to a full touch target.
 const BOLT = 32;
@@ -433,10 +439,8 @@ const BOLT_SLOP = 6;
 const ULTRA_SLOT = 50;
 // The Ultracode gradient as a native gradient, blue through purple to pink.
 const ULTRA_FILL = `linear-gradient(to right, ${ultraGradient.slice(0, 3).join(", ")})`;
-// The lit dots over the gradient: white, as the blob is.
 const ULTRA_DOT = "rgba(255, 255, 255, 0.85)";
 const ULTRA_PILL = 24;
-// Between Ultra and the bolt.
 const TOGGLE_GAP = space.sm;
 
 const makeStyles = (t: Theme) =>

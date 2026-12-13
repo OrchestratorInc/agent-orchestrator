@@ -196,7 +196,8 @@ export async function sendConversationMessage(
  * names the usage-limited turn a Resume hands over: the daemon puts that request
  * in the switch's handoff note, which leaves a failed turn out otherwise.
  */
-export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean; permissionMode?: ApprovalMode; resumeTurnId?: string };
+// `ultracode` stays on the phone: whether the switch asked for Ultracode, for a retry's completion.
+export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean; permissionMode?: ApprovalMode; resumeTurnId?: string; ultracode?: boolean };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request

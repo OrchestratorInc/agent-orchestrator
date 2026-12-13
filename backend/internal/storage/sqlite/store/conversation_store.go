@@ -2701,10 +2701,7 @@ func (s *Store) RecordThreadState(
 	return nil
 }
 
-// NoteConfigOptionsChanged records that the agent's own options changed (the
-// agent reported a new set, or one was set through the API). They live in
-// the driver's memory; bumping the conversation's revision is what lets the
-// change_log announce them to a phone or desktop with the chat open.
+// NoteConfigOptionsChanged bumps the revision the settings trigger announces.
 func (s *Store) NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()

@@ -364,8 +364,8 @@ export function useMobileConversation(
 	// Only the newest catalog load decides what shows: an older one that fails or
 	// lands late must not undo it. `ifMissing` waits on the one in flight.
 	const turnOptionsRequest = useRef(0);
-	// Counts the settings sync's reads of the options: only the newest is applied.
-	const turnOptionsSyncs = useRef(0);
+	// The settings sync's read in flight: a sync asked for meanwhile runs once it lands.
+	const turnOptionsSyncing = useRef<{ key: string; again: boolean } | undefined>(undefined);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	// Saves of this phone's own picks: how many are on their way, and how many
 	// have started, so a read that crossed one is not shown over it.
@@ -1036,12 +1036,19 @@ export function useMobileConversation(
 		async (id: string) => {
 			const pending = pendingSends.find((item) => item.id === id);
 			if (pending) {
+				const key = pendingKey;
+				const stillHere = sameVisit();
 				await deliver(pending);
-				// A switch's Ultracode, as its send asked for it (the prefix the composer added).
-				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: pending.typedDraft !== undefined } : {}) });
+				try {
+					stillHere();
+				} catch {
+					if (key) await clearPendingSend(key, id);
+					return;
+				}
+				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		},
-		[pendingSends, deliver],
+		[pendingSends, deliver, pendingKey, sameVisit],
 	);
 
 	const discardSend = useCallback(async (id: string) => {
@@ -1182,19 +1189,27 @@ export function useMobileConversation(
 		// The agent's options: only once this chat has a catalog of its own (the
 		// screen's load owns the first one), and only for the agent it was read for.
 		if (!turnOptionsLoaded.current) return;
+		if (turnOptionsSyncing.current?.key === cacheKey) {
+			turnOptionsSyncing.current.again = true;
+			return;
+		}
+		const syncing = { key: cacheKey, again: false };
+		turnOptionsSyncing.current = syncing;
 		const started = writes.started;
 		const request = turnOptionsRequest.current;
-		const sync = ++turnOptionsSyncs.current;
 		const harness = harnessRef.current;
 		void getConversationConfigOptions(cfg, sessionId).then((options) => {
 			if (!mounted.current || !options.length) return;
-			if (writes.open || writes.started !== started || request !== turnOptionsRequest.current || sync !== turnOptionsSyncs.current) return;
+			if (writes.open || writes.started !== started || request !== turnOptionsRequest.current) return;
 			if (harnessRef.current !== harness || cacheKeyRef.current !== cacheKey) return;
 			setCatalogHarness(harness);
 			setConfigOptions((old) => sameJson(old, options) ? old : options);
 			turnOptionsCache.set(cacheKey, { models, configOptions: options });
 			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
-		}, () => {});
+		}, () => {}).finally(() => {
+			if (turnOptionsSyncing.current === syncing) turnOptionsSyncing.current = undefined;
+			if (syncing.again && mounted.current) syncTurnSettingsRef.current();
+		});
 	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
 	syncTurnSettingsRef.current = syncTurnSettings;
 

@@ -126,7 +126,6 @@ export interface ApprovalModeLimits {
 	requested?: ApprovalMode;
 }
 
-// One copy, shared with the mobile app (packages/shared/chat/config-options).
 export { hasProviderPermissionMode, partitionConfigOptions } from "../../../../../packages/shared/chat/config-options";
 
 function setConfigToggle(
@@ -238,7 +237,6 @@ export function TurnSettingsBar({
 		})),
 		[harness, models],
 	);
-	// Named and folded as the mobile composer names them (packages/shared/chat/config-options).
 	const displayConfigOptions = useMemo(
 		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => AGY_APPROVAL_COPY[mode as ApprovalMode].label, settings.approvalMode),
 		[configOptions, harness, displayModels, settings.approvalMode],
@@ -1357,7 +1355,6 @@ function permissionLook(harness: string | undefined, mode: ApprovalMode): Approv
 	return mode === "default" ? "bypass-permissions" : mode === "accept-edits" ? "default" : mode;
 }
 
-/** `refuses`: Claude's Don't Ask, which refuses what is not allowed and so takes its own mark, not Manual's hand. */
 function permissionIcon(mode: ApprovalMode | undefined, refuses?: boolean): AppIcon {
 	if (refuses) return ShieldX;
 	if (mode === "bypass-permissions") return ShieldAlert;
@@ -1366,7 +1363,6 @@ function permissionIcon(mode: ApprovalMode | undefined, refuses?: boolean): AppI
 	return Hand;
 }
 
-/** An agent's own mode choice's icon: its AO mode's, or Don't Ask's own. */
 function modeChoiceIcon(choice: ChatConfigOption["choices"][number] | undefined): AppIcon {
 	return permissionIcon(choice?.permissionMode, Boolean(choice && !choice.permissionMode && isDontAskChoice(choice)));
 }
@@ -1382,7 +1378,6 @@ function PermissionRow({
 	onSelect,
 }: {
 	mode?: ApprovalMode;
-	/** An agent's mode that refuses what is not allowed (isDontAskChoice). */
 	refuses?: boolean;
 	title: string;
 	description?: string;

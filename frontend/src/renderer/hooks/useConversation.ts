@@ -166,29 +166,17 @@ export function conversationConfigOptionsQueryKey(sessionId: string, hostId?: st
 	return hostId ? (["remote-conversation-config-options", hostId, sessionId] as const) : (["conversation-config-options", sessionId] as const);
 }
 
-/** The key a pick of an agent option is saved under, while it is being saved. */
 export function conversationConfigOptionsWriteKey(sessionId: string, hostId?: string) {
 	return [...conversationConfigOptionsQueryKey(sessionId, hostId), "write"] as const;
 }
 
-/**
- * Whether a pick of this chat's agent options is being saved. A change event
- * then reads nothing: a read landing inside the save could put the old value
- * back (see useConversationConfigOptions), and the save's own answer brings
- * the new set.
- */
 export function conversationConfigOptionsWriting(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
 	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
 }
 
-// Chats whose options changed elsewhere while a pick of their own was being saved.
 const configOptionsChangedWhileWriting = new Set<string>();
 
-/**
- * Whether a change event reads this chat's options now. While a pick is being
- * saved it reads nothing, and the options are read once the save settles: its
- * answer can predate the other client's change.
- */
+// A read landing inside a save could restore the old value, so it waits for the save to settle.
 export function readConversationConfigOptionsNow(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
 	if (!conversationConfigOptionsWriting(queryClient, sessionId, hostId)) return true;
 	configOptionsChangedWhileWriting.add(JSON.stringify(conversationConfigOptionsQueryKey(sessionId, hostId)));

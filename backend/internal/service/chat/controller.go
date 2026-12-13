@@ -4298,7 +4298,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return c.applyMCPServers(ctx, event.MCPServers)
 
 	case ports.ChatEventConfigOptions:
-		return c.NoteConfigOptionsChanged(ctx, now)
+		if err := c.NoteConfigOptionsChanged(ctx, now); err != nil {
+			c.log.Warn("config options refresh hint not recorded", "session", c.sessionID, "error", err)
+		}
+		return nil
 
 	case ports.ChatEventCompacted:
 		// A fact about the conversation, emitted from a provider-owned turn that AO
@@ -4796,8 +4799,7 @@ func (c *Controller) applyThreadState(
 	return c.store.RecordThreadState(ctx, c.conversation.ID, state)
 }
 
-// NoteConfigOptionsChanged tells clients with the chat open that the agent's
-// own options changed, so they read them again (see the store's method).
+// NoteConfigOptionsChanged tells clients with the chat open to reread the agent's options.
 func (c *Controller) NoteConfigOptionsChanged(ctx context.Context, now time.Time) error {
 	return c.store.NoteConfigOptionsChanged(ctx, c.conversation.ID, now)
 }
