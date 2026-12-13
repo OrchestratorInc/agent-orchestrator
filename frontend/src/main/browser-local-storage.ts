@@ -1,3 +1,9 @@
+import type { CookiesSetDetails } from "electron";
+
+export type CookiePartitionKey = { topLevelSite: string; hasCrossSiteAncestor: boolean };
+
+export type SigninCookie = CookiesSetDetails & { partitionKey?: CookiePartitionKey };
+
 export type LocalStorageItem = { key: string; value: string };
 export type LocalStorageOrigin = { origin: string; items: LocalStorageItem[] };
 

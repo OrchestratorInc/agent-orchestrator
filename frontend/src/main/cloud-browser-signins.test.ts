@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
-import type { SigninCookie } from "./browser-profile-import";
+import type { SigninCookie } from "./browser-local-storage";
 import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
 
 vi.mock("electron", () => ({ ipcMain: {} }));

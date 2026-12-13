@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { BlockList, isIP } from "node:net";
 import { getDomain } from "tldts";
 import type { BrowserImportWarning } from "../shared/browser-profile-import";
-import type { CookiePartitionKey, SigninCookie } from "./browser-profile-import";
-import { storageBytes, type LocalStorageOrigin } from "./browser-local-storage";
+import { storageBytes, type CookiePartitionKey, type LocalStorageOrigin, type SigninCookie } from "./browser-local-storage";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 

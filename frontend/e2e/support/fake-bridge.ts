@@ -560,9 +560,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					pushFolderToRepository: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					previewFolderUpload: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					prepareBrowserSignins: async () => ({ token: "e2e", sites: [], warnings: [] }),
-					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
 					discardBrowserSignins: async () => undefined,
-					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
+					browserSigninsStatus: async () => ({ keepFromSessions: null }),
+					keepBrowserSignins: async ({ keep }: { keep: boolean }) => ({ keepFromSessions: keep, sessions: 0, failed: 0 }),
 					takePendingSignIn: async () => null,
 					localRegister: async () => {
 						throw new Error("local auth is unavailable in e2e");
@@ -1647,9 +1649,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					pushFolderToRepository: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					previewFolderUpload: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					prepareBrowserSignins: async () => ({ token: "e2e", sites: [], warnings: [] }),
-					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
 					discardBrowserSignins: async () => undefined,
-					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false }),
+					browserSigninsStatus: async () => ({ keepFromSessions: null }),
+					keepBrowserSignins: async ({ keep }: { keep: boolean }) => ({ keepFromSessions: keep, sessions: 0, failed: 0 }),
 					takePendingSignIn: async () => null,
 					localRegister: async () => {
 						throw new Error("local auth is unavailable in e2e");

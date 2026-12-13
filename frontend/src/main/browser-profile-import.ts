@@ -50,9 +50,11 @@ import {
 	firefoxStorageValue,
 	readLevelDB,
 	webOrigin,
+	type CookiePartitionKey,
 	type LevelDBFile,
 	type LocalStorageItem,
 	type LocalStorageOrigin,
+	type SigninCookie,
 } from "./browser-local-storage";
 import { BrowserHistoryStore, type BrowserHistoryEntry } from "./browser-history-store";
 import { BrowserProfileStore } from "./browser-profile-store";
@@ -105,10 +107,6 @@ type InternalDiscoveryOptions = {
 	sourceId?: string;
 	includeProtectedSource?: boolean;
 };
-
-export type CookiePartitionKey = { topLevelSite: string; hasCrossSiteAncestor: boolean };
-
-export type SigninCookie = CookiesSetDetails & { partitionKey?: CookiePartitionKey };
 
 type ImportedCookie = SigninCookie & {
 	dedupeKey: string;
