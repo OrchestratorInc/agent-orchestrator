@@ -409,8 +409,10 @@ func TestListIssuesTheSameStatementsForAnySessionCount(t *testing.T) {
 		t.Fatalf("a list of %d sessions runs %d statements and a list of %d runs %d; want the same number",
 			len(settledShapes()), small, 8*len(settledShapes()), large)
 	}
-	if large > 8 {
-		t.Fatalf("a list read runs %d statements, want at most 8", large)
+	// One batched read each, whatever the count: the board's newest report
+	// claims and subagent activity are the newest two.
+	if large > 9 {
+		t.Fatalf("a list read runs %d statements, want at most 9", large)
 	}
 	t.Logf("a list read runs %d SQL statements for %d and for %d sessions", large, len(settledShapes()), 8*len(settledShapes()))
 }
