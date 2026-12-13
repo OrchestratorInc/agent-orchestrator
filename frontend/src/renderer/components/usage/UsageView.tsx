@@ -169,7 +169,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 					<div className="flex min-h-control-md items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
 							{views.map((value) => (
-								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => setTab(value)}>
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
 									{t(`usage.view.${value}`)}
 								</Button>
 							))}
