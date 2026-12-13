@@ -384,6 +384,8 @@ export type UiState = {
 	openOrchestratorOnProjectClick: boolean;
 	/** The one-time notice introducing the project-click-to-orchestrator default has been resolved. */
 	projectClickOrchestratorNoticeSeen: boolean;
+	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
+	archiveOnMergeNoticeSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -403,6 +405,9 @@ export type UiState = {
 	// One-time project-click behavior change notice is showing; transient shell notices wait.
 	projectClickOrchestratorNoticeOpen: boolean;
 	setProjectClickOrchestratorNoticeOpen: (open: boolean) => void;
+	// One-time archive-on-merge behavior change notice is showing; transient shell notices wait.
+	archiveOnMergeNoticeOpen: boolean;
+	setArchiveOnMergeNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -493,6 +498,7 @@ export type UiState = {
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
+	markArchiveOnMergeNoticeSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -628,6 +634,7 @@ const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
+export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -854,6 +861,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
+	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -864,6 +872,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
 	projectClickOrchestratorNoticeOpen: false,
 	setProjectClickOrchestratorNoticeOpen: (open) => set({ projectClickOrchestratorNoticeOpen: open }),
+	archiveOnMergeNoticeOpen: false,
+	setArchiveOnMergeNoticeOpen: (open) => set({ archiveOnMergeNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -1054,6 +1064,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
 		}
 		set({ projectClickOrchestratorNoticeSeen: true });
+	},
+	markArchiveOnMergeNoticeSeen: () => {
+		try {
+			getLocalStorage()?.setItem(archiveOnMergeNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
+		set({ archiveOnMergeNoticeSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
