@@ -65,9 +65,15 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	// A paused session wakes for a shown file it has not read, once per pause.
 	const paused = cloudLifecycleStage(session) === "paused";
 	const wokeRef = useRef("");
-	if (!paused && wokeRef.current === session.id) wokeRef.current = "";
 	const wakeAttemptRef = useRef(0);
 	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
+	if (!paused) {
+		if (wokeRef.current) {
+			wokeRef.current = "";
+			wakeAttemptRef.current += 1;
+		}
+		if (wakeFailure) setWakeFailure(undefined);
+	}
 	const wakeError = paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
 	const wakeForFile = useCallback(() => {
 		if (!orgId || !paused || wokeRef.current === session.id) return;

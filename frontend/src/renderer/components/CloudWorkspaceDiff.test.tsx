@@ -63,6 +63,25 @@ describe("Cloud workspace compatibility exports", () => {
 		view.rerender(<CloudFileContentPane annotation={annotation} path="README.md" session={{ ...paused, runtimeConnected: true, cloud: { ...paused.cloud!, desiredState: "running", observedState: "running" } }} />);
 		expect(screen.queryByText("Could not wake")).not.toBeInTheDocument();
 		expect(screen.getByText("cloud content")).toBeInTheDocument();
+		view.rerender(<CloudFileContentPane annotation={annotation} path="README.md" session={paused} />);
+		expect(screen.queryByText("Could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("cloud content")).toBeInTheDocument();
+	});
+
+	it("ignores a wake refused after the session left the pause, and wakes again in the next pause", async () => {
+		let refuse: (error: unknown) => void = () => {};
+		client.resumeSession.mockReset().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue({});
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const running: WorkspaceSession = { ...paused, runtimeConnected: true, cloud: { ...paused.cloud!, desiredState: "running", observedState: "running" } };
+		const view = render(<CloudFileContentPane annotation={annotation} path="README.md" session={paused} />);
+		act(() => contentProps.mock.lastCall?.[0].onNeedsData());
+		view.rerender(<CloudFileContentPane annotation={annotation} path="README.md" session={running} />);
+		await act(async () => { refuse(new Error("Late refusal")); await Promise.resolve(); });
+		view.rerender(<CloudFileContentPane annotation={annotation} path="README.md" session={paused} />);
+		expect(screen.queryByText("Late refusal")).not.toBeInTheDocument();
+		expect(screen.getByText("cloud content")).toBeInTheDocument();
+		await act(async () => { contentProps.mock.lastCall?.[0].onNeedsData(); await Promise.resolve(); });
+		expect(client.resumeSession).toHaveBeenCalledTimes(2);
 	});
 
 	it("keeps the dirty-state callback stable across parent renders", () => {
