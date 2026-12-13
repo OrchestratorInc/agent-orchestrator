@@ -2817,6 +2817,8 @@ export function CloudSessionChatSurface({
 	const planHeld = planHoldsOpenWake(cloud);
 	useEffect(() => setWakeError(undefined), [session.id]);
 	const preWokeRef = useRef("");
+	const shownSessionRef = useRef(session.id);
+	shownSessionRef.current = session.id;
 	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
 	// Opening a paused session only to read it does not wake it: typing does, once per pause.
 	const preWake = useCallback((text: string) => {
@@ -2824,10 +2826,10 @@ export function CloudSessionChatSurface({
 		preWokeRef.current = session.id;
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
-			if (!(error instanceof CloudCpError) || preWokeRef.current !== wakingId) return;
+			if (!(error instanceof CloudCpError)) return;
 			// A session deleted under this view says so, and a plan's usage limit
 			// shows in the limit nudge.
-			if (error.code === "SESSION_TERMINATED") setWakeError(error);
+			if (error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
 			const pause = planPauseFromRefusal(error);
 			if (pause) setWakePlanPause({ sessionId: wakingId, pause });
 		});

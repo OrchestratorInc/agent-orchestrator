@@ -3699,6 +3699,33 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 	});
 
+	it("drops a deleted-session refusal that lands after another session is shown", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset();
+		let refuse: (error: unknown) => void = () => {};
+		cloudMocks.resumeSession.mockReset().mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = { ...session, runtimeConnected: false, cloud: { orgId: "org-1" } };
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={paused} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...paused, id: "session-2" }} />
+			</QueryClientProvider>,
+		);
+		await act(async () => {
+			refuse(new CloudCpError("This session was deleted. Restore it to continue.", { status: 409, code: "SESSION_TERMINATED" }));
+			await Promise.resolve();
+		});
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
+	});
+
 	it("shows provider models and sends the selected model and effort with the next turn", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: "codex-test", displayName: "Codex Test", default: true, efforts: ["low", "high"] }] });
