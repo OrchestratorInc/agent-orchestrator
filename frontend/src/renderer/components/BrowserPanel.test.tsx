@@ -789,6 +789,15 @@ describe("BrowserPanel", () => {
 		writeText.mockRestore();
 	});
 
+	it("labels a remote session's tab that this Mac's browser serves", async () => {
+		const list = vi.spyOn(window.ao!.remotes, "list").mockResolvedValue([
+			{ hostId: "h_workbox", label: "Build VM", url: "https://vm.example", lend: { browser: true, state: "connected" } },
+		]);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+		expect(await screen.findByText("Runs on this Mac · used by Build VM")).toBeInTheDocument();
+		list.mockRestore();
+	});
+
 	it("keeps a remote session's localhost page in the Browser and copies its address as shown", async () => {
 		const url = "http://localhost:5173/app";
 		hookState.navState = { ...hookState.navState, url };

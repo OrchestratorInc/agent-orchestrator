@@ -967,6 +967,10 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
+func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
+}
+
 func (f *fakeSessionLifecycle) SendWithClientMessageID(_ context.Context, _ domain.SessionID, message, clientMessageID string) error {
 	f.sends = append(f.sends, clientMessageID+":"+message)
 	return nil
@@ -1018,6 +1022,7 @@ func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 }
 
 func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) HibernateIdleSubagents(context.Context) error    { return nil }
 func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
 func (*fakeSessionLifecycle) RefreshStaleChats(context.Context, time.Duration) error {
 	return nil
