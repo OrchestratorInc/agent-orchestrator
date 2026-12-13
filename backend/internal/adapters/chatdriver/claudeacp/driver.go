@@ -613,14 +613,11 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-// runningAsRoot is replaced in tests.
 var runningAsRoot = agentruntime.RunningAsRoot
 
 func claudeSessionMode(permission ports.PermissionMode) string {
 	permission = ports.NormalizePermissionMode(permission)
 	if permission == ports.PermissionModeBypassPermissions && runningAsRoot() {
-		// Claude Code refuses bypassPermissions under root; stay consistent
-		// with the terminal launch path.
 		slog.Warn(agentruntime.ClaudeRootDowngradeNotice)
 		permission = ports.PermissionModeAcceptEdits
 	}

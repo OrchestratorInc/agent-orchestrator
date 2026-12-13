@@ -409,6 +409,4 @@ func TestClaudePermissionArgsDowngradesBypassForRoot(t *testing.T) {
 	}
 }
 
-// Existing cases assert Full access flags; keep them independent of the user
-// running the tests.
 func init() { geteuid = func() int { return 1000 } }

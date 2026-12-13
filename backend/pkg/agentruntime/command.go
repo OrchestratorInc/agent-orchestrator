@@ -183,24 +183,15 @@ func PermissionPolicyForMode(mode SessionMode) PermissionPolicy {
 	}
 }
 
-// geteuid reports the effective user id; tests replace it so the root case runs
-// without real root.
 var geteuid = os.Geteuid
 
-// RunningAsRoot reports whether this process has the root effective user. It is
-// always false on platforms without Unix user ids (Geteuid returns -1).
+// RunningAsRoot reports whether the effective user is root.
 func RunningAsRoot() bool { return geteuid() == 0 }
 
-// ClaudeRootDowngradeNotice explains why a Full access Claude launch runs in
-// accept-edits mode instead.
+// ClaudeRootDowngradeNotice is logged when Full access becomes accept-edits.
 const ClaudeRootDowngradeNotice = "Full access is unavailable when the agent runs as root: Claude Code refuses bypassPermissions under root/sudo, so this session uses accept-edits instead."
 
-// ClaudeEffectivePolicy returns the policy a Claude launch can actually use.
-// Claude Code exits at startup when bypassPermissions is requested as root
-// unless IS_SANDBOX=1 is set; AO does not set that variable because it cannot
-// tell a real sandbox from a root host, so a root Full access launch is
-// downgraded to accept-edits. downgraded reports that change so callers can
-// tell the user.
+// ClaudeEffectivePolicy downgrades Full access to accept-edits under root.
 func ClaudeEffectivePolicy(policy PermissionPolicy) (effective PermissionPolicy, downgraded bool) {
 	normalized := NormalizePermissionPolicy(policy)
 	if normalized == PermissionBypassPermissions && RunningAsRoot() {
@@ -209,8 +200,7 @@ func ClaudeEffectivePolicy(policy PermissionPolicy) (effective PermissionPolicy,
 	return normalized, false
 }
 
-// ClaudePermissionArgs maps AO policy onto Claude Code flags. Full access under
-// a root user maps to accept-edits (see ClaudeEffectivePolicy).
+// ClaudePermissionArgs maps AO policy onto Claude Code flags.
 func ClaudePermissionArgs(policy PermissionPolicy) []string {
 	policy, downgraded := ClaudeEffectivePolicy(policy)
 	if downgraded {
