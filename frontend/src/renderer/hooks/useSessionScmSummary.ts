@@ -55,6 +55,27 @@ export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string
 	};
 }
 
+type SessionScmSummaryData = { prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] };
+
+/**
+ * The session's PR summary if something already read it, without watching
+ * or fetching: for a grid of many archived cards, where a live hook per card
+ * (settings, a cloud event listener, a query observer) costs more than the
+ * summaries, which no longer change.
+ */
+export function cachedSessionPRSummaries(
+	queryClient: QueryClient,
+	session: { id: string; hostId?: string; cloud?: { orgId?: string } },
+): SessionPRSummary[] | undefined {
+	const orgId = session.cloud?.orgId;
+	if (!orgId) return queryClient.getQueryData<SessionScmSummaryData>(sessionScmSummaryQueryKey(session.id, session.hostId))?.prs;
+	// A Cloud summary is keyed by the control plane's URL as well.
+	for (const [key, data] of queryClient.getQueriesData<SessionScmSummaryData>({ queryKey: ["cloud-session-scm-summary"] })) {
+		if (data && key[2] === orgId && key[3] === session.id) return data.prs;
+	}
+	return undefined;
+}
+
 /** How long the SCM events a Cloud session's stream delivers are folded into one refresh. */
 export const CLOUD_SCM_REFRESH_DELAY_MS = 500;
 

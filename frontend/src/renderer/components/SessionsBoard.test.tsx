@@ -1666,6 +1666,34 @@ describe("SessionsBoard", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+	it("renames an archived session from the grid's one right-click menu, for the card it opened on", async () => {
+		const user = userEvent.setup();
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				terminatedSession({ updatedAt: "2026-01-02T00:00:00Z" }),
+				terminatedSession({ id: "s-other", title: "other worker", branch: "ao/other", prs: [] }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		const archive = await expandArchive();
+		fireEvent.contextMenu(within(archive).getByText("other worker"));
+		await user.click(await screen.findByRole("menuitem", { name: "Rename other worker" }));
+		const dialog = await screen.findByRole("dialog", { name: "Rename other worker" });
+		const input = within(dialog).getByRole("textbox", { name: "Rename other worker" });
+		await user.clear(input);
+		await user.type(input, "renamed worker");
+		await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
+			params: { path: { sessionId: "s-other" } },
+			body: { displayName: "renamed worker" },
+		}));
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
 	it("ignores restore completion after the archive closes", async () => {
 		let finishRestore: ((value: { data: Record<string, never> }) => void) | undefined;
 		postMock.mockReturnValueOnce(

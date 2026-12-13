@@ -8,6 +8,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type FocusEvent,
 	type KeyboardEvent,
 	type MouseEvent,
 	type PointerEvent,
@@ -33,10 +34,13 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isMacPlatform } from "../lib/platform";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { CloseButton } from "./ui/close-button";
-import { ArchivedSessionCardAdapter, DeleteArchivedSessionDialog } from "./SessionsBoardAdapters";
+import { ArchiveGridCard, DeleteArchivedSessionDialog, SessionRenameDialog } from "./SessionsBoardAdapters";
+import { SessionContextMenuItems } from "./SessionContextMenuItems";
 import { CommandBar, CommandDialog, CommandFooter, CommandShortcut, commandInputClassName } from "./ui/command";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
 
 const isMac = isMacPlatform();
 const MOD_KEY = isMac ? "⌘" : "Ctrl";
@@ -56,6 +60,8 @@ const IDLE_LIMIT = 120;
  * goes on, so no single update mounts the whole archive.
  */
 const MAX_MOUNT_PER_MOVE = 96;
+/** How long the pointer rests on a card before its menu's data is read. */
+const MENU_PREFETCH_DELAY = 100;
 /** What Tab can reach inside a card: its own buttons and links. */
 const CARD_CONTROLS = "a[href], button:not(:disabled), input:not(:disabled), [tabindex]";
 
@@ -134,6 +140,10 @@ export function SessionArchiveModal({
 	const [restoreErrors, setRestoreErrors] = useState<Record<string, string>>({});
 	const [restoreUnavailableSession, setRestoreUnavailableSession] = useState<WorkspaceSession | undefined>();
 	const [deleteTarget, setDeleteTarget] = useState<WorkspaceSession | undefined>();
+	const [renameTarget, setRenameTarget] = useState<WorkspaceSession | undefined>();
+	// The grid's one right-click menu, for the card it was opened on.
+	const [menuSession, setMenuSession] = useState<WorkspaceSession | undefined>();
+	const menuPrefetchRef = useRef<{ id?: string; timer?: ReturnType<typeof setTimeout> }>({});
 	const restoreGenerationRef = useRef(0);
 	const resetKeyRef = useRef(resetKey);
 	resetKeyRef.current = resetKey;
@@ -165,6 +175,7 @@ export function SessionArchiveModal({
 		setRestoreErrors({});
 		setRestoreUnavailableSession(undefined);
 		setDeleteTarget(undefined);
+		setRenameTarget(undefined);
 		restoreGenerationRef.current += 1;
 	}, [requestId, resetKey]);
 
@@ -178,6 +189,7 @@ export function SessionArchiveModal({
 
 	useEffect(() => () => {
 		restoreGenerationRef.current += 1;
+		clearTimeout(menuPrefetchRef.current.timer);
 	}, []);
 
 	// Built only while open: the board re-renders on every workspace poll.
@@ -260,12 +272,12 @@ export function SessionArchiveModal({
 	// focus then falls to the page or the dialog itself, and typing would stop
 	// reaching the search. Hand it back to the field.
 	useEffect(() => {
-		if (!open || deleteTarget || restoreUnavailableSession) return;
+		if (!open || deleteTarget || renameTarget || restoreUnavailableSession) return;
 		const body = bodyRef.current;
 		const focused = document.activeElement;
 		if (!body) return;
 		if (!focused || focused === document.body || (focused !== body && focused.contains(body))) inputRef.current?.focus();
-	}, [deleteTarget, open, restoreUnavailableSession, shown]);
+	}, [deleteTarget, open, renameTarget, restoreUnavailableSession, shown]);
 
 	const openSession = (session: WorkspaceSession) => {
 		onOpenChange(false);
@@ -415,15 +427,47 @@ export function SessionArchiveModal({
 		if (fromCard && plain && event.key.length === 1 && event.key !== " ") input?.focus();
 	};
 
+	/** The mounted card an event landed on, if any. */
+	const cardSessionAt = (target: EventTarget, grid: HTMLElement) => {
+		if (!(target instanceof Element) || !grid.contains(target)) return undefined;
+		const sessionId = target.closest<HTMLElement>("[data-archive-session]")?.dataset.archiveSession;
+		return sessionId ? shownRef.current.find((session) => session.id === sessionId) : undefined;
+	};
+
+	// The card menu opens on its final rows: its data is read when the pointer
+	// rests on a card, or at once on a press or focus.
+	const prefetchMenu = (session: WorkspaceSession | undefined) => {
+		if (session) prefetchEditorHandoffState(queryClient, session);
+	};
+	const prefetchMenuOnRest = (session: WorkspaceSession | undefined) => {
+		const pending = menuPrefetchRef.current;
+		if (pending.id === session?.id) return;
+		clearTimeout(pending.timer);
+		menuPrefetchRef.current = session
+			? { id: session.id, timer: setTimeout(() => prefetchMenu(session), MENU_PREFETCH_DELAY) }
+			: {};
+	};
+
+	const onGridContextMenu = (event: MouseEvent<HTMLElement>) => {
+		const session = cardSessionAt(event.target, event.currentTarget);
+		// Only a card has a menu; the gaps between them have none.
+		if (!session) {
+			event.preventDefault();
+			return;
+		}
+		prefetchMenu(session);
+		setMenuSession(session);
+	};
+
 	const onGridPointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const last = pointerRef.current;
 		if (last && last.x === event.clientX && last.y === event.clientY) return;
 		pointerRef.current = { x: event.clientX, y: event.clientY };
-		if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
-		const sessionId = event.target.closest<HTMLElement>("[data-archive-session]")?.dataset.archiveSession;
-		if (!sessionId || sessionId === activeSession?.id) return;
-		const position = shown.findIndex((session) => session.id === sessionId);
-		if (position >= 0) setActive({ id: sessionId, index: position });
+		const session = cardSessionAt(event.target, event.currentTarget);
+		prefetchMenuOnRest(session);
+		if (!session || session.id === activeSession?.id) return;
+		const position = shown.findIndex((candidate) => candidate.id === session.id);
+		if (position >= 0) setActive({ id: session.id, index: position });
 	};
 
 	// A press on a card's body (not its controls) keeps focus in the search, so
@@ -503,29 +547,43 @@ export function SessionArchiveModal({
 						{/* Always full height, however few cards there are, so the modal
 						    keeps one size while searching. A row is as tall as its tallest
 						    card, and every card in it fills that height. */}
-						<div
-							aria-label={t("shell.archivedSessions")}
-							className="grid grid-cols-[repeat(auto-fill,minmax(min(17rem,calc((100%-1rem)/3)),1fr))] gap-2"
-							id={listboxId}
-							onMouseDown={onGridMouseDown}
-							onPointerMove={onGridPointerMove}
-							ref={gridRef}
-							role="grid"
-						>
-							{shown.map((session) => (
-								<ArchiveCardCell
-									key={session.id}
-									actions={actions}
-									active={session.id === activeSession?.id}
-									deletable={canDelete(session)}
-									id={cellId(session)}
-									restoreDisabled={!restoreAvailable}
-									restoreError={restoreErrors[session.id]}
-									restoring={restoringSessionId === session.id}
-									session={session}
-								/>
-							))}
-						</div>
+						{/* One right-click menu for the whole grid, for the card it opened
+						    on: a menu per card cost every card its own menu root. */}
+						<ContextMenu>
+							<ContextMenuTrigger asChild onContextMenu={onGridContextMenu}>
+								<div
+									aria-label={t("shell.archivedSessions")}
+									className="grid grid-cols-[repeat(auto-fill,minmax(min(17rem,calc((100%-1rem)/3)),1fr))] gap-2"
+									id={listboxId}
+									onFocusCapture={(event: FocusEvent<HTMLDivElement>) => prefetchMenu(cardSessionAt(event.target, event.currentTarget))}
+									onMouseDown={onGridMouseDown}
+									onPointerDownCapture={(event) => prefetchMenu(cardSessionAt(event.target, event.currentTarget))}
+									onPointerLeave={() => prefetchMenuOnRest(undefined)}
+									onPointerMove={onGridPointerMove}
+									ref={gridRef}
+									role="grid"
+								>
+									{shown.map((session) => (
+										<ArchiveCardCell
+											key={session.id}
+											actions={actions}
+											active={session.id === activeSession?.id}
+											deletable={canDelete(session)}
+											id={cellId(session)}
+											restoreDisabled={!restoreAvailable}
+											restoreError={restoreErrors[session.id]}
+											restoring={restoringSessionId === session.id}
+											session={session}
+										/>
+									))}
+								</div>
+							</ContextMenuTrigger>
+							{menuSession ? (
+								<ContextMenuContent className="w-48">
+									<SessionContextMenuItems onRename={() => setRenameTarget(menuSession)} session={menuSession} />
+								</ContextMenuContent>
+							) : null}
+						</ContextMenu>
 					</div>
 					<CommandFooter aria-hidden="true">
 						<FooterHint keys={["←↑↓→"]} label={t("command.navigate")} />
@@ -547,6 +605,15 @@ export function SessionArchiveModal({
 					}}
 					open={true}
 					session={deleteTarget}
+				/>
+			) : null}
+			{renameTarget ? (
+				<SessionRenameDialog
+					onOpenChange={(next) => {
+						if (!next) setRenameTarget(undefined);
+					}}
+					open={true}
+					session={renameTarget}
 				/>
 			) : null}
 			{restoreUnavailableSession ? (
@@ -597,6 +664,10 @@ const ArchiveCardCell = memo(function ArchiveCardCell({
 	restoring: boolean;
 	session: WorkspaceSession;
 }) {
+	// The card's buttons take their tooltips once it has been selected, where the
+	// pointer or Tab can reach them, and keep them; the rest stay bare.
+	const [tooltips, setTooltips] = useState(active);
+	if (active && !tooltips) setTooltips(true);
 	return (
 		// A grid, not a listbox: each card holds its own buttons and links. Each
 		// card is a row of one cell, so a column change never regroups (and
@@ -605,7 +676,7 @@ const ArchiveCardCell = memo(function ArchiveCardCell({
 			<div
 				aria-label={session.title}
 				aria-selected={active}
-				// The card, inside its context-menu trigger, fills the row's height.
+				// The card fills the row's height.
 				className="h-full rounded-lg [&>div]:h-full"
 				data-archive-session={session.id}
 				data-testid="session-archive-card"
@@ -615,10 +686,7 @@ const ArchiveCardCell = memo(function ArchiveCardCell({
 				onFocus={() => actions.select(session)}
 				role="gridcell"
 			>
-				<ArchivedSessionCardAdapter
-					compact
-					hidePullRequestProgress
-					hideTerminatedStatus
+				<ArchiveGridCard
 					isRestoreDisabled={restoreDisabled}
 					isRestoring={restoring}
 					onDelete={deletable ? () => actions.requestDelete(session) : undefined}
@@ -630,6 +698,7 @@ const ArchiveCardCell = memo(function ArchiveCardCell({
 					restoreError={restoreError}
 					selected={active}
 					session={session}
+					tooltips={tooltips}
 				/>
 			</div>
 		</div>
