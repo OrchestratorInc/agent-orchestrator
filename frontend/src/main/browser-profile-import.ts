@@ -1,4 +1,5 @@
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { isUtf8 } from "node:buffer";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -75,6 +76,7 @@ type BrowserDescriptor = {
 	family: BrowserFamily;
 	roots: (context: DiscoveryContext) => string[];
 	chromiumKeychainNames?: string[];
+	chromiumSecretApplications?: string[];
 };
 
 type DiscoveryContext = {
@@ -161,6 +163,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Google Chrome",
 		family: "chromium",
 		chromiumKeychainNames: ["Chrome", "Google Chrome"],
+		chromiumSecretApplications: ["chrome"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Google", "Chrome", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Google", "Chrome")],
@@ -172,6 +175,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Microsoft Edge",
 		family: "chromium",
 		chromiumKeychainNames: ["Microsoft Edge"],
+		chromiumSecretApplications: ["microsoft-edge", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Microsoft", "Edge", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Microsoft Edge")],
@@ -183,6 +187,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Brave",
 		family: "chromium",
 		chromiumKeychainNames: ["Brave", "Brave Browser"],
+		chromiumSecretApplications: ["brave", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "BraveSoftware", "Brave-Browser", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "BraveSoftware", "Brave-Browser")],
@@ -194,6 +199,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Chromium",
 		family: "chromium",
 		chromiumKeychainNames: ["Chromium"],
+		chromiumSecretApplications: ["chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Chromium", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Chromium")],
@@ -205,6 +211,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Vivaldi",
 		family: "chromium",
 		chromiumKeychainNames: ["Vivaldi"],
+		chromiumSecretApplications: ["vivaldi", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Vivaldi", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Vivaldi")],
@@ -574,14 +581,10 @@ async function hasImportableDatabase(
 
 function cookieCapability(
 	family: BrowserFamily,
-	platform: NodeJS.Platform,
 ): { support: BrowserImportSource["cookieSupport"]; reason: BrowserImportCookieSupportReason } {
 	if (family === "firefox") return { support: "supported", reason: "firefox-plaintext" };
 	if (family === "safari") return { support: "supported", reason: "safari-plaintext" };
-	return {
-		support: "partial",
-		reason: platform === "linux" ? "chromium-encryption-unsupported" : "chromium-encryption-partial",
-	};
+	return { support: "partial", reason: "chromium-encryption-partial" };
 }
 
 export class BrowserProfileImportService {
@@ -654,7 +657,7 @@ export class BrowserProfileImportService {
 				if (!root) continue;
 				const publicSourceId = opaqueSourceId(`${descriptor.id}:source`, root);
 				if (options.sourceId && publicSourceId !== options.sourceId) continue;
-				const capability = cookieCapability(descriptor.family, this.context.platform);
+				const capability = cookieCapability(descriptor.family);
 				if (descriptor.family === "safari" && !options.includeProtectedSource) {
 					sources.push({
 						descriptor,
@@ -1908,6 +1911,7 @@ class ChromiumCookieDecryptor {
 	private constructor(
 		private readonly platform: NodeJS.Platform,
 		private readonly key: Buffer | null,
+		private readonly linuxKeys: Buffer[] = [],
 	) {}
 
 	static async create(source: InternalSource, platform: NodeJS.Platform, signal: AbortSignal): Promise<ChromiumCookieDecryptor> {
@@ -1928,6 +1932,13 @@ class ChromiumCookieDecryptor {
 		if (platform === "darwin") {
 			return new ChromiumCookieDecryptor(platform, await readMacChromiumPassword(source.descriptor.chromiumKeychainNames ?? [], signal));
 		}
+		if (platform === "linux") {
+			const stored = await readLinuxChromiumPassword(source.descriptor.chromiumSecretApplications ?? [], signal);
+			return new ChromiumCookieDecryptor(platform, linuxChromiumKey("peanuts"), [
+				...(stored ? [linuxChromiumKey(stored)] : []),
+				linuxChromiumKey(""),
+			]);
+		}
 		return new ChromiumCookieDecryptor(platform, null);
 	}
 
@@ -1935,6 +1946,7 @@ class ChromiumCookieDecryptor {
 		if (encrypted.length === 0 || !this.key) return null;
 		if (this.platform === "win32") return decryptWindowsChromiumCookie(encrypted, this.key, host);
 		if (this.platform === "darwin") return decryptMacChromiumCookie(encrypted, this.key, host);
+		if (this.platform === "linux") return decryptLinuxChromiumCookie(encrypted, { v10: this.key, v11: this.linuxKeys }, host);
 		return null;
 	}
 }
@@ -1996,6 +2008,49 @@ function decryptMacChromiumCookie(encrypted: Buffer, password: Buffer, host: str
 	} catch {
 		return null;
 	}
+}
+
+export function linuxChromiumKey(password: string): Buffer {
+	return pbkdf2Sync(password, "saltysalt", 1, 16, "sha1");
+}
+
+export function decryptLinuxChromiumCookie(encrypted: Buffer, keys: { v10: Buffer; v11: Buffer[] }, host: string): string | null {
+	const prefix = encrypted.subarray(0, 3).toString();
+	for (const key of prefix === "v10" ? [keys.v10] : prefix === "v11" ? keys.v11 : []) {
+		const value = decryptChromiumCBC(encrypted, key, host);
+		if (value !== null) return value;
+	}
+	return null;
+}
+
+function decryptChromiumCBC(encrypted: Buffer, key: Buffer, host: string): string | null {
+	try {
+		const decipher = createDecipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
+		const value = stripChromiumCookieHostDigest(Buffer.concat([decipher.update(encrypted.subarray(3)), decipher.final()]), host);
+		return isUtf8(value) ? value.toString("utf8") : null;
+	} catch {
+		return null;
+	}
+}
+
+export async function readLinuxChromiumPassword(
+	applications: string[],
+	signal: AbortSignal,
+	run: typeof execFileAsync = execFileAsync,
+): Promise<string | null> {
+	for (const application of applications) {
+		try {
+			const { stdout } = await run("secret-tool", ["lookup", "application", application], {
+				timeout: 60_000, maxBuffer: 16 * 1024, signal,
+			});
+			const password = stdout.trim();
+			if (password) return password;
+		} catch (error) {
+			throwIfImportAborted(signal);
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		}
+	}
+	return null;
 }
 
 function stripChromiumCookieHostDigest(plaintext: Buffer, host: string): Buffer {

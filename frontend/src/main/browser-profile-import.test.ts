@@ -7,11 +7,45 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserHistoryStore } from "./browser-history-store";
-import { BrowserProfileImportService, decryptWindowsChromiumCookie, readMacChromiumPassword } from "./browser-profile-import";
+import {
+	BrowserProfileImportService,
+	decryptLinuxChromiumCookie,
+	decryptWindowsChromiumCookie,
+	linuxChromiumKey,
+	readLinuxChromiumPassword,
+	readMacChromiumPassword,
+} from "./browser-profile-import";
 import { BrowserProfileStore } from "./browser-profile-store";
 import { BROWSER_PROFILE_MAX_COUNT } from "../shared/browser-profiles";
 
 const temporaryDirectories: string[] = [];
+
+describe("Linux Chromium cookies", () => {
+	const encrypt = (prefix: string, password: string, plaintext: Buffer) => {
+		const cipher = createCipheriv("aes-128-cbc", linuxChromiumKey(password), Buffer.alloc(16, 0x20));
+		return Buffer.concat([Buffer.from(prefix), cipher.update(plaintext), cipher.final()]);
+	};
+
+	it("decrypts v10 with the built-in key and v11 with the keyring's, or an empty one", () => {
+		const host = ".example.com";
+		const digest = createHash("sha256").update(host).digest();
+		const keys = { v10: linuxChromiumKey("peanuts"), v11: [linuxChromiumKey("from-keyring"), linuxChromiumKey("")] };
+		expect(decryptLinuxChromiumCookie(encrypt("v10", "peanuts", Buffer.concat([digest, Buffer.from("plain")])), keys, host)).toBe("plain");
+		expect(decryptLinuxChromiumCookie(encrypt("v11", "from-keyring", Buffer.from("keyring")), keys, host)).toBe("keyring");
+		expect(decryptLinuxChromiumCookie(encrypt("v11", "", Buffer.from("empty")), keys, host)).toBe("empty");
+		expect(decryptLinuxChromiumCookie(encrypt("v11", "other", Buffer.from("nope")), keys, host)).toBeNull();
+	});
+
+	it("asks the keyring for each name in turn and gives up quietly without secret-tool", async () => {
+		const signal = new AbortController().signal;
+		const run = vi.fn().mockRejectedValueOnce({ code: 1 }).mockResolvedValueOnce({ stdout: "secret\n" });
+		await expect(readLinuxChromiumPassword(["brave", "chromium"], signal, run as never)).resolves.toBe("secret");
+		expect(run.mock.calls.map((call) => call[1])).toEqual([["lookup", "application", "brave"], ["lookup", "application", "chromium"]]);
+		const missing = vi.fn().mockRejectedValue({ code: "ENOENT" });
+		await expect(readLinuxChromiumPassword(["chrome", "chromium"], signal, missing as never)).resolves.toBeNull();
+		expect(missing).toHaveBeenCalledTimes(1);
+	});
+});
 
 describe("macOS import credentials", () => {
 	it("allows time for the prompt and only falls back for a missing item", async () => {
