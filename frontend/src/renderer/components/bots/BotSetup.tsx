@@ -362,7 +362,7 @@ function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode
 		// Each setup line is a response of its own, so each has the face, as the bot's replies do.
 		return (
 			<div className="flex items-start gap-2" {...rest}>
-				<span className="flex w-5 shrink-0 justify-center pt-2.5"><BotMascot color={bot.color} size="sm" /></span>
+				<span className="flex w-5 shrink-0 justify-center self-end"><BotMascot color={bot.color} size="sm" /></span>
 				<p className={REPLY_BUBBLE_CLASS}>{children}</p>
 			</div>
 		);

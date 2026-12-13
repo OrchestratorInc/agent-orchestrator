@@ -47,24 +47,28 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
 
 /**
- * The subagents a turn launched, in a bubbles chat (a bot's) with a Subagents
- * panel: the bot says it in a reply bubble, "I started a subagent: A." A name
- * opens that child in the panel.
+ * The subagents a turn launched, in a bubbles chat (a bot's): the bot says it in
+ * a reply bubble, "I started a subagent: A." Where the chat has a Subagents
+ * panel, a name opens that child there.
  */
 export function SubagentsBubble({ launches, harness, onOpen }: {
 	launches: ConversationActivity[];
 	/** Whose agents these are, for the mark. */
 	harness?: string;
-	onOpen: (launchId: string) => void;
+	onOpen?: (launchId: string) => void;
 }) {
 	const { t } = useTranslation();
 	const names = useMemo(
 		() => launches.map((launch) => (
 			<span key={launch.id}>
 				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
-				<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
-					{readSubagent(launch, [], false).title}
-				</button>
+				{onOpen ? (
+					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</button>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
 			</span>
 		)),
 		[launches, harness, onOpen],

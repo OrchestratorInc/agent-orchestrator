@@ -6248,6 +6248,8 @@
 	"bots.working.web": "온라인에서 찾아보는 중",
 	"bots.working.waiting": "세션을 기다리는 중",
 	"bots.working.working": "작업 중",
+	"chat.newMessages": "새 메시지",
+	"chat.delivered": "전송됨",
 	"orchestratorView.pageTitle": "이 오케스트레이터에게 무엇을 맡길까요?",
 	"bots.repos.trayAdd": "저장소",
 	"bots.agent": "에이전트",

@@ -27,6 +27,8 @@ export type BotChatReaderProps = {
 	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
 	sideChatContainer?: HTMLDivElement | null;
 	onSideChatsChange?: (state: SideChatsState) => void;
+	/** Opens the rail's Files tab on what changed. */
+	onOpenFiles?: () => void;
 };
 
 /**
@@ -35,7 +37,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	return (
@@ -60,6 +62,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							onRevealSubagents={onRevealSubagents}
 							sideChatContainer={sideChatContainer}
 							onSideChatsChange={onSideChatsChange}
+							onOpenFiles={onOpenFiles}
 							timelineStart={timelineStart}
 							// An open setup question shows even while older messages are still unread.
 							timelineStartWithOlder={setupActive}

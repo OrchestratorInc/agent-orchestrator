@@ -4584,14 +4584,110 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* In a chat drawn as bubbles each side's bubble is rounder, with one tight
-   corner at the top on its own side: left for the agent, right for the user. */
+   corner on its own side: bottom left for the agent, top right for the user. */
 .chat-reply-bubble {
-	border-radius: 4px 16px 16px 16px;
+	border-radius: 16px 16px 16px 4px;
 }
 
 [data-bubble-turn] .cursor-chat-human-message,
 [data-orchestrator-v2-intro] .cursor-chat-human-message {
 	border-radius: 16px 4px 16px 16px;
+}
+
+/* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
+.chat-agent-card {
+	border-radius: 16px;
+	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	transition: background var(--duration-fast) var(--ease-out);
+}
+
+.chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-bg-elevated) 92%, black);
+}
+
+.chat-agent-card-tile {
+	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
+}
+
+:root[data-theme="light"] .chat-agent-card {
+	background: var(--color-raised);
+}
+
+:root[data-theme="light"] .chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-raised) 92%, black);
+}
+
+/* "Delivered" under a message just sent: it shows for a moment and goes, taking no room. */
+.chat-delivered {
+	opacity: 0;
+	animation: chat-delivered 2.4s ease-out 0.25s both;
+}
+
+@keyframes chat-delivered {
+	0% {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+	12%,
+	75% {
+		opacity: 1;
+		transform: none;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+/* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
+.bot-typing-enter {
+	transform-origin: 0 100%;
+	animation: bot-typing-in 260ms var(--ease-out) both;
+}
+
+@keyframes bot-typing-in {
+	from {
+		opacity: 0;
+		transform: scale(0.9);
+	}
+}
+
+/* The dots a bot shows while it has nothing to say yet: each lifts in turn. */
+.bot-typing-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 9999px;
+	background: currentColor;
+	opacity: 0.35;
+	animation: bot-typing-dot-lift 1.2s ease-in-out infinite;
+}
+
+.bot-typing-dot:nth-child(2) {
+	animation-delay: 0.16s;
+}
+
+.bot-typing-dot:nth-child(3) {
+	animation-delay: 0.32s;
+}
+
+@keyframes bot-typing-dot-lift {
+	0%,
+	60%,
+	100% {
+		opacity: 0.35;
+		transform: translateY(0);
+	}
+	30% {
+		opacity: 1;
+		transform: translateY(-2px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chat-delivered,
+	.bot-typing-enter,
+	.bot-typing-dot {
+		animation: none;
+	}
 }
 
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the

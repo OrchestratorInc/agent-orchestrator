@@ -1466,6 +1466,12 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
+export const FirstNewMessage = createContext<string | undefined>(undefined);
+/** The user's messages that show the time above them (a chat drawn as bubbles). */
+export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
+
+
 /**
  * The commands the turn ran, in order, for a bubbles chat: a command the reply
  * names shows whether it passed when the agent ran that same command.
@@ -1512,6 +1518,18 @@ export const BotEraLook = createContext<{ face: ReactNode; bubbles: boolean } | 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
+}
+
+const dayWords = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+/** The line above a message that opens a new stretch of a chat: "Today 20:30". */
+export function formatDayStamp(iso: string, now = new Date()): string {
+	const parsed = new Date(iso);
+	if (Number.isNaN(parsed.getTime())) return "";
+	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
+	if (daysAgo < 0 || daysAgo > 1) return `${dateFormatter.format(parsed)} ${timeFormatter.format(parsed)}`;
+	const day = dayWords.format(-daysAgo, "day");
+	return `${day.charAt(0).toUpperCase()}${day.slice(1)} ${timeFormatter.format(parsed)}`;
 }
 
 export function formatMessageTimestamp(iso: string, now = new Date()): string {
@@ -1710,6 +1728,10 @@ export function HumanMessage({
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
+	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
+	// A message just sent says so for a moment, then the word goes.
+	const delivered = bubbleChat && animateIn && !queued && !editing;
+	const { t } = useTranslation();
 	const messageActions = (
 		<>
 			<MessageTimestamp createdAt={message.createdAt} />
@@ -1743,6 +1765,11 @@ export function HumanMessage({
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
+			{timeStamped ? (
+				<time className="self-center pb-2 text-caption tabular-nums text-passive" dateTime={message.createdAt} data-message-time-stamp="">
+					{formatDayStamp(message.createdAt)}
+				</time>
+			) : null}
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
 			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
@@ -1846,6 +1873,11 @@ export function HumanMessage({
 					) : null}
 				</>
 			)}
+			{delivered ? (
+				<span className="chat-delivered pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive" data-message-delivered="">
+					{t("chat.delivered")}
+				</span>
+			) : null}
 			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
@@ -2052,6 +2084,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
 	const face = useContext(LiveWorkingMarkOverride);
 	const leadReply = useContext(BubbleLeadReply);
+	const firstNew = useContext(FirstNewMessage) === message.id;
+	const { t } = useTranslation();
 	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
@@ -2085,9 +2119,16 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
+			{firstNew ? (
+				<div role="separator" className="chat-live-label flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
+					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+					{t("chat.newMessages")}
+					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+				</div>
+			) : null}
 			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
 			{faceSlot ? (
-				<span className="flex w-5 shrink-0 justify-center pt-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
+				<span className="flex w-5 shrink-0 justify-center self-end" data-bubble-face={leadReply === message.id ? "" : undefined}>
 					{leadReply === message.id ? face : null}
 				</span>
 			) : null}
@@ -2104,6 +2145,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
+						// A part that appears while the reply is being written grows in; one read from history is just there.
 						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.

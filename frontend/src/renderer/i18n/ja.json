@@ -6248,6 +6248,8 @@
 	"bots.working.web": "ネットで調べています",
 	"bots.working.waiting": "セッションを待っています",
 	"bots.working.working": "作業しています",
+	"chat.newMessages": "新着メッセージ",
+	"chat.delivered": "配信済み",
 	"orchestratorView.pageTitle": "このオーケストレーターに何を任せますか？",
 	"bots.repos.trayAdd": "リポジトリ",
 	"bots.agent": "エージェント",
