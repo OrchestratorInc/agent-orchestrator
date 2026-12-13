@@ -209,8 +209,10 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 				const target = await scope(orgId);
 				const body = await exported();
 				if (started !== generation) throw superseded();
-				const result = await call(target, "PUT", body);
+				// Consent is recorded before any value leaves: Cloud never holds connectors this desktop does not
+				// know it sends, and a failed upload stays on and is retried by resync.
 				await setState(target.id, true, false);
+				const result = await call(target, "PUT", body);
 				sent.set(target.id, hashOf(body));
 				return result;
 			});

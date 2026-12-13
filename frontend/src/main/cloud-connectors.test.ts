@@ -157,6 +157,16 @@ describe("cloud connectors", () => {
 		expect(calls).toHaveLength(4);
 	});
 
+	it("records consent before uploading, so a failed upload stays on and is retried", async () => {
+		let refuse = true;
+		const { connectors, calls } = setup({ refuse: () => refuse });
+		await expect(connectors.sync(ORG)).rejects.toThrow(/refused/);
+		expect(await connectors.status(ORG)).toEqual({ sending: true, removalPending: false });
+		refuse = false;
+		expect(await connectors.resync()).toBe(true);
+		expect(calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
+	});
+
 	it("refuses a sender outside the app window", async () => {
 		const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 		registerCloudConnectorsIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
