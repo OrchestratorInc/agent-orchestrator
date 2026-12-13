@@ -2871,15 +2871,37 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 
 	// A review AO's reviewer posted carries its marker before the pass records
 	// its id; a person's review on the same PR is not held back by the pass.
+	// An unmarked review from the PR author, whose account the reviewer posts
+	// with, waits for the pass and is reported held meanwhile.
 	m, st, msg = setup(true)
 	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
-	st.reviews["pr1"] = append(st.reviews["pr1"], domain.PullRequestReview{ID: "r6", Author: "owner", State: domain.ReviewNone,
-		Body: "findings\n\n" + domain.ReviewRunMarker("run-9"), SubmittedAt: after, AutoInjectReview: true})
+	st.reviews["pr1"] = append(st.reviews["pr1"],
+		domain.PullRequestReview{ID: "r6", Author: "owner", State: domain.ReviewNone,
+			Body: "findings\n\n" + domain.ReviewRunMarker("run-9"), SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r7", Author: "owner", State: domain.ReviewNone,
+			Body: "unmarked findings", SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r8", Author: "alice", State: domain.ReviewNone,
+			Body: "please rename it", SubmittedAt: after, AutoInjectReview: true})
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 || !strings.HasPrefix(msg.msgs[0], "A review comment from @owner") || strings.Contains(strings.Join(msg.msgs, ""), "findings") {
-		t.Fatalf("want the person's review and comment during a pass, not AO's marked review: %v", msg.msgs)
+	if len(msg.msgs) != 2 || !strings.HasPrefix(msg.msgs[0], "A review comment from @alice") || strings.Contains(strings.Join(msg.msgs, ""), "findings") {
+		t.Fatalf("want alice's review and bob's comment during a pass, not the author's: %v", msg.msgs)
+	}
+	if !m.HasHeldFeedback("pr1") {
+		t.Fatal("the author's review held for the pass was not reported held")
+	}
+	// The pass records r7 as its review: the author's own review goes out and
+	// AO's does not.
+	st.runs[len(st.runs)-1] = domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "r7"}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 3 || !strings.HasPrefix(msg.msgs[2], "A review comment from @owner") || strings.Contains(msg.msgs[2], "findings") {
+		t.Fatalf("after the pass want only the owner's review added: %v", msg.msgs)
+	}
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("feedback still held after the pass recorded its review")
 	}
 
 	// A session waiting on input holds the feedback and reports it held until

@@ -216,6 +216,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	ident := prIdentity(o)
 	var nudges []pendingNudge
 	var ciPolicyErr, discussionErr error
+	var discussionHeld bool
 	// The observation facts every SCM feedback nudge carries to its send.
 	var base feedbackFacts
 	if scm != nil {
@@ -311,8 +312,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		// Deferred like the CI policy error, so a failed discussion read cannot
 		// hold back the nudges already queued.
-		feedback, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
-		discussionErr = err
+		feedback, held, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
+		discussionErr, discussionHeld = err, held
 		for _, n := range feedback {
 			if ident != "your PR" {
 				n.msg = strings.Replace(n.msg, "your PR", ident, 1)
@@ -388,10 +389,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
-		m.setHeldFeedback(o.URL, m.discussionDue(ctx, o.URL, nudges))
+		m.setHeldFeedback(o.URL, discussionHeld || m.discussionDue(ctx, o.URL, nudges))
 		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
 	} else {
-		m.setHeldFeedback(o.URL, false)
+		m.setHeldFeedback(o.URL, discussionHeld)
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"

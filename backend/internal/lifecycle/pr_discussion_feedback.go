@@ -34,9 +34,11 @@ const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply o
 // sent again. Bots, feedback from before the session
 // started, AO's reviewer's reviews and the session's own writing are skipped. Locally the worker posts
 // as the PR author with no mark of its own, so the author's conversation
-// comments are skipped; the author's comment-only reviews are kept.
-func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.SessionRecord, prURL, prAuthor string, reviews []domain.PullRequestReview) ([]pendingNudge, error) {
-	var out []pendingNudge
+// comments are skipped; the author's comment-only reviews are kept, except
+// that an unmarked one waits while AO's reviewer, which posts as the author,
+// has a pass running on the PR: it may be that pass's review, posted directly
+// before the pass records its id. held reports such a review.
+func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.SessionRecord, prURL, prAuthor string, reviews []domain.PullRequestReview) (out []pendingNudge, held bool, err error) {
 	var commented []domain.PullRequestReview
 	for _, review := range reviews {
 		if review.State == domain.ReviewNone && review.AutoInjectReview && !review.SubmittedAt.Before(rec.CreatedAt) &&
@@ -45,12 +47,17 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 		}
 	}
 	if len(commented) > 0 {
-		own, err := m.aoReviewIDs(ctx, rec.ID, prURL)
+		own, passRunning, err := m.aoReviewIDs(ctx, rec.ID, prURL)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		author := normalizeCommentAuthor(prAuthor)
 		for _, review := range commented {
 			if domain.HasReviewRunMarker(review.Body) || own.matches(review) {
+				continue
+			}
+			if passRunning && (author == "" || normalizeCommentAuthor(review.Author) == author) {
+				held = true
 				continue
 			}
 			sig := feedbackBodySignature(review.Body)
@@ -63,14 +70,14 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 	}
 	reader, ok := m.store.(prDetailsReader)
 	if !ok || !rec.AutoInjectReview {
-		return out, nil
+		return out, held, nil
 	}
 	details, found, err := reader.GetPRDetails(ctx, prURL)
 	if err != nil {
-		return out, errors.Errorf("load conversation comments for %s: %w", prURL, err)
+		return out, held, errors.Errorf("load conversation comments for %s: %w", prURL, err)
 	}
 	if !found {
-		return out, nil
+		return out, held, nil
 	}
 	author := normalizeCommentAuthor(prAuthor)
 	for _, comment := range details.Conversation {
@@ -85,7 +92,7 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 			fb: feedbackFacts{eventAt: comment.CreatedAt}, discussion: true,
 		})
 	}
-	return out, nil
+	return out, held, nil
 }
 
 // discussionDue reports whether a needs-input hold is about to drop discussion
@@ -116,8 +123,8 @@ func (m *Manager) setHeldFeedback(prURL string, held bool) {
 }
 
 // HasHeldFeedback reports whether the last observation of prURL held back a
-// conversation comment or comment-only review because the session needed
-// input. Nothing else on the PR has to change for it to be sent later, so the
+// conversation comment or comment-only review, because the session needed
+// input or AO's review pass on the PR had not recorded its review yet. Nothing else on the PR has to change for it to be sent later, so the
 // SCM observer keeps running the lifecycle for the PR until this clears.
 func (m *Manager) HasHeldFeedback(prURL string) bool {
 	m.mu.Lock()
@@ -126,24 +133,30 @@ func (m *Manager) HasHeldFeedback(prURL string) bool {
 }
 
 // aoReviewIDs returns the GitHub reviews AO's reviewer recorded posting on
-// prURL for this worker. Reviews it posts now also carry its marker, which
-// covers one observed before the pass records its id.
-func (m *Manager) aoReviewIDs(ctx context.Context, id domain.SessionID, prURL string) (aoReviews, error) {
+// prURL for this worker, and whether a pass on it is still running. Reviews
+// it posts carry its marker when the reviewer keeps it.
+func (m *Manager) aoReviewIDs(ctx context.Context, id domain.SessionID, prURL string) (aoReviews, bool, error) {
 	lister, ok := m.store.(reviewRunLister)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	runs, err := lister.ListReviewRunsBySession(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var own aoReviews
+	running := false
 	for _, run := range runs {
-		if run.PRURL == prURL && run.GithubReviewID != "" {
+		if run.PRURL != prURL {
+			continue
+		}
+		if run.GithubReviewID != "" {
 			own = append(own, run.GithubReviewID)
+		} else if run.Status.IsActive() {
+			running = true
 		}
 	}
-	return own, nil
+	return own, running, nil
 }
 
 type aoReviews []string
