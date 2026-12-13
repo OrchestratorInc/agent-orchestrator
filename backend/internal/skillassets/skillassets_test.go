@@ -166,7 +166,9 @@ func TestEmbeddedSetupGuidanceStartsOrchestratorAndHandsOffInApp(t *testing.T) {
 		"Resume one marked `[exited]`",
 		"ao project set-config <project-id> --default-branch <branch>",
 		"ao session resume-agent <id>",
-		"do not give them `ao` commands to run",
+		"give them an `ao` command only when `command -v ao` finds one",
+		"run `ao skills install`",
+		"Run `ao login`",
 		"ao://sessions/{project-id}/{session-id}",
 	} {
 		if !strings.Contains(text, required) {

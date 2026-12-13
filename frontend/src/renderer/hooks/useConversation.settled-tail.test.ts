@@ -125,7 +125,7 @@ const paths = {
 	},
 	local: {
 		key: conversationQueryKey("s1"),
-		query: { afterSequence: 3, limit: 30, settledThrough: 5, settledDigest: SETTLED_DIGEST },
+		query: { afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 5, settledDigest: SETTLED_DIGEST },
 		async refresh(client: QueryClient): Promise<Outcome> {
 			return (await refreshLocalConversationTail(client, "s1")) ? "merged" : "full read";
 		},

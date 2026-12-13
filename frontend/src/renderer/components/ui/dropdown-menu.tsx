@@ -270,3 +270,67 @@ export function DropdownMenuSubContent({
 		</DropdownMenuPrimitive.Portal>
 	);
 }
+
+/**
+ * A view choice as a small block: a muted label, then the options side by
+ * side as segments in a track that spans the row, the chosen one filled. The
+ * segments are the menu's own radio items, so arrow keys reach them and Enter
+ * picks one; callers keep the menu open with
+ * `onSelect={(event) => event.preventDefault()}` on each.
+ *
+ * Corners nest: the track is as wide as a menu row and takes the row's corner
+ * (`--radius-menu-track`), and each segment sits 3px inside it and takes that
+ * corner less 3px (`--radius-menu-segment`).
+ */
+export function DropdownMenuSegmentedRow({
+	label,
+	value,
+	onValueChange,
+	children,
+	className,
+	...props
+}: {
+	label: string;
+	value: string;
+	onValueChange: (value: string) => void;
+	children: React.ReactNode;
+	className?: string;
+} & Omit<React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>, "value" | "onValueChange" | "children">) {
+	return (
+		<div className={cn("flex flex-col gap-1 pb-0.5 pt-1", className)}>
+			<span aria-hidden="true" className="truncate px-2 text-xs text-muted-foreground">
+				{label}
+			</span>
+			<DropdownMenuPrimitive.RadioGroup
+				aria-label={label}
+				className="flex min-w-0 gap-0.5 rounded-(--radius-menu-track) bg-foreground/5 p-0.75"
+				onValueChange={onValueChange}
+				value={value}
+				{...props}
+			>
+				{children}
+			</DropdownMenuPrimitive.RadioGroup>
+		</div>
+	);
+}
+
+/** One option in a `DropdownMenuSegmentedRow`. */
+export function DropdownMenuSegment({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+	return (
+		<DropdownMenuPrimitive.RadioItem
+			className={cn(
+				// ! throughout: Interface v2's menu rules give every radio row 4px of
+				// padding on a 20px line, the row's corner, full-strength text and a
+				// 12% highlight, none of which fit a segment.
+				"flex h-6 min-w-0 flex-1 cursor-default select-none items-center justify-center truncate rounded-(--radius-menu-segment)! px-1.5 py-0! text-xs leading-6! text-muted-foreground! outline-none",
+				// Hover or arrow keys tint a segment; the chosen one is filled, and
+				// filled a step further while focused, so focus always shows without
+				// an outline (the app's global focus rules strip those).
+				"data-[highlighted]:bg-foreground/6! data-[highlighted]:text-foreground!",
+				"data-[state=checked]:bg-foreground/12! data-[state=checked]:text-foreground! data-[state=checked]:data-[highlighted]:bg-foreground/16!",
+				className,
+			)}
+			{...props}
+		/>
+	);
+}

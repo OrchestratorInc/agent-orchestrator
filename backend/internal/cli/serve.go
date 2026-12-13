@@ -118,7 +118,7 @@ func newServeCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&opts.port, "port", 0, "Loopback port for a new daemon (default: AO_PORT, else 3001)")
 	cmd.Flags().BoolVar(&opts.foreground, "foreground", false, "Run (or watch) the daemon in this process until no daemon is left")
 	cmd.Flags().BoolVar(&opts.background, "background", false, "Start the daemon in the background and return once it is ready (the default)")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultServeReadyTimeout, "How long to wait for a background or booting daemon to become ready (a --foreground in-process daemon starts without a deadline)")
 	return cmd
 }

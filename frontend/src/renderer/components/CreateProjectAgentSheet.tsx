@@ -1,3 +1,4 @@
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import {
 	canSubmitProjectSetup,
 	ProjectSetupFormView,
@@ -5,7 +6,6 @@ import {
 } from "@aoagents/product-ui";
 import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
-import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, TriangleAlert, X, type AppIcon } from "@/components/app-icons";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { components } from "../../api/schema";
@@ -184,117 +184,116 @@ export function CreateProjectAgentSheet({
 	if (isBusy) return null;
 
 	return (
-		<Dialog.Root
+		<Dialog
 			open={open && !settingsOpen}
 			onOpenChange={(next) => {
 				if (isBusy) return;
 				onOpenChange(next);
 			}}
 		>
-			<Dialog.Portal>
-				<Dialog.Content
-					className={cn("fixed left-1/2 top-1/2 z-overlay w-dialog-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}
-				>
-					<ProjectSetupHeaderView
-						CloseButton={ProjectSheetCloseButton}
-						Description={Dialog.Description}
-						Title={Dialog.Title}
-						closeIcon={<X className="size-icon-md" aria-hidden="true" />}
-						closeLabel={t("createProject.closeAgents")}
-						disabled={isBusy}
-						leadingAction={
-							displayedOnBack.current ? (
-								<Button
-									type="button"
-									variant="secondary"
-									size="icon"
-									aria-label={t("createProject.cloneBackToDetails")}
-									disabled={isBusy}
-								onClick={displayedOnBack.current}
-								>
-									<ChevronLeft className="size-icon-md" aria-hidden="true" />
-								</Button>
-							) : undefined
-						}
-						path={path ?? ""}
-						showPath={false}
-						title={
-							kind === "workspace"
-								? t("createProject.setupWorkspace")
-								: t("createProject.setupProject")
-						}
-					/>
-					{preparedClonePath ? <p className="px-4 pt-3 text-label text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
-					<ProjectSetupFormView
-						alert={
-							sheetError
-								? {
-										...sheetError,
-										icon: (
-											<TriangleAlert
-												className={
-													sheetError.tone === "warning"
-														? "mt-0.5 size-icon-sm shrink-0 text-warning"
-														: "mt-0.5 size-icon-sm shrink-0 text-destructive"
-												}
-												aria-hidden="true"
-											/>
-										),
-									}
-								: null
-						}
-						canSubmit={canSubmit}
-						intakeControl={
-							intakeVisible ? (
-								<IntakeFields
-									form={intake}
-									onChange={(patch) => setIntake((f) => ({ ...f, ...patch }))}
-									compact
-									controlClassName="agents-sheet-control"
-									labelClassName="agents-sheet-label"
-								/>
-							) : null
-						}
-						onSubmit={() =>
-							void onSubmit({ trackerIntake: intakeVisible ? buildIntake(intake) : undefined })
-						}
-						setupNotice={
-							repositorySetupNeeded
-								? { message: t("createProject.gitSetupNotice"), warning: repositorySetupWarning }
-								: null
-						}
-						actions={
+			<DialogContent showCloseButton={false} overlay={false}
+				className={cn("w-dialog-lg overflow-hidden p-0 gap-0 max-w-none", shake && "modal-shake")}
+			>
+				<ProjectSetupHeaderView
+					CloseButton={ProjectSheetCloseButton}
+					Description={DialogDescription}
+					Title={DialogTitle}
+					closeIcon={<X className="size-icon-md" aria-hidden="true" />}
+					closeLabel={t("createProject.closeAgents")}
+					disabled={isBusy}
+					leadingAction={
+						displayedOnBack.current ? (
 							<Button
-								type="submit"
-								variant="primary"
-								disabled={!canSubmit}
-								className={cn(
-									"gap-2",
-									(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
-								)}
+								type="button"
+								variant="secondary"
+								size="icon"
+								aria-label={t("createProject.cloneBackToDetails")}
+								disabled={isBusy}
+							onClick={displayedOnBack.current}
 							>
-								{
-									preparedClonePath && error && !isBusy ? t("createProject.cloneRetrySetup") : isInitializing
-										? t("createProject.settingUp")
-										: isCreating
-											? action === "clone"
-												? t("createProject.cloning")
-												: t("createProject.creating")
-											: action === "clone"
-												? t("createProject.clone")
-												: kind === "workspace"
-													? t("createProject.createWorkspaceAndStart")
-													: t("createProject.createAndStart")
-								}
+								<ChevronLeft className="size-icon-md" aria-hidden="true" />
 							</Button>
-						}
-					/>
-					{onKeepCheckout ? <div className="px-4 pb-4"><Button type="button" variant="secondary" disabled={isBusy} onClick={onKeepCheckout}>{t("createProject.cloneKeepCheckout")}</Button></div> : null}
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+						) : undefined
+					}
+					path={path ?? ""}
+					showPath={false}
+					title={
+						kind === "workspace"
+							? t("createProject.setupWorkspace")
+							: t("createProject.setupProject")
+					}
+				/>
+				{preparedClonePath ? <p className="px-4 pt-3 text-label text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
+				<ProjectSetupFormView
+					alert={
+						sheetError
+							? {
+									...sheetError,
+									icon: (
+										<TriangleAlert
+											className={
+												sheetError.tone === "warning"
+													? "mt-0.5 size-icon-sm shrink-0 text-warning"
+													: "mt-0.5 size-icon-sm shrink-0 text-destructive"
+											}
+											aria-hidden="true"
+										/>
+									),
+								}
+							: null
+					}
+					canSubmit={canSubmit}
+					intakeControl={
+						intakeVisible ? (
+							<IntakeFields
+								form={intake}
+								onChange={(patch) => setIntake((f) => ({ ...f, ...patch }))}
+								compact
+								controlClassName="agents-sheet-control"
+								labelClassName="agents-sheet-label"
+							/>
+						) : null
+					}
+					onSubmit={() =>
+						void onSubmit({ trackerIntake: intakeVisible ? buildIntake(intake) : undefined })
+					}
+					setupNotice={
+						repositorySetupNeeded
+							? { message: t("createProject.gitSetupNotice"), warning: repositorySetupWarning }
+							: null
+					}
+					actions={
+						<Button
+							type="submit"
+							variant="primary"
+							disabled={!canSubmit}
+							className={cn(
+								"gap-2",
+								(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
+							)}
+						>
+							{
+								preparedClonePath && error && !isBusy ? t("createProject.cloneRetrySetup") : isInitializing
+									? t("createProject.settingUp")
+									: isCreating
+										? action === "clone"
+											? t("createProject.cloning")
+											: t("createProject.creating")
+										: action === "clone"
+											? t("createProject.clone")
+											: kind === "workspace"
+												? t("createProject.createWorkspaceAndStart")
+												: t("createProject.createAndStart")
+							}
+						</Button>
+					}
+				/>
+				{onKeepCheckout ? <div className="px-4 pb-4"><Button type="button" variant="secondary" disabled={isBusy} onClick={onKeepCheckout}>{t("createProject.cloneKeepCheckout")}</Button></div> : null}
+			</DialogContent>
+		</Dialog>
 	);
 }
+
 
 function ProjectSheetCloseButton({
 	children,
@@ -306,11 +305,11 @@ function ProjectSheetCloseButton({
 	"aria-label": string;
 }) {
 	return (
-		<Dialog.Close asChild>
+		<DialogClose asChild>
 			<Button type="button" variant="quiet" size="icon" aria-label={ariaLabel} disabled={disabled}>
 				{children}
 			</Button>
-		</Dialog.Close>
+		</DialogClose>
 	);
 }
 

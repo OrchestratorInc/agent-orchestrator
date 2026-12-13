@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { type AppIcon, Folder, GitPullRequest, List, MessageSquare, Settings, ShieldCheck, Star } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +13,7 @@ import { SettingsRow } from "../settings/SettingsRow";
 import { SettingsSection } from "../settings/SettingsSection";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
-import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, settingsDialogSurfaceClass } from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
@@ -322,84 +321,80 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	const title = nav.find((item) => item.id === section)?.label ?? "";
 	return (
 		<>
-			<Dialog.Root open={open} onOpenChange={onOpenChange}>
-				<Dialog.Portal>
-					<Dialog.Overlay className="dialog-overlay z-[calc(var(--z-overlay)-1)] animate-overlay-in motion-reduce:animate-none" />
-					<Dialog.Content
-						aria-modal="true"
-						data-bot-settings=""
-						// Escape in a name being edited undoes the edit (the field's own handler); the dialog stays open.
-						// Any other field saves on blur, and a closing dialog unmounts it without one: blur it first,
-						// so a value typed just before Escape (such as Ask before starting) is saved.
-						onEscapeKeyDown={(event) => {
-							if (event.target instanceof Element && event.target.closest("[data-name-edit]")) {
-								event.preventDefault();
-								return;
-							}
-							if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-						}}
-						// A click on the backdrop closes the dialog too, and can unmount a field before
-						// it loses focus: blur it first here as well, so the value typed is saved.
-						onPointerDownOutside={() => {
-							if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-						}}
-						className={cn(
-							settingsDialogSurfaceClass,
-							"fixed left-1/2 top-1/2 z-overlay h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
-						)}
-					>
-						<div className="flex h-full min-h-0">
-							<aside className="flex w-50 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card px-2 py-3">
-								<p className="flex min-w-0 items-center gap-2 px-2 pb-3 pt-1 text-sm font-semibold text-foreground">
-									<BotMascot color={bot.color} size="sm" />
-									<span className="min-w-0 truncate">{bot.name}</span>
-								</p>
-								<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5">
-									{nav.map(({ id, label, icon: Icon }) => (
-										<Pressable
-											key={id}
-											aria-current={section === id ? "page" : undefined}
-											data-active={section === id}
-											className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "flex h-7.5 w-full items-center gap-2.25 rounded-lg px-2.5 text-control font-medium text-muted-foreground")}
-											onClick={() => setSection(id)}
-										>
-											<NavRowHighlight active={section === id} />
-											<Icon aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
-											<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
-										</Pressable>
-									))}
-								</nav>
-							</aside>
-							<div className="flex min-w-0 flex-1 flex-col bg-card">
-								<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 pb-0 pl-(--size-modal-padding) pr-3 pt-4")}>
-									<Dialog.Title className="settings-dialog-title">{title}</Dialog.Title>
-									<Dialog.Description className="sr-only">{t("bots.settings.description", { name: bot.name })}</Dialog.Description>
-									<CloseButton aria-label={t("settings.close")} onClick={() => onOpenChange(false)} />
-								</DialogHeader>
-								<div className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 gap-4.5 px-(--size-modal-padding) pb-5 pt-3.5")}>
-									{section === "general" ? (
-										<GeneralSection
-											bot={bot}
-											onDelete={() => {
-												onOpenChange(false);
-												setDeleting(true);
-											}}
-										/>
-									) : section === "objective" ? (
-										<ObjectiveSection bot={bot} update={settingsSave} />
-									) : section === "repos" ? (
-										<BotReposSection bot={bot} hideTitle grouped />
-									) : section === "pullRequests" ? (
-										<PullRequestsSection bot={bot} update={settingsSave} />
-									) : (
-										<ApprovalsSection bot={bot} update={settingsSave} />
-									)}
-								</div>
+			<Dialog open={open} onOpenChange={onOpenChange}>
+				<DialogContent
+					aria-modal="true"
+					overlay={<DialogOverlay className="z-[calc(var(--z-overlay)-1)]" />}
+					showCloseButton={false}
+					data-bot-settings=""
+					// Escape in a name being edited undoes the edit (the field's own handler); the dialog stays open.
+					// Any other field saves on blur, and a closing dialog unmounts it without one: blur it first,
+					// so a value typed just before Escape (such as Ask before starting) is saved.
+					onEscapeKeyDown={(event) => {
+						if (event.target instanceof Element && event.target.closest("[data-name-edit]")) {
+							event.preventDefault();
+							return;
+						}
+						if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+					}}
+					// A click on the backdrop closes the dialog too, and can unmount a field before
+					// it loses focus: blur it first here as well, so the value typed is saved.
+					onPointerDownOutside={() => {
+						if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+					}}
+					className={cn(settingsDialogContentClass, "h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none origin-center")}
+				>
+					<div className="flex h-full min-h-0">
+						<aside className="flex w-50 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) px-2 py-3">
+							<p className="flex min-w-0 items-center gap-2 px-2 pb-3 pt-1 text-sm font-semibold text-foreground">
+								<BotMascot color={bot.color} size="sm" />
+								<span className="min-w-0 truncate">{bot.name}</span>
+							</p>
+							<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5">
+								{nav.map(({ id, label, icon: Icon }) => (
+									<Pressable
+										key={id}
+										aria-current={section === id ? "page" : undefined}
+										data-active={section === id}
+										className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "flex h-7.5 w-full items-center gap-2.25 rounded-lg px-2.5 text-control font-medium text-muted-foreground")}
+										onClick={() => setSection(id)}
+									>
+										<NavRowHighlight active={section === id} />
+										<Icon aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
+										<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
+									</Pressable>
+								))}
+							</nav>
+						</aside>
+						<div className="flex min-w-0 flex-1 flex-col">
+							<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 pb-0 pl-(--size-modal-padding) pr-3 pt-4")}>
+								<DialogTitle className="settings-dialog-title">{title}</DialogTitle>
+								<DialogDescription className="sr-only">{t("bots.settings.description", { name: bot.name })}</DialogDescription>
+								<CloseButton aria-label={t("settings.close")} onClick={() => onOpenChange(false)} />
+							</DialogHeader>
+							<div className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 gap-4.5 px-(--size-modal-padding) pb-5 pt-3.5")}>
+								{section === "general" ? (
+									<GeneralSection
+										bot={bot}
+										onDelete={() => {
+											onOpenChange(false);
+											setDeleting(true);
+										}}
+									/>
+								) : section === "objective" ? (
+									<ObjectiveSection bot={bot} update={settingsSave} />
+								) : section === "repos" ? (
+									<BotReposSection bot={bot} hideTitle grouped />
+								) : section === "pullRequests" ? (
+									<PullRequestsSection bot={bot} update={settingsSave} />
+								) : (
+									<ApprovalsSection bot={bot} update={settingsSave} />
+								)}
 							</div>
 						</div>
-					</Dialog.Content>
-				</Dialog.Portal>
-			</Dialog.Root>
+					</div>
+				</DialogContent>
+			</Dialog>
 			<DeleteBotDialog bot={bot} open={deleting} onOpenChange={setDeleting} />
 		</>
 	);

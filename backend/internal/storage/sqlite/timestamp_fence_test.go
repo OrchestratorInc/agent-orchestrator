@@ -120,7 +120,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// review_run_worker_notice_pending only fires on status updates. Timestamp
 	// repair preserves notice state (TestTimestampRepairPreservesReviewDoneNotices).
 	// pr_cdc_update also watches the merge queue columns, which repair never writes.
-	// sessions_cdc_update also watches role_agent, which repair never writes,
+	// sessions_cdc_update also watches role_agent and owner_name, which repair never writes,
 	// and stamps CURRENT_TIMESTAMP into change_log.created_at when updated_at
 	// is preserved; repair already removes emitted CDC rows transactionally.
 	// telemetry_lifetime_work_sessions_* fire on INSERT and on
@@ -136,7 +136,9 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// to rewrite there; a stray event would only be a harmless invalidation.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
-	const reviewed = "249c4d8897199f96f5f66f0c253cfd4b2f14370d3bc69c0332f245fc535c6086"
+	// conversation_turn_settings_cdc_update fires only on updates OF the turn
+	// settings columns and config_options_revision, none of which repair writes.
+	const reviewed = "835564d84fb5a49fe2151b5fe0a0919a736db62b13a93c7e03cb631f08217606"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

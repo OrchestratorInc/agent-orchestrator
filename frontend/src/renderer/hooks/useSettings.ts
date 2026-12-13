@@ -37,6 +37,8 @@ export interface Settings {
 	versionRefresh?: boolean;
 	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
 	computerUse?: boolean;
+	/** Claude in Chrome for every Claude Code launch: follow Claude's own setting, or turn it on or off. */
+	claudeInChrome?: "follow" | "on" | "off";
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
@@ -88,6 +90,8 @@ export function settingsQueryOptions(hostId?: string) {
 				versionRefresh: data?.versionRefresh ?? false,
 				// A daemon that predates the setting never adds the instruction.
 				computerUse: data?.computerUse ?? false,
+				// A daemon that predates the setting follows Claude's own.
+				claudeInChrome: data?.claudeInChrome ?? "follow",
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
@@ -307,6 +311,33 @@ export function useUpdateCanvas() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
+
+/** Saves Claude in Chrome for Claude Code; the daemon restarts open Claude chats in the background. */
+export function useUpdateClaudeInChrome(onSettled?: () => void) {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (mode: ClaudeInChromeMode) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/claude-in-chrome", {
+				body: { mode },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon may have saved the mode even when its reply failed.
+		onSettled: () => {
+			onSettled?.();
+			return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+		},
+	});
+
+	return {
+		update: (mode: ClaudeInChromeMode) => mutation.mutate(mode),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

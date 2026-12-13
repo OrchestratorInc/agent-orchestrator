@@ -12,13 +12,12 @@ package botrepos
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -68,7 +67,7 @@ func (w *Workspace) Root() string { return w.root }
 // BotDir is one bot's folder.
 func (w *Workspace) BotDir(bot string) (string, error) {
 	if err := checkName(bot); err != nil {
-		return "", fmt.Errorf("bot id: %w", err)
+		return "", errors.Errorf("bot id: %w", err)
 	}
 	return filepath.Join(w.root, bot), nil
 }
@@ -80,7 +79,7 @@ func (w *Workspace) SessionDir(bot, session string) (string, error) {
 		return "", err
 	}
 	if err := checkName(session); err != nil {
-		return "", fmt.Errorf("session id: %w", err)
+		return "", errors.Errorf("session id: %w", err)
 	}
 	return filepath.Join(dir, session), nil
 }
@@ -93,13 +92,13 @@ func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]
 		return nil, err
 	}
 	if err := os.MkdirAll(folder, 0o750); err != nil {
-		return nil, fmt.Errorf("create session folder: %w", err)
+		return nil, errors.Errorf("create session folder: %w", err)
 	}
 	placed := make([]Placed, 0, len(repos))
 	for _, repo := range repos {
 		dir, created, err := w.ensureRepo(ctx, folder, repo)
 		if err != nil {
-			return placed, fmt.Errorf("repo %s: %w", repo.Name, err)
+			return placed, errors.Errorf("repo %s: %w", repo.Name, err)
 		}
 		placed = append(placed, Placed{Repo: repo, Dir: dir, Created: created})
 		if err := updateOwned(folder, func(o *owned) { o.Repos[repo.Name] = true }); err != nil {
@@ -151,7 +150,7 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 			}
 		}
 		if err := w.removeWorktree(ctx, dir, false); err != nil {
-			errs = append(errs, fmt.Errorf("repo %s: %w", entry.Name(), err))
+			errs = append(errs, errors.Errorf("repo %s: %w", entry.Name(), err))
 			continue
 		}
 		if err := updateOwned(folder, func(o *owned) { delete(o.Repos, entry.Name()) }); err != nil {
@@ -163,7 +162,7 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 
 func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (string, bool, error) {
 	if err := checkName(repo.Name); err != nil {
-		return "", false, fmt.Errorf("repo name: %w", err)
+		return "", false, errors.Errorf("repo name: %w", err)
 	}
 	if !filepath.IsAbs(repo.Path) {
 		return "", false, errors.New("repo path must be absolute")
@@ -175,7 +174,7 @@ func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (s
 			return "", false, err
 		}
 		if !same {
-			return "", false, fmt.Errorf("%s is in the way: it is not a worktree of %s", dir, repo.Path)
+			return "", false, errors.Errorf("%s is in the way: it is not a worktree of %s", dir, repo.Path)
 		}
 		return dir, false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -229,15 +228,15 @@ func (w *Workspace) Refresh(ctx context.Context, folder string, repos []Repo) er
 		dir := filepath.Join(folder, repo.Name)
 		status, err := w.run(ctx, dir, "status", "--porcelain")
 		if err != nil {
-			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, err))
+			errs = append(errs, errors.Errorf("repo %s: %w", repo.Name, err))
 			continue
 		}
 		if strings.TrimSpace(status) != "" {
-			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, ErrDirty))
+			errs = append(errs, errors.Errorf("repo %s: %w", repo.Name, ErrDirty))
 			continue
 		}
 		if _, err := w.run(ctx, dir, "checkout", "--detach", repo.Ref); err != nil {
-			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, err))
+			errs = append(errs, errors.Errorf("repo %s: %w", repo.Name, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -251,7 +250,7 @@ func (w *Workspace) RemoveRepo(ctx context.Context, folder string, repo Repo, fo
 		return err
 	}
 	if err := checkName(repo.Name); err != nil {
-		return fmt.Errorf("repo name: %w", err)
+		return errors.Errorf("repo name: %w", err)
 	}
 	dir := filepath.Join(folder, repo.Name)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
@@ -327,7 +326,7 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 		case owned.isBookkeeping(entry):
 		case owned.Repos[name]:
 			if !entry.IsDir() || !isWorktreeDir(dir) {
-				return nil, fmt.Errorf("%s is no longer the worktree Orchestrator placed: %w", dir, ErrDirty)
+				return nil, errors.Errorf("%s is no longer the worktree Orchestrator placed: %w", dir, ErrDirty)
 			}
 			worktrees = append(worktrees, dir)
 		case owned.Files[name] || name == attachmentsTop:
@@ -338,19 +337,19 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 			if stray, err := owned.stray(folder, name); err != nil {
 				return nil, err
 			} else if stray != "" {
-				return nil, fmt.Errorf("%s was not put there by Orchestrator: %w", filepath.Join(folder, stray), ErrDirty)
+				return nil, errors.Errorf("%s was not put there by Orchestrator: %w", filepath.Join(folder, stray), ErrDirty)
 			}
 		default:
-			return nil, fmt.Errorf("%s was not put there by Orchestrator: %w", dir, ErrDirty)
+			return nil, errors.Errorf("%s was not put there by Orchestrator: %w", dir, ErrDirty)
 		}
 	}
 	for _, dir := range worktrees {
 		status, err := w.run(ctx, dir, "status", "--porcelain")
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", dir, err)
+			return nil, errors.Errorf("%s: %w", dir, err)
 		}
 		if strings.TrimSpace(status) != "" {
-			return nil, fmt.Errorf("%s: %w", dir, ErrDirty)
+			return nil, errors.Errorf("%s: %w", dir, ErrDirty)
 		}
 	}
 	return worktrees, nil
@@ -386,22 +385,22 @@ func (w *Workspace) writeHomeFile(folder, name, temp string, content []byte, mar
 		return err
 	}
 	if err := os.MkdirAll(folder, 0o750); err != nil {
-		return fmt.Errorf("create session folder: %w", err)
+		return errors.Errorf("create session folder: %w", err)
 	}
 	tmp, err := os.CreateTemp(folder, temp+"*")
 	if err != nil {
-		return fmt.Errorf("write %s: %w", name, err)
+		return errors.Errorf("write %s: %w", name, err)
 	}
 	tmpPath := tmp.Name()
 	_, writeErr := tmp.Write(content)
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write %s: %w", name, err)
+		return errors.Errorf("write %s: %w", name, err)
 	}
 	if err := os.Rename(tmpPath, filepath.Join(folder, name)); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write %s: %w", name, err)
+		return errors.Errorf("write %s: %w", name, err)
 	}
 	ledger, err := readOwned(folder)
 	if err != nil {
@@ -459,7 +458,7 @@ func (w *Workspace) removeWorktree(ctx context.Context, dir string, force bool) 
 	if err != nil {
 		// The repo it came from is gone; there is nothing to unregister.
 		if !force {
-			return fmt.Errorf("%s: %w", dir, err)
+			return errors.Errorf("%s: %w", dir, err)
 		}
 		return os.RemoveAll(dir)
 	}
@@ -469,7 +468,7 @@ func (w *Workspace) removeWorktree(ctx context.Context, dir string, force bool) 
 			return err
 		}
 		if strings.TrimSpace(status) != "" {
-			return fmt.Errorf("%s: %w", dir, ErrDirty)
+			return errors.Errorf("%s: %w", dir, ErrDirty)
 		}
 	}
 	args := []string{"worktree", "remove", dir}
@@ -525,11 +524,11 @@ func (w *Workspace) sameRepo(ctx context.Context, dir, repo string) (bool, error
 	}
 	owner, err := w.commonDir(ctx, dir)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", dir, err)
+		return false, errors.Errorf("read %s: %w", dir, err)
 	}
 	source, err := w.commonDir(ctx, repo)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", repo, err)
+		return false, errors.Errorf("read %s: %w", repo, err)
 	}
 	return samePath(owner, source), nil
 }
@@ -556,7 +555,7 @@ func (w *Workspace) branchExists(ctx context.Context, repo, branch string) (bool
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return false, nil
 	}
-	return false, fmt.Errorf("check branch %s in %s: %w", branch, repo, err)
+	return false, errors.Errorf("check branch %s in %s: %w", branch, repo, err)
 }
 
 // CheckFolder refuses a session folder outside the root or reached through a
@@ -572,7 +571,7 @@ func (w *Workspace) CheckFolder(folder string) error { return w.inside(folder) }
 func (w *Workspace) inside(folder string) error {
 	rel, err := filepath.Rel(w.root, filepath.Clean(folder))
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("%s is not inside %s", folder, w.root)
+		return errors.Errorf("%s is not inside %s", folder, w.root)
 	}
 	path := w.root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -585,7 +584,7 @@ func (w *Workspace) inside(folder string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a symlink; bot folders must be real folders inside %s", path, w.root)
+			return errors.Errorf("%s is a symlink; bot folders must be real folders inside %s", path, w.root)
 		}
 	}
 	return nil
@@ -598,9 +597,9 @@ func (w *Workspace) run(ctx context.Context, dir string, args ...string) (string
 	out, err := cmd.Output()
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("git %s: %s", args[0], msg)
+			return "", errors.Errorf("git %s: %s", args[0], msg)
 		}
-		return "", fmt.Errorf("git %s: %w", args[0], err)
+		return "", errors.Errorf("git %s: %w", args[0], err)
 	}
 	return string(out), nil
 }
@@ -613,7 +612,7 @@ func isWorktreeDir(dir string) bool {
 
 func checkName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
-		return fmt.Errorf("invalid name %q", name)
+		return errors.Errorf("invalid name %q", name)
 	}
 	return nil
 }

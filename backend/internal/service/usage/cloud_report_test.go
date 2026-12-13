@@ -1,10 +1,12 @@
 package usage
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing/catalogsync"
 )
 
 func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
@@ -67,5 +69,46 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 
 	if _, err := reader.CloudReport(91, 0, "UTC", nil); err == nil {
 		t.Fatal("a 91-day window was read")
+	}
+}
+
+func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
+	// The required providers plus one Gemini model that Vertex lists too.
+	table := strings.TrimSuffix(strings.TrimSpace(reportPriceTable), "}") + `,
+"gemini/gemini-4-neon":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000015},
+"vertex_ai/gemini-4-neon":{"litellm_provider":"vertex_ai-language-models","mode":"chat","input_cost_per_token":0.000004,"output_cost_per_token":0.00002}
+}`
+	catalog, err := catalogsync.Catalog([]byte(table))
+	if err != nil {
+		t.Fatalf("build catalog: %v", err)
+	}
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{catalog.Snapshot()})
+	reader.now = func() time.Time { return now }
+
+	report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{
+		{Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-agy", Harness: "agy",
+			Upstream: "google", Model: "gemini-4-neon", Requests: 2, InputTokens: 1000, CacheReadInputTokens: 2000, OutputTokens: 100},
+		// agy serves Claude through Google's API too: that hour is still Anthropic's.
+		{Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-agy", Harness: "agy",
+			Upstream: "google", Model: "claude-opus-5-5", Requests: 1, InputTokens: 10, OutputTokens: 100},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]domain.UsageReportRow{}
+	for _, row := range report.Rows {
+		rows[row.ModelID] = row
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", report.Rows)
+	}
+	// Gemini's own rates, not Vertex's copy of the same model.
+	if row := rows["gemini-4-neon"]; row.PricedEvents != 2 || row.InputCostNanos != 1000*3000 || row.CacheReadCostNanos != 2000*150 || row.OutputCostNanos != 100*15000 {
+		t.Fatalf("agy gemini row = %+v", row)
+	}
+	// Anthropic's rates (reportPriceTable), not "Not priced" from the Gemini catalog.
+	if row := rows["claude-opus-5-5"]; row.PricedEvents != 1 || row.InputCostNanos != 10*5000 || row.OutputCostNanos != 100*25000 {
+		t.Fatalf("agy claude row = %+v", row)
 	}
 }

@@ -30,15 +30,19 @@ const handshakeTimeout = ports.ChatStartHandshakeLimit
 // protocol bridge or the exact user-installed provider executable resolved by
 // the existing agent plugin.
 type Launch struct {
-	Command string
-	Args    []string
-	Env     map[string]string
+	ShareClaude bool
+	Command     string
+	Args        []string
+	Env         map[string]string
 }
 
 // LaunchConfig is the resolved AO session context a provider binding may use to
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
+	// ResolvedBinary is the executable selected by the native binding. Its
+	// setup commands must use the same installation as the ACP process.
+	ResolvedBinary  string
 	ReconnectOnly   bool
 	SessionID       domain.SessionID
 	DataDir         string
@@ -141,6 +145,14 @@ type Config struct {
 	OptionalDirectories func(LaunchConfig) []string
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
+	// FixedAgentMode identifies a provider whose mode selector changes agents.
+	// Keep the launch-selected agent: switching away discards AO's standing
+	// instructions. Models, effort, and AO's permission policy remain separate.
+	FixedAgentMode bool
+	// EmptyTurnNotice is an optional provider-specific explanation for a normal
+	// turn that completes without visible output. It does not infer a failure or
+	// demand reauthentication from an ambiguous empty response.
+	EmptyTurnNotice string
 	// SplitModelVariant maps a model id the session does not offer onto the base
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
@@ -917,13 +929,14 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+			return nil, resumeLoadError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -936,13 +949,14 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+			return nil, resumeSessionError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -1106,6 +1120,8 @@ func (d *Driver) initialize(
 	}
 	conv.onAuthRejected = d.cfg.OnAuthRejected
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
+	conv.fixedAgentMode = d.cfg.FixedAgentMode
+	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
@@ -1274,8 +1290,9 @@ func (d *Driver) connectProcess(
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
-				Argv: append([]string{launch.Command}, launch.Args...),
+				ShareClaude: launch.ShareClaude,
+				Env:         processenv.Merge(launch.Env),
+				Argv:        append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},
 	}
@@ -1295,7 +1312,8 @@ func (d *Driver) connectProcess(
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
-		reconnected: transport.Reconnected, acpState: transport.ACPState,
+		shared: transport.SharedClaude, reconnected: transport.Reconnected,
+		acpState: transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {
@@ -1392,6 +1410,39 @@ func pointer[T any](value T) *T { return &value }
 // isACPAuthRequired reports whether err is the agent telling us the credential
 // was refused, so the caller can raise a reauth prompt instead of a generic
 // turn failure.
+// resumeLoadError classifies a failed session/load from the state of the
+// resume's context when the load returned, not after cleanup. As in
+// RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
+// carries that context error, not a provider verdict, so it must not read as a
+// history load failure. An error the agent itself sent back, a sign-in demand
+// included, is its verdict even if the deadline passed as it arrived, so it
+// keeps its own error and is marked as the agent's answer.
+func resumeLoadError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+}
+
+// resumeSessionError classifies a failed session/resume the same way
+// resumeLoadError classifies a failed session/load.
+func resumeSessionError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	if isACPAuthRequired(err) {
+		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+}
+
+// agentAnsweredRequest reports an error the agent sent back, as opposed to one
+// the ACP SDK built locally when the request could not complete.
+func agentAnsweredRequest(err error) bool {
+	var requestErr *acpsdk.RequestError
+	return errors.As(err, &requestErr) && !sdkMadeRequestError(requestErr)
+}
+
 func isACPAuthRequired(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
@@ -1516,8 +1567,7 @@ func (e agentAnsweredError) FailureCause() string { return "agent_error" }
 // markAgentAnswered wraps err as agentAnsweredError when the agent answered a
 // request with an error; any other failure is returned unchanged.
 func markAgentAnswered(err error) error {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || sdkMadeRequestError(requestErr) {
+	if !agentAnsweredRequest(err) {
 		return err
 	}
 	return agentAnsweredError{err: err}

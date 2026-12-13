@@ -2926,3 +2926,25 @@ func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
 	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
 	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
 }
+
+func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "own")
+	r, _ := s.CreateSession(ctx, sampleRecord("own"))
+	if ok, err := s.SetSessionOwner(ctx, r.ID, "key-1", "Grok Bot", r.UpdatedAt); err != nil || !ok {
+		t.Fatalf("owner on a session: ok=%v err=%v", ok, err)
+	}
+	if got, _, _ := s.GetSession(ctx, r.ID); got.OwnerID != "key-1" || got.OwnerName != "Grok Bot" {
+		t.Fatalf("owner = %q %q", got.OwnerID, got.OwnerName)
+	}
+	preparation := sampleRecord("own")
+	preparation.IsTaskPreparation = true
+	p, err := s.CreateSession(ctx, preparation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.SetSessionOwner(ctx, p.ID, "key-1", "Grok Bot", p.UpdatedAt); err != nil || ok {
+		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
+	}
+}

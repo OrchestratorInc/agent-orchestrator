@@ -94,6 +94,7 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 	return {
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
+		isMutating: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
@@ -1089,6 +1090,32 @@ describe("createEventTransport", () => {
 });
 
 
+describe("turn settings changed elsewhere", () => {
+	it("reads the open chat's agent options again, and only when flagged", async () => {
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1" } }));
+		await Promise.resolve();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		vi.mocked(client.invalidateQueries).mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false }));
+		disconnect();
+	});
+
+	it("reads nothing while a pick of the chat's options is being saved", async () => {
+		const client = fakeQueryClient();
+		vi.mocked(client.isMutating).mockImplementation((filters) => (JSON.stringify(filters?.mutationKey) === JSON.stringify(["conversation-config-options", "chat-1", "write"]) ? 1 : 0));
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(client.invalidateQueries).toHaveBeenCalled();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		disconnect();
+	});
+});
+
 describe("bounded live refresh", () => {
 	const emit = (sessionId = "chat-1") => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId, payload: { conversationId: "conv-1" } }));
 	afterEach(() => vi.useRealTimers());
@@ -1513,13 +1540,13 @@ describe("local chat tail refresh", () => {
 			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "partial and more")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("partial and more"));
-			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30 }, { afterSequence: 2, limit: 30, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
+			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30, outputLimit: 512 }, { afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
 
 			// The turn settles: the tail merges in one delta read without refetching the whole chat.
 			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "done")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("done"));
-			expect(queries().slice(2)).toEqual([{ afterSequence: 2, limit: 30, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
+			expect(queries().slice(2)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
 
 			// A tail that cannot be merged (missing rows before it) falls back to reading the whole chat.
 			remoteGetMock
@@ -1527,7 +1554,7 @@ describe("local chat tail refresh", () => {
 				.mockResolvedValueOnce(wire({ oldestSequence: 1, turns: [wireTurn("t1", "completed"), wireTurn("t2", "completed")], messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 2), wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "overflow")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("overflow"));
-			expect(queries().slice(3)).toEqual([{ afterSequence: 2, limit: 30, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }, { beforeSequence: undefined, limit: 30 }]);
+			expect(queries().slice(3)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }, { beforeSequence: undefined, limit: 30, outputLimit: 512 }]);
 		} finally {
 			disconnect();
 			unsubscribe();
