@@ -109,7 +109,8 @@ func PreferredProjectAgentNeedsChecks(agents []AgentReadinessSnapshot) bool {
 			first = agent
 		}
 	}
-	return first != nil && !agentConfirmed(*first)
+	return first != nil && (!agentConfirmed(*first) ||
+		(first.ID == string(HarnessOpenCodeV2) && first.Authentication.Freshness == AgentReadinessStale))
 }
 
 func priorityLess(a, b AgentReadinessSnapshot) bool {

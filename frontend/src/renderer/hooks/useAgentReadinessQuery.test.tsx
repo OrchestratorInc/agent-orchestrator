@@ -120,6 +120,30 @@ describe("agent readiness query", () => {
 });
 
 describe("project agent defaults", () => {
+	it("checks unconfirmed agents before assigning both project roles", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		const aider = agentReadiness("aider", "Aider", { authentication: "configured" });
+		getMock.mockResolvedValueOnce({ data: { agents: [openCode, aider] } });
+		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2"), aider] } });
+
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+			workerAgent: "opencode-v2", orchestratorAgent: "opencode-v2",
+		});
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2", "aider"], purpose: "display" },
+		});
+	});
+
+	it("rechecks a stale OpenCode login before assigning project roles", async () => {
+		const aider = agentReadiness("aider");
+		getMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" }), aider] } });
+		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" }), aider] } });
+
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+			workerAgent: "aider", orchestratorAgent: "aider",
+		});
+	});
+
 	it("forces a daemon refresh before falling back when cached agents are not installed", async () => {
 		const none = { data: { agents: [agentReadiness("codex", "Codex", { installation: "not_installed" })] }, error: undefined };
 		getMock.mockResolvedValue(none);

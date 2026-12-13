@@ -2269,7 +2269,11 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 				}
 			}
 			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			checked, err := agents.EnsureReadiness(checkCtx, nil, domain.AgentReadinessPurposeDisplay)
+			ids := make([]string, len(snapshot))
+			for i, agent := range snapshot {
+				ids[i] = agent.ID
+			}
+			checked, err := agents.EnsureReadiness(checkCtx, ids, domain.AgentReadinessPurposeDisplay)
 			cancel()
 			if err == nil && len(checked.Agents) > 0 {
 				snapshot = checked.Agents

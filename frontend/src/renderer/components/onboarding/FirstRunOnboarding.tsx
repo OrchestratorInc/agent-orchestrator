@@ -1401,7 +1401,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 			// Installed harnesses still waiting on sign-in are verified afresh.
 			const awaitingSignIn = [...agents, ...more].filter((row) => row.state === "signin").map((row) => row.agent.id);
 			await Promise.all([
-				awaitingSignIn.length ? verify(awaitingSignIn) : refresh(),
+				awaitingSignIn.length ? verify(awaitingSignIn) : refresh(readiness.data?.agents.map((agent) => agent.id)),
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);

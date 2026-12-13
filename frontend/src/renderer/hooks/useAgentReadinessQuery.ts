@@ -101,7 +101,7 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 					agents = refreshed.agents;
 				}
 			} else {
-				const checked = await ensureAgentReadiness([], "display", hostId);
+				const checked = await ensureAgentReadiness(agents.map((agent) => agent.id), "display", hostId);
 				cacheAgentReadiness(queryClient, checked, hostId);
 				agents = mergeAgentReadiness({ agents }, checked).agents;
 			}
