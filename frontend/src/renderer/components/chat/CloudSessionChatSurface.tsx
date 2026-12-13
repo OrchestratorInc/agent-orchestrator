@@ -2013,8 +2013,12 @@ export function CloudSessionChatSurface({
 	useEffect(() => setWakeError(undefined), [session.id]);
 	const preWokeRef = useRef("");
 	const shownSessionRef = useRef(session.id);
-	shownSessionRef.current = session.id;
-	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	useLayoutEffect(() => {
+		shownSessionRef.current = session.id;
+	}, [session.id]);
+	useLayoutEffect(() => {
+		if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	}, [session.id, workerConnected]);
 	// Opening a paused session only to read it does not wake it: typing does, once per pause.
 	const preWake = useCallback((text: string) => {
 		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
