@@ -52,7 +52,6 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-/** `initialScope`/`initialView` open a given view (e.g. a nudge's See usage opens Cloud > AO Cloud). */
 export function UsageView({ initialScope = "local", initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
 	const [tab, setTab] = useState<UsageTab>(initialView);
