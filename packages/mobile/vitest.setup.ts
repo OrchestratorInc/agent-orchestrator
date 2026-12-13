@@ -21,9 +21,7 @@ vi.mock("expo-keep-awake", () => ({
 	deactivateKeepAwake: vi.fn(async () => {}),
 }));
 
-// expo-image reaches expo-modules-core native view managers, which do not load
-// under Node. Mocking it to a host "Image" element preserves prop inspection in
-// component tests.
+// expo-image reaches expo-modules-core native view managers, which do not load under Node.
 vi.mock("expo-image", () => ({
 	Image: "Image",
 }));

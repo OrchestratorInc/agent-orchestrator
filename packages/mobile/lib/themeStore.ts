@@ -25,7 +25,7 @@ export async function loadThemePreference(): Promise<ThemePreference> {
 	try {
 		const raw = await AsyncStorage.getItem(THEME_KEY);
 		const value = isThemePreference(raw) ? raw : DEFAULT_PREFERENCE;
-		if (raw != null) setSyncItem(THEME_KEY, value);
+		setSyncItem(THEME_KEY, value);
 		return value;
 	} catch {
 		return DEFAULT_PREFERENCE;
@@ -48,7 +48,7 @@ export async function loadThemeStyle(): Promise<ThemeStyle> {
 	try {
 		const raw = await AsyncStorage.getItem(THEME_STYLE_KEY);
 		const value = isThemeStyle(raw) ? raw : DEFAULT_THEME_STYLE;
-		if (raw != null) setSyncItem(THEME_STYLE_KEY, value);
+		setSyncItem(THEME_STYLE_KEY, value);
 		return value;
 	} catch {
 		return DEFAULT_THEME_STYLE;
@@ -75,8 +75,7 @@ export type ThemeSettings = { preference: ThemePreference; style: ThemeStyle };
 export function readThemeSettingsSync(): ThemeSettings | null {
 	const rawPref = getSyncItem(THEME_KEY);
 	const rawStyle = getSyncItem(THEME_STYLE_KEY);
-	if (rawPref === undefined || rawStyle === undefined) return null;
-	if (rawPref === null && rawStyle === null) return null;
+	if (rawPref === undefined || rawStyle === undefined || rawPref === null || rawStyle === null) return null;
 	return {
 		preference: isThemePreference(rawPref) ? rawPref : DEFAULT_PREFERENCE,
 		style: isThemeStyle(rawStyle) ? rawStyle : DEFAULT_THEME_STYLE,

@@ -59,15 +59,16 @@ export function hydrateBoardSectionsSync(): boolean {
 /** Reads the saved folds into memory. Never throws: a failed read leaves every section open. */
 export async function loadBoardSections(): Promise<void> {
 	if (hydrateBoardSectionsSync()) return;
-	let saved: FoldedSections;
+	let raw: string | null;
 	try {
-		const raw = await AsyncStorage.getItem(BOARD_SECTIONS_KEY);
-		saved = parse(raw);
-		if (raw != null) setSyncItem(BOARD_SECTIONS_KEY, raw);
+		raw = await AsyncStorage.getItem(BOARD_SECTIONS_KEY);
 	} catch {
 		return;
 	}
-	if (changedSinceLoad || saved === folded) return;
+	if (changedSinceLoad) return;
+	if (raw != null) setSyncItem(BOARD_SECTIONS_KEY, raw);
+	const saved = parse(raw);
+	if (saved === folded) return;
 	folded = saved;
 	listeners.forEach((listener) => listener());
 }

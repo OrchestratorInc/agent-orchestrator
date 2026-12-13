@@ -6,6 +6,7 @@ type SyncKV = {
 
 let resolved = false;
 let store: SyncKV | null = null;
+const poisonedKeys = new Set<string>();
 
 function hasNativeSQLite(): boolean {
 	const g = globalThis as { expo?: { modules?: Record<string, unknown> } };
@@ -35,6 +36,7 @@ function syncStore(): SyncKV | null {
  * native binaries), or `string | null` when available.
  */
 export function getSyncItem(key: string): string | null | undefined {
+	if (poisonedKeys.has(key)) return undefined;
 	const kv = syncStore();
 	if (!kv) return undefined;
 	try {
@@ -44,28 +46,31 @@ export function getSyncItem(key: string): string | null | undefined {
 	}
 }
 
-/** Writes a key synchronously when available; returns true on success. */
+/** Writes a key synchronously when available; invalidates any stale entry on failure. */
 export function setSyncItem(key: string, value: string): boolean {
 	const kv = syncStore();
 	if (!kv) return false;
 	try {
 		kv.setItemSync(key, value);
+		poisonedKeys.delete(key);
 		return true;
 	} catch {
+		try {
+			kv.removeItemSync(key);
+		} catch {
+			poisonedKeys.add(key);
+		}
 		return false;
 	}
 }
 
-/** Removes a key synchronously when available; returns true on success. */
+/** Removes a key synchronously when available; throws on an actual native deletion failure. */
 export function removeSyncItem(key: string): boolean {
 	const kv = syncStore();
 	if (!kv) return false;
-	try {
-		kv.removeItemSync(key);
-		return true;
-	} catch {
-		return false;
-	}
+	kv.removeItemSync(key);
+	poisonedKeys.delete(key);
+	return true;
 }
 
 /** Whether native synchronous KV storage is active in this runtime. */

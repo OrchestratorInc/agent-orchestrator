@@ -108,7 +108,10 @@ export function parseBoard(raw: string | null, machine: string, now = Date.now()
  * waiting for it, or queued behind another, is dropped first, and one already
  * writing finishes before the board is deleted: none can put it back after.
  */
+const forgottenEpochs = new Map<string, number>();
+
 export async function forgetBoard(machine: string): Promise<void> {
+	forgottenEpochs.set(machine, (forgottenEpochs.get(machine) ?? 0) + 1);
 	await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
 	removeSyncItem(boardKey(machine));
 	await AsyncStorage.removeItem(boardKey(machine));
@@ -127,8 +130,10 @@ export function loadBoardSync(machine: string): SavedBoard | null {
 export async function loadBoard(machine: string): Promise<SavedBoard | null> {
 	const syncRaw = getSyncItem(boardKey(machine));
 	if (syncRaw != null) return parseBoard(syncRaw, machine);
+	const epoch = forgottenEpochs.get(machine) ?? 0;
 	try {
 		const raw = await AsyncStorage.getItem(boardKey(machine));
+		if ((forgottenEpochs.get(machine) ?? 0) !== epoch) return null;
 		if (raw != null) setSyncItem(boardKey(machine), raw);
 		return parseBoard(raw, machine);
 	} catch {
