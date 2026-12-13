@@ -799,7 +799,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** Called when the draft turns empty or non-empty, including after a restore. */
 	onDraftEmptyChange?: (empty: boolean) => void;
 	/** Every edit of the draft text or move of its caret, with the text and caret after it. */
-	onDraftInput?: (text: string, caret?: number, hadText?: boolean) => void;
+	onDraftInput?: (text: string, caret?: number, hadText?: boolean, textEdited?: boolean) => void;
 	/** Text pasted into the draft, before the draft reports it. */
 	onDraftPaste?: (text: string) => void;
 	/** The box emptied itself: its message was sent or put away. */
@@ -2872,7 +2872,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
-			onDraftInput?.(snapshot.text, snapshot.caret, previousText !== "");
+			onDraftInput?.(snapshot.text, snapshot.caret, previousText !== "", snapshot.text !== previousText);
 		}
 		if (hasTextRef.current !== snapshot.hasText) {
 			hasTextRef.current = snapshot.hasText;
