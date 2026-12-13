@@ -883,7 +883,7 @@ export interface CloudCpClient {
 	replaceAgentAccountCredential(accountId: string, body: CloudCpPutAgentConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	getSessionAgentAccount(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentAccount>;
 	/** The connectors the caller sent to Cloud, with each one's Cloud availability; never their values. */
-	getMyConnectors(options?: CloudCpRequestOptions): Promise<CloudCpConnectors>;
+	getMyConnectors(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpConnectors>;
 	/** The connectors a session's agent gets: its creator's, with no values. */
 	getSessionConnectors(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionConnectors>;
 	/** Moves the session's agent to another of its creator's accounts: an interface transition in the session's current interface. */
@@ -1830,7 +1830,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
 		getSessionAgentAccount: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { signal: o?.signal }),
-		getMyConnectors: (o) => requestJson("GET", "/me/connectors", { signal: o?.signal }),
+		getMyConnectors: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/me/connectors`, { signal: o?.signal }),
 		getSessionConnectors: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/connectors`, { signal: o?.signal }),
 		switchSessionAgentAccount: (orgId, sessionId, body, o) =>

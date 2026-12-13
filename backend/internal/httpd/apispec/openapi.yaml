@@ -27253,6 +27253,10 @@ components:
           type: boolean
         signInMissing:
           type: boolean
+        tooLarge:
+          description: Over AO Cloud's connector limits, or past the first 64 connectors
+            with values; sent without values.
+          type: boolean
         transport:
           enum:
           - http

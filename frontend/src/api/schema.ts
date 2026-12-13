@@ -9158,6 +9158,8 @@ export interface components {
             name: string;
             projectScoped?: boolean;
             signInMissing?: boolean;
+            /** @description Over AO Cloud's connector limits, or past the first 64 connectors with values; sent without values. */
+            tooLarge?: boolean;
             /** @enum {string} */
             transport: "http" | "stdio";
             url?: string;

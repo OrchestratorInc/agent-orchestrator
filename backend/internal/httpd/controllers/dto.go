@@ -3315,6 +3315,7 @@ type CloudConnectorExport struct {
 	ExpiresAt     *time.Time        `json:"expiresAt,omitempty"`
 	ProjectScoped bool              `json:"projectScoped,omitempty"`
 	SignInMissing bool              `json:"signInMissing,omitempty"`
+	TooLarge      bool              `json:"tooLarge,omitempty" description:"Over AO Cloud's connector limits, or past the first 64 connectors with values; sent without values."`
 }
 
 // CloudConnectorsExportResponse is the body of GET /api/v1/desktop/connectors/cloud.

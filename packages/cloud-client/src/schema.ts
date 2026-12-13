@@ -215,25 +215,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/cloud/v1/me/connectors": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description The MCP connectors the caller sent from their desktop for their Cloud sessions, each with whether Cloud sessions can use it and why not. Never returns header, environment or argument values. */
-        get: operations["getMyConnectors"];
-        /** @description Replace the caller's connectors. They are stored encrypted and given to the coding agent of every session the caller starts (and its child sessions), from the session's next launch or turn, including turns a collaborator sends; issue intake sessions get none. Collaborators never read the values. A connector Cloud cannot use (a command other than npx, a local address, one local project's connector, a missing or expired sign-in) is kept and reported unavailable with its reason. */
-        put: operations["putMyConnectors"];
-        post?: never;
-        /** @description Delete the caller's connectors; sessions stop getting them from their next launch or turn. */
-        delete: operations["deleteMyConnectors"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/cloud/v1/me/artifact-shares": {
         parameters: {
             query?: never;
@@ -1474,6 +1455,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/me/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The MCP connectors the caller sent from their desktop for the Cloud sessions they start in this org, each with whether Cloud sessions can use it and why not. Never returns header, environment or argument values. */
+        get: operations["getMyConnectors"];
+        /** @description Replace the caller's connectors in this org. They are stored encrypted and given, with their values, to the coding agent of every session the caller starts in this org (and its child sessions), from the session's next launch or turn, including turns a collaborator sends. Anyone who can prompt such a session can have its agent use the connectors' tools and reveal their values, so send only connectors you would trust those people with. Issue intake sessions and sessions started by a service key get none, and a caller who leaves the org stops providing them. A connector Cloud cannot use (a command other than npx, a local address, one local project's connector, a missing or expired sign-in, values over Cloud's limits) is kept without its values and reported unavailable with its reason. */
+        put: operations["putMyConnectors"];
+        post?: never;
+        /** @description Delete the caller's connectors in this org; sessions stop getting them from their next launch or turn. */
+        delete: operations["deleteMyConnectors"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/connectors": {
         parameters: {
             query?: never;
@@ -1484,7 +1486,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The connectors the session's agent gets: those of the session's creator, whoever sends the turn. Any member who can read the session sees their names and Cloud availability, never their values. Empty for an issue intake session. */
+        /** @description The connectors the session's agent gets: those its creator sent for this org, whoever sends the turn. Any member who can read the session sees their names and Cloud availability, never their values; only the creator also sees the address (with query values hidden), the command and the header and environment names, and other members see only the address's scheme and host and the command's runner. Empty for an issue intake session, a session started by a service key, or a creator who left the org. */
         get: operations["getSessionConnectors"];
         put?: never;
         post?: never;
@@ -9339,10 +9341,10 @@ export interface components {
          */
         CloudConnectorTransport: "http" | "sse" | "stdio";
         /**
-         * @description Why Cloud sessions cannot use a connector. local_command: its command is not a package runner the sandbox has (only npx is). local_address: its URL is on the sender's computer or private network. project_scoped: it is limited to one local project. signin_missing and signin_expired: its sign-in is absent or expired; the desktop renews it while it runs. A client must treat an unknown value as unavailable.
+         * @description Why Cloud sessions cannot use a connector. local_command: its command is not a package runner the sandbox has (only npx is). local_address: its URL is on the sender's computer or private network. project_scoped: it is limited to one local project. signin_missing: it has no sign-in. signin_expired: its sign-in expired; while the desktop runs it renews a sign-in that can be renewed, otherwise the sender signs in again. too_large: its values are over Cloud's limits, or it is past the first 64 connectors with values. A client must treat an unknown value as unavailable.
          * @enum {string}
          */
-        CloudConnectorUnavailableReason: "local_command" | "local_address" | "project_scoped" | "signin_missing" | "signin_expired";
+        CloudConnectorUnavailableReason: "local_command" | "local_address" | "project_scoped" | "signin_missing" | "signin_expired" | "too_large";
         CloudConnector: {
             /** @description The name that starts each of its tools. */
             key: string;
@@ -9397,6 +9399,8 @@ export interface components {
             projectScoped?: boolean;
             /** @description The connector needs a sign-in the desktop does not have; Cloud keeps it unavailable. */
             signInMissing?: boolean;
+            /** @description The connector's values are over these limits, or it is past the first 64 connectors with values; it is sent without them and Cloud keeps it unavailable. */
+            tooLarge?: boolean;
         };
         PutCloudConnectorsInput: {
             connectors: components["schemas"]["CloudConnectorInput"][];
@@ -10190,73 +10194,6 @@ export interface operations {
                     "application/json": {
                         agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getMyConnectors: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The caller's connectors. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CloudConnectors"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    putMyConnectors: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutCloudConnectorsInput"];
-            };
-        };
-        responses: {
-            /** @description The saved connectors. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CloudConnectors"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    deleteMyConnectors: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The connectors are deleted. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CloudConnectors"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12927,6 +12864,79 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's connectors in this org. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutCloudConnectorsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connectors are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
                 };
             };
             default: components["responses"]["Error"];

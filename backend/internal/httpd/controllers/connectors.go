@@ -129,6 +129,7 @@ func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Reques
 		entry := CloudConnectorExport{
 			Key: one.Key, Name: one.Name, Transport: string(one.Transport), URL: one.URL, Headers: one.Headers,
 			Command: one.Command, Args: one.Args, Env: one.Env, ProjectScoped: one.ProjectScoped, SignInMissing: one.SignInMissing,
+			TooLarge: one.TooLarge,
 		}
 		if !one.ExpiresAt.IsZero() {
 			expires := one.ExpiresAt.UTC()

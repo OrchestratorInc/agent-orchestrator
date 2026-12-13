@@ -587,6 +587,7 @@ export const aoBridge: AoBridge =
 			cloudConnectorsStatus: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
 			syncCloudConnectors: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
 			stopCloudConnectors: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
+			resyncCloudConnectors: async () => false,
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { CloudConnectors } from "../../../packages/cloud-client/src/types";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -7,37 +9,102 @@ import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 export const CLOUD_CONNECTORS_STATUS_CHANNEL = "cloudConnectors:status";
 export const CLOUD_CONNECTORS_SYNC_CHANNEL = "cloudConnectors:sync";
 export const CLOUD_CONNECTORS_STOP_CHANNEL = "cloudConnectors:stop";
+export const CLOUD_CONNECTORS_RESYNC_CHANNEL = "cloudConnectors:resync";
 
 export const CLOUD_CONNECTORS_RESYNC_MS = 10 * 60 * 1_000;
 
 export type { CloudConnectors };
 
+/** Whether this desktop sends its connectors to the signed-in account in an org. */
+export type CloudConnectorsSending = { sending: boolean };
+
 export type CloudConnectorsDeps = {
 	daemonUrl: () => string | null;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getToken: () => Promise<string | null>;
+	/** The signed-in Cloud user's id, read from the stored sign-in. */
+	accountId: () => Promise<string | undefined>;
+	/** Under ~/.ao: which (control plane, user, org) this desktop sends to. Never holds connector values. */
+	stateFile: string;
 	trustedSender: (sender: unknown) => boolean;
 	fetch?: typeof fetch;
 };
+
+type Scope = { base: string; userId: string; orgId: string; id: string };
+
+const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isCloudConnectors(value: unknown): value is CloudConnectors {
 	const body = value as Partial<CloudConnectors> | null;
 	return typeof body === "object" && body !== null && typeof body.saved === "boolean" && Array.isArray(body.connectors);
 }
 
+const hashOf = (body: string) => createHash("sha256").update(body).digest("hex");
+
+/**
+ * Sends this desktop's connectors to Orchestrator Cloud. Sending is turned on
+ * per control plane, Cloud user and org, on this desktop only, and kept in
+ * `stateFile`; the 10-minute resync sends only to those. Every operation runs
+ * one at a time, and turning sending on or off supersedes a resync already
+ * running, so a stop is never undone by an upload that started before it.
+ */
 export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
-	let sent: string | undefined;
-	let saved = false;
-	let known = false;
+	const sent = new Map<string, string>();
+	let generation = 0;
+	let queue: Promise<unknown> = Promise.resolve();
+	let queuedResync: Promise<boolean> | null = null;
 
-	const call = async (method: string, body?: string): Promise<CloudConnectors> => {
+	const serial = <T>(run: () => Promise<T>): Promise<T> => {
+		const next = queue.then(run, run);
+		queue = next.catch(() => undefined);
+		return next;
+	};
+
+	const readSending = async (): Promise<string[]> => {
+		try {
+			const body = JSON.parse(await readFile(deps.stateFile, "utf8")) as { sending?: unknown };
+			return Array.isArray(body.sending) ? body.sending.filter((one): one is string => typeof one === "string") : [];
+		} catch {
+			return [];
+		}
+	};
+
+	const setSending = async (id: string, on: boolean): Promise<void> => {
+		const current = await readSending();
+		const next = on ? [...new Set([...current, id])] : current.filter((one) => one !== id);
+		await mkdir(path.dirname(deps.stateFile), { recursive: true });
+		const temp = `${deps.stateFile}.${process.pid}.tmp`;
+		await writeFile(temp, JSON.stringify({ sending: next }), { mode: 0o600 });
+		await rename(temp, deps.stateFile);
+	};
+
+	const base = async (): Promise<string> => {
 		const configured = await deps.controlPlaneUrl();
 		if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", "No Orchestrator Cloud control plane is configured.");
+		return parseCloudBaseUrl(configured).href.replace(/\/+$/, "");
+	};
+
+	const account = async (): Promise<string> => {
+		const userId = await deps.accountId().catch(() => undefined);
+		if (!userId) throw new AoError("CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud, then try again.");
+		return userId;
+	};
+
+	const scope = async (orgId: unknown): Promise<Scope> => {
+		if (typeof orgId !== "string" || !ORG_ID.test(orgId)) throw new AoError("INVALID_ORG", "Choose an Orchestrator Cloud workspace.");
+		const [cp, userId] = [await base(), await account()];
+		return { base: cp, userId, orgId, id: JSON.stringify([cp, userId, orgId]) };
+	};
+
+	const call = async (target: Scope, method: string, body?: string): Promise<CloudConnectors> => {
 		const token = await deps.getToken().catch(() => null);
 		if (!token) throw new AoError("CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud, then try again.");
-		const base = parseCloudBaseUrl(configured).href.replace(/\/+$/, "");
-		const response = await fetchImpl(`${base}/api/cloud/v1/me/connectors`, {
+		// The token must belong to the account sending was turned on for.
+		if ((await deps.accountId().catch(() => undefined)) !== target.userId) {
+			throw new AoError("CLOUD_ACCOUNT_CHANGED", "The Orchestrator Cloud account changed. Try again.");
+		}
+		const response = await fetchImpl(`${target.base}/api/cloud/v1/orgs/${target.orgId}/me/connectors`, {
 			method,
 			headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
 			...(body ? { body } : {}),
@@ -51,8 +118,6 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			throw new AoError("CLOUD_CONNECTORS_REFUSED", typeof message === "string" && message ? message : `Orchestrator Cloud answered ${response.status}.`);
 		}
 		if (!isCloudConnectors(answer)) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Orchestrator Cloud did not confirm the connectors. Try again.");
-		saved = answer.saved;
-		known = true;
 		return answer;
 	};
 
@@ -67,50 +132,86 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		return JSON.stringify({ connectors: body.connectors });
 	};
 
-	const sync = async (): Promise<CloudConnectors> => {
+	const superseded = () => new AoError("CLOUD_CONNECTORS_SUPERSEDED", "Sending connectors to Orchestrator Cloud was turned off.");
+
+	const resyncNow = async (): Promise<boolean> => {
+		const started = generation;
+		const cp = await base();
+		const userId = await account();
+		const targets = (await readSending())
+			.map((id) => { try { return JSON.parse(id) as unknown; } catch { return null; } })
+			.filter((one): one is [string, string, string] => Array.isArray(one) && one[0] === cp && one[1] === userId && typeof one[2] === "string")
+			.map(([, , orgId]) => ({ base: cp, userId, orgId, id: JSON.stringify([cp, userId, orgId]) }));
+		if (targets.length === 0) return false;
 		const body = await exported();
-		const result = await call("PUT", body);
-		sent = createHash("sha256").update(body).digest("hex");
-		return result;
+		const hash = hashOf(body);
+		let changed = false;
+		for (const target of targets) {
+			if (sent.get(target.id) === hash) continue;
+			if (started !== generation) return changed;
+			await call(target, "PUT", body);
+			sent.set(target.id, hash);
+			changed = true;
+		}
+		return changed;
 	};
 
 	return {
-		status: () => call("GET"),
-		sync,
-		async stop(): Promise<CloudConnectors> {
-			const result = await call("DELETE");
-			sent = undefined;
-			return result;
+		async status(orgId: unknown): Promise<CloudConnectorsSending> {
+			const target = await scope(orgId);
+			return { sending: (await readSending()).includes(target.id) };
 		},
-		async resync(): Promise<boolean> {
-			if (!known) await call("GET");
-			if (!saved) return false;
-			const body = await exported();
-			const hash = createHash("sha256").update(body).digest("hex");
-			if (hash === sent) return false;
-			await call("PUT", body);
-			sent = hash;
-			return true;
+		sync(orgId: unknown): Promise<CloudConnectors> {
+			const started = ++generation;
+			return serial(async () => {
+				const target = await scope(orgId);
+				const body = await exported();
+				if (started !== generation) throw superseded();
+				const result = await call(target, "PUT", body);
+				await setSending(target.id, true);
+				sent.set(target.id, hashOf(body));
+				return result;
+			});
+		},
+		stop(orgId: unknown): Promise<CloudConnectors> {
+			++generation;
+			return serial(async () => {
+				const target = await scope(orgId);
+				await setSending(target.id, false);
+				sent.delete(target.id);
+				return call(target, "DELETE");
+			});
+		},
+		/** Resends to every org this desktop sends to when the export changed. Calls made while one waits share it. */
+		resync(): Promise<boolean> {
+			if (queuedResync) return queuedResync;
+			const run = serial(async () => {
+				queuedResync = null;
+				return resyncNow();
+			});
+			queuedResync = run;
+			return run;
 		},
 	};
 }
 
 export function registerCloudConnectorsIpc(
-	ipcMain: { handle(channel: string, handler: (event: unknown) => unknown): void },
+	ipcMain: { handle(channel: string, handler: (event: unknown, ...args: unknown[]) => unknown): void },
 	deps: CloudConnectorsDeps,
 	timers: { setInterval: typeof setInterval } = { setInterval },
 ): ReturnType<typeof createCloudConnectors> {
 	const connectors = createCloudConnectors(deps);
-	const guard = <T>(run: () => T) => (event: unknown): T => {
+	const guard = <T>(run: (...args: unknown[]) => T) => (event: unknown, ...args: unknown[]): T => {
 		const { sender, senderFrame } = (event ?? {}) as { sender?: unknown; senderFrame?: { parent: unknown } | null };
 		if (!senderFrame || senderFrame.parent !== null || !deps.trustedSender(sender)) {
 			throw new AoError("CLOUD_CONNECTORS_UNTRUSTED_SENDER", "Cloud connectors are only available from the app window.");
 		}
-		return run();
+		return run(...args);
 	};
-	ipcMain.handle(CLOUD_CONNECTORS_STATUS_CHANNEL, guard(() => connectors.status()));
-	ipcMain.handle(CLOUD_CONNECTORS_SYNC_CHANNEL, guard(() => connectors.sync()));
-	ipcMain.handle(CLOUD_CONNECTORS_STOP_CHANNEL, guard(() => connectors.stop()));
+	ipcMain.handle(CLOUD_CONNECTORS_STATUS_CHANNEL, guard((orgId) => connectors.status(orgId)));
+	ipcMain.handle(CLOUD_CONNECTORS_SYNC_CHANNEL, guard((orgId) => connectors.sync(orgId)));
+	ipcMain.handle(CLOUD_CONNECTORS_STOP_CHANNEL, guard((orgId) => connectors.stop(orgId)));
+	ipcMain.handle(CLOUD_CONNECTORS_RESYNC_CHANNEL, guard(() => connectors.resync()));
 	const timer = timers.setInterval(() => {
 		void connectors.resync().catch(() => undefined);
 	}, CLOUD_CONNECTORS_RESYNC_MS);

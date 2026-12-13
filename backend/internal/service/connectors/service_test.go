@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -363,7 +364,7 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
 		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
 		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
-		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp", Auth: AuthOAuth},
+		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
 		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
 	}
 	for _, in := range inputs {
@@ -391,7 +392,7 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	if scoped := byKey["scoped"]; !scoped.ProjectScoped || scoped.Env != nil || scoped.Args != nil {
 		t.Fatalf("scoped = %+v", scoped)
 	}
-	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil {
+	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil || strings.Contains(linear.URL, "q1") {
 		t.Fatalf("linear = %+v", linear)
 	}
 }
@@ -432,5 +433,70 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 	}
 	if again, _ := svc.snapshot(created.ID); again.OAuth.AccessToken != "renewed" {
 		t.Fatalf("saved token = %+v", again.OAuth)
+	}
+}
+
+func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	var id string
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		moved := httpInput("linear")
+		moved.URL = "https://elsewhere.example.com/mcp"
+		if _, err := svc.Update(ctx, id, moved); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = created.ID
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx)
+	if err != nil || len(got) != 1 || got[0].Headers != nil || !got[0].SignInMissing {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+}
+
+func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	for i := range 65 {
+		in := Input{Name: fmt.Sprintf("files %02d", i), Key: fmt.Sprintf("files-%02d", i), Transport: TransportStdio, Command: "npx", Args: []string{"server"}, Env: map[string]string{"TOKEN": "e"}}
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created, err := svc.Create(ctx, Input{Name: "big", Key: "a-big", Transport: TransportHTTP, URL: "https://mcp.example.com/mcp", Auth: AuthOAuth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	i := svc.index(created.ID)
+	svc.records[i].OAuth = &oauthToken{AccessToken: strings.Repeat("t", cloudMaxValueBytes-3), TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx)
+	if err != nil || len(got) != 66 {
+		t.Fatalf("export = %d, %v", len(got), err)
+	}
+	if big := got[0]; big.Key != "a-big" || !big.TooLarge || big.Headers != nil {
+		t.Fatalf("big = %+v", big)
+	}
+	withValues := 0
+	for _, one := range got {
+		if one.Env != nil {
+			withValues++
+		} else if !one.TooLarge {
+			t.Fatalf("%s has no values and is not marked too large", one.Key)
+		}
+	}
+	if withValues != cloudMaxWithValues || !got[65].TooLarge {
+		t.Fatalf("with values = %d, last = %+v", withValues, got[65])
 	}
 }

@@ -12,6 +12,16 @@ import (
 
 const cloudTokenFreshness = 20 * time.Minute
 
+// Limits of AO Cloud's connector contract (CloudConnectorInput). A connector over them, or past the first
+// cloudMaxWithValues connectors, is sent without values and marked TooLarge.
+const (
+	cloudMaxURLBytes   = 8192
+	cloudMaxValueBytes = 8192
+	cloudMaxHeaders    = maxSecretPairs + 1
+	cloudMaxWithValues = 64
+	cloudMaxConnectors = 256
+)
+
 // CloudConnector is one enabled connector as the desktop sends it to AO Cloud, with its secret values.
 type CloudConnector struct {
 	Key           string
@@ -25,10 +35,13 @@ type CloudConnector struct {
 	ExpiresAt     time.Time
 	ProjectScoped bool
 	SignInMissing bool
+	TooLarge      bool
 }
 
-// CloudExport returns every enabled connector for AO Cloud. A sign-in close to expiry is renewed first; a
-// connector limited to one project, or whose sign-in is missing, is sent without values.
+// CloudExport returns the enabled connectors for AO Cloud, at most cloudMaxConnectors. A sign-in close to
+// expiry is renewed first. A connector limited to one project, whose sign-in is missing or whose target
+// changed while exporting, or over Cloud's limits, is sent without values and with its URL's query values
+// hidden.
 func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	s.mu.Lock()
 	if err := s.load(); err != nil {
@@ -52,9 +65,10 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 		}
 		one.Args, one.Env, one.Headers = slices.Clone(rec.Args), maps.Clone(rec.Env), maps.Clone(rec.Headers)
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
-			token, err := s.cloudToken(ctx, rec.ID)
-			if err != nil || token == nil || token.AccessToken == "" {
-				one.SignInMissing, one.Headers = true, nil
+			token, source, err := s.cloudToken(ctx, rec.ID)
+			if err != nil || token == nil || token.AccessToken == "" || !s.sameExportTarget(*rec, source) {
+				one = withoutValues(one)
+				one.SignInMissing = true
 			} else {
 				if one.Headers == nil {
 					one.Headers = map[string]string{}
@@ -66,21 +80,70 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 		out = append(out, one)
 	}
 	slices.SortFunc(out, func(a, b CloudConnector) int { return strings.Compare(a.Key, b.Key) })
+	if len(out) > cloudMaxConnectors {
+		out = out[:cloudMaxConnectors]
+	}
+	withValues := 0
+	for i := range out {
+		if !out[i].hasValues() {
+			continue
+		}
+		if withValues >= cloudMaxWithValues || !out[i].fitsCloud() {
+			out[i] = withoutValues(out[i])
+			out[i].TooLarge = true
+			continue
+		}
+		withValues++
+	}
 	return out, nil
 }
 
-func (s *Service) cloudToken(ctx context.Context, id string) (*oauth2.Token, error) {
+func (c CloudConnector) hasValues() bool {
+	return !c.ProjectScoped && !c.SignInMissing
+}
+
+func (c CloudConnector) fitsCloud() bool {
+	tooLong := func(value string) bool { return len(value) > cloudMaxValueBytes }
+	return len(c.URL) <= cloudMaxURLBytes && len(c.Command) <= cloudMaxValueBytes && len(c.Headers) <= cloudMaxHeaders &&
+		len(c.Env) <= maxSecretPairs && len(c.Args) <= maxArgs && !slices.ContainsFunc(c.Args, tooLong) &&
+		!slices.ContainsFunc(slices.Collect(maps.Values(c.Headers)), tooLong) &&
+		!slices.ContainsFunc(slices.Collect(maps.Values(c.Env)), tooLong)
+}
+
+// withoutValues drops a connector's secret values: headers, arguments, environment and its URL's query values.
+func withoutValues(c CloudConnector) CloudConnector {
+	c.Headers, c.Args, c.Env, c.ExpiresAt = nil, nil, nil, time.Time{}
+	if c.URL != "" {
+		c.URL = MaskedURL(c.URL)
+	}
+	return c
+}
+
+// sameExportTarget reports whether rec is still the connector's target and source still its sign-in, so a
+// token is never paired with an address the connector was moved away from while exporting.
+func (s *Service) sameExportTarget(rec record, source *savingSource) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return false
+	}
+	i := s.index(rec.ID)
+	return i >= 0 && sameTarget(rec, s.records[i]) && s.sources[rec.ID] == source
+}
+
+func (s *Service) cloudToken(ctx context.Context, id string) (*oauth2.Token, *savingSource, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	source := s.tokenSource(id)
 	if source == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if token, renewed := source.renewBefore(s.now().Add(cloudTokenFreshness)); renewed {
-		return token, nil
+		return token, source, nil
 	}
-	return source.Token()
+	token, err := source.Token()
+	return token, source, err
 }
 
 func (t *savingSource) renewBefore(deadline time.Time) (*oauth2.Token, bool) {

@@ -43,7 +43,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const cloud = useCloudConnectors();
 	const refresh = async () => {
 		await queryClient.invalidateQueries({ queryKey: connectorsQueryKey });
-		cloud.resyncIfSaved();
+		cloud.resync();
 	};
 
 	const act = useMutation({
@@ -83,7 +83,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 
 	const cloudNote = (connector: Connector) => {
 		if (!cloud.ready || !connector.enabled) return null;
-		const reason = cloudUnavailableReason(connector, cloud.saved ? cloud.connectors : undefined);
+		const reason = cloudUnavailableReason(connector, cloud.sending ? cloud.connectors : undefined);
 		if (!reason) return null;
 		return <span className="block text-warning" data-cloud-unavailable={reason}>{t(`settings.connectors.cloud.unavailable.${reason}`)}</span>;
 	};
@@ -203,7 +203,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SettingsRow label={t("settings.connectors.cloud.use")} description={t("settings.connectors.cloud.useBody")}>
 						<Switch
 							aria-label={t("settings.connectors.cloud.use")}
-							checked={cloud.change.isPending ? cloud.change.variables : cloud.saved}
+							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending}
 							disabled={cloud.change.isPending}
 							onCheckedChange={(on) => cloud.change.mutate(on)}
 						/>

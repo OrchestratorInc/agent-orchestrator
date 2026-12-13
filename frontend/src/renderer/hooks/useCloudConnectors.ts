@@ -4,6 +4,7 @@ import { CloudCpError } from "../lib/cloud-cp/errors";
 import { aoBridge } from "../lib/bridge";
 import type { Connector } from "./useConnectors";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudOrg } from "./useCloudOrg";
 
 export const cloudConnectorsQueryKey = ["cloud-connectors"] as const;
 
@@ -11,18 +12,51 @@ export type CloudUnavailableReason = NonNullable<CloudCpConnector["unavailableRe
 
 const SANDBOX_RUNNERS = new Set(["npx"]);
 
-function localAddress(raw: string | undefined): boolean {
+function privateIPv4(parts: number[]): boolean {
+	const [a, b] = parts;
+	return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function ipv6Groups(host: string): number[] | null {
+	const [head, tail, extra] = host.split("::");
+	if (extra !== undefined) return null;
+	const read = (part: string | undefined) => (part ? part.split(":") : []).flatMap((group) => {
+		if (group.includes(".")) {
+			const four = group.split(".").map(Number);
+			return four.length === 4 && four.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? [(four[0] << 8) | four[1], (four[2] << 8) | four[3]] : [NaN];
+		}
+		return [/^[0-9a-f]{1,4}$/.test(group) ? Number.parseInt(group, 16) : NaN];
+	});
+	const start = read(head);
+	const end = read(tail);
+	const missing = 8 - start.length - end.length;
+	if (tail === undefined ? missing !== 0 : missing < 1) return null;
+	const groups = [...start, ...Array<number>(tail === undefined ? 0 : missing).fill(0), ...end];
+	return groups.some(Number.isNaN) ? null : groups;
+}
+
+/** Same rule as the control plane's: loopback, private, link-local and unspecified addresses, and local names. */
+export function localAddress(raw: string | undefined): boolean {
+	let host: string;
 	try {
-		const host = new URL(raw ?? "").hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-		return host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0" || /^127\./.test(host)
-			|| /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.endsWith(".local");
+		host = new URL(raw ?? "").hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
 	} catch {
 		return false;
 	}
+	if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return privateIPv4(host.split(".").map(Number));
+	if (!host.includes(":")) return false;
+	const groups = ipv6Groups(host);
+	if (!groups) return false;
+	if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+		return privateIPv4([groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]);
+	}
+	const unspecifiedOrLoopback = groups.slice(0, 7).every((group) => group === 0) && groups[7] <= 1;
+	return unspecifiedOrLoopback || (groups[0] & 0xfe00) === 0xfc00 || (groups[0] & 0xffc0) === 0xfe80;
 }
 
 export function cloudUnavailableReason(
-	connector: Pick<Connector, "key" | "transport" | "url" | "command" | "projectId">,
+	connector: Pick<Connector, "key" | "transport" | "url" | "command" | "projectId" | "auth" | "signedIn">,
 	cloud?: readonly CloudCpConnector[],
 ): CloudUnavailableReason | undefined {
 	const sent = cloud?.find((one) => one.key === connector.key);
@@ -32,40 +66,60 @@ export function cloudUnavailableReason(
 		const runner = (connector.command ?? "").split(/[\\/]/).pop() ?? "";
 		return SANDBOX_RUNNERS.has(runner) ? undefined : "local_command";
 	}
-	return localAddress(connector.url) ? "local_address" : undefined;
+	if (localAddress(connector.url)) return "local_address";
+	return connector.auth === "oauth" && !connector.signedIn ? "signin_missing" : undefined;
 }
 
 export function useCloudConnectors() {
 	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { org } = useCloudOrg();
+	const orgId = org?.id ?? "";
 	const queryClient = useQueryClient();
-	const queryKey = [...cloudConnectorsQueryKey, baseUrl, userId];
+	const queryKey = [...cloudConnectorsQueryKey, baseUrl, userId, orgId];
+	const sendingKey = [...queryKey, "sending"];
+	const enabled = ready && orgId !== "";
 	const query = useQuery<CloudCpConnectors | null>({
 		queryKey,
-		enabled: ready,
+		enabled,
 		staleTime: 30_000,
 		retry: false,
 		queryFn: async ({ signal }) => {
 			try {
-				return await client.getMyConnectors({ signal });
+				return await client.getMyConnectors(orgId, { signal });
 			} catch (error) {
 				if (error instanceof CloudCpError && (error.status === 404 || error.status === 405)) return null;
 				throw error;
 			}
 		},
 	});
-	const change = useMutation({
-		mutationFn: (on: boolean) => (on ? aoBridge.cloud.syncCloudConnectors() : aoBridge.cloud.stopCloudConnectors()),
-		onSuccess: (data) => queryClient.setQueryData(queryKey, data),
+	// Whether this desktop sends to this account and org: kept in main, so another desktop's upload never turns it on.
+	const sending = useQuery({
+		queryKey: sendingKey,
+		enabled,
+		retry: false,
+		queryFn: () => aoBridge.cloud.cloudConnectorsStatus(orgId),
 	});
-	const saved = query.data?.saved === true;
+	const change = useMutation({
+		mutationFn: (on: boolean) => (on ? aoBridge.cloud.syncCloudConnectors(orgId) : aoBridge.cloud.stopCloudConnectors(orgId)),
+		onSuccess: (data, on) => {
+			queryClient.setQueryData(queryKey, data);
+			queryClient.setQueryData(sendingKey, { sending: on });
+		},
+		onError: () => void queryClient.invalidateQueries({ queryKey: sendingKey }),
+	});
+	const on = sending.data?.sending === true;
 	return {
-		ready: ready && query.data !== null && !query.isError,
+		ready: enabled && query.data != null && !query.isError && sending.isSuccess,
 		supported: query.data !== null,
-		saved,
+		sending: on,
 		connectors: query.data?.connectors,
 		change,
-		resyncIfSaved: () => {
-			if (saved && !change.isPending) change.mutate(true);
+		/** After a local connector changed: main resends to every org this desktop sends to, after any upload in flight. */
+		resync: () => {
+			if (!on) return;
+			void aoBridge.cloud.resyncCloudConnectors()
+				.then(async (changed) => { if (changed) await queryClient.invalidateQueries({ queryKey }); })
+				.catch(() => undefined);
 		},
 	};
 }

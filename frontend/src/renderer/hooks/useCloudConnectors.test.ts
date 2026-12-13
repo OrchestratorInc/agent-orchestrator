@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { cloudUnavailableReason, localAddress } from "./useCloudConnectors";
+
+describe("cloud connector availability", () => {
+	it("treats the same addresses as local as the control plane does", () => {
+		for (const url of [
+			"http://localhost:3000/mcp", "https://api.localhost/mcp", "https://printer.local/mcp", "https://db.corp.internal/mcp",
+			"http://127.0.0.1/mcp", "http://10.1.2.3/mcp", "http://172.20.0.1/mcp", "http://192.168.1.4/mcp", "http://169.254.169.254/mcp",
+			"http://0.0.0.0/mcp", "http://[::1]/mcp", "http://[::]/mcp", "http://[fd12:3456::1]/mcp", "http://[fe80::1]/mcp", "http://[::ffff:10.0.0.1]/mcp",
+		]) {
+			expect(localAddress(url), url).toBe(true);
+		}
+		for (const url of ["https://mcp.linear.app/mcp", "https://8.8.8.8/mcp", "http://[2001:db8::1]/mcp", "http://[::ffff:8.8.8.8]/mcp", "http://172.32.0.1/mcp"]) {
+			expect(localAddress(url), url).toBe(false);
+		}
+	});
+
+	it("warns before sending about a sign-in the connector does not have", () => {
+		const base = { key: "linear", transport: "http" as const, url: "https://mcp.linear.app/mcp", command: undefined, projectId: undefined };
+		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false })).toBe("signin_missing");
+		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: true })).toBeUndefined();
+		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false }, [{ key: "linear", name: "Linear", transport: "http", available: true }])).toBeUndefined();
+	});
+});

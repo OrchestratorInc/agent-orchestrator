@@ -5301,6 +5301,8 @@ registerCloudConnectorsIpc(ipcMain, {
 	daemonUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
+	accountId: async () => (await readAuthStore(cloudDataDir())).session?.user.id,
+	stateFile: path.join(desktopDataDir, "cloud-connectors.json"),
 	trustedSender: (sender) => {
 		const contents = sender as WebContents;
 		return trustedShellWebContents.get(contents?.id) === contents;
