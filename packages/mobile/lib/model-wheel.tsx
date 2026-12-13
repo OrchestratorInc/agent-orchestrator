@@ -24,7 +24,6 @@ const PANEL_GAP = space.md;
 const PANEL_DROP = space.md + 56;
 const WHEEL_VEIL_FALL = 160;
 
-/** The panel's height: the search row, the agent buttons, the wheel under them, and the settings' rows. */
 function wheelPanelHeight(agents: number, settings: number): number {
 	const rows = [SEARCH_ROW, ...(agents > 1 ? [AGENT_ROW] : []), LIST_ROW * LIST_ROWS, ...(settings ? [settings * SETTING_ROW + (settings - 1) * SETTINGS_GAP] : [])];
 	return PANEL_TOP + rows.reduce((sum, row) => sum + row, 0) + (rows.length - 1) * PANEL_GAP + PANEL_BOTTOM;
@@ -39,7 +38,6 @@ export type ModelWheelProps = {
 	agents: readonly WheelAgent[];
 	chosenAgent: string;
 	chosenModel?: string;
-	/** The agent the chat runs now and its model, which the wheels return to when it is rolled back to. */
 	runningAgent?: string;
 	runningModel?: string;
 	settings: readonly WheelSetting[];
@@ -49,7 +47,6 @@ export type ModelWheelProps = {
 	onBrowse?: (agentId: string) => void;
 };
 
-/** Where the wheels stand: an agent and one of its models. */
 export type WheelPosition = { agent: string; model: string };
 
 function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runningAgent }: Pick<ModelWheelProps, "agents" | "agentsLocked" | "chosenAgent" | "runningAgent">): boolean {
@@ -78,7 +75,6 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 	const field = useRef<{ focus: () => void } | null>(null);
 	const openSearch = useCallback(() => {
 		field.current = TextInput.State?.currentlyFocusedInput?.() ?? null;
-		// The search picks; an agent tapped on the panel on the way is no choice.
 		moved.current = undefined;
 		slider.setOpen(false);
 		setSearching(true);
@@ -142,21 +138,16 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 	);
 });
 
-/** How long Android takes to slide the search page away, after which the composer can take the keys again. */
 export const SEARCH_PAGE_GONE_MS = 350;
 
-/** The model an agent starts on: its starred default, else its first. */
 function defaultModel(agent: WheelAgent): string | undefined {
 	return (agent.models.find((model) => model.starred) ?? agent.models[0])?.key;
 }
 
 export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
 	visible?: boolean;
-	/** The search row tapped: the search opens, a page of its own. */
 	onSearch?: () => void;
-	/** The wheels came to rest here. */
 	onMove: (at: WheelPosition) => void;
-	/** A tap on a wheel's empty rows, which read as the chat around the wheels. */
 	onEmptyTap?: () => void;
 }) {
 	const t = useTheme();
@@ -185,7 +176,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 		setAt(next);
 		onMove(next);
 	};
-	// An agent not listed leaves the agent wheel on its first row without that being a choice.
 	const agentIndex = Math.max(0, agents.findIndex((agent) => agent.id === at.agent));
 	const agent = agents[Math.min(agentIndex, agents.length - 1)];
 	const found = agent.models.findIndex((model) => model.key === at.model);
@@ -232,7 +222,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 				onPick={(index) => {
 					const model = agent.models[index];
 					if (!model) return;
-					// A tap is a choice: it picks the model and puts the list away.
 					move({ agent: agent.id, model: model.key });
 					onEmptyTap?.();
 				}}
@@ -320,7 +309,6 @@ function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly
 	);
 }
 
-/** An agent's mark on its button. */
 const AGENT_MARK = 16;
 const TOGGLE_WIDTH = 40;
 const TOGGLE_HEIGHT = 24;

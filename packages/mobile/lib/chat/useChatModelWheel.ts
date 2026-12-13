@@ -8,12 +8,9 @@ import type { WheelItem } from "../model-list";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { splitModelChoices, turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
 
-/** Names for agents whose label is only their id. */
 const AGENT_NAMES: Record<string, string> = { copilot: "Copilot", gemini: "Gemini", aider: "Aider", amp: "Amp", goose: "Goose", qwen: "Qwen" };
 
-/** An agent's name for the wheel: its label, unless that is only its id. */
 export function agentName(id: string | undefined, label?: string): string {
-	// The wheel is narrow and the agent's maker says enough: "Claude", not "Claude Code".
 	if (id === "claude-code") return "Claude";
 	if (label && label !== id) return label;
 	if (!id) return "Agent";
@@ -26,14 +23,12 @@ function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agen
 	return otherAgents?.allModels?.[agentId] ?? otherAgents?.models[agentId];
 }
 
-/** The listed model an agent runs by default, by the catalog's default label; none when it lists no such model. */
 function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): string | undefined {
 	const list = modelsOf(otherAgents, agentId);
 	if (!list?.defaultLabel) return undefined;
 	return [...list.models, ...(list.older ?? [])].find((model) => model.label === list.defaultLabel)?.id;
 }
 
-/** An agent's column entry: its id, its name, and the models the model wheel lists for it. */
 export type WheelAgent = {
 	id: string;
 	label: string;
@@ -45,7 +40,6 @@ export function agentHeld(agentId: string, locked: boolean, chosenAgent: string,
 	return locked && agentId !== chosenAgent && agentId !== runningAgent;
 }
 
-/** A provider setting shown under the wheels: an on/off, or a choice stepped through. */
 export type WheelSetting = { id: string; label: string; kind: "boolean"; on: boolean } | { id: string; label: string; kind: "select"; value: string };
 
 export function useChatModelWheel({ snapshot, models, options, disabled, onSettings, onOption, otherAgents, fastOnEffort = false }: ChatTurnSettingsControlProps & { fastOnEffort?: boolean }) {
@@ -61,7 +55,6 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		const own: WheelAgent = {
 			id: current,
 			label: agentName(current),
-			// The catalog's default carries the star; for provider options, their own "default" choice.
 			models: choices.map((choice) => ({ key: choice.value, label: choice.label, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
 		};
 		const others = (otherAgents?.agents ?? []).map((agent) => {
@@ -81,9 +74,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		return [...all].sort((a, b) => priorityOf(a.id) - priorityOf(b.id) || a.label.localeCompare(b.label));
 	}, [modelRow, models, current, otherAgents?.agents, otherAgents?.models, otherAgents?.allModels]);
 
-	// Where the wheels stand: the switch picked, else the running agent's model.
 	const chosenAgent = pending?.harness ?? current;
-	// A switch to an agent's own default stands on its starred model.
 	const chosenModel = pending
 		? pending.model ?? defaultModelOf(otherAgents, pending.harness) ?? AUTOMATIC_MODEL
 		: modelRow?.choices.find((choice) => choice.selected)?.value;
@@ -104,11 +95,9 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		void (change.kind === "option" ? option(change.id, change.value) : save(change.settings)).catch(() => {});
 	};
 
-	/** The wheels closed standing on this agent and model; the pair already in force changes nothing. */
 	const choose = useCallback((agentId: string, modelKey: string) => {
 		const { snapshot: snap, modelRow: row, pending: held, otherAgents: switching, agents: list } = latest.current;
 		if (agentId === snap.harness) {
-			// The running agent again: no switch, and its model saved if it changed.
 			if (held) switching?.onPick(undefined);
 			if (row && !row.choices.find((choice) => choice.value === modelKey)?.selected) write(row, modelKey);
 			return;
@@ -117,7 +106,6 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		// A switch to the agent's default stands on its starred model; that is not a pick of that model.
 		if (!model || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === modelKey)) return;
 		const defaultLabel = switching?.models[agentId]?.defaultLabel;
-		// Another model of the picked agent keeps its Fast mode where it has it, and its Ultracode.
 		switching?.onPick(repickedSwitch({
 			harness: agentId,
 			model: modelKey === AUTOMATIC_MODEL ? undefined : modelKey,
@@ -125,7 +113,6 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		}, held, switching.fast));
 	}, []);
 
-	/** A setting's row tapped: an on/off flips, a choice steps to the next. */
 	const toggleSetting = useCallback((id: string) => {
 		const row = latest.current.rows.find((item) => item.id === id);
 		if (!row) return;
@@ -140,11 +127,9 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		agents,
 		chosenAgent,
 		chosenModel,
-		/** The agent the chat runs now and its model, whatever switch is picked. */
 		runningAgent: current,
 		runningModel: modelRow?.choices.find((choice) => choice.selected)?.value,
 		settings,
-		/** Switching agents waits while the agent works. */
 		agentsLocked: Boolean(otherAgents?.disabled),
 		slider,
 		busy: Boolean(disabled),
