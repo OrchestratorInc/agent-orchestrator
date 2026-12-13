@@ -928,3 +928,47 @@ func TestSendFinishesARollbackAORecordedButTheProviderWasNotToldOf(t *testing.T)
 		t.Fatalf("Send err = %v, want the unrecorded rollback of %s blocking", err, first)
 	}
 }
+
+// A steer that falls back to a new send while a rollback is unsettled is
+// refused before it claims the queue: the queued messages never reached the
+// provider, so they stay queued rather than failing as uncertain.
+func TestSteerOrSendLeavesTheQueueWhileARollbackIsUnsettled(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "first", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued", Origin: domain.MessageOriginHuman, ClientMessageID: "client-queued",
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue: turn=%+v err=%v", queued, err)
+	}
+	recorder.block(fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed))
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-1" {
+				return turn.State == domain.TurnStateCompleted
+			}
+		}
+		return false
+	})
+
+	_, err = h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+		Text: "steer", Origin: domain.MessageOriginHuman, ClientMessageID: "client-steer",
+	}, false)
+	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("SteerOrSend err = %v, want the unsettled rollback", err)
+	}
+	if got, err := h.st.TurnByID(ctx, queued.ID); err != nil || got.State != domain.TurnStateQueued {
+		t.Fatalf("queued turn = %+v, %v, want it still queued", got, err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("sent %q while the rollback was unsettled", got)
+	}
+}
