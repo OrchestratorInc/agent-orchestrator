@@ -1977,9 +1977,10 @@ paths:
       operationId: deleteBrowserSignins
       tags: [Projects]
       description: >-
-        Delete the caller's browser sign-ins in the project. The response lists
-        the caller's live sessions in the project, whose agent browsers clear
-        their cookies when told to refresh.
+        Delete the caller's browser sign-ins in the project, and stop keeping
+        the sign-ins of their sessions there. The response lists the caller's
+        live sessions in the project, whose agent browsers clear their cookies
+        when told to refresh.
       responses:
         "200":
           description: The sign-ins are deleted.

@@ -863,7 +863,7 @@ export interface paths {
         /** @description Replace the caller's browser sign-ins in the project: cookies, including partitioned (CHIPS) cookies with their partition, and the localStorage of chosen sites. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. Loading replaces only what the previous sign-ins set, so what the person signed in to in the Browser panel stays. The coding agent in those sessions can read every cookie and storage item. Localhost cookies and origins are refused with 422 validation_error. A control plane that predates storage and partition keys answers a send carrying them with 400 invalid_request. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
         put: operations["putBrowserSignins"];
         post?: never;
-        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        /** @description Delete the caller's browser sign-ins in the project, and stop keeping the sign-ins of their sessions there. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
         delete: operations["deleteBrowserSignins"];
         options?: never;
         head?: never;

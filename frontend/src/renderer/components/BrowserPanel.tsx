@@ -728,19 +728,24 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
+	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
-			const done = t("browser.signins.cleared", { project });
-			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
+			const notes = [
+				t("browser.signins.cleared", { project }),
+				...(keepSignins ? [t("browser.signins.keepOff", { project })] : []),
+				...(cleared.failed > 0 ? [t("browser.signins.notReloaded", { count: cleared.failed })] : []),
+			];
+			setKeepSignins((current) => (current === null ? null : false));
+			showGlobalToast(notes.join(" "), undefined, "top-center");
 		} catch (reason) {
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
-	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
-	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
+	}, [keepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	useEffect(() => {
 		setKeepSignins(null);
 		setKeepConfirmOpen(false);
