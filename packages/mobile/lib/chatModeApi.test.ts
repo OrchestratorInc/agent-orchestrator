@@ -812,6 +812,22 @@ describe("mobile Chat API boundaries", () => {
 		expect(received).toEqual([1]);
 		expect(cursor).toBe(1);
 	});
+
+	it("asks for a compressed event stream and leaves Accept-Encoding to the native stack", async () => {
+		vi.mocked(expoFetch).mockResolvedValue(new Response(
+			replayFrames(1),
+		) as unknown as Awaited<ReturnType<typeof expoFetch>>);
+
+		await chatApi.streamGlobalConversationEvents(cfg, 7, new AbortController().signal, () => {});
+
+		const [url, init] = vi.mocked(expoFetch).mock.lastCall!;
+		expect(url).toBe("http://ao.test:3011/api/v1/events?after=7");
+		expect(init?.headers).toEqual({
+			Authorization: "Bearer secret12",
+			Accept: "text/event-stream",
+			"X-AO-Event-Stream-Compression": "1",
+		});
+	});
 });
 
 /** `count` well-formed SSE frames with sequences 1..count. */
