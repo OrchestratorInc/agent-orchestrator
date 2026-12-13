@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { CloudCpClient } from "../../lib/cloud-cp/client";
 import type { CloudCpClientEvent } from "../../lib/cloud-cp";
@@ -76,8 +76,9 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		mutationFn: (branchId: string) => client.activateChatBranch(orgId as string, sessionId, branchId),
 		onSettled: refresh,
 	});
+	// Its variable is the chat's latest event when asked, so a refusal can be told apart from a later chat.
 	const compact = useMutation({
-		mutationFn: () => client.compactChat(orgId as string, sessionId),
+		mutationFn: (_askedAt: number) => client.compactChat(orgId as string, sessionId),
 		onSettled: refresh,
 	});
 	const retryControl: ChatRetryControl | undefined = retryOffered && !branchesUnknown ? {
@@ -88,11 +89,7 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 	} : undefined;
 	// A refusal (a turn running, nothing yet to compact) holds until the chat moves on.
 	const latestSequence = events?.at(-1)?.sequence ?? 0;
-	const resetCompact = compact.reset;
-	useEffect(() => {
-		resetCompact();
-	}, [latestSequence, resetCompact]);
-	const compactCode = compact.error instanceof CloudCpError ? compact.error.code : undefined;
+	const compactCode = compact.error instanceof CloudCpError && compact.variables === latestSequence ? compact.error.code : undefined;
 	const editable = rerunOffered && !disabled && !branchesUnknown;
 	return {
 		branches,
@@ -116,7 +113,7 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		activateBranchPending: activate.isPending,
 		activateBranchTarget: activate.variables,
 		activateBranchError: errorText(activate.error),
-		onCompact: compactOffered ? () => compact.mutateAsync() : undefined,
+		onCompact: compactOffered ? () => compact.mutateAsync(latestSequence) : undefined,
 		compacting: compact.isPending,
 		compactUnavailable: compactCode === "SESSION_BUSY"
 			? "Stop the current turn before compacting"
