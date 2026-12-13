@@ -11743,6 +11743,7 @@ export interface components {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
             folderMissing: boolean;
             id: string;
+            intakeMovePending?: boolean;
             /** @enum {string} */
             kind: "single_repo" | "workspace" | "scratch";
             name: string;
@@ -12756,6 +12757,7 @@ export interface components {
             harness: string;
             headSha: string;
             issueId?: string;
+            kind?: string;
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];
@@ -13499,6 +13501,8 @@ export interface components {
             assignee?: string;
             enabled?: boolean;
             label?: string;
+            moveHostId?: string;
+            moveProjectId?: string;
             /** @enum {string} */
             provider?: "github" | "gitlab";
             repo?: string;
