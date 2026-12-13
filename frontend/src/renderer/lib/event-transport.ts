@@ -4,7 +4,7 @@ import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBa
 import { setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
+import { type KeptArtifactSet, keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import type { WorkspaceSummary } from "../types/workspace";
 import { conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -415,6 +415,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							for (const sessionId of pendingPRSummarySessions) {
 								invalidate(sessionScmSummaryQueryKey(sessionId));
 							}
+							// A removed project's session is out of the workspace list, so the
+							// list watch below cannot see it renamed; the kept list shows its title.
+							const kept = queryClient.getQueryData<KeptArtifactSet[]>(keptArtifactsQueryKey);
+							if (kept?.some((set) => pendingPRSummarySessions.has(set.sessionId))) invalidate(keptArtifactsQueryKey);
 						}
 						pendingPRSummarySessions.clear();
 					}

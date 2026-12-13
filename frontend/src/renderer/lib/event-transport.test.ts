@@ -1603,6 +1603,27 @@ describe("board PR summaries and kept artifacts", () => {
 		}
 	});
 
+	// A removed project's session is out of the workspace list, but a rename
+	// still changes the title Artifacts lists its kept files under.
+	it("refreshes what is kept when an event names a session it lists, and not for other sessions", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			const kept = [{ sessionId: "gone-1", title: "old title", sessionDeleted: false, artifactFiles: [] }];
+			vi.mocked(client.getQueryData).mockImplementation((queryKey) => (JSON.stringify(queryKey) === '["kept-artifacts"]' ? kept : undefined));
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-gone", sessionId: "gone-1", payload: { id: "gone-1", activity: "exited", isTerminated: true } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","gone-1"]']);
+			expect(keptCalls(client)).toBe(1);
+			emitLocal("pr_check_recorded", { projectId: "proj-1", sessionId: "worker-1", payload: { pr: "https://github.com/o/r/pull/1", name: "ci", status: "in_progress" } });
+			vi.advanceTimersByTime(200);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("still refreshes every PR summary and what is kept for an event that names no session", () => {
 		vi.useFakeTimers();
 		try {
