@@ -97,7 +97,7 @@ vi.mock("react-native-reanimated", async () => {
 });
 
 import { EffortSlider, EffortSliderOverlay } from "./effort-slider";
-import { markTouchInside, rootTouchStart } from "./touchOutside";
+import { markTouchInside, onTouchOutside, rootTouchStart } from "./touchOutside";
 
 const levels = (selected?: string) => ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1), selected: value === selected }));
 
@@ -315,6 +315,17 @@ describe("effort slider", () => {
 
 	// A model change under the finger: the release saves the level the finger
 	// was on, not the one the new list has at its index.
+	it("shows and saves the level under the finger when the levels are reordered mid-drag", async () => {
+		const { drag, label, onChoose } = await render("low");
+		await act(async () => { drag.begin(20); drag.move(70); });
+		expect(label()).toBe("Medium");
+		const reordered = [{ value: "low", label: "Low", selected: true }, { value: "high", label: "High", selected: false }, { value: "medium", label: "Medium", selected: false }];
+		await act(async () => renderer!.update(<EffortSlider choices={reordered} onChoose={onChoose} />));
+		expect(label()).toBe("Medium");
+		await act(async () => drag.end());
+		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["medium"]);
+	});
+
 	it("saves the level the finger was on when the levels change mid-drag", async () => {
 		const { drag, onChoose } = await render("low");
 		await act(async () => { drag.begin(20); drag.move(170); });
@@ -360,9 +371,7 @@ describe("effort slider", () => {
 		expect(blobCentre() - from).toBeGreaterThanOrEqual((172 - from) * 0.4);
 	});
 
-	// A model with fewer levels arriving mid-drag must not leave the release
-	// on a level that is gone.
-	it("lands the release on a real level when the levels shrink mid-drag", async () => {
+	it("ends the drag without saving when the level under the finger is gone", async () => {
 		const onChoose = vi.fn();
 		await act(async () => { renderer = create(<EffortSlider choices={levels("low")} onChoose={onChoose} />); });
 		const root = renderer!.root;
@@ -373,8 +382,9 @@ describe("effort slider", () => {
 		const finalize = pan().finalize;
 		const two = [{ value: "low", label: "Low", selected: true }, { value: "high", label: "High", selected: false }];
 		await act(async () => renderer!.update(<EffortSlider choices={two} onChoose={onChoose} />));
+		expect(root.findAll((node) => hostType(node) === "Text" && node.props.testID === "effort-slider-value")[0].props.children).toBe("Low");
 		await act(async () => { finalize(); });
-		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["high"]);
+		expect(onChoose).not.toHaveBeenCalled();
 	});
 
 	it("glides onto the level when let go, and says the level is settled", async () => {
@@ -476,7 +486,13 @@ describe("effort slider", () => {
 		// A touch in the window still bubbles to the app root through React's
 		// tree: the content's touches are marked as its own, so they close nothing.
 		const content = window.findAll((node) => hostType(node) === "View" && typeof node.props.onTouchStart === "function")[0];
+		const outside = vi.fn();
+		const stop = onTouchOutside(outside);
+		act(() => rootTouchStart());
+		expect(outside).toHaveBeenCalledOnce();
 		act(() => { content.props.onTouchStart(); rootTouchStart(); });
+		expect(outside).toHaveBeenCalledOnce();
+		stop();
 		expect(onDismiss).not.toHaveBeenCalled();
 		const backdrop = window.findAll((node) => hostType(node) === "Pressable")[0];
 		act(() => backdrop.props.onPressIn());
@@ -572,6 +588,19 @@ describe("effort slider", () => {
 		expect(label()).toBe("Medium");
 		// Closed with the pick held, then the save fails and the pick goes.
 		await act(async () => renderer!.update(<EffortSliderOverlay visible={false} choices={levels("medium")} {...props} />));
+		await act(async () => renderer!.update(<EffortSliderOverlay visible={false} choices={levels("low")} {...props} />));
+		await act(async () => renderer!.update(<EffortSliderOverlay visible choices={levels("low")} {...props} />));
+		expect(label()).toBe("Low");
+	});
+
+	it("reopens on the chosen level when the owner never took the pick", async () => {
+		const props = { onChoose: () => {}, bottom: "100%" as const };
+		await act(async () => { renderer = create(<EffortSliderOverlay visible choices={levels("low")} {...props} />); });
+		const root = renderer!.root;
+		const label = () => root.findAll((node) => hostType(node) === "Text" && node.props.testID === "effort-slider-value")[0].props.children;
+		const track = () => root.findAll((node) => hostType(node) === "View" && node.props.testID === "effort-slider")[0];
+		await act(async () => track().props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
+		expect(label()).toBe("Medium");
 		await act(async () => renderer!.update(<EffortSliderOverlay visible={false} choices={levels("low")} {...props} />));
 		await act(async () => renderer!.update(<EffortSliderOverlay visible choices={levels("low")} {...props} />));
 		expect(label()).toBe("Low");
