@@ -325,27 +325,31 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 			);
 		}
 		if (!task.stoppable) return null;
+		// Above the opener's row-wide hit area. A pending Stop is disabled and lets
+		// clicks through, so this wrapper catches them instead of the opener.
 		return (
-			<Button
-				type="button"
-				variant="quiet"
-				size="icon-xs"
-				// Above the opener's row-wide hit area.
-				className="relative z-[1] shrink-0"
-				aria-label={t("backgroundTasks.stop", { name: name(task) })}
-				data-task-stop=""
-				disabled={stopping.has(task.id)}
-				onClick={() => stop(task.id)}
-			>
-				<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
-			</Button>
+			<span className="relative z-10 flex shrink-0">
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-xs"
+					aria-label={t("backgroundTasks.stop", { name: name(task) })}
+					data-task-stop=""
+					disabled={stopping.has(task.id)}
+					onClick={() => stop(task.id)}
+				>
+					<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
+				</Button>
+			</span>
 		);
 	};
 
 	// The task's name and time open it in the side panel; the stop square stays its own control.
 	// Its hit area covers the whole row (icon and edges too), which is what lightens on hover.
+	// That area sits over the name, so the name's full description is its tooltip.
 	const opener = (task: BackgroundTask, content: ReactNode) => onOpenTask ? (
 		<Pressable
+			title={task.description?.trim() || name(task)}
 			className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm after:absolute after:inset-0 after:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
 			onClick={() => onOpenTask(task)}
 		>
