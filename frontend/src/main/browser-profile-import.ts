@@ -721,7 +721,8 @@ export class BrowserProfileImportService {
 			const selected = selectedProfiles(source, profileIds);
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
-			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
+			let created: Promise<ChromiumCookieDecryptor> | undefined;
+			const decryptor = () => created ??= ChromiumCookieDecryptor.create(source, this.context.platform, signal);
 			const cookies: ImportedCookie[] = [];
 			const storage = new Map<string, LocalStorageOrigin>();
 			const warnings: BrowserImportWarning[] = [];
@@ -981,7 +982,7 @@ async function readProfileData(
 	request: Pick<BrowserImportRequest, "includeCookies" | "includeHistory">,
 	staging: string,
 	budget: SourceBudget,
-	decryptor: ChromiumCookieDecryptor | null,
+	decryptor: ChromiumCookieDecryptor | null | (() => Promise<ChromiumCookieDecryptor>),
 	now: Date,
 	cookieOptions: CookieReadOptions = {},
 ): Promise<ReadProfileData> {
@@ -1001,7 +1002,12 @@ async function readProfileData(
 			const outcome = source.descriptor.family === "safari"
 				? readSafariCookies(await readFile(await snapshotFile(cookieDatabase, profile.root, staging, budget)), now)
 				: source.descriptor.family === "chromium"
-					? readChromiumCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name), decryptor, now, cookieOptions)
+					? readChromiumCookies(
+						await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name),
+						typeof decryptor === "function" ? await decryptor() : decryptor,
+						now,
+						cookieOptions,
+					)
 					: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now, cookieOptions);
 			if (!outcome) {
 				warnings.push({ code: "cookie-database-missing" });

@@ -760,6 +760,36 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
+	it("reads Cloud site data from a macOS Chrome profile without cookies without asking for the Safe Storage key", async () => {
+		const root = await fixtureRoot();
+		const userData = path.join(root, "Library", "Application Support", "Google", "Chrome");
+		const profileRoot = path.join(userData, "Default");
+		await mkdir(path.join(profileRoot, "Local Storage", "leveldb"), { recursive: true });
+		await writeFile(path.join(userData, "Local State"), JSON.stringify({ profile: { info_cache: { Default: { name: "Personal" } } } }));
+		const history = new Database(path.join(profileRoot, "History"));
+		history.exec("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER)");
+		history.close();
+		await writeFile(path.join(profileRoot, "Local Storage", "leveldb", "000003.log"), Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64"));
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "darwin",
+			homeDir: root,
+			env: {},
+			fromPartition: () => ({ cookies: { set: vi.fn() }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources.find((candidate) => candidate.name === "Google Chrome")!;
+
+		const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+		expect(read.cookies).toEqual([]);
+		expect(read.storage.map((origin) => origin.origin)).toEqual(["http://app.example"]);
+	});
+
 	it("reads Firefox partitioned cookies and localStorage for Cloud sign-ins, but no container data", async () => {
 		const root = await fixtureRoot();
 		const fixture = await createLiveFirefoxFixture(root);
