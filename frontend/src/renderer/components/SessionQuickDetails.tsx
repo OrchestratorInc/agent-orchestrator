@@ -5,8 +5,10 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	ChevronsUpDown,
 	CircleCheck,
 	CircleX,
+	Cloud,
 	FileDiff,
 	Frame,
 	GitBranch,
@@ -14,6 +16,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 	List,
 	MoreHorizontal,
 	Package,
@@ -34,6 +37,8 @@ import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSession
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
+import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
+import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -52,6 +57,8 @@ import {
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
+import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
@@ -61,8 +68,9 @@ import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Pressable } from "./ui/pressable";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -289,9 +297,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						{title}
 					</div>
 					{showBranch && branch ? (
-						<button
+						<Pressable
 							aria-label={t("command.copyBranch")}
-							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="text-center mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 							onClick={() => copyToClipboard(branch)}
 							title={branch}
 							type="button"
@@ -300,7 +308,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 							</span>
 							<span className="min-w-0 truncate">{branchTopic(branch)}</span>
-						</button>
+						</Pressable>
 					) : null}
 				</div>
 				<DropdownMenu>
@@ -329,7 +337,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
-				<button
+				<Pressable
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-changes-row"
@@ -359,12 +367,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: "—"}
 						</span>
 					)}
-				</button>
+				</Pressable>
 			) : null}
 
 			{/* Design: the frames on the session's canvas */}
 			{canvasAvailable && designFrames > 0 ? (
-				<button
+				<Pressable
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-design-row"
@@ -378,8 +386,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 						{t("quickDetails.frames", { count: designFrames })}
 					</span>
-				</button>
+				</Pressable>
 			) : null}
+
+			{/* Where it runs, and the move to the other place */}
+			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -472,13 +483,13 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									testId="quick-details-artifact-overflow-toggle"
 								/>
 								{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
-									<button
-										className="rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+									<Pressable
+										className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 										onClick={() => jumpTo("artifacts")}
 										type="button"
 									>
 										{t("shell.openArtifactsInInspector")}
-									</button>
+									</Pressable>
 								) : null}
 							</div>
 						) : null}
@@ -517,6 +528,80 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	);
 });
 
+/**
+ * Where the session runs, This computer or Cloud, as a menu of the two places
+ * with the current one checked. With the modular sidebar on, this is the
+ * move's only home (the top bar drops its Continue in cloud and Continue on
+ * this computer buttons). Picking the other place opens the move dialog, which
+ * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
+ * there: the menu itself never opens the browser. Shown only while that move
+ * is offered. On a project where nobody has tried Cloud yet on this device, a
+ * local session's icon wears a blue notification dot on its corner until the
+ * menu or a move is opened.
+ */
+function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const toCloud = useContinueInCloud(session);
+	const toHere = useContinueHere(session);
+	const openMoveSession = useUiStore((state) => state.openMoveSession);
+	const cloudTried = useCloudTried(session.workspaceId);
+	// Only with the modular sidebar on: off, the top bar's Continue buttons are the move's one home.
+	const modularSidebar = useModularSidebarEnabled();
+	const available = session.cloud ? toHere.available : toCloud.available;
+	if (!available || !modularSidebar) return null;
+	const place = session.cloud ? "cloud" : "local";
+	const Icon = session.cloud ? Cloud : Laptop;
+	const invite = !session.cloud && !cloudTried;
+	return (
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) markCloudTried(session.workspaceId);
+			}}
+		>
+			<DropdownMenuTrigger asChild>
+				<button
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					data-quick-details-row=""
+					data-testid="quick-details-move-row"
+					type="button"
+				>
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
+						<span className="relative inline-flex shrink-0">
+							<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
+							{invite ? (
+								<span
+									aria-hidden="true"
+									className="pointer-events-none absolute -right-1 -top-1 size-2 rounded-full bg-status-working ring-2 ring-(--quick-details-fill)"
+									data-cloud-invite-badge=""
+								/>
+							) : null}
+						</span>
+						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+					</span>
+					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="min-w-48">
+				<DropdownMenuRadioGroup
+					value={place}
+					onValueChange={(value) => {
+						if (value !== place) openMoveSession(session);
+					}}
+				>
+					<DropdownMenuRadioItem data-testid="quick-details-move-local" value="local">
+						<Laptop aria-hidden="true" />
+						{t("shell.orchestratorPreview.thisComputer")}
+					</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem data-testid="quick-details-move-cloud" value="cloud">
+						<Cloud aria-hidden="true" />
+						{t("shell.cloudProjectBadge")}
+					</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 function QuickArtifactPreviewTile({
 	artifact,
 	hostId,
@@ -538,7 +623,7 @@ function QuickArtifactPreviewTile({
 		hostId,
 	};
 	return (
-		<button
+		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 			data-testid="quick-details-artifact-preview"
 			onClick={onOpen}
@@ -556,7 +641,7 @@ function QuickArtifactPreviewTile({
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
 				{artifact.name}
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -574,15 +659,15 @@ function QuickOverflowToggle({
 }) {
 	const { t } = useTranslation();
 	return (
-		<button
+		<Pressable
 			aria-expanded={expanded}
-			className="self-start rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+			className="text-center self-start rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 			data-testid={testId}
 			onClick={onToggle}
 			type="button"
 		>
 			{expanded ? t("shell.showLess") : moreLabel}
-		</button>
+		</Pressable>
 	);
 }
 
@@ -669,7 +754,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 		);
 	}
 	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
-	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
+	const fade = "transition-opacity duration-normal ease-out motion-reduce:transition-none";
 	return (
 		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
 			<span aria-hidden="true" className="relative inline-flex size-3 shrink-0">
@@ -895,7 +980,7 @@ function QuickRow({
 	// changes it; the next open reads the new rows.
 	const [openEntries, setOpenEntries] = useState<MenuEntry[] | null>(null);
 	const row = (
-		<button
+		<Pressable
 			className={cn(
 				// The row stays lit while its right-click menu is open.
 				"group flex w-full min-w-0 justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -938,7 +1023,7 @@ function QuickRow({
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
 			</span>}
-		</button>
+		</Pressable>
 	);
 	if (!menuEntries?.length) return row;
 	return (

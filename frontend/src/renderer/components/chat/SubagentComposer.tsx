@@ -1,0 +1,43 @@
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { useConversationCommands } from "../../hooks/useConversation";
+import { activeTurn, latestPendingInteraction, providerLive, type ConversationSnapshot } from "../../types/conversation";
+import { ChatComposer } from "./ChatComposer";
+import { ApprovalCard } from "./ChatTimelineItems";
+import { ElicitationDock } from "./ElicitationDock";
+
+/** Messages, answers and stops a subagent from the Subagents tab. */
+export function SubagentComposer({ sessionId, hostId, snapshot }: {
+	sessionId: string;
+	hostId?: string;
+	snapshot: ConversationSnapshot;
+}) {
+	const { t } = useTranslation();
+	const turn = activeTurn(snapshot);
+	const commands = useConversationCommands(sessionId, hostId, false, Boolean(turn), turn?.id);
+	const { acknowledgeAcceptedTurn, pendingAcceptedTurnId } = commands;
+	// The next message can go out once this one's turn is on screen.
+	const arrived = snapshot.turns.some((entry) => entry.id === pendingAcceptedTurnId) ? pendingAcceptedTurnId : undefined;
+	useEffect(() => {
+		if (arrived) acknowledgeAcceptedTurn(arrived);
+	}, [acknowledgeAcceptedTurn, arrived]);
+	const live = providerLive(snapshot);
+	const approval = latestPendingInteraction(snapshot.items, "approval", turn, live);
+	const question = latestPendingInteraction(snapshot.items, "user_input", turn, live);
+	return (
+		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3" data-testid="subagent-composer">
+			<ChatComposer
+				autoFocus={false}
+				onSend={(text, _attachments, clientMessageId) => commands.send({ text, clientMessageId })}
+				busy={commands.busy}
+				willQueue={Boolean(turn)}
+				onInterrupt={turn ? commands.interrupt : undefined}
+				stopping={commands.stoppingTurn}
+				commandError={commands.error}
+				emptyPlaceholder={t("chat.subagent.messagePlaceholder")}
+				approval={approval ? <ApprovalCard activity={approval} onDecide={commands.resolve} busy={commands.busy} embedded /> : undefined}
+				elicitation={question ? <ElicitationDock key={question.id} activity={question} harness={snapshot.harness} onResolve={commands.resolveInput} /> : undefined}
+			/>
+		</div>
+	);
+}

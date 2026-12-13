@@ -14,6 +14,7 @@ import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { ToastHost } from "../../lib/Toast";
 import { fontScaleCap, press, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
@@ -47,7 +48,7 @@ function SessionArtifactsContent() {
 	const listedArtifacts = useMemo(() => (artifacts ? deliverableArtifacts(artifacts) : []), [artifacts]);
 	const versionOf = useCallback((filePath: string) => artifacts?.find((file) => file.path === filePath)?.updatedAt, [artifacts]);
 	const onDeleted = useCallback((artifact: SessionArtifact) => markDeleted(artifact.path), [markDeleted]);
-	const { openMenu, menu } = useArtifactActions(sessionId, backend, onDeleted);
+	const { openMenu, menu, toast } = useArtifactActions(sessionId, backend, onDeleted);
 	const [refreshing, setRefreshing] = useState(false);
 	// Each pull to refresh lets a card whose preview failed try it again.
 	const [refreshes, setRefreshes] = useState(0);
@@ -124,6 +125,7 @@ function SessionArtifactsContent() {
 				)}
 			/>
 			{menu}
+			<ToastHost toast={toast} />
 		</>
 	);
 }
