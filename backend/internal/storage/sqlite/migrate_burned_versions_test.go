@@ -318,6 +318,7 @@ var shippedMigrations = map[int64]string{
 	20261130152106924: "20261130152106924_bots.sql",
 	20261201073627152: "20261201073627152_bots_experience.sql",
 	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
+	20261202090404360: "20261202090404360_pr_detail_cdc.sql",
 	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
 	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
 	20261203170000000: "20261203170000000_canvas.sql",
@@ -340,6 +341,8 @@ var shippedMigrations = map[int64]string{
 	20261213153049918: "20261213153049918_report_delivered_turn.sql",
 	20261213094616272: "20261213094616272_automation_owner.sql",
 	20261213124755171: "20261213124755171_conversation_settings_cdc.sql",
+	20261213211941578: "20261213211941578_pr_comment_location_cdc.sql",
+	20261213213340892: "20261213213340892_pr_check_url_cdc.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
