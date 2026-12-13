@@ -597,6 +597,9 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		// A cancelled or expired start must still remove what it created, or a
 		// retry would treat the half-built root as existing on the next attempt.
+		if err := requireEmptySkippedChildPaths(rootPath, skipped); err != nil {
+			return out, errors.Join(cause, err)
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		for i := len(created) - 1; i >= 0; i-- {
@@ -665,6 +668,13 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 	}
 	for i := len(touched) - 1; i >= 0; i-- {
 		row := touched[i]
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			if err := requireEmptySkippedChildPaths(row.Path, out.SkippedChildren); err != nil {
+				cause = errors.Join(cause, err)
+				keep[row.Path] = true
+				break
+			}
+		}
 		info := ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID}
 		if _, err := w.rollbackPreparedAdd(cleanupCtx, info); err != nil {
 			cause = errors.Join(cause, err)
@@ -726,9 +736,28 @@ func (w *Workspace) repairWorkspaceRootDefault(ctx context.Context, repo string)
 	return worktreeRefs{seedRef: ref, baseRef: ref}, nil
 }
 
+func requireEmptySkippedChildPaths(root string, skipped map[string]string) error {
+	for name, path := range skipped {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsAbs(root) || !filepath.IsLocal(rel) || rel == "." {
+			return errors.Errorf("gitworktree: invalid skipped child path for %q: %q", name, path)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return errors.Errorf("gitworktree: skipped child path for %q is occupied: %s: %w", name, path, ports.ErrWorkspaceDirty)
+		}
+	}
+	return nil
+}
+
 // DestroyWorkspaceProject removes worktrees children first, preserving any
 // uncommitted changes even when a start is cancelled after publication.
 func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.WorkspaceProjectInfo) error {
+	if err := requireEmptySkippedChildPaths(info.Root.Path, info.SkippedChildren); err != nil {
+		return err
+	}
 	var firstErr error
 	for i := len(info.Worktrees) - 1; i >= 0; i-- {
 		wt := info.Worktrees[i]

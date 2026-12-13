@@ -2014,3 +2014,72 @@ func TestWorkspaceIntegrationCreateFromOddlyNamedProjectFolder(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceIntegrationSkippedChildSurvivesRollback(t *testing.T) {
+	git := requireGit(t)
+	for _, fresh := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary", true: "prepared"}[fresh], func(t *testing.T) {
+			tmp := t.TempDir()
+			rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+			childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+			if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/missing\n/api\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, rootRepo, "add", ".gitignore")
+			runGit(t, git, rootRepo, "commit", "-m", "ignore nested directories")
+			runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			actualRun := ws.run
+			branch := "ao/skipped-rollback"
+			saved := ""
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				out, err := actualRun(ctx, binary, args...)
+				joined := strings.Join(args, " ")
+				if err == nil && strings.Contains(joined, "worktree add") && strings.Contains(joined, childRepo) {
+					childPath := args[len(args)-2]
+					saved = filepath.Join(filepath.Dir(childPath), "missing", "notes.txt")
+					if err := os.MkdirAll(filepath.Dir(saved), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(saved, []byte("keep these notes"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return out, context.Canceled
+				}
+				return out, err
+			}
+			info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+				ProjectID: "proj", SessionID: "skip", Kind: domain.KindWorker,
+				Branch: branch, FreshBranch: fresh, RootRepoPath: rootRepo, BaseBranch: "main",
+				Repos: []ports.WorkspaceProjectRepoConfig{
+					{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(rootRepo, "missing"), BaseBranch: "main"},
+					{Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main"},
+				},
+			})
+			if !errors.Is(err, context.Canceled) || saved == "" {
+				t.Fatalf("creation = %v, saved path = %q", err, saved)
+			}
+			if data, err := os.ReadFile(saved); err != nil || string(data) != "keep these notes" {
+				t.Fatalf("skipped child files lost during rollback: %q, %v", data, err)
+			}
+			if len(info.Worktrees) == 0 || len(info.SkippedChildren) != 1 {
+				t.Fatalf("cleanup handles lost: %+v", info)
+			}
+			if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("destroy occupied skipped child = %v", err)
+			}
+			if data, err := os.ReadFile(saved); err != nil || string(data) != "keep these notes" {
+				t.Fatalf("skipped child files lost during destroy: %q, %v", data, err)
+			}
+			if err := os.RemoveAll(filepath.Dir(saved)); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.DestroyWorkspaceProject(context.Background(), info); err != nil {
+				t.Fatalf("destroy after skipped child was cleared: %v", err)
+			}
+		})
+	}
+}
