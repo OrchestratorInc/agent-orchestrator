@@ -897,6 +897,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserInspectorOpen = useUiStore((state) =>
 		inspectorIsOpen(state.inspectorSessions, uiSessionId) && isBrowserInspectorView(state.inspectorSessions[uiSessionId]?.view ?? "summary"),
 	);
+	const sessionInspectorOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
 	const computerUseInspectorOpen = useUiStore((state) =>
 		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "computerUse",
 	);
@@ -4403,6 +4404,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										projectKind={filesKind}
 										session={session}
 										split={filesSplit}
+										visible={sessionInspectorOpen}
 										threadRequest={shownThreadRequest}
 										onThreadRequestHandled={handleThreadRequestHandled}
 										onThreadRequestMissed={handleThreadRequestMissed}

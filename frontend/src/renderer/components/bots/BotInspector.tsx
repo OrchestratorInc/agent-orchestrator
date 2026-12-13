@@ -326,7 +326,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			artifactRequest={artifactRequest}
 			onArtifactRequestConsumed={onArtifactRequestConsumed}
 			onOpenArtifact={onOpenArtifact}
-			filesView={<SessionFiles hostId={hostId} session={home} />}
+			filesView={<SessionFiles hostId={hostId} session={home} visible={panelOpen} />}
 			sideChatTabs={sideChatTabs}
 			sideChatView={sideChatView}
 			subagentsView={subagentsView}

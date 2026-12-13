@@ -15,7 +15,7 @@ import type { CloudFileViewMode } from "./cloud-workspace/CloudFileContentPane";
 import { CloudWorkspaceExplorer, type CloudFileOpenOptions } from "./cloud-workspace/CloudWorkspaceExplorer";
 import { repositoryAnnotationModel } from "./cloud-workspace/repositoryAnnotation";
 
-export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split }: {
+export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split, visible }: {
 	annotation?: FileAnnotationModel;
 	session: WorkspaceSession;
 	isMaximized?: boolean;
@@ -23,8 +23,9 @@ export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, o
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
 	split?: boolean;
+	visible?: boolean;
 }) {
-	return <CloudWorkspaceExplorer annotation={annotation} isMaximized={isMaximized} onOpenFile={onOpenFile} onSplitChange={onSplitChange} onToggleMaximized={onToggleMaximized} session={session} split={split} />;
+	return <CloudWorkspaceExplorer annotation={annotation} isMaximized={isMaximized} onOpenFile={onOpenFile} onSplitChange={onSplitChange} onToggleMaximized={onToggleMaximized} session={session} split={split} visible={visible} />;
 }
 
 export function CloudFileContentPane({ active, annotation, annotationRange, commitSha, fileKey, initialEditing, initialLine, initialMode, initialRequestKey, onDirtyChange, onSaveReady, path, scope, session, source, split = false }: {
