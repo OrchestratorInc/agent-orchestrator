@@ -19,6 +19,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
 	lastRun := now.Add(-24 * time.Hour)
 	want := domain.Automation{
+		OwnerID: "a", OwnerName: "First bot",
 		ID:          "automation-1",
 		ProjectID:   "scheduled",
 		DisplayName: "Morning triage",
@@ -52,6 +53,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 		t.Fatalf("automation round trip = %#v, want %#v", got, want)
 	}
 
+	want.OwnerID, want.OwnerName = "b", "Second bot"
 	want.Model, want.Mode, want.Effort = "capable", "", "low"
 	want.UpdatedAt = now.Add(time.Minute)
 	if updated, err := store.UpdateAutomation(ctx, want); err != nil || !updated {
@@ -234,9 +236,17 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	}
 	seed := sampleRecord("scheduled")
 	seed.AutomationRunID = &runID
+	seed.OwnerID, seed.OwnerName = "a", "First bot"
 	created, fresh, err := store.CreateAutomationSession(ctx, seed)
 	if err != nil || !fresh {
 		t.Fatalf("first CreateAutomationSession: fresh=%v err=%v", fresh, err)
+	}
+	got, ok, err := store.GetSession(ctx, created.ID)
+	if err != nil || !ok || got.OwnerID != "a" || got.OwnerName != "First bot" {
+		t.Fatalf("owner at creation: %q, %q, %v", got.OwnerID, got.OwnerName, err)
+	}
+	if ok, err := store.SetSessionOwner(ctx, created.ID, "b", "Second bot", now); err != nil || !ok {
+		t.Fatalf("claim session: %v", err)
 	}
 	created.AutomationLaunchCompleted = true
 	if err := store.UpdateSession(ctx, created); err != nil {
@@ -246,7 +256,7 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatalf("retry CreateAutomationSession: fresh=%v err=%v", fresh, err)
 	}
-	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted {
+	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted || adopted.OwnerID != "b" {
 		t.Fatalf("adopted session = %+v, want completed %q", adopted, created.ID)
 	}
 }

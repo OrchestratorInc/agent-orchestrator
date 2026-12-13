@@ -4031,6 +4031,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	if err := h.svc.Resolve(ctx, testSession, "approval-2", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve second: %v", err)
 	}
+	var requests []string
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityWaitingInput {
+			requests = append(requests, signal.ChatRequestID)
+		}
+	}
+	if !slices.Equal(requests, []string{"approval-1", "approval-2"}) {
+		t.Fatalf("waiting requests = %v", requests)
+	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
 	}

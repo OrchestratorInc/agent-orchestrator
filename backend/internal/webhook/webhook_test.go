@@ -292,15 +292,19 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.SetOwners(func(context.Context, string) string { return "key-1" })
-	d.QuestionRepeated(created("n2", domain.NotificationNeedsInput).Record)
-	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
+	repeated := created("n2", domain.NotificationNeedsInput).Record
+	repeated.ChatRequestID = "b"
+	d.QuestionRepeated(repeated)
+	if hits := bot.wait(t, 1); hits[0].body.RequestID != "b" || hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
 		t.Fatalf("bot hits = %+v", hits)
 	}
-	h <- created("n3", domain.NotificationNeedsInput)
-	if hits := bot.wait(t, 1); hits[1].body.ID != "n3" {
+	next := created("n3", domain.NotificationNeedsInput)
+	next.Record.ChatRequestID = "c"
+	h <- next
+	if hits := bot.wait(t, 1); hits[1].body.RequestID != "c" || hits[1].body.ID != "n3" {
 		t.Fatalf("bot hits = %+v", hits)
 	}
-	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.ID != "n3" {
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
 		t.Fatalf("person hits = %+v", hits)
 	}
 }

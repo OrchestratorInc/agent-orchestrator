@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -675,6 +676,39 @@ func continuedRunStore(now time.Time, session domain.SessionRecord) *schedulerMe
 	store.runs["run-2"] = domain.AutomationRun{ID: "run-2", AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunPending}
 	store.sessions[session.ID] = session
 	return store
+}
+
+func TestAutomationSessionOwnership(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name, schedule, session string
+		continueSession         bool
+	}{
+		{"regular schedule with claimed session", "", "a", true},
+		{"same bot", "a", "a", true},
+		{"different bot", "b", "a", false},
+		{"released session", "b", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := domain.SessionRecord{ID: "s", Mode: domain.SessionModeChat, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, OwnerID: tc.session, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, previous)
+			task := store.automations["automation-1"]
+			task.OwnerID, task.OwnerName = tc.schedule, strings.ToUpper(tc.schedule)
+			store.automations[task.ID] = task
+			spawner := &recordingSpawner{store: store}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+			if err := svc.Tick(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			if tc.continueSession {
+				if len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
+					t.Fatal("did not continue the previous session")
+				}
+			} else if len(spawner.calls) != 1 || spawner.calls[0].AutomationOwnerID != task.OwnerID || spawner.calls[0].AutomationOwnerName != task.OwnerName || len(spawner.sent) != 0 {
+				t.Fatal("did not start a new session owned by the schedule bot")
+			}
+		})
+	}
 }
 
 func TestContinueSessionSendsPromptToPreviousRunSession(t *testing.T) {

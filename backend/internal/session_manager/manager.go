@@ -7357,6 +7357,8 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		ProjectID:           cfg.ProjectID,
 		IssueID:             cfg.IssueID,
 		AutomationRunID:     cfg.AutomationRunID,
+		OwnerID:             cfg.AutomationOwnerID,
+		OwnerName:           cfg.AutomationOwnerName,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
 		Kind:                cfg.Kind,

@@ -73,6 +73,8 @@ func New(deps Deps) *Service {
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
+	OwnerID     string
+	OwnerName   string
 	ProjectID   domain.ProjectID
 	DisplayName string
 	Prompt      string
@@ -99,6 +101,8 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
+	OwnerID     string
+	OwnerName   string
 	DisplayName *string
 	Prompt      *string
 	UseCase     *string
@@ -202,6 +206,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	rec := domain.Automation{
 		ID:          domain.AutomationID("automation-" + s.newID()),
+		OwnerID:     input.OwnerID,
+		OwnerName:   input.OwnerName,
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
 		Prompt:      prompt,
@@ -431,6 +437,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", scheduleErr.Error(), nil)
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
+	}
+	if input.OwnerID != "" {
+		rec.OwnerID, rec.OwnerName = input.OwnerID, input.OwnerName
 	}
 	if input.ContinueSession != nil {
 		rec.ContinueSession = *input.ContinueSession

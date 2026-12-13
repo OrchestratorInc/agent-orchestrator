@@ -228,7 +228,7 @@ func TestUpdateAppliesOnlyProvidedFieldsAndReenablesFromNow(t *testing.T) {
 	now := time.Date(2026, time.March, 8, 15, 30, 0, 0, time.UTC)
 	store := newFakeStore()
 	store.automations["automation-1"] = domain.Automation{
-		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Old name",
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Old name", OwnerID: "bot-a", OwnerName: "First bot",
 		Prompt: "Keep this", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 		RRuleText: "DTSTART:20260301T140000\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
 		Timezone:  "America/New_York", Enabled: false,
@@ -245,7 +245,7 @@ func TestUpdateAppliesOnlyProvidedFieldsAndReenablesFromNow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if got.DisplayName != name || got.Prompt != "Keep this" || !got.Enabled {
+	if got.DisplayName != name || got.Prompt != "Keep this" || !got.Enabled || got.OwnerID != "bot-a" || got.OwnerName != "First bot" {
 		t.Fatalf("updated automation = %#v", got)
 	}
 	wantNext := time.Date(2026, time.March, 9, 14, 45, 0, 0, time.UTC)

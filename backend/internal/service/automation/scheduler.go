@@ -178,6 +178,8 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
 		AutomationID: definition.ID, ManualStart: run.Manual,
+		AutomationOwnerID:   definition.OwnerID,
+		AutomationOwnerName: definition.OwnerName,
 	})
 	if spawnErr != nil {
 		var apiError *apierr.Error
@@ -262,6 +264,9 @@ func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerS
 
 func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) (bool, error) {
 	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+		return false, nil
+	}
+	if definition.OwnerID != "" && session.OwnerID != definition.OwnerID {
 		return false, nil
 	}
 	harness := definition.Harness

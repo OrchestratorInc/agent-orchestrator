@@ -4509,11 +4509,11 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 	case ports.ChatEventProviderState:
 		c.reportProviderState(ctx, event.ThreadState, now)
 	case ports.ChatEventApprovalRequested:
-		c.reportActivity(ctx, domain.ActivityWaitingInput, "chat.approval.requested", now)
+		c.reportActivityRequest(ctx, domain.ActivityWaitingInput, "chat.approval.requested", now, event.RequestID)
 	case ports.ChatEventApprovalResolved:
 		c.reportInteractionResolved(ctx, "chat.approval.resolved", now)
 	case ports.ChatEventInputRequested:
-		c.reportActivity(ctx, domain.ActivityWaitingInput, "chat.input.requested", now)
+		c.reportActivityRequest(ctx, domain.ActivityWaitingInput, "chat.input.requested", now, event.RequestID)
 	case ports.ChatEventInputResolved:
 		c.reportInteractionResolved(ctx, "chat.input.resolved", now)
 	case ports.ChatEventCompacted:
@@ -5208,6 +5208,10 @@ func (c *Controller) reportActivity(
 	event string,
 	now time.Time,
 ) {
+	c.reportActivityRequest(ctx, state, event, now, "")
+}
+
+func (c *Controller) reportActivityRequest(ctx context.Context, state domain.ActivityState, event string, now time.Time, requestID string) {
 	if c.activity == nil || c.reviewID != "" {
 		return
 	}
@@ -5222,6 +5226,7 @@ func (c *Controller) reportActivity(
 		Event:                event,
 		ControllerGeneration: c.generation,
 		PreserveUpdatedAt:    preserveUpdatedAt,
+		ChatRequestID:        requestID,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)

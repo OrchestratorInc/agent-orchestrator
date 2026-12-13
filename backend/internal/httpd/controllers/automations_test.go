@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
@@ -116,7 +120,7 @@ func TestAutomationsCreateReturnsDefinition(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if service.created.TemplateID != "daily_pr_review_v1" || service.created.UseCase != "pr_review" {
+	if service.created.OwnerID != "" || service.created.TemplateID != "daily_pr_review_v1" || service.created.UseCase != "pr_review" {
 		t.Fatalf("metadata missing: %+v", service.created)
 	}
 	if service.created.Model != "gpt-5" || service.created.Effort != "high" {
@@ -218,5 +222,33 @@ func TestRunNowRoute(t *testing.T) {
 		if tc.code == "AUTOMATION_RUN_IN_PROGRESS" && !strings.Contains(rec.Body.String(), "automation-run-0") {
 			t.Fatalf("conflict body %s does not name the active run", rec.Body.String())
 		}
+	}
+}
+
+func TestAutomationOwnerUsesTheSessionClaimRules(t *testing.T) {
+	svc := &fakeAutomationService{items: []domain.Automation{{ID: "task"}}}
+	router := chi.NewRouter()
+	(&AutomationsController{Svc: svc, Webhook: webhook.NewDispatcher(t.TempDir(), "", nil)}).Register(router)
+	send := func(method, path, owner string, agent bool, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(`{"displayName":"Daily"}`))
+		req = req.WithContext(requestscope.WithLAN(req.Context()))
+		req.Header.Set("X-Orchestrator-Automation-Owner", base64.RawURLEncoding.EncodeToString([]byte(owner)))
+		if agent {
+			req.Header.Set(caller.Header, "s-1")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want || strings.Contains(w.Body.String(), "private-hook") {
+			t.Fatalf("%s %s: status = %d, want %d or webhook leaked", method, path, w.Code, want)
+		}
+	}
+	owner := `{"id":"bot-a","name":"First  bot","webhookUrl":"https://example.test/private-hook","webhookKey":"private-hook"}`
+	send(http.MethodPost, "/automations", owner, true, http.StatusForbidden)
+	send(http.MethodPost, "/automations", strings.Replace(owner, "https:", "http:", 1), false, http.StatusBadRequest)
+	send(http.MethodPost, "/automations", owner, false, http.StatusCreated)
+	send(http.MethodPatch, "/automations/task", `{"id":"bot-b","name":"Second bot"}`, false, http.StatusOK)
+	if svc.created.OwnerID != "bot-a" || svc.created.OwnerName != "First bot" || svc.updated.OwnerID != "bot-b" || svc.updated.OwnerName != "Second bot" {
+		t.Fatal("bot identity was not forwarded on create and update")
 	}
 }

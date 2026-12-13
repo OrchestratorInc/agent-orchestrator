@@ -243,6 +243,7 @@ func loopback(host string) bool {
 
 // Payload is one event's JSON body.
 type Payload struct {
+	RequestID  string    `json:"requestId,omitempty"`
 	ID         string    `json:"id"`
 	Type       string    `json:"type"`
 	Title      string    `json:"title"`
@@ -258,7 +259,7 @@ type Payload struct {
 
 func payloadFor(rec domain.NotificationRecord) Payload {
 	p := Payload{
-		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body,
+		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body, RequestID: rec.ChatRequestID,
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
 		CreatedAt: rec.CreatedAt.UTC(),
 	}
@@ -354,7 +355,9 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
 	} else if set && !p.botOnly {
-		go d.deliver(ctx, gen, d.client, cfg, p, nil)
+		user := p
+		user.RequestID = ""
+		go d.deliver(ctx, gen, d.client, cfg, user, nil)
 	}
 	if p.SessionID == "" || owners == nil {
 		return

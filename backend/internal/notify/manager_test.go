@@ -120,6 +120,27 @@ func TestManagerNotifyDuplicateDoesNotPublish(t *testing.T) {
 	}
 }
 
+func TestBotQuestionDoesNotCreateAnotherHumanNotification(t *testing.T) {
+	st, hub := &fakeStore{}, NewHub()
+	ch, unsub := hub.Subscribe("")
+	defer unsub()
+	mgr := New(Deps{Store: st, Publisher: hub})
+	var second domain.NotificationRecord
+	mgr.OnRepeatedQuestion(func(rec domain.NotificationRecord) { second = rec })
+	question := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer", ChatRequestID: "a"}
+	if err := mgr.Notify(t.Context(), question); err != nil {
+		t.Fatal(err)
+	}
+	first := (<-ch).Record
+	question.ChatRequestID, question.BotOnly = "b", true
+	if err := mgr.Notify(t.Context(), question); err != nil {
+		t.Fatal(err)
+	}
+	if first.ChatRequestID != "a" || second.ChatRequestID != "b" || first.ID == second.ID || len(st.rows) != 1 || len(ch) != 0 {
+		t.Fatalf("first=%+v second=%+v stored=%d published again=%d", first, second, len(st.rows), len(ch))
+	}
+}
+
 func TestManagerNotifyTellsOnlyOfARepeatedQuestion(t *testing.T) {
 	st := &fakeStore{}
 	hub := NewHub()
