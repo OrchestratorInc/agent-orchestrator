@@ -562,6 +562,7 @@ if (typeof window !== "undefined") {
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -626,7 +627,9 @@ if (typeof window !== "undefined") {
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
-			setComputerUseTarget: async () => ({}),
+			setLend: async () => undefined,
+			startMove: async () => ({ ok: false, status: 501, body: {} }),
+			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",

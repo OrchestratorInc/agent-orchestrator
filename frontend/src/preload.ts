@@ -285,6 +285,16 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
 
+// Synchronous so the renderer's first frame can be the onboarding rather than
+// the startup screen; main answers from a value it read at its own launch.
+const firstRunLaunch = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:firstRunLaunch") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
@@ -1047,6 +1057,8 @@ const api = {
 		},
 	},
 	appState: {
+		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
+		firstRunLaunch: () => firstRunLaunch,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
@@ -1157,10 +1169,16 @@ const api = {
 		startHostUpdate: (url: string, version?: string) => ipcRenderer.invoke("remotes:startHostUpdate", url, version) as Promise<HostUpdateView | null>,
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
-		// Runs this computer's agents' computer use on a saved host. Main hands
-		// the daemon the host's credential; the renderer never sees it.
-		// A session ID names the chat it was chosen from, which moves with it.
-		setComputerUseTarget: (hostId: string, sessionId?: string) => ipcRenderer.invoke("remotes:setComputerUseTarget", hostId, sessionId) as Promise<unknown>,
+		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
+		onLendChanged: (listener: () => void) => {
+			const handler = () => listener();
+			ipcRenderer.on("remotes:lendChanged", handler);
+			return () => {
+				ipcRenderer.removeListener("remotes:lendChanged", handler);
+			};
+		},
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) =>
 			ipcRenderer.invoke("remotes:previewUrl", hostId, sessionId, sourceUrl) as Promise<string>,
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) =>

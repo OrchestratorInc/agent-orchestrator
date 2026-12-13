@@ -20,6 +20,7 @@ import {
 	workspaceErrorCode,
 	type ReviewTarget,
 	type WorkspaceDiffScope,
+	type WorkspaceDiffsResponse,
 	type WorkspaceFileSummary,
 } from "../../hooks/useSessionWorkspaceFiles";
 import { cn } from "../../lib/utils";
@@ -50,6 +51,7 @@ import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
 const MAX_PARSED_GROUPS = 24;
+const MAX_PARSED_PATCH_CODE_UNITS = 8 * 1024 * 1024;
 // Height of the custom per-file header row below (h-9).
 const FILE_HEADER_HEIGHT_PX = 36;
 // Keeps an item's version (a 32-bit content hash, two flag bits, then this) a safe integer.
@@ -116,18 +118,27 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	const cached = parsedPatchCache.get(key);
 	// The bounded key is only a lookup hint: same-sized edits can preserve
 	// both outer slices and the metadata-based workspace version.
-	if (cached?.patch === patch) return cached.files;
+	if (cached?.patch === patch) {
+		parsedPatchCache.delete(key);
+		parsedPatchCache.set(key, cached);
+		return cached.files;
+	}
 	const prefix = repository ? `${repository}/` : "";
 	const files = parsePatchFiles(patch, key, true).flatMap((entry) => entry.files);
 	for (const file of files) {
 		if (prefix && !file.name.startsWith(prefix)) file.name = prefix + file.name;
 		if (prefix && file.prevName && !file.prevName.startsWith(prefix)) file.prevName = prefix + file.prevName;
 	}
-	parsedPatchCache.set(key, { patch, files });
-	if (parsedPatchCache.size > MAX_PARSED_GROUPS) {
-		const oldest = parsedPatchCache.keys().next().value;
-		if (oldest) parsedPatchCache.delete(oldest);
+	parsedPatchCache.delete(key);
+	if (patch.length > MAX_PARSED_PATCH_CODE_UNITS) return files;
+	let length = patch.length;
+	for (const entry of parsedPatchCache.values()) length += entry.patch.length;
+	for (const [oldest, entry] of parsedPatchCache) {
+		if (parsedPatchCache.size < MAX_PARSED_GROUPS && length <= MAX_PARSED_PATCH_CODE_UNITS) break;
+		parsedPatchCache.delete(oldest);
+		length -= entry.patch.length;
 	}
+	parsedPatchCache.set(key, { patch, files });
 	return files;
 }
 
@@ -356,8 +367,10 @@ export function WorkspaceReviewPane({
 	// batch's new read lands, its files keep the same review's last diffs, and
 	// feedback on those rows names the revision they show.
 	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
-	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
-	const { metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+	type ParsedGroups = WeakMap<WorkspaceDiffsResponse["groups"][number], FileDiffMetadata[]>;
+	const lastParsed = useRef<{ review: string; parsedGroups: ParsedGroups; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { parsedGroups, metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+		const parsedGroups: ParsedGroups = new WeakMap();
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
 		const revisions = new Map<string, DiffRevision>();
@@ -376,7 +389,9 @@ export function WorkspaceReviewPane({
 			}
 			for (const group of query.data?.groups ?? []) {
 				try {
-					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
+					const parsed = last?.parsedGroups.get(group) ?? parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch);
+					parsedGroups.set(group, parsed);
+					for (const metadata of parsed) {
 						result.set(metadata.name, metadata);
 						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
@@ -389,11 +404,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+		return { parsedGroups, metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
 	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
 	useEffect(() => {
-		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths, revisionByPath };
-	}, [endOfFilePaths, metadataByPath, patchReview, revisionByPath]);
+		lastParsed.current = { review: patchReview, parsedGroups, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, parsedGroups, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {

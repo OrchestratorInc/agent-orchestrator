@@ -457,6 +457,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onOpenSession: unsubscribe,
 				},
 				appState: {
+					firstRunLaunch: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -537,7 +538,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
-					setComputerUseTarget: async () => undefined,
+					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
+					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
@@ -1552,7 +1555,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1623,7 +1626,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
-					setComputerUseTarget: async () => undefined,
+					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
+					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},

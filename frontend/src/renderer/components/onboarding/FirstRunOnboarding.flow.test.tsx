@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 	ghReady: false,
 	agentReady: false,
 	agentChecking: false,
+	daemonStatus: { state: "ready" } as { state: string; code?: string },
+	workspacesLoaded: true,
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -22,11 +25,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 vi.mock("../../lib/shell-context", () => ({
-	useShell: () => ({ daemonStatus: { state: "ready" } }),
+	useShell: () => ({ daemonStatus: mocks.daemonStatus }),
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: mocks.workspaces, isSuccess: true }),
+	useWorkspaceQuery: () => ({ data: mocks.workspacesLoaded ? mocks.workspaces : undefined, isSuccess: mocks.workspacesLoaded }),
 	useCloudProjectsQuery: () => ({ isLoading: false }),
 	useSharedCloudWorkspacesQuery: () => ({ isLoading: false }),
 }));
@@ -42,7 +45,8 @@ vi.mock("../../lib/cloud-session", async (importOriginal) => ({
 
 vi.mock("../../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useSystemRequirementsGate")>()),
-	useSystemRequirementsGate: () => ({ checking: false, requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
+	// As in the app, the requirements query waits for the daemon's URL, so it is still checking until then.
+	useSystemRequirementsGate: () => ({ checking: mocks.daemonStatus.state !== "ready", requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
 	useGitHubAuthRequirement: () => ({ isPending: false, data: { satisfied: mocks.ghReady } }),
 }));
 
@@ -95,9 +99,92 @@ describe("FirstRunOnboarding flow", () => {
 		mocks.ghReady = false;
 		mocks.agentReady = false;
 		mocks.agentChecking = false;
-		useUiStore.setState({ firstRunOnboardingOpen: false });
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		useUiStore.setState({ firstRunOnboardingOpen: false, firstRunLaunch: false, settingsModal: null });
 		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("pending");
 		markSeen = vi.spyOn(aoBridge.appState, "markFirstRunProjectPromptSeen").mockResolvedValue(undefined);
+	});
+
+	it("opens on the first frame of a first-run launch, before the daemon is ready", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const resetQueries = vi.spyOn(QueryClient.prototype, "resetQueries");
+		const { container, rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+		expect(resetQueries).not.toHaveBeenCalled();
+		// The copy waits for the checks the daemon answers.
+		expect(container.querySelector("h1")).toBeNull();
+		expect(aoBridge.appState.getFirstRunProjectPrompt).not.toHaveBeenCalled();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(useUiStore.getState().firstRunLaunch).toBe(true);
+		// Checks answered before the daemon was up are asked again.
+		expect(resetQueries).toHaveBeenCalledWith({ queryKey: githubAuthRequirementQueryOptions.queryKey });
+		resetQueries.mockRestore();
+	});
+
+	it("closes a first-run launch whose project list arrives with projects, even resumed", async () => {
+		window.localStorage.setItem("ao.firstRun.page", "defaults");
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+	});
+
+	it("steps a first-run launch aside when the daemon fails to start, still pending", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "error", code: "spawn_failed" };
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).not.toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+
+		// The daemon recovers: the flow opens again.
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+	});
+
+	it("does not step aside for Settings until the shell can draw it", () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const client = queryClient();
+		const view = render(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady={false} />
+			</QueryClientProvider>,
+		);
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } as never }));
+		expect(screen.getByTestId("first-run-onboarding")).not.toHaveAttribute("data-aside");
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("first-run-onboarding")).toHaveAttribute("data-aside");
+		act(() => useUiStore.setState({ settingsModal: null }));
 	});
 
 	it("opens on Tools when something is missing, without Back", async () => {

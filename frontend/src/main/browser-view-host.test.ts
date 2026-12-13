@@ -9,6 +9,7 @@ import {
 	createBrowserViewHost,
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
+	remoteBrowserSessionId,
 	remoteHostOfBrowserSession,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
@@ -1446,6 +1447,7 @@ function setupTabHost(
 			return {};
 		}),
 		screenshot: vi.fn(async () => ({ data: "", width: 0, height: 0, untrustedExternalContent: true as const })),
+		runRaw: vi.fn(async () => ({ output: "" })),
 		reconcileTargets: vi.fn(),
 		closeSession: vi.fn(async (sessionId: string) => {
 			activeTargets.delete(sessionId);
@@ -5382,10 +5384,12 @@ describe("agent browser runtime", () => {
 			const { emit, invoke, agent, viewId, views } = await openAgent();
 			agent.emitConsoleMessage(0, report());
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:setBounds", { viewId, revision: 100, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
 			agent.executeJavaScript.mockImplementation(() => { throw new TypeError("Object has been destroyed"); });
 			expect(() => emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
-			// The throttling sync still finished: the person's tab is unthrottled.
-			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			// Only the selected viewer resumes, even if its show notification throws.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 		});
 
 		it("believes reports only from AO's agent-browser viewer", async () => {
@@ -6129,6 +6133,47 @@ describe("agent browser runtime", () => {
 			expect.anything(),
 		);
 		expect(views[1].webContents.close).toHaveBeenCalled();
+	});
+});
+
+describe("lent raw agent-browser commands", () => {
+	it("runs the argv through the session's native runtime", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok", files: { "/tmp/x.png": "cG5n" } })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host } = setupHost(runtime);
+
+		const result = await host.execute("remote:h:s", "__raw-args", { argv: ["screenshot", "/tmp/x.png"] });
+
+		expect(runtime.runRaw).toHaveBeenCalledWith(
+			"remote:h:s",
+			["screenshot", "/tmp/x.png"],
+			expect.objectContaining({ listTargets: expect.any(Function) }),
+			undefined,
+		);
+		expect(result).toEqual({ output: "ok", files: { "/tmp/x.png": "cG5n" } });
+		await expect(host.execute("remote:h:s", "__raw-args", { argv: "screenshot" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	});
+
+	it("routes the host's localhost before an agent's first step", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok" })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const route = vi.fn(async (_partition: string, _hostId: string) => undefined);
+		const { host } = setupHost(runtime, { routeBrowserPartition: route });
+
+		await host.execute(remoteBrowserSessionId("h_box", "s"), "__raw-args", { argv: ["open", "http://localhost:3000"] });
+
+		expect(route).toHaveBeenCalledWith(expect.any(String), "h_box");
+		expect(route.mock.invocationCallOrder[0]).toBeLessThan((runtime.runRaw as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!);
 	});
 });
 
@@ -7871,7 +7916,7 @@ describe("hidden browser background throttling", () => {
 	const throttled = (view: { webContents: { setBackgroundThrottling: ReturnType<typeof vi.fn> } }) =>
 		view.webContents.setBackgroundThrottling.mock.calls.at(-1)?.[0] as boolean | undefined;
 
-	it("lets Chromium throttle a hidden session's pages, never while its panel is shown", async () => {
+	it("throttles background tabs and restores the selected tab when visible", async () => {
 		const { emit, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		await invoke("browser:openTab", { viewId });
@@ -7880,7 +7925,9 @@ describe("hidden browser background throttling", () => {
 		expect(views.map(throttled)).toEqual([true, true]);
 
 		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
-		expect(views.map(throttled)).toEqual([false, false]);
+		expect(views.map(throttled)).toEqual([true, false]);
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(views.map(throttled)).toEqual([false, true]);
 
 		emit("browser:setBounds", { viewId, revision: 102, rect: hiddenRect, visible: false });
 		expect(views.map(throttled)).toEqual([true, true]);
@@ -7908,6 +7955,27 @@ describe("hidden browser background throttling", () => {
 		await vi.waitFor(() => expect(duringCommand).toBe(false));
 		release();
 		await command;
+		expect(throttled(views[0]!)).toBe(true);
+	});
+
+	it("keeps a hidden session's page painted and at full speed while a lent raw command runs", async () => {
+		const { emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		emit("browser:setBounds", { viewId, revision: 101, rect: hiddenRect, visible: false });
+		expect(throttled(views[0]!)).toBe(true);
+
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		let duringCommand: boolean | undefined;
+		vi.mocked(runtime.runRaw).mockImplementationOnce(async () => {
+			duringCommand = throttled(views[0]!);
+			await gate;
+			return { output: "ok" };
+		});
+		const command = host.execute("sess-1", "__raw-args", { argv: ["screenshot"] });
+		await vi.waitFor(() => expect(duringCommand).toBe(false));
+		release();
+		await expect(command).resolves.toEqual({ output: "ok" });
 		expect(throttled(views[0]!)).toBe(true);
 	});
 
@@ -7942,6 +8010,20 @@ describe("hidden browser background throttling", () => {
 		expect(throttled(views[0]!)).toBe(false);
 		await host.execute("sess-1", "network-stop", {});
 		expect(throttled(views[0]!)).toBe(true);
+	});
+
+	it("restores background throttling when the tab capturing network traffic closes", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
+		await host.execute("sess-1", "network-start", { durationSeconds: 30 });
+		expect(views.map(throttled)).toEqual([false, false, false]);
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+		expect(views.slice(1).map(throttled)).toEqual([true, false]);
 	});
 
 	it("throttles a hidden idle session again when its network capture expires", async () => {
@@ -8343,6 +8425,7 @@ describe("remote session partitions", () => {
 		const remote = `remote:${encodeURIComponent("h_box/1")}:${encodeURIComponent("s:1")}`;
 		expect(remoteHostOfBrowserSession(remote)).toBe("h_box/1");
 		expect(remoteHostOfBrowserSession("s-1")).toBeUndefined();
+		expect(remoteHostOfBrowserSession(remoteBrowserSessionId("h:1", "s/2"))).toBe("h:1");
 		expect(remoteHostOfBrowserSession("remote:%E0%A4:s")).toBeUndefined();
 		expect(sessionBrowserPartition(profile, "h_box/1")).toMatch(new RegExp(`^${browserProfilePartition(profile)}-host-[0-9a-f]{32}$`));
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
