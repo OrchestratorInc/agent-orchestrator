@@ -98,12 +98,16 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	if vibeKeyringHasCredential(ctx, envVars) {
 		return ports.AgentAuthStatusAuthorized, true, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return ports.AgentAuthStatusUnknown, false, err
+	}
 	return ports.AgentAuthStatusUnknown, false, nil
 }
 
 // vibeKeyringHasCredential reports whether Vibe's OS keyring holds an API key
-// or its browser sign-in tokens. Only Linux Secret Service is probed; the
-// secret is looked up by attributes and its value is discarded.
+// or its browser sign-in tokens. Only the Linux Secret Service is probed, by
+// attributes through SearchItems, which never reads a secret or unlocks a
+// collection, so passive readiness cannot raise an unlock prompt.
 func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
 	if vibeGOOS != "linux" {
 		return false
@@ -119,8 +123,22 @@ func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
 func secretServiceItemExists(ctx context.Context, service, username string) bool {
 	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
 	defer cancel()
-	cmd := aoprocess.CommandContext(ctx, "secret-tool", "lookup", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
-	return cmd.Run() == nil
+	cmd := aoprocess.CommandContext(ctx, "busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
+	out, err := cmd.Output()
+	return err == nil && searchItemsReplyHasItems(string(out))
+}
+
+// searchItemsReplyHasItems parses busctl's `aoao <n> <paths...> <m> <paths...>`
+// reply: unlocked matches first, then locked ones.
+func searchItemsReplyHasItems(out string) bool {
+	fields := strings.Fields(out)
+	if len(fields) < 3 || fields[0] != "aoao" {
+		return false
+	}
+	if fields[1] != "0" {
+		return true
+	}
+	return fields[2] != "0"
 }
 
 func vibeAPIKeyEnvVars(configPath string) ([]string, error) {

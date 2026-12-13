@@ -173,6 +173,33 @@ func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
 	}
 }
 
+func TestSearchItemsReplyHasItems(t *testing.T) {
+	for out, want := range map[string]bool{
+		"aoao 1 \"/org/freedesktop/secrets/collection/login/1\" 0\n": true,
+		"aoao 0 1 \"/org/freedesktop/secrets/collection/login/1\"\n": true,
+		"aoao 0 0\n": false,
+		"":           false,
+	} {
+		if got := searchItemsReplyHasItems(out); got != want {
+			t.Errorf("searchItemsReplyHasItems(%q) = %v, want %v", out, got, want)
+		}
+	}
+}
+
+func TestVibeAuthStatusReturnsCallerDeadline(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	ctx, cancel := context.WithCancel(context.Background())
+	vibeKeyringFound = func(context.Context, string, string) bool { cancel(); return false }
+	got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(ctx)
+	if !errors.Is(err, context.Canceled) || got != ports.AgentAuthStatusUnknown {
+		t.Fatalf("AuthStatus = %q, %v; want unknown, context.Canceled", got, err)
+	}
+}
+
 func clearVibeAuthEnv(t *testing.T, names ...string) {
 	t.Helper()
 	for _, name := range names {
