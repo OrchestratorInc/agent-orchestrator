@@ -136,4 +136,12 @@ describe("chat permissions", () => {
 		expect(onSettings).not.toHaveBeenCalled();
 		expect(onOption).not.toHaveBeenCalled();
 	});
+
+	it("offers nothing for a picked agent whose mode the switch cannot carry", () => {
+		const { onSettings, onOption } = render({ pendingSwitch: null });
+		expect(permissions.choices).toEqual([]);
+		act(() => permissions.choose("default"));
+		expect(onSettings).not.toHaveBeenCalled();
+		expect(onOption).not.toHaveBeenCalled();
+	});
 });

@@ -572,6 +572,16 @@ describe("chat effort", () => {
 			expect(held.snapshot.settings.approvalMode).toBe("default");
 		});
 
+		it("takes a later switch to a model this phone picked and then left as another client's", async () => {
+			let calls = 0;
+			const update = mount(() => (++calls <= 2 ? Promise.resolve() : new Promise<void>(() => {})));
+			await act(async () => { await held.onSettings({ model: "sonnet", approvalMode: "auto" }); });
+			await act(async () => { await held.onSettings({ model: "opus", approvalMode: "auto" }); });
+			act(() => { void held.onSettings({ model: "opus", approvalMode: "bypass-permissions" }).catch(() => {}); });
+			update(snapshot({ settings: { model: "sonnet", approvalMode: "default" } }));
+			expect(held.snapshot.settings.approvalMode).toBe("default");
+		});
+
 		it("lets go of an option pick its save confirmed, so a later value shows at once", async () => {
 			const option = (currentValue: string) => [{ id: "mode", name: "Mode", type: "select", currentValue, choices: [{ value: "a", name: "A" }, { value: "b", name: "B" }, { value: "c", name: "C" }] }] as ChatConfigOption[];
 			let answer: (options: ChatConfigOption[]) => void = () => {};

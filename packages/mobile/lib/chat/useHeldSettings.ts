@@ -100,6 +100,11 @@ export function useHeldSettings(
 		dropWhere((field, pick) => pick.settled && same(snapshot.settings[field], pick.value));
 	}, [snapshot.settings, dropWhere]);
 
+	const settleModel = useCallback((write: number) => {
+		if (!ownModels.current.has(write)) return;
+		const reported = latest.current.snapshot.settings.model;
+		for (const [mark, value] of [...ownModels.current]) if (mark < write || (mark === write && same(reported, value))) ownModels.current.delete(mark);
+	}, []);
 	const heldOnSettings = useCallback((settings: TurnSettings) => {
 		const shown = latest.current.shown.settings;
 		const write = ++writes.current;
@@ -120,6 +125,7 @@ export function useHeldSettings(
 		}));
 		const own = Object.fromEntries(changed.map((field) => [field, settings[field]]));
 		return enqueue(() => latest.current.onSettings({ ...latest.current.snapshot.settings, ...own, ...pickedValues(picksNow.current) })).then(() => {
+			settleModel(write);
 			const reported = latest.current.snapshot.settings;
 			dropWhere((field, pick) => pick.write === write && same(reported[field as Field], pick.value));
 			change((current) => Object.values(current).some((pick) => pick.write === write)
@@ -130,7 +136,7 @@ export function useHeldSettings(
 			dropWhere((_field, pick) => pick.write === write);
 			throw cause;
 		});
-	}, [after, change, dropWhere, enqueue]);
+	}, [after, change, dropWhere, enqueue, settleModel]);
 	const heldOnOption = useCallback((id: string, value: { value: string } | { enabled: boolean }) => {
 		const write = ++writes.current;
 		const held = "value" in value ? { value: value.value, write, settled: false } : undefined;
@@ -146,6 +152,7 @@ export function useHeldSettings(
 			after(SETTINGS_CONFIRM_MS, () => release(false));
 		}
 		return enqueue(() => latest.current.onOption(id, value)).then((reported) => {
+			settleModel(write);
 			if (held) release(latest.current.options.find((option) => option.id === id)?.currentValue !== held.value);
 			return reported;
 		}, (cause: unknown) => {
@@ -153,7 +160,7 @@ export function useHeldSettings(
 			if (held) release(false);
 			throw cause;
 		});
-	}, [after, enqueue]);
+	}, [after, enqueue, settleModel]);
 
 	useEffect(() => {
 		setHeldOptions((current) => {

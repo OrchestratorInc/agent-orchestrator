@@ -356,6 +356,15 @@ describe("Android spawn model", () => {
 		expect(root.findAll((node) => hostType(node) === "EffortSlider")).toHaveLength(0);
 	});
 
+	it("closes the effort slider when another page covers New task", async () => {
+		const props = baseProps();
+		const root = await render(props);
+		await act(async () => gaugeOf(root).props.onPress());
+		expect(root.findAll((node) => hostType(node) === "EffortSlider")).toHaveLength(1);
+		await act(async () => renderer!.update(<SpawnComposerControls {...props} focused={false} />));
+		expect(root.findAll((node) => hostType(node) === "EffortSlider")).toHaveLength(0);
+	});
+
 	// Fast mode rides on the slider as its bolt, as in chat, where the task can start in it.
 	it("hands the effort slider Fast mode's bolt only where the task offers it", async () => {
 		const fast = { on: true, toggle: vi.fn() };

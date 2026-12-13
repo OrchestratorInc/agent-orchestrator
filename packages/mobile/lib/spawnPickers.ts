@@ -72,9 +72,9 @@ export function spawnPermissionChoices(harness: string, modes: SpawnComposerCont
  * chat's own, over the keyboard. Opening one puts the others away, and typing
  * puts them all away, as in chat.
  */
-export function useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
+export function useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused = true }: Pick<
 	SpawnComposerControlsProps,
-	"agents" | "agentModels" | "harness" | "modelSelection" | "onSelectAgentModel" | "onBrowseModels" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
+	"agents" | "agentModels" | "harness" | "modelSelection" | "onSelectAgentModel" | "onBrowseModels" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate" | "focused"
 >) {
 	const effortSlider = useEffortSliderSwitch();
 	const modelSlider = useEffortSliderSwitch();
@@ -83,7 +83,7 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 		effortSlider.setOpen(false);
 		modelSlider.setOpen(false);
 		permissionSlider.setOpen(false);
-	}, [prompt, effortSlider, modelSlider, permissionSlider]);
+	}, [prompt, focused, effortSlider, modelSlider, permissionSlider]);
 
 	const wheelAgents = useMemo(() => spawnWheelAgents(agents, agentModels), [agents, agentModels]);
 	const latest = useRef({ harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalMode, onSelectApprovalMode });

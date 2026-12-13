@@ -383,8 +383,9 @@ func burnedVersion(v int64) bool {
 		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860 ||
 		// 20261203120000000 was the conversation turn-settings CDC migration's
 		// number before main's 20261203143023430 through 20261206130229175
-		// landed above it.
-		v == 20261203120000000
+		// landed above it, and 20261212092157000 its number before main's
+		// later migrations moved it to 20261213124755171.
+		v == 20261203120000000 || v == 20261212092157000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

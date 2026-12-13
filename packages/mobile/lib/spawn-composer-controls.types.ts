@@ -88,6 +88,7 @@ export type SpawnComposerControlsProps = {
 	 * chat does; none before it has.
 	 */
 	settingsTemplate?: readonly ChatConfigOption[];
+	focused?: boolean;
 	/**
 	 * Claude Code's Ultracode, the switch at the slider's left: only for a
 	 * machine's own Claude Code task, else none. Kept the same object between
