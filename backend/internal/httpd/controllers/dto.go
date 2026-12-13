@@ -110,6 +110,43 @@ type ListReportsQuery struct {
 	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
 }
 
+// CreateFollowUpRequest sets a timer (delaySeconds) or an event watch (workerId and state).
+type CreateFollowUpRequest struct {
+	DelaySeconds int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
+	WorkerID     string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
+	State        string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any" description:"Report state to watch for."`
+	Instruction  string `json:"instruction" maxLength:"1000" description:"What to do when it fires."`
+}
+
+// FollowUpResponse is one orchestrator follow-up.
+type FollowUpResponse struct {
+	ID              string     `json:"id"`
+	Kind            string     `json:"kind" enum:"timer,event_watch,worker_reminder"`
+	Status          string     `json:"status" enum:"open,fired,canceled"`
+	TargetSessionID string     `json:"targetSessionId,omitempty"`
+	DueAt           *time.Time `json:"dueAt,omitempty"`
+	State           string     `json:"state,omitempty"`
+	Instruction     string     `json:"instruction"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	ClosedAt        *time.Time `json:"closedAt,omitempty"`
+	FiredReportID   string     `json:"firedReportId,omitempty"`
+}
+
+// ListFollowUpsResponse is a project's follow-ups, oldest first.
+type ListFollowUpsResponse struct {
+	FollowUps []FollowUpResponse `json:"followUps"`
+}
+
+// ListFollowUpsQuery chooses whether closed follow-ups are listed.
+type ListFollowUpsQuery struct {
+	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
+}
+
+// FollowUpIDParam is the {followUpId} path parameter.
+type FollowUpIDParam struct {
+	FollowUpID string `path:"followUpId" description:"Follow-up identifier."`
+}
+
 // HTTP response envelopes for the projects surface — the SINGLE definition of
 // each wire shape. The handlers encode these (envelope.WriteJSON), and
 // apispec.Build reflects these same types into openapi.yaml, so the served

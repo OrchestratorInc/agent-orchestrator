@@ -1,0 +1,157 @@
+package orchestratorevent
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// MaxFollowUpDelay is the longest a timer follow-up can wait.
+const MaxFollowUpDelay = 30 * 24 * time.Hour
+
+// FollowUpStore is what follow-up management reads and writes.
+type FollowUpStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	CreateOrchestratorFollowUp(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error)
+	GetOrchestratorFollowUp(ctx context.Context, id string) (domain.OrchestratorFollowUp, bool, error)
+	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+}
+
+// FollowUps lets a V2 orchestrator set, list and cancel its follow-ups.
+type FollowUps struct {
+	store FollowUpStore
+	mode  func(context.Context) domain.OrchestratorMode
+	now   func() time.Time
+}
+
+// NewFollowUps constructs FollowUps. now defaults to time.Now.
+func NewFollowUps(store FollowUpStore, mode func(context.Context) domain.OrchestratorMode, now func() time.Time) *FollowUps {
+	if now == nil {
+		now = time.Now
+	}
+	return &FollowUps{store: store, mode: mode, now: now}
+}
+
+// CreateFollowUpInput sets a timer (Delay) or an event watch (WorkerID and State).
+type CreateFollowUpInput struct {
+	SessionID   domain.SessionID
+	Delay       time.Duration
+	WorkerID    domain.SessionID
+	State       string
+	Instruction string
+}
+
+// Create sets a follow-up for the calling orchestrator's project.
+func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.OrchestratorFollowUp, error) {
+	caller, err := s.orchestrator(ctx, in.SessionID)
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	instruction := strings.TrimSpace(in.Instruction)
+	if instruction == "" || utf8.RuneCountInString(instruction) > domain.MaxReportTextCharacters {
+		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "An instruction of 1 to 1000 characters is required", nil)
+	}
+	now := s.now().UTC()
+	f := domain.OrchestratorFollowUp{
+		ID: "fu_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], ProjectID: caller.ProjectID, TargetSessionID: in.WorkerID,
+		Instruction: instruction, Status: domain.FollowUpOpen, CreatedBySessionID: caller.ID, CreatedAt: now,
+	}
+	switch {
+	case in.State != "" && in.Delay == 0:
+		if !domain.ValidFollowUpMatch(in.State) {
+			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done or any", nil)
+		}
+		f.Kind, f.MatchState = domain.FollowUpEventWatch, in.State
+	case in.State == "" && in.Delay > 0 && in.Delay <= MaxFollowUpDelay:
+		f.Kind, f.DueAt = domain.FollowUpTimer, now.Add(in.Delay)
+	default:
+		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Set either a delay of up to 30 days or a worker state to watch for", nil)
+	}
+	if f.Kind == domain.FollowUpEventWatch || in.WorkerID != "" {
+		if err := s.requireWorker(ctx, caller.ProjectID, in.WorkerID); err != nil {
+			return domain.OrchestratorFollowUp{}, err
+		}
+	}
+	return s.store.CreateOrchestratorFollowUp(ctx, f)
+}
+
+// List returns the caller's project follow-ups, only open ones unless all.
+func (s *FollowUps) List(ctx context.Context, sessionID domain.SessionID, all bool) ([]domain.OrchestratorFollowUp, error) {
+	caller, err := s.orchestrator(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	followUps, err := s.store.ListOrchestratorFollowUps(ctx, caller.ProjectID)
+	if err != nil || all {
+		return followUps, err
+	}
+	open := followUps[:0]
+	for _, f := range followUps {
+		if f.Status == domain.FollowUpOpen {
+			open = append(open, f)
+		}
+	}
+	return open, nil
+}
+
+// Cancel cancels one of the caller's project's open follow-ups.
+func (s *FollowUps) Cancel(ctx context.Context, sessionID domain.SessionID, id string) (domain.OrchestratorFollowUp, error) {
+	caller, err := s.orchestrator(ctx, sessionID)
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	f, ok, err := s.store.GetOrchestratorFollowUp(ctx, id)
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	if !ok || f.ProjectID != caller.ProjectID {
+		return domain.OrchestratorFollowUp{}, apierr.NotFound("FOLLOW_UP_NOT_FOUND", "Unknown follow-up")
+	}
+	closed, err := s.store.CloseOrchestratorFollowUp(ctx, id, domain.FollowUpCanceled, s.now().UTC())
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	if !closed {
+		return domain.OrchestratorFollowUp{}, apierr.Conflict("FOLLOW_UP_NOT_OPEN", "The follow-up already fired or was canceled", nil)
+	}
+	f, _, err = s.store.GetOrchestratorFollowUp(ctx, id)
+	return f, err
+}
+
+func (s *FollowUps) orchestrator(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if s.mode == nil || s.mode(ctx).WithDefault() != domain.OrchestratorModeV2 {
+		return domain.SessionRecord{}, apierr.Invalid("FOLLOW_UPS_V2_ONLY", "Follow-ups are available in Orchestrator V2 only", nil)
+	}
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if !ok {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if rec.Kind != domain.KindOrchestrator || rec.ProjectID == "" {
+		return domain.SessionRecord{}, apierr.Invalid("FOLLOW_UP_ORCHESTRATOR_REQUIRED", "Only a project's orchestrator can set follow-ups", nil)
+	}
+	return rec, nil
+}
+
+func (s *FollowUps) requireWorker(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) error {
+	if id == "" {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "A worker session id is required", nil)
+	}
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || rec.ProjectID != projectID || rec.Kind != domain.KindWorker {
+		return apierr.NotFound("FOLLOW_UP_WORKER_NOT_FOUND", "No worker with that id in this project")
+	}
+	return nil
+}

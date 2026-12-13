@@ -12,8 +12,8 @@ import (
 type Deps struct {
 	Mode func(context.Context) domain.OrchestratorMode
 	// Sink receives V2 events.
-	Sink func(context.Context, domain.OrchestratorEvent)
-	// V1Report handles a report in V1, and a V2 report whose event cannot be built.
+	Sink func(context.Context, domain.OrchestratorEvent) error
+	// V1Report handles a report in V1, and a V2 report the event flow failed on.
 	V1Report func(context.Context, domain.ReportRecord)
 	Logger   *slog.Logger
 }
@@ -34,10 +34,12 @@ func (r *Router) ReportCreated(ctx context.Context, rec domain.ReportRecord) {
 	if r.d.Mode != nil && r.d.Sink != nil && r.d.Mode(ctx).WithDefault() == domain.OrchestratorModeV2 {
 		event, err := domain.EventFromReport(rec)
 		if err == nil {
-			r.d.Sink(ctx, event)
+			err = r.d.Sink(ctx, event)
+		}
+		if err == nil {
 			return
 		}
-		r.d.Logger.Warn("orchestrator event: build report event", "reportID", rec.ID, "error", err)
+		r.d.Logger.Warn("orchestrator event: route report", "reportID", rec.ID, "error", err)
 	}
 	if r.d.V1Report != nil {
 		r.d.V1Report(ctx, rec)

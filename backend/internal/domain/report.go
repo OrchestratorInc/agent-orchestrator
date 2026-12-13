@@ -150,6 +150,9 @@ type ReportRecord struct {
 	DeliveredTurnID    string
 	// FromSubagent is resolved at delivery time and not persisted.
 	FromSubagent bool
+	// FilterDecision is empty until the V2 wake filter decides.
+	FilterDecision ReportFilterDecision
+	FilterReason   string
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.
@@ -168,6 +171,16 @@ type PendingInteraction struct {
 	Kind    ActivityKind
 	Summary string
 }
+
+// ReportFilterDecision is what the V2 wake filter did with a report.
+type ReportFilterDecision string
+
+// Filter decisions.
+const (
+	ReportFilterWake      ReportFilterDecision = "wake"
+	ReportFilterRideAlong ReportFilterDecision = "ride_along"
+	ReportFilterHold      ReportFilterDecision = "hold"
+)
 
 // ReportLane is the queue a report waits in.
 type ReportLane struct {

@@ -16999,6 +16999,165 @@ paths:
       summary: Exit the agent while preserving its AO session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/follow-ups:
+    get:
+      operationId: listFollowUps
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include fired and canceled follow-ups.
+        in: query
+        name: all
+        schema:
+          description: Include fired and canceled follow-ups.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListFollowUpsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the follow-ups of an orchestrator's project (V2)
+      tags:
+      - reports
+    post:
+      operationId: createFollowUp
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFollowUpRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set a timer or worker watch that wakes the orchestrator (V2)
+      tags:
+      - reports
+  /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel:
+    post:
+      operationId: cancelFollowUp
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Follow-up identifier.
+        in: path
+        name: followUpId
+        required: true
+        schema:
+          description: Follow-up identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel an open follow-up (V2)
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/fork:
     post:
       operationId: forkSession
@@ -31659,6 +31818,32 @@ components:
       required:
       - side
       type: object
+    CreateFollowUpRequest:
+      properties:
+        delaySeconds:
+          description: Fire this many seconds from now (timer).
+          format: int64
+          minimum: 1
+          type: integer
+        instruction:
+          description: What to do when it fires.
+          maxLength: 1000
+          type: string
+        state:
+          description: Report state to watch for.
+          enum:
+          - checkpoint
+          - needs_input
+          - stuck
+          - done
+          - any
+          type: string
+        workerId:
+          description: Worker session the follow-up is about; required for a watch.
+          type: string
+      required:
+      - instruction
+      type: object
     CreateReportRequest:
       properties:
         message:
@@ -32535,6 +32720,50 @@ components:
       - server
       - callbackUrl
       type: object
+    FollowUpResponse:
+      properties:
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        dueAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        firedReportId:
+          type: string
+        id:
+          type: string
+        instruction:
+          type: string
+        kind:
+          enum:
+          - timer
+          - event_watch
+          - worker_reminder
+          type: string
+        state:
+          type: string
+        status:
+          enum:
+          - open
+          - fired
+          - canceled
+          type: string
+        targetSessionId:
+          type: string
+      required:
+      - id
+      - kind
+      - status
+      - instruction
+      - createdAt
+      type: object
     GetPRStackResponse:
       properties:
         parent:
@@ -33362,6 +33591,15 @@ components:
       - path
       - parent
       - entries
+      type: object
+    ListFollowUpsResponse:
+      properties:
+        followUps:
+          items:
+            $ref: '#/components/schemas/FollowUpResponse'
+          type: array
+      required:
+      - followUps
       type: object
     ListNotificationsResponse:
       properties:

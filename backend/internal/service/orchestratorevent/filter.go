@@ -1,0 +1,186 @@
+package orchestratorevent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.
+const RideAlongLimit = 23 * time.Hour
+
+// FilterStore is what the wake filter reads and decides on.
+type FilterStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
+	AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error)
+	ListOpenOrchestratorWatches(ctx context.Context, id domain.SessionID) ([]domain.OrchestratorFollowUp, error)
+	FireReportWatches(ctx context.Context, reportID string, followUpIDs []string, reason string, at time.Time) (bool, error)
+	SetReportFilterDecision(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, availableAt time.Time) (bool, error)
+	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
+}
+
+// Waker delivers what the filter decided to wake for.
+type Waker interface {
+	Wake()
+	DeliverEvent(ctx context.Context, projectID domain.ProjectID, message, idempotencyKey string) error
+}
+
+// Filter decides, with no model call, whether an event wakes the orchestrator now.
+type Filter struct {
+	store FilterStore
+	waker Waker
+	now   func() time.Time
+}
+
+// NewFilter constructs a Filter. now defaults to time.Now.
+func NewFilter(store FilterStore, waker Waker, now func() time.Time) *Filter {
+	if now == nil {
+		now = time.Now
+	}
+	return &Filter{store: store, waker: waker, now: now}
+}
+
+// Handle applies the filter to one event.
+func (f *Filter) Handle(ctx context.Context, event domain.OrchestratorEvent) error {
+	if event.Source == domain.OrchestratorEventSourceWorkerReport {
+		return f.report(ctx, event)
+	}
+	message, err := f.render(ctx, event)
+	if err != nil {
+		return err
+	}
+	return f.waker.DeliverEvent(ctx, event.ProjectID, message, "orchestrator-event:"+event.DedupeKey)
+}
+
+func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) error {
+	var payload domain.ReportEventPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return errors.Errorf("decode report event: %w", err)
+	}
+	pending, err := f.store.ListPendingReportsBySession(ctx, payload.SessionID)
+	if err != nil {
+		return err
+	}
+	self, earlier := splitPending(pending, payload.ReportID)
+	if self.ID == "" {
+		f.waker.Wake()
+		return nil
+	}
+	now := f.now().UTC()
+	for _, other := range earlier {
+		key, err := domain.EventFromReport(other)
+		if err != nil || key.DedupeKey != event.DedupeKey {
+			continue
+		}
+		absorbed, err := f.store.AbsorbRepeatReport(ctx, other, self, "repeat of "+other.ID, now)
+		if err != nil || absorbed {
+			return err
+		}
+	}
+	if fired, err := f.fireWatches(ctx, self, event.Kind, now); err != nil || fired {
+		f.waker.Wake()
+		return err
+	}
+	if err := f.applyDefault(ctx, self, earlier, event.Kind, now); err != nil {
+		return err
+	}
+	f.waker.Wake()
+	return nil
+}
+
+func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord, []domain.ReportRecord) {
+	var self domain.ReportRecord
+	for _, rec := range pending {
+		if rec.ID == id {
+			self = rec
+		}
+	}
+	var earlier []domain.ReportRecord
+	for _, rec := range pending {
+		if self.ID != "" && rec.ID != id && !rec.CreatedAt.After(self.CreatedAt) {
+			earlier = append(earlier, rec)
+		}
+	}
+	return self, earlier
+}
+
+func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) (bool, error) {
+	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
+	if err != nil {
+		return false, err
+	}
+	var ids []string
+	for _, watch := range watches {
+		if watch.Matches(kind) {
+			ids = append(ids, watch.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	return f.store.FireReportWatches(ctx, self.ID, ids, "follow-up "+strings.Join(ids, ", "), now)
+}
+
+func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) error {
+	switch kind {
+	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck:
+		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes now", self.AvailableAt)
+		return err
+	case domain.OrchestratorEventDone:
+		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "settles with the project's other workers", self.AvailableAt)
+		return err
+	}
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, "rides along on the next wake", self.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
+		return err
+	}
+	for _, older := range earlier {
+		if older.FilterDecision != domain.ReportFilterRideAlong || len(older.Outputs) > 0 {
+			continue
+		}
+		if _, err := f.store.RetireFilteredReport(ctx, older.ID, domain.ReportFilterHold, "superseded by "+self.ID, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (string, error) {
+	switch event.Kind {
+	case domain.OrchestratorEventWorkerSilent:
+		var p domain.WorkerSilentPayload
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return "", errors.Errorf("decode worker.silent event: %w", err)
+		}
+		quiet := event.OccurredAt.Sub(p.LastActivityAt).Round(time.Minute)
+		return fmt.Sprintf("Worker %s has had no activity for %s and has not reported done or needs input. Check on it.",
+			f.sessionLink(ctx, event.ProjectID, p.SessionID), quiet), nil
+	case domain.OrchestratorEventFollowUpDue:
+		var p domain.FollowUpDuePayload
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return "", errors.Errorf("decode follow_up.due event: %w", err)
+		}
+		text := fmt.Sprintf("Your follow-up %s is due: %s", p.FollowUpID, p.Instruction)
+		if p.TargetSessionID != "" {
+			text += "\nIt is about worker " + f.sessionLink(ctx, event.ProjectID, p.TargetSessionID) + "."
+		}
+		return text, nil
+	default:
+		return "", errors.Errorf("no wake text for %s events", event.Kind)
+	}
+}
+
+func (f *Filter) sessionLink(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) string {
+	label := string(id)
+	if rec, ok, err := f.store.GetSession(ctx, id); err == nil && ok && strings.TrimSpace(rec.DisplayName) != "" {
+		label = strings.TrimSpace(rec.DisplayName)
+	}
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(label)
+	return "[" + label + "](ao://sessions/" + url.PathEscape(string(projectID)) + "/" + url.PathEscape(string(id)) + ")"
+}

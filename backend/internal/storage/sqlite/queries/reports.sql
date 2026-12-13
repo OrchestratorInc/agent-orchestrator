@@ -72,7 +72,8 @@ RETURNING *;
 
 -- name: ReleaseReportBatch :many
 UPDATE reports
-SET delivery_state = 'pending', available_at = min(available_at, sqlc.arg(available_at)),
+SET delivery_state = 'pending',
+    available_at = CASE WHEN filter_decision = 'ride_along' THEN available_at ELSE min(available_at, sqlc.arg(available_at)) END,
     claim_token = '', claimed_at = NULL, last_error = sqlc.arg(last_error)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
@@ -175,3 +176,37 @@ SELECT EXISTS (
     JOIN sessions child ON child.id = r.session_id AND child.kind = 'subagent'
     WHERE r.target_session_id = CAST(sqlc.arg(session_id) AS TEXT) AND r.delivery_state IN ('pending', 'claimed')
 );
+
+-- name: ListPendingReportsBySession :many
+SELECT * FROM reports
+WHERE session_id = ? AND delivery_state = 'pending'
+ORDER BY created_at, id;
+
+-- name: GetLatestReportBySession :one
+SELECT * FROM reports
+WHERE session_id = ?
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: SetReportFilterDecision :execrows
+UPDATE reports
+SET filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter_reason),
+    available_at = sqlc.arg(available_at)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: RetireFilteredReport :execrows
+UPDATE reports
+SET delivery_state = 'acknowledged', claim_token = sqlc.arg(claim_token),
+    claimed_at = sqlc.arg(retired_at), acknowledged_at = sqlc.arg(retired_at),
+    filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter_reason)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: AddReportRepeats :execrows
+UPDATE reports
+SET repeat_count = repeat_count + sqlc.arg(repeats)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: ListRideAlongReportsCreatedBefore :many
+SELECT id FROM reports
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= ?
+ORDER BY created_at, id;

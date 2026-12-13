@@ -1,0 +1,83 @@
+package domain
+
+import (
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// OrchestratorFollowUp is something a V2 orchestrator asked to be woken for later.
+type OrchestratorFollowUp struct {
+	ID              string
+	ProjectID       ProjectID
+	Kind            FollowUpKind
+	TargetSessionID SessionID
+	DueAt           time.Time
+	// MatchState is the report kind an event watch waits for, or FollowUpMatchAny.
+	MatchState         string
+	Instruction        string
+	Status             FollowUpStatus
+	CreatedBySessionID SessionID
+	CreatedAt          time.Time
+	ClosedAt           time.Time
+	FiredReportID      string
+}
+
+// FollowUpKind is how a follow-up fires.
+type FollowUpKind string
+
+// Follow-up kinds. FollowUpWorkerReminder is reserved and not built.
+const (
+	FollowUpTimer          FollowUpKind = "timer"
+	FollowUpEventWatch     FollowUpKind = "event_watch"
+	FollowUpWorkerReminder FollowUpKind = "worker_reminder"
+)
+
+// FollowUpStatus is where a follow-up is in its life.
+type FollowUpStatus string
+
+// Follow-up statuses.
+const (
+	FollowUpOpen     FollowUpStatus = "open"
+	FollowUpFired    FollowUpStatus = "fired"
+	FollowUpCanceled FollowUpStatus = "canceled"
+)
+
+// FollowUpMatchAny makes an event watch match a report in any state.
+const FollowUpMatchAny = "any"
+
+// ErrInvalidFollowUp reports a follow-up that breaks its kind's rules.
+var ErrInvalidFollowUp = errors.New("invalid follow-up")
+
+// Validate checks a new follow-up.
+func (f OrchestratorFollowUp) Validate() error {
+	if f.ID == "" || f.ProjectID == "" || f.CreatedAt.IsZero() || strings.TrimSpace(f.Instruction) == "" ||
+		utf8.RuneCountInString(f.Instruction) > MaxReportTextCharacters {
+		return ErrInvalidFollowUp
+	}
+	switch f.Kind {
+	case FollowUpTimer:
+		if f.DueAt.IsZero() || f.MatchState != "" {
+			return ErrInvalidFollowUp
+		}
+	case FollowUpEventWatch:
+		if !f.DueAt.IsZero() || f.TargetSessionID == "" || !ValidFollowUpMatch(f.MatchState) {
+			return ErrInvalidFollowUp
+		}
+	default:
+		return ErrInvalidFollowUp
+	}
+	return nil
+}
+
+// ValidFollowUpMatch reports a state an event watch can wait for.
+func ValidFollowUpMatch(state string) bool {
+	return state == FollowUpMatchAny || ReportState(state).Valid()
+}
+
+// Matches reports whether an event watch fires for a report event of kind.
+func (f OrchestratorFollowUp) Matches(kind OrchestratorEventKind) bool {
+	return f.MatchState == FollowUpMatchAny || f.MatchState == string(kind)
+}

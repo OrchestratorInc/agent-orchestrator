@@ -2,6 +2,7 @@ package orchestratorevent
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -17,7 +18,7 @@ func TestReportsBecomeEventsOnlyInV2(t *testing.T) {
 		var v1 int
 		New(Deps{
 			Mode:     func(context.Context) domain.OrchestratorMode { return tc.mode },
-			Sink:     func(_ context.Context, e domain.OrchestratorEvent) { events = append(events, e) },
+			Sink:     func(_ context.Context, e domain.OrchestratorEvent) error { events = append(events, e); return nil },
 			V1Report: func(context.Context, domain.ReportRecord) { v1++ },
 		}).ReportCreated(context.Background(), rec)
 		if len(events) != tc.events || v1 != 1-tc.events {
@@ -26,5 +27,17 @@ func TestReportsBecomeEventsOnlyInV2(t *testing.T) {
 		if tc.events == 1 && (events[0].Kind != domain.OrchestratorEventStuck || events[0].ProjectID != "proj") {
 			t.Fatalf("event = %+v", events[0])
 		}
+	}
+}
+
+func TestFailedV2ReportFallsBackToV1Path(t *testing.T) {
+	var v1 int
+	New(Deps{
+		Mode:     func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+		Sink:     func(context.Context, domain.OrchestratorEvent) error { return errors.New("store down") },
+		V1Report: func(context.Context, domain.ReportRecord) { v1++ },
+	}).ReportCreated(context.Background(), domain.ReportRecord{ID: "rpt_1", SessionID: "w", ProjectID: "p", State: domain.ReportNeedsInput, Note: "n"})
+	if v1 != 1 {
+		t.Fatalf("V1 path ran %d times, want 1 so the coordinator still wakes", v1)
 	}
 }

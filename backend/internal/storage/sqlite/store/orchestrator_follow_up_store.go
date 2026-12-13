@@ -1,0 +1,115 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// CreateOrchestratorFollowUp stores a validated open follow-up.
+func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	if err := f.Validate(); err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	row, err := s.qw.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
+		ID: f.ID, ProjectID: string(f.ProjectID), Kind: string(f.Kind), TargetSessionID: string(f.TargetSessionID),
+		DueAt: nullTime(f.DueAt.UTC()), MatchState: f.MatchState, Instruction: f.Instruction,
+		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
+	})
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
+	}
+	return followUpFromGen(row), nil
+}
+
+// GetOrchestratorFollowUp returns one follow-up.
+func (s *Store) GetOrchestratorFollowUp(ctx context.Context, id string) (domain.OrchestratorFollowUp, bool, error) {
+	row, err := s.qr.GetOrchestratorFollowUp(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.OrchestratorFollowUp{}, false, nil
+	}
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, false, errors.Errorf("get follow-up %s: %w", id, err)
+	}
+	return followUpFromGen(row), true, nil
+}
+
+// ListOrchestratorFollowUps returns a project's follow-ups, oldest first.
+func (s *Store) ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOrchestratorFollowUpsByProject(ctx, string(projectID))
+	if err != nil {
+		return nil, errors.Errorf("list follow-ups of %s: %w", projectID, err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// ListOpenOrchestratorWatches returns open event watches on a worker.
+func (s *Store) ListOpenOrchestratorWatches(ctx context.Context, sessionID domain.SessionID) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOpenOrchestratorWatchesBySession(ctx, string(sessionID))
+	if err != nil {
+		return nil, errors.Errorf("list watches on %s: %w", sessionID, err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// ListDueOrchestratorTimers returns open timers due at or before now.
+func (s *Store) ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListDueOrchestratorTimers(ctx, nullTime(now.UTC()))
+	if err != nil {
+		return nil, errors.Errorf("list due follow-up timers: %w", err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// CloseOrchestratorFollowUp fires or cancels an open follow-up; false when it was not open.
+func (s *Store) CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
+		Status: string(status), ClosedAt: nullTime(at.UTC()), ID: id,
+	})
+	if err != nil {
+		return false, errors.Errorf("close follow-up %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// FollowUpInstructionsByReports returns the instructions of watches each report fired.
+func (s *Store) FollowUpInstructionsByReports(ctx context.Context, reportIDs []string) (map[string][]string, error) {
+	if len(reportIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.qr.ListOrchestratorFollowUpInstructionsByReports(ctx, reportIDs)
+	if err != nil {
+		return nil, errors.Errorf("list follow-up instructions: %w", err)
+	}
+	out := map[string][]string{}
+	for _, row := range rows {
+		out[row.FiredReportID] = append(out[row.FiredReportID], row.Instruction)
+	}
+	return out, nil
+}
+
+func followUpsFromGen(rows []gen.OrchestratorFollowUp) []domain.OrchestratorFollowUp {
+	out := make([]domain.OrchestratorFollowUp, len(rows))
+	for i, row := range rows {
+		out[i] = followUpFromGen(row)
+	}
+	return out
+}
+
+func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
+	return domain.OrchestratorFollowUp{
+		ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Kind: domain.FollowUpKind(r.Kind),
+		TargetSessionID: domain.SessionID(r.TargetSessionID), DueAt: timeFromNull(r.DueAt), MatchState: r.MatchState,
+		Instruction: r.Instruction, Status: domain.FollowUpStatus(r.Status),
+		CreatedBySessionID: domain.SessionID(r.CreatedBySessionID), CreatedAt: r.CreatedAt,
+		ClosedAt: timeFromNull(r.ClosedAt), FiredReportID: r.FiredReportID,
+	}
+}

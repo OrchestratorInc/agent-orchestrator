@@ -758,6 +758,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateReportRequest":              "CreateReportRequest",
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
+	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
+	"ControllersFollowUpResponse":                 "FollowUpResponse",
+	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
 	"ControllersReportResponse":                   "ReportResponse",
 	"ControllersListReportsResponse":              "ListReportsResponse",
@@ -1137,6 +1140,7 @@ func operations() []operation {
 	ops = append(ops, reviewOperations()...)
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
+	ops = append(ops, followUpOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, webhookOperations()...)
@@ -1389,6 +1393,32 @@ func reportOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}}
+}
+
+func followUpOperations() []operation {
+	errs := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/follow-ups", id: "listFollowUps", tag: "reports",
+		summary:    "List the follow-ups of an orchestrator's project (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.ListFollowUpsQuery{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/follow-ups", id: "createFollowUp", tag: "reports",
+		summary:    "Set a timer or worker watch that wakes the orchestrator (V2)",
+		pathParams: []any{controllers.SessionIDParam{}},
+		reqBody:    controllers.CreateFollowUpRequest{},
+		resps:      append([]respUnit{{http.StatusCreated, controllers.FollowUpResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel", id: "cancelFollowUp", tag: "reports",
+		summary:    "Cancel an open follow-up (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}}
 }
 

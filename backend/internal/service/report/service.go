@@ -197,7 +197,7 @@ func (s *Service) FileForSubagent(ctx context.Context, subagent domain.SessionRe
 	}
 	created, err := s.store.CreateReport(ctx, rec)
 	if err == nil && s.onCreated != nil {
-		s.onCreated(created)
+		s.onCreated(ctx, created)
 	}
 	return err
 }

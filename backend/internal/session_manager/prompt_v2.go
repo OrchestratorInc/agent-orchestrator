@@ -16,7 +16,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below."
 	scope.keepMoving = "Keep the work moving toward your objective"
 	scope.mergeRules = "your rules"
-	scope.tail = orchestratorV2ContextSection(project)
+	scope.tail = orchestratorV2ContextSection(project) + "\n\n" + orchestratorV2WakeSection
 	scope.instructionsRule = orchestratorV2InstructionsRule(project.ID)
 	scope.instructionsCommand = orchestratorV2InstructionsCommand(project.ID)
 	return scope
@@ -30,6 +30,13 @@ func orchestratorV2ContextSection(project promptProject) string {
 - Default branch: %s
 - Path: %s`, project.ID, projectValue(project.Repo), projectValue(project.DefaultBranch), projectValue(project.Path))
 }
+
+const orchestratorV2WakeSection = `## How You Are Woken
+
+- A worker's needs_input or stuck report wakes you at once. A done report waits up to five minutes for the project's other workers.
+- Checkpoints do not wake you: the latest one from each worker comes with your next wake or the user's next message.
+- Orchestrator also wakes you when a live worker has had no activity for 30 minutes without reporting done or needs input.
+- To be woken later, or the moment a worker reports a state (even a checkpoint), use ` + "`ao follow-up in`" + ` or ` + "`ao follow-up watch`" + `; see commands/follow-up.md.`
 
 func orchestratorV2InstructionsRule(id string) string {
 	if id == "" {

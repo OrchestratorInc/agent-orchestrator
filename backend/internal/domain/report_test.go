@@ -127,6 +127,11 @@ func TestEventFromReportKindDedupeAndPayload(t *testing.T) {
 	if event(repeat).DedupeKey != got.DedupeKey {
 		t.Fatal("an exact repeat got a different dedupe key")
 	}
+	noOutputs, stored := base, base
+	noOutputs.Outputs, stored.Outputs = nil, []ReportOutput{}
+	if event(noOutputs).DedupeKey != event(stored).DedupeKey {
+		t.Fatal("a stored report without outputs got a different key from a new one")
+	}
 	for name, change := range map[string]func(*ReportRecord){
 		"state":  func(r *ReportRecord) { r.State = ReportDone },
 		"output": func(r *ReportRecord) { r.Outputs = nil },

@@ -101,6 +101,9 @@ func EventFromReport(rec ReportRecord) (OrchestratorEvent, error) {
 }
 
 func reportDedupeKey(rec ReportRecord) string {
+	if len(rec.Outputs) == 0 {
+		rec.Outputs = nil
+	}
 	data, _ := json.Marshal(struct {
 		Session SessionID
 		State   ReportState
@@ -110,4 +113,39 @@ func reportDedupeKey(rec ReportRecord) string {
 	}{rec.SessionID, rec.State, rec.Note, rec.Message, rec.Outputs})
 	sum := sha256.Sum256(data)
 	return string(OrchestratorEventSourceWorkerReport) + ":" + hex.EncodeToString(sum[:])
+}
+
+// WorkerSilentPayload is the payload of a worker.silent event.
+type WorkerSilentPayload struct {
+	SessionID      SessionID `json:"sessionId"`
+	LastActivityAt time.Time `json:"lastActivityAt"`
+}
+
+// FollowUpDuePayload is the payload of a follow_up.due event.
+type FollowUpDuePayload struct {
+	FollowUpID      string    `json:"followUpId"`
+	TargetSessionID SessionID `json:"targetSessionId,omitempty"`
+	Instruction     string    `json:"instruction"`
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
+// WorkerSilentEvent is the event of a worker quiet since lastActivity.
+func WorkerSilentEvent(projectID ProjectID, sessionID SessionID, lastActivity, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(WorkerSilentPayload{SessionID: sessionID, LastActivityAt: lastActivity})
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventWorkerSilent, ProjectID: projectID,
+		DedupeKey: "health:silent:" + string(sessionID) + ":" + lastActivity.UTC().Format(time.RFC3339Nano),
+		Payload:   payload, OccurredAt: now,
+	}
+}
+
+// FollowUpDueEvent is the event of a timer follow-up that is due.
+func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(FollowUpDuePayload{
+		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
+	})
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,
+		DedupeKey: "follow_up:" + f.ID, Payload: payload, OccurredAt: now,
+	}
 }

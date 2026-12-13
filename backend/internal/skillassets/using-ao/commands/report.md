@@ -61,6 +61,9 @@ scheduled for delivery about 15 seconds after no other project worker is still
 working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
+Under Orchestrator V2 a checkpoint never wakes the orchestrator by itself: your
+latest one reaches it with its next wake. An exact repeat of a report it has not
+received yet is counted on that report instead of sent again.
 
 **Examples:**
 

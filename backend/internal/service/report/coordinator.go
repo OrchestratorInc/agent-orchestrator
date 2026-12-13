@@ -509,6 +509,8 @@ type PreparedBatch struct {
 	Reports            []domain.ReportRecord
 	UndeliveredReports int
 	FailureCheckpoint  int
+	// FollowUps holds, by report id, instructions of the watches each report fired.
+	FollowUps map[string][]string
 }
 
 func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (PreparedBatch, error) {
@@ -522,8 +524,10 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 		}
 	}
 	batchID := ""
+	var followUps map[string][]string
 	if len(reports) > 0 {
 		batchID = reports[0].DeliveryBatchID
+		followUps = c.followUpInstructions(ctx, reports)
 	}
 	undelivered := c.undeliveredReportsLocked(lane)
 	checkpoint := c.failureSeq[lane]
@@ -535,7 +539,71 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 		Reports:            reports,
 		UndeliveredReports: undelivered,
 		FailureCheckpoint:  checkpoint,
+		FollowUps:          followUps,
 	}, err
+}
+
+type followUpInstructionReader interface {
+	FollowUpInstructionsByReports(ctx context.Context, reportIDs []string) (map[string][]string, error)
+}
+
+func (c *Coordinator) followUpInstructions(ctx context.Context, reports []domain.ReportRecord) map[string][]string {
+	reader, ok := c.store.(followUpInstructionReader)
+	if !ok {
+		return nil
+	}
+	var ids []string
+	for _, report := range reports {
+		if report.FilterDecision == domain.ReportFilterWake {
+			ids = append(ids, report.ID)
+		}
+	}
+	instructions, err := reader.FollowUpInstructionsByReports(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	return instructions
+}
+
+// ErrNoActiveOrchestrator refuses an event wake for a project without a live orchestrator.
+var ErrNoActiveOrchestrator = errors.New("project has no active orchestrator")
+
+// DeliverEvent wakes a project's orchestrator with an event, taking its pending reports along.
+func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.ProjectID, message, idempotencyKey string) error {
+	if c == nil || c.store == nil || c.delivery == nil {
+		return errors.New("report coordinator dependencies are required")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	target, ok, err := c.activeOrchestrator(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoActiveOrchestrator
+	}
+	batch, err := c.claim(ctx, domain.ReportLane{ProjectID: projectID})
+	if err != nil {
+		return err
+	}
+	text := message
+	if len(batch.Reports) > 0 {
+		text += "\n\n" + batch.Render()
+		idempotencyKey += ":" + batch.IdempotencyKey()
+	}
+	turnID, err := c.delivery.Submit(ctx, target.ID, text, idempotencyKey)
+	if err != nil {
+		if len(batch.Reports) == 0 {
+			return err
+		}
+		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
+		return errors.Join(err, deferErr)
+	}
+	if len(batch.Reports) == 0 {
+		return nil
+	}
+	_, err = c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
+	return err
 }
 
 // UndeliveredCount reports the number of failed reports awaiting notification for a project.
@@ -676,6 +744,9 @@ func (c *Coordinator) isExpired(batch PreparedBatch) bool {
 	}
 	now := c.now().UTC()
 	for _, report := range batch.Reports {
+		if report.FilterDecision == domain.ReportFilterRideAlong {
+			continue
+		}
 		if !report.CreatedAt.IsZero() && now.Sub(report.CreatedAt) >= c.expiry {
 			return true
 		}
@@ -749,6 +820,9 @@ func (b PreparedBatch) Render() string {
 		}
 		for _, output := range report.Outputs {
 			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
+		}
+		for _, instruction := range b.FollowUps[report.ID] {
+			fmt.Fprintf(&out, "\nYour follow-up for this: %s", instruction)
 		}
 	}
 	if b.UndeliveredReports > 0 {
