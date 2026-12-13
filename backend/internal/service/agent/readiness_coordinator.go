@@ -84,6 +84,7 @@ type readinessEntry struct {
 	authVersion     uint64
 	authConfig      string
 	authStore       string
+	storeVerified   bool
 	preparingAuth   bool
 	failures        int
 	authFailures    int
@@ -116,6 +117,7 @@ type readinessCoordinator struct {
 	authTimeout         time.Duration
 	retryDelays         []time.Duration
 	workers             int
+	storeFingerprint    func(context.Context) string
 	authenticationCheck func(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentAuthenticationObservation, bool)
 	onAuthRecovered     func(agentID string)
 
@@ -171,6 +173,7 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		installTimeout: cfg.InstallTimeout, authTimeout: cfg.AuthTimeout,
 		retryDelays: cfg.RetryDelays, workers: cfg.Workers,
 		authenticationCheck: cfg.AuthenticationCheck,
+		storeFingerprint:    opencodev2.AuthStoreFingerprint,
 		onAuthRecovered:     cfg.OnAuthenticationRecovered,
 		entries:             make(map[string]*readinessEntry, len(cfg.Agents)), calls: make(map[readinessCallKey]*readinessCall),
 	}
@@ -364,10 +367,10 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		}
 		out[res.index] = res.item
 	}
-	if purpose == domain.AgentReadinessPurposeDisplay && len(ids) > 1 && requested&readinessInvalidateAuthentication != 0 {
+	if purpose == domain.AgentReadinessPurposeDisplay && requested&readinessInvalidateAuthentication != 0 {
 		if i, ok := slices.BinarySearch(ids, string(domain.HarnessOpenCodeV2)); ok {
 			c.mu.Lock()
-			if call := c.calls[readinessCallKey{id: ids[i]}]; call != nil && call.checks&readinessInvalidateAuthentication != 0 {
+			if call := c.calls[readinessCallKey{id: ids[i]}]; len(ids) > 1 && call != nil && call.checks&readinessInvalidateAuthentication != 0 {
 				c.mu.Unlock()
 				select {
 				case <-call.done:
@@ -391,18 +394,24 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		return domain.AgentReadinessSnapshot{}, err
 	}
 	trackAuth := id == string(domain.HarnessOpenCodeV2) && requested&readinessInvalidateAuthentication != 0
-	var config, store string
-	if trackAuth {
-		config, store = opencodev2.AuthConfigFingerprint(ctx), opencodev2.AuthStoreFingerprint(ctx)
-		if err := ctx.Err(); err != nil {
-			return domain.AgentReadinessSnapshot{}, err
-		}
-	}
 	c.mu.Lock()
 	entry := c.entries[id]
 	if entry == nil {
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
+	}
+	var config, store string
+	for trackAuth {
+		version, generation, previous := entry.authVersion, entry.retryGeneration, entry.authStore
+		c.mu.Unlock()
+		config, store = opencodev2.AuthConfigFingerprint(ctx), c.storeFingerprint(ctx)
+		if err := ctx.Err(); err != nil {
+			return domain.AgentReadinessSnapshot{}, err
+		}
+		c.mu.Lock()
+		if version == entry.authVersion && generation == entry.retryGeneration && previous == entry.authStore {
+			break
+		}
 	}
 	if trackAuth && (entry.authConfig != config || (!entry.preparingAuth && store != "" && entry.authStore != store)) {
 		entry.authConfig, entry.authStore = config, store
@@ -492,8 +501,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	}
 	c.calls[key] = call
 	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
-		// A login during the probe must invalidate its result on the next check.
-		entry.authStore = store
+		entry.storeVerified = store != ""
 	}
 	entry.checking = needed
 	started := c.now()
@@ -601,7 +609,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if openCodeV2 {
 				entry.invalidated |= readinessInvalidateAuthentication
 			}
-			if !openCodeV2 || (entry.authConfig != "" && entry.authStore != "") {
+			if !openCodeV2 || (entry.authConfig != "" && entry.storeVerified) {
 				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 			} else {
 				entry.snapshot.Authentication = auth
@@ -775,9 +783,12 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		c.mu.Unlock()
 		status, err = plugin.AuthStatusWithStore(ctx, func(store string) {
 			c.mu.Lock()
-			if entry.authVersion == version && entry.authStore != store {
-				entry.snapshot.Authentication = uncheckedAuthentication()
-				entry.authStore = store
+			if entry.authVersion == version {
+				entry.storeVerified = store != ""
+				if entry.authStore != store {
+					entry.snapshot.Authentication = uncheckedAuthentication()
+					entry.authStore = store
+				}
 			}
 			entry.preparingAuth = false
 			c.mu.Unlock()
@@ -839,6 +850,9 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 	resetAuth := invalidation == readinessInvalidateAuthentication
 	if invalidation == readinessRecheckAuthentication {
+		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) && entry.checking&readinessInvalidateAuthentication != 0 {
+			return
+		}
 		invalidation = readinessInvalidateAuthentication
 	}
 	entry.invalidated |= invalidation

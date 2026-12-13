@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -437,7 +438,7 @@ func AuthConfigFingerprint(ctx context.Context) string {
 			}
 		}
 	}
-	return authFingerprint(ctx, os.Environ(), paths)
+	return authFingerprint(ctx, os.Environ(), paths, 1<<20)
 }
 
 // AuthStoreFingerprint tracks login metadata without reading tokens or hashing session writes.
@@ -473,10 +474,10 @@ func AuthStoreFingerprint(ctx context.Context) string {
 			return ""
 		}
 	}
-	return authFingerprint(ctx, []string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")})
+	return authFingerprint(ctx, []string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")}, 0)
 }
 
-func authFingerprint(ctx context.Context, env, paths []string) string {
+func authFingerprint(ctx context.Context, env, paths []string, contentLimit int64) string {
 	h := sha256.New()
 	for _, entry := range env {
 		h.Write([]byte(entry))
@@ -497,6 +498,21 @@ func authFingerprint(ctx context.Context, env, paths []string) string {
 			return ""
 		}
 		_, _ = fmt.Fprintf(h, "%s\x00%d:%d\x00", path, info.Size(), info.ModTime().UnixNano())
+		if contentLimit == 0 {
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Size() > contentLimit {
+			return ""
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return ""
+		}
+		n, err := io.Copy(h, io.LimitReader(file, contentLimit+1))
+		_ = file.Close()
+		if err != nil || n != info.Size() {
+			return ""
+		}
 	}
 	return string(h.Sum(nil))
 }
