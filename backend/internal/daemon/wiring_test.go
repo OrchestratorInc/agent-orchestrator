@@ -967,7 +967,7 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
-func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
 	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
 }
 

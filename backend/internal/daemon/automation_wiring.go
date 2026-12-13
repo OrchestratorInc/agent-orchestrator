@@ -60,7 +60,5 @@ func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.
 	if ownerID == "" {
 		return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID)
 	}
-	return s.WithSessionOwner(ctx, id, ownerID, func() error {
-		return s.manager.SendBotAutomationPrompt(ctx, id, message, clientMessageID)
-	})
+	return s.manager.SendBotAutomationPrompt(ctx, id, message, clientMessageID, ownerID)
 }

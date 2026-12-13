@@ -6362,7 +6362,7 @@ func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.Session
 }
 
 // SendBotAutomationPrompt admits a prompt to Chat without deferring it across an interface switch.
-func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
 	if store, ok := m.store.(interfaceTransitionStore); ok {
 		if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
 			return err
@@ -6370,7 +6370,7 @@ func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.Session
 			return ErrInterfaceTransitionInProgress
 		}
 	}
-	handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
+	handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID})
 	if err != nil {
 		return err
 	}

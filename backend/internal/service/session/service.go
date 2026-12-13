@@ -254,7 +254,6 @@ type Service struct {
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
-	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
 	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
 	workspaceCache      *workspaceCache
@@ -1774,47 +1773,9 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 	return s.Get(ctx, id)
 }
 
-func (s *Service) lockOwner(ctx context.Context, id domain.SessionID) (func(), error) {
-	done := make(chan struct{})
-	for {
-		current, busy := s.ownerLocks.LoadOrStore(id, done)
-		if !busy {
-			return func() { s.ownerLocks.Delete(id); close(done) }, nil
-		}
-		wait, _ := current.(chan struct{})
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
-// WithSessionOwner holds the session's ownership stable through delivery.
-func (s *Service) WithSessionOwner(ctx context.Context, id domain.SessionID, ownerID string, send func() error) error {
-	unlock, err := s.lockOwner(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	session, found, err := s.store.GetSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !found || session.OwnerID != ownerID {
-		return errors.New("automation session owner changed before delivery")
-	}
-	return send()
-}
-
 // SetOwner records the outside bot that owns a session, or clears it with
 // empty values.
 func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
-	unlock, err := s.lockOwner(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
 	if err != nil {
 		return errors.Errorf("set owner %s: %w", id, err)
