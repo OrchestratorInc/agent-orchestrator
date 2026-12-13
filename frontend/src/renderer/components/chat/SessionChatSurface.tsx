@@ -1249,7 +1249,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					void commands.resumeAgent().catch(() => {});
 				}}
 				connectorsMenu={connectorsMenu}
-				connectorDock={<>{connectorDock}<ChatGoalBar goal={goal} /></>}
+				connectorDock={connectorDock}
+				goalDock={<ChatGoalBar goal={goal} />}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}

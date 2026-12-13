@@ -67,9 +67,9 @@ describe("Codex › Plugins", () => {
 	it("lists installed plugins and marketplaces, and only added marketplaces can be removed", async () => {
 		renderTab();
 
-		expect(await screen.findByText("Installed plugins")).toBeTruthy();
+		// The loading state already carries the group title; wait for the data.
+		expect(await screen.findByText("OpenAI")).toBeTruthy();
 		expect(screen.getAllByText("Linear").length).toBeGreaterThan(0);
-		expect(screen.getByText("OpenAI")).toBeTruthy();
 		expect(screen.getByText("2 plugins · 1 installed")).toBeTruthy();
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
 	});
