@@ -77,17 +77,41 @@ func (w *Workspace) moveAside(path, root string) (string, bool) {
 	return "", false
 }
 
+// Revoke automatic cleanup before exposing a failed restoration for manual
+// recovery. Moving the journal to pending is a fallback if its marker cannot
+// be renamed; startup never sweeps that location.
+func (w *Workspace) revokeRemoval(path string) (string, error) {
+	if filepath.Base(path) != discardPayloadName || filepath.Dir(filepath.Dir(path)) != w.validatedDiscardRoot() {
+		return path, nil
+	}
+	entry := filepath.Dir(path)
+	err := os.Rename(filepath.Join(entry, discardRecordName), filepath.Join(entry, discardRecoveryName))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	if pending, moved := w.moveAside(entry, w.pendingDiscardRoot()); moved {
+		return filepath.Join(pending, discardPayloadName), nil
+	}
+	return path, errors.Errorf("gitworktree: cannot revoke queued removal before restoration %q: %w", entry, err)
+}
+
 // undiscard moves a discarded directory back to its original path. It is the
 // rollback for a teardown that turned out to be refusable after the move. The
 // directory must survive a refusal, exactly as it did when git itself declined
 // to remove it.
 func (w *Workspace) undiscard(discarded, path string) error {
+	var err error
+	discarded, err = w.revokeRemoval(discarded)
+	if err != nil {
+		w.logf("%v", err)
+		return err
+	}
 	if err := os.Rename(discarded, path); err != nil {
 		restoreErr := errors.Errorf("gitworktree: restore discarded worktree %q to %q: %w; recovery path is %q", discarded, path, err, discarded)
 		w.logf("%v", restoreErr)
 		return restoreErr
 	}
-	if filepath.Base(discarded) == discardPayloadName && filepath.Dir(filepath.Dir(discarded)) == w.validatedDiscardRoot() {
+	if filepath.Base(discarded) == discardPayloadName && (filepath.Dir(filepath.Dir(discarded)) == w.validatedDiscardRoot() || filepath.Dir(filepath.Dir(discarded)) == w.pendingDiscardRoot()) {
 		w.cleanRemovalRecord(filepath.Dir(discarded))
 	}
 	return nil
@@ -100,6 +124,7 @@ type discardRecord struct {
 }
 
 const discardRecordName = "record.json"
+const discardRecoveryName = "recovery.json"
 const discardPayloadName = "worktree"
 
 // recordValidatedRemoval establishes retry ownership before registration is
@@ -133,8 +158,10 @@ func (w *Workspace) recordValidatedRemoval(path, original, repo string) (string,
 }
 
 func (w *Workspace) cleanRemovalRecord(entry string) {
-	if err := os.Remove(filepath.Join(entry, discardRecordName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		w.logf("gitworktree: remove empty removal record %q: %v", entry, err)
+	for _, name := range []string{discardRecordName, discardRecoveryName} {
+		if err := os.Remove(filepath.Join(entry, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			w.logf("gitworktree: remove empty removal record %q: %v", entry, err)
+		}
 	}
 	if err := os.Remove(entry); err != nil && !errors.Is(err, os.ErrNotExist) {
 		w.logf("gitworktree: preserve nonempty removal journal %q: %v", entry, err)
@@ -177,6 +204,12 @@ func (w *Workspace) retryValidatedRemoval(entry string) error {
 	}
 	if !info.IsDir() {
 		return errors.Errorf("gitworktree: invalid removal payload %q", payload)
+	}
+	if _, err := os.Lstat(filepath.Join(entry, discardRecoveryName)); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.Errorf("gitworktree: failed restoration requires manual recovery from %q", payload)
 	}
 	file, err := os.Open(filepath.Join(entry, discardRecordName))
 	if err != nil {

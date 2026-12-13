@@ -1181,3 +1181,65 @@ func TestRemovalJournalResumesInterruptedPrune(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedJournalRestoreNeverDeletesRecoveryEdits(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
+			git := requireGit(t)
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+			ws, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "manual-recovery", Branch: "feature/manual-recovery"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+			actualRun := ws.run
+			injected := errors.New("prune failed before restoration")
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				if strings.Contains(strings.Join(args, " "), "worktree prune") {
+					if err := os.MkdirAll(info.Path, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(info.Path, "replacement.txt"), []byte("new root"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return nil, injected
+				}
+				return actualRun(ctx, binary, args...)
+			}
+			if force {
+				err = ws.ForceDestroy(context.Background(), info)
+			} else {
+				err = ws.Destroy(context.Background(), info)
+			}
+			if !errors.Is(err, injected) {
+				t.Fatalf("prune error = %v", err)
+			}
+			entries, err := os.ReadDir(ws.validatedDiscardRoot())
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("recovery entries = %v, %v", entries, err)
+			}
+			payload := filepath.Join(ws.validatedDiscardRoot(), entries[0].Name(), discardPayloadName)
+			recoveryEdit := filepath.Join(payload, "manual-edits.txt")
+			if err := os.WriteFile(recoveryEdit, []byte("keep recovery edits"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(info.Path); err != nil {
+				t.Fatal(err)
+			}
+			restarted, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted.waitForDiscards()
+			if data, err := os.ReadFile(recoveryEdit); err != nil || string(data) != "keep recovery edits" {
+				t.Fatalf("restart deleted manual recovery edits: %q, %v", data, err)
+			}
+		})
+	}
+}
