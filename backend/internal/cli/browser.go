@@ -286,8 +286,8 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Use:   "fill-secret <ref>",
 		Short: "Type a saved credential into a field without revealing it",
 		Long: "Type a saved credential's username, password, or current TOTP code into\n" +
-			"the field at <ref>. Orchestrator types it into the page itself after checking\n" +
-			"the page origin; you only ever see ••••. The user approves the first use per site.",
+			"the field at <ref>. Orchestrator checks the page's exact origin and fills\n" +
+			"the field directly. The command displays only ••••.",
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(secretItem) == "" {
