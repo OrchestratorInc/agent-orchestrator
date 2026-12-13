@@ -491,7 +491,9 @@ func TestGoalStepWaitsForAReportedPR(t *testing.T) {
 		{domain.GoalWorkerFacts{Status: domain.StatusTerminated, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepWorking},
 		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone, HasOpenPR: true}, domain.StepInReview},
 		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone}, domain.StepDone},
-		{domain.GoalWorkerFacts{Status: domain.StatusMerged, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepDone},
+		// An earlier PR merged, but the one the worker just reported is not seen yet.
+		{domain.GoalWorkerFacts{Status: domain.StatusMerged, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepWorking},
+		{domain.GoalWorkerFacts{Status: domain.StatusMerged, LatestReport: domain.ReportDone}, domain.StepDone},
 		{domain.GoalWorkerFacts{Status: domain.StatusExited, LatestReport: domain.ReportNeedsInput}, domain.StepFailed},
 		{domain.GoalWorkerFacts{Status: domain.StatusTerminated, LatestReport: domain.ReportStuck}, domain.StepFailed},
 		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportNeedsInput}, domain.StepNeedsYou},
@@ -573,3 +575,66 @@ func TestGoalFirstManualStepFollowsTheReviewSetting(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestGoalPlanRequestsRecoverAndExpire(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}, gone: map[domain.SessionID]bool{}}
+	svc := New(Deps{Store: st, Sessions: sessions})
+	created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Faster search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reconcile(ctx); err != nil || len(sessions.sent) != 1 {
+		t.Fatalf("first request: %v %d", err, len(sessions.sent))
+	}
+	// The planner is deleted before it answers: the goal asks a new one.
+	sessions.mu.Lock()
+	sessions.gone[sessions.orchID] = true
+	sessions.orchID = ""
+	sessions.mu.Unlock()
+	if err := svc.Reconcile(ctx); err != nil || len(sessions.sent) != 2 || !strings.Contains(sessions.sent[1], "--request 1") {
+		t.Fatalf("lost planner: %v %q", err, sessions.sent)
+	}
+	// A plan saved by hand makes the pending reply stale.
+	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "a", Title: "A"}}}); err != nil {
+		t.Fatal(err)
+	}
+	pending := 1
+	var refusal *apierr.Error
+	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "b", Title: "B"}}, Request: &pending}); !errors.As(err, &refusal) || refusal.Code != "GOAL_PLAN_STALE" {
+		t.Fatalf("a reply to a replaced request: %v", err)
+	}
+	deps := make([]string, domain.GoalMaxSteps+1)
+	if _, err := svc.AddStep(ctx, created.ID, StepInput{Title: "C", DependsOn: deps}); !errors.As(err, &refusal) || refusal.Code != "INVALID_PLAN" {
+		t.Fatalf("too many dependencies: %v", err)
+	}
+}
+
+func TestGoalStackBaseWaitsForOneOpenBranch(t *testing.T) {
+	ready := func(key string, prs ...domain.PRFacts) StepView {
+		worker := &WorkerView{}
+		worker.Session.PRs = prs
+		return StepView{GoalStep: domain.GoalStep{Key: key}, Status: domain.StepReadyToMerge, Worker: worker}
+	}
+	step := StepView{GoalStep: domain.GoalStep{Key: "c", DependsOn: []string{"a", "b"}}}
+	for _, tc := range []struct {
+		name string
+		deps []StepView
+		base string
+		ok   bool
+	}{
+		{"one open PR", []StepView{ready("a", domain.PRFacts{Merged: true, SourceBranch: "old"}, domain.PRFacts{SourceBranch: "feat-a"})}, "feat-a", true},
+		{"only a closed PR", []StepView{ready("a", domain.PRFacts{Closed: true, SourceBranch: "gone"})}, "", false},
+		{"two ready", []StepView{ready("a", domain.PRFacts{SourceBranch: "feat-a"}), ready("b", domain.PRFacts{SourceBranch: "feat-b"})}, "", false},
+		{"none ready", nil, "", true},
+	} {
+		base, ok := stackBase(View{Steps: tc.deps}, step)
+		if base != tc.base || ok != tc.ok {
+			t.Fatalf("%s: got %q %v, want %q %v", tc.name, base, ok, tc.base, tc.ok)
+		}
+	}
+}

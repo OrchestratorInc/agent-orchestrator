@@ -303,10 +303,10 @@ func DeriveGoalStepStatus(step GoalStep, goalState GoalState, depsSatisfied bool
 		return StepReady
 	}
 	switch {
-	case worker.Status == StatusMerged:
-		return StepDone
 	case worker.LatestReport == ReportDone && worker.UnseenPR:
 		return StepWorking
+	case worker.Status == StatusMerged:
+		return StepDone
 	case worker.LatestReport == ReportDone && !worker.HasOpenPR:
 		return StepDone
 	case worker.Gone || worker.Status == StatusTerminated || worker.Status == StatusExited || worker.StartFailed:

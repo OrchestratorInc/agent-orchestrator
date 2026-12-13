@@ -379,6 +379,14 @@ func (s *Service) SetPlan(ctx context.Context, id domain.GoalID, in PlanInput) (
 	if len(summary) > domain.GoalCriteriaMax {
 		return View{}, apierr.Invalid("INVALID_PLAN", fmt.Sprintf("Summary must be at most %d characters", domain.GoalCriteriaMax), nil)
 	}
+	if len(in.Steps) > domain.GoalMaxSteps {
+		return View{}, apierr.Invalid("INVALID_PLAN", fmt.Sprintf("A plan can have at most %d steps", domain.GoalMaxSteps), nil)
+	}
+	for _, step := range in.Steps {
+		if err := checkDependsOn(step.DependsOn); err != nil {
+			return View{}, err
+		}
+	}
 	return s.mutate(ctx, id, func(goal *domain.Goal, existing []domain.GoalStep) (domain.GoalStepChanges, error) {
 		if goal.State == domain.GoalCancelled {
 			return domain.GoalStepChanges{}, goalCancelled()
@@ -433,12 +441,19 @@ func (s *Service) SetPlan(ctx context.Context, id domain.GoalID, in PlanInput) (
 		}
 		goal.PlanSummary = summary
 		goal.PlanRevision++
+		// A plan saved by hand makes a planner reply still on its way stale.
+		if in.Request == nil {
+			goal.PlanRequest++
+		}
 		return changes, nil
 	})
 }
 
 // AddStep appends one step to the plan.
 func (s *Service) AddStep(ctx context.Context, id domain.GoalID, in StepInput) (View, error) {
+	if err := checkDependsOn(in.DependsOn); err != nil {
+		return View{}, err
+	}
 	return s.mutate(ctx, id, func(goal *domain.Goal, existing []domain.GoalStep) (domain.GoalStepChanges, error) {
 		if goal.State == domain.GoalCancelled {
 			return domain.GoalStepChanges{}, goalCancelled()
@@ -461,6 +476,11 @@ func (s *Service) AddStep(ctx context.Context, id domain.GoalID, in StepInput) (
 
 // UpdateStep edits one step or records its outcome.
 func (s *Service) UpdateStep(ctx context.Context, id domain.GoalID, ref string, in StepUpdateInput) (View, error) {
+	if in.DependsOn != nil {
+		if err := checkDependsOn(*in.DependsOn); err != nil {
+			return View{}, err
+		}
+	}
 	return s.mutate(ctx, id, func(goal *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
 		index, err := findStep(steps, ref)
 		if err != nil {
@@ -520,7 +540,10 @@ func (s *Service) RetryStep(ctx context.Context, id domain.GoalID, ref string) (
 		step := steps[index]
 		if step.SessionID != "" && step.Resolution == domain.GoalStepOpen {
 			worker := s.worker(ctx, step.SessionID)
-			if facts := workerFacts(worker); worker != nil && !worker.Session.IsTerminated {
+			if worker == nil {
+				return domain.GoalStepChanges{}, errors.Errorf("goal %s step %s: read its worker", goal.ID, step.Key)
+			}
+			if facts := workerFacts(worker); !worker.Gone && !worker.Session.IsTerminated {
 				switch domain.DeriveGoalStepStatus(step, goal.State, true, facts) {
 				case domain.StepWorking, domain.StepNeedsYou, domain.StepInReview, domain.StepReadyToMerge:
 					return domain.GoalStepChanges{}, apierr.Conflict("GOAL_STEP_ACTIVE", "This step's worker is still at it; stop it or mark the step failed first", nil)
@@ -578,6 +601,13 @@ func (s *Service) taskFixed(ctx context.Context, goal domain.Goal, step domain.G
 	}
 	worker := s.worker(ctx, step.SessionID)
 	return worker == nil || domain.DeriveGoalStepStatus(step, goal.State, true, workerFacts(worker)) != domain.StepFailed
+}
+
+func checkDependsOn(keys []string) error {
+	if len(keys) > domain.GoalMaxSteps {
+		return apierr.Invalid("INVALID_PLAN", fmt.Sprintf("A step can wait for at most %d steps", domain.GoalMaxSteps), nil)
+	}
+	return nil
 }
 
 func taskChanged(before, after domain.GoalStep) bool {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -106,6 +107,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, goal := range planning {
+		if goal.PlannerSessionID != "" {
+			if goal, err = s.replaceLostPlanner(ctx, goal); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		errs = append(errs, s.recordDoneFor(ctx, goal))
 		key := fmt.Sprintf("plan:%s:%d", goal.ID, goal.PlanRequest)
 		if goal.PlannerSessionID == "" && s.due(key) {
 			err := s.requestPlan(ctx, goal)
@@ -113,6 +121,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			s.setPlanError(goal, err)
 			errs = append(errs, err)
 		}
+	}
+	review, err := s.store.ListGoalsByState(ctx, domain.GoalReview)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, goal := range review {
+		errs = append(errs, s.recordDoneFor(ctx, goal))
 	}
 	for _, state := range []domain.GoalState{domain.GoalRunning, domain.GoalPaused} {
 		goals, err := s.store.ListGoalsByState(ctx, state)
@@ -139,34 +154,79 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 	if err != nil || state != domain.GoalRunning {
 		return err
 	}
-	active := view.Counts[domain.StepWorking] + view.Counts[domain.StepNeedsYou] + view.Counts[domain.StepInReview]
-	limit := goal.MaxParallel
 	var errs []error
-	for _, step := range view.Steps {
-		if active >= limit {
-			break
-		}
-		key := fmt.Sprintf("step:%s:%d", step.ID, step.Attempt)
-		if step.Status != domain.StepReady || !s.due(key) {
+	for _, candidate := range view.Steps {
+		key := fmt.Sprintf("step:%s:%d", candidate.ID, candidate.Attempt)
+		if candidate.Status != domain.StepReady || !s.due(key) {
 			continue
 		}
-		// Someone may have paused the goal or lowered its limit while a worker started.
+		// The goal and its plan may have changed while an earlier worker started.
 		current, found, err := s.store.GetGoal(ctx, goal.ID)
 		if err != nil || !found || current.State != domain.GoalRunning {
 			return errors.Join(append(errs, err)...)
 		}
-		if limit = current.MaxParallel; active >= limit {
+		fresh, err := s.view(ctx, current)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if fresh.Counts[domain.StepWorking]+fresh.Counts[domain.StepNeedsYou]+fresh.Counts[domain.StepInReview] >= current.MaxParallel {
 			break
 		}
-		err = s.dispatch(ctx, view, step)
+		step, ok := findStepView(fresh, candidate.ID, candidate.Attempt)
+		if !ok || step.Status != domain.StepReady {
+			continue
+		}
+		base, ok := stackBase(fresh, step)
+		if !ok {
+			continue
+		}
+		err = s.dispatch(ctx, fresh, step, base)
 		s.settle(key, err)
 		if err != nil {
 			errs = append(errs, err)
-			continue
 		}
-		active++
 	}
 	return errors.Join(errs...)
+}
+
+func findStepView(view View, id string, attempt int) (StepView, bool) {
+	for _, step := range view.Steps {
+		if step.ID == id && step.Attempt == attempt {
+			return step, true
+		}
+	}
+	return StepView{}, false
+}
+
+// replaceLostPlanner asks again when the planner of a planning goal is gone.
+func (s *Service) replaceLostPlanner(ctx context.Context, goal domain.Goal) (domain.Goal, error) {
+	sess, err := s.sessions.Get(ctx, goal.PlannerSessionID)
+	var missing *apierr.Error
+	gone := errors.As(err, &missing) && missing.Kind == apierr.KindNotFound
+	if !gone && (err != nil || !sess.IsTerminated) {
+		return goal, nil
+	}
+	_, err = s.apply(ctx, goal.ID, func(current *domain.Goal, _ []domain.GoalStep) (domain.GoalStepChanges, error) {
+		if current.State != domain.GoalPlanning || current.PlannerSessionID != goal.PlannerSessionID || current.PlanRequest != goal.PlanRequest {
+			return domain.GoalStepChanges{}, errUnchanged
+		}
+		current.PlannerSessionID = ""
+		current.PlanRequest++
+		goal = *current
+		return domain.GoalStepChanges{}, nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return goal, nil
+	}
+	return goal, err
+}
+
+func (s *Service) recordDoneFor(ctx context.Context, goal domain.Goal) error {
+	view, err := s.view(ctx, goal)
+	if err != nil {
+		return err
+	}
+	return s.recordDone(ctx, view)
 }
 
 // recordDone keeps a finished step done after its worker is deleted.
@@ -222,13 +282,16 @@ func (s *Service) reportFailures(ctx context.Context, view View) (domain.GoalSta
 	if len(unseen) > 0 {
 		_, err := s.apply(ctx, view.ID, func(goal *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
 			changes := markSteps(steps, unseen, func(step *domain.GoalStep) { step.FailureSeenAttempt = step.Attempt }, s.now().UTC())
+			if len(changes.Update) == 0 {
+				return changes, errUnchanged
+			}
 			if goal.PauseOnFailure && goal.State == domain.GoalRunning {
 				goal.State = domain.GoalPaused
 			}
 			state = goal.State
 			return changes, nil
 		})
-		if err != nil {
+		if err != nil && !errors.Is(err, errUnchanged) {
 			return state, err
 		}
 	}
@@ -320,16 +383,23 @@ func (s *Service) orchestrator(ctx context.Context, goal domain.Goal) (domain.Se
 	return sess.ID, nil
 }
 
-func (s *Service) dispatch(ctx context.Context, view View, step StepView) error {
+func (s *Service) dispatch(ctx context.Context, view View, step StepView, base string) error {
 	goal := view.Goal
-	parent, _ := s.orchestrator(ctx, goal)
+	parent, err := s.orchestrator(ctx, goal)
+	if err != nil {
+		return errors.Errorf("goal %s step %s: start orchestrator: %w", goal.ID, step.Key, err)
+	}
+	// Starting an orchestrator takes a while; the goal may have been paused meanwhile.
+	if current, found, err := s.store.GetGoal(ctx, goal.ID); err != nil || !found || current.State != domain.GoalRunning {
+		return err
+	}
 	requestID := fmt.Sprintf("goal-step:%s:%d", step.ID, step.Attempt)
 	sum := sha256.Sum256([]byte(requestID))
 	cfg := ports.SpawnConfig{
 		ProjectID: goal.ProjectID, Kind: domain.KindWorker, ParentSessionID: parent,
 		Prompt: stepPrompt(view, step), DisplayName: step.Title, DisplayNameExplicit: true,
 		ClientRequestID: requestID, ClientRequestHash: hex.EncodeToString(sum[:]),
-		BaseBranch: stackBase(view, step), Async: true,
+		BaseBranch: base, Async: true,
 	}
 	spawnCtx, cancel := context.WithTimeout(ctx, spawnTimeout)
 	defer cancel()
@@ -345,7 +415,7 @@ func (s *Service) dispatch(ctx context.Context, view View, step StepView) error 
 			}
 			candidate.SessionID = sess.ID
 			candidate.UpdatedAt = s.now().UTC()
-			if current.PlannerSessionID == "" && parent != "" {
+			if current.PlannerSessionID == "" && current.State != domain.GoalPlanning && current.PlanRequest == goal.PlanRequest {
 				current.PlannerSessionID = parent
 			}
 			return domain.GoalStepChanges{Update: []domain.GoalStep{candidate}}, nil
@@ -359,21 +429,35 @@ func (s *Service) dispatch(ctx context.Context, view View, step StepView) error 
 	return err
 }
 
-// stackBase is the branch of the one dependency whose PR is ready but not merged.
-func stackBase(view View, step StepView) string {
-	var base string
+// stackBase is the branch of the one dependency whose PR is ready but not
+// merged. ok is false when the step must wait: two such dependencies, or one
+// without an open PR branch to build on.
+func stackBase(view View, step StepView) (base string, ok bool) {
 	for _, key := range step.DependsOn {
 		for _, dep := range view.Steps {
-			if dep.Key != key || dep.Status != domain.StepReadyToMerge || dep.Worker == nil || dep.Worker.PR == nil {
+			if dep.Key != key || dep.Status != domain.StepReadyToMerge {
 				continue
 			}
-			if base != "" {
-				return ""
+			branch := openPRBranch(dep.Worker)
+			if base != "" || branch == "" {
+				return "", false
 			}
-			base = dep.Worker.PR.SourceBranch
+			base = branch
 		}
 	}
-	return base
+	return base, true
+}
+
+func openPRBranch(worker *WorkerView) string {
+	if worker == nil {
+		return ""
+	}
+	for _, pr := range worker.Session.PRs {
+		if !pr.Merged && !pr.Closed && pr.SourceBranch != "" {
+			return pr.SourceBranch
+		}
+	}
+	return ""
 }
 
 func stepPrompt(view View, step StepView) string {
@@ -450,7 +534,7 @@ func failureMessage(goal domain.Goal, failed []StepView) string {
 		}
 		fmt.Fprintf(&b, "Step %s (%s) did not finish: %s\n", step.Key, step.Title, reason)
 	}
-	fmt.Fprintf(&b, "\nDecide what to do: retry a step with `ao plan step retry %s <step>`, revise the plan with `ao plan set %s --file plan.json`, skip a step with `ao plan step skip %s <step>`, or ask the user.", goal.ID, goal.ID, goal.ID)
+	fmt.Fprintf(&b, "\nDecide what to do: retry a step with `ao plan step retry %s <step>`, revise the plan with `ao plan set %s --request %d --file plan.json`, skip a step with `ao plan step skip %s <step>`, or ask the user.", goal.ID, goal.ID, goal.PlanRequest, goal.ID)
 	if goal.PauseOnFailure {
 		b.WriteString(" The goal is paused until the user resumes it.")
 	}

@@ -439,20 +439,22 @@ func printGoal(out io.Writer, g goalDTO) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
+	var detail strings.Builder
 	for _, step := range g.Steps {
 		if step.Detail == "" && step.AcceptanceCriteria == "" && step.ResolutionNote == "" {
 			continue
 		}
-		_, _ = fmt.Fprintf(out, "\n%s: %s\n", step.Key, step.Title)
+		fmt.Fprintf(&detail, "\n%s: %s\n", step.Key, step.Title)
 		if step.Detail != "" {
-			_, _ = fmt.Fprintf(out, "  Task: %s\n", step.Detail)
+			fmt.Fprintf(&detail, "  Task: %s\n", step.Detail)
 		}
 		if step.AcceptanceCriteria != "" {
-			_, _ = fmt.Fprintf(out, "  Done when: %s\n", step.AcceptanceCriteria)
+			fmt.Fprintf(&detail, "  Done when: %s\n", step.AcceptanceCriteria)
 		}
 		if step.ResolutionNote != "" {
-			_, _ = fmt.Fprintf(out, "  Note: %s\n", step.ResolutionNote)
+			fmt.Fprintf(&detail, "  Note: %s\n", step.ResolutionNote)
 		}
 	}
-	return nil
+	_, err := io.WriteString(out, detail.String())
+	return err
 }
