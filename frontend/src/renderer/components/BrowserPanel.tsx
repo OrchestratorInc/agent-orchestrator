@@ -757,6 +757,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			}
 			showGlobalToast(notes.join(" "), undefined, "top-center");
 		} catch (reason) {
+			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
 	}, [keepSignins, readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);

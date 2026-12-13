@@ -974,6 +974,23 @@ describe("BrowserPanel", () => {
 		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
 	});
 
+	it("reads keeping again when a Clear fails, so the switch shows what the server kept", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus")
+			.mockResolvedValueOnce({ keepFromSessions: false })
+			.mockResolvedValue({ keepFromSessions: true });
+		vi.spyOn(aoBridge.cloud, "clearBrowserSignins").mockRejectedValue(new Error("Orchestrator Cloud answered 503."));
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: true })).toBeInTheDocument();
+	});
+
 	it("does not apply a keep answer for the previous project to the next one", async () => {
 		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
 		vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false });
