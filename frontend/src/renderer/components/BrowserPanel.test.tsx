@@ -955,6 +955,25 @@ describe("BrowserPanel", () => {
 		expect(screen.queryByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" })).not.toBeInTheDocument();
 	});
 
+	it("does not let a status read from before Clear turn keeping back on", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		let answerFirst: (status: { keepFromSessions: boolean }) => void = () => undefined;
+		const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus")
+			.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
+			.mockResolvedValue({ keepFromSessions: false });
+		vi.spyOn(aoBridge.cloud, "clearBrowserSignins").mockResolvedValue({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false, partitionedDropped: false });
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+		await act(async () => answerFirst({ keepFromSessions: true }));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
+	});
+
 	it("opens download history from the browser controls menu", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		await openBrowserControls();

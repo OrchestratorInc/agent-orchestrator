@@ -730,9 +730,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
 	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
+	const keepGeneration = useRef(0);
+	const readKeepSignins = useCallback((target: { orgId: string; projectId: string }) => {
+		const generation = ++keepGeneration.current;
+		aoBridge.cloud.browserSigninsStatus(target).then(
+			(status) => {
+				if (keepGeneration.current === generation) setKeepSignins(status.keepFromSessions);
+			},
+			() => undefined,
+		);
+	}, []);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
+		const generation = ++keepGeneration.current;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
 			const notes = [
@@ -740,31 +751,31 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				...(keepSignins ? [t("browser.signins.keepOff", { project })] : []),
 				...(cleared.failed > 0 ? [t("browser.signins.notReloaded", { count: cleared.failed })] : []),
 			];
-			setKeepSignins((current) => (current === null ? null : false));
+			if (keepGeneration.current === generation) {
+				setKeepSignins((current) => (current === null ? null : false));
+				readKeepSignins(signinsTarget);
+			}
 			showGlobalToast(notes.join(" "), undefined, "top-center");
 		} catch (reason) {
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [keepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	}, [keepSignins, readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	useEffect(() => {
 		setKeepSignins(null);
 		setKeepConfirmOpen(false);
 		if (!signinsTarget) return;
-		let live = true;
-		aoBridge.cloud.browserSigninsStatus(signinsTarget).then(
-			(status) => live && setKeepSignins(status.keepFromSessions),
-			() => undefined,
-		);
+		readKeepSignins(signinsTarget);
 		return () => {
-			live = false;
+			keepGeneration.current += 1;
 		};
-	}, [signinsTarget?.orgId, signinsTarget?.projectId]);
+	}, [readKeepSignins, signinsTarget?.orgId, signinsTarget?.projectId]);
 	const changeKeepSignins = useCallback(async (keep: boolean) => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
+		const generation = ++keepGeneration.current;
 		try {
 			const kept = await aoBridge.cloud.keepBrowserSignins({ ...signinsTarget, keep });
-			setKeepSignins(kept.keepFromSessions);
+			if (keepGeneration.current === generation) setKeepSignins(kept.keepFromSessions);
 			const done = t(keep ? "browser.signins.keepOn" : "browser.signins.keepOff", { project });
 			showGlobalToast(kept.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: kept.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
