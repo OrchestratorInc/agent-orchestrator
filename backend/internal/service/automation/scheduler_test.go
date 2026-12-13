@@ -201,8 +201,8 @@ func (s *recordingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (doma
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
 }
 
-// RequestKill records a close that leaves cleanup commands in the background.
-func (s *recordingSpawner) RequestKill(_ context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+// RequestAutomationKill records a close that leaves cleanup commands in the background.
+func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.SessionID, _ string) (sessionmanager.KillResult, error) {
 	s.kills = append(s.kills, id)
 	if s.killErr != nil {
 		return sessionmanager.KillResult{}, s.killErr
@@ -322,6 +322,24 @@ func TestReconcileCompletesTerminatedSessionForExpiredClaim(t *testing.T) {
 	run := store.runs[runID]
 	if run.Status != domain.AutomationRunCompleted || run.FinishedAt == nil || !run.FinishedAt.Equal(now) {
 		t.Fatalf("run = %#v, want completed at %s", run, now)
+	}
+}
+
+func TestExpiredBotLaunchPreservesReleasedSession(t *testing.T) {
+	now := time.Now().UTC()
+	store := newSchedulerStore()
+	runID := domain.AutomationRunID("run")
+	lease := now.Add(-time.Second)
+	store.automations["task"] = domain.Automation{ID: "task", OwnerID: "bot"}
+	store.runs[runID] = domain.AutomationRun{ID: runID, AutomationID: "task", Status: domain.AutomationRunSpawning, LeaseExpiresAt: &lease}
+	store.sessions["session"] = domain.SessionRecord{ID: "session", AutomationRunID: &runID}
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || store.runs[runID].Status != domain.AutomationRunFailed {
+		t.Fatalf("kills=%v run=%+v", spawner.kills, store.runs[runID])
 	}
 }
 
@@ -817,7 +835,7 @@ func TestReconcileKeepsSessionClaimedByAnotherBot(t *testing.T) {
 	store := continuedRunStore(now, previous)
 	store.ready = true
 	task := store.automations["automation-1"]
-	task.OwnerID = "a"
+	task.OwnerID, task.ContinueSession = "a", false
 	store.automations[task.ID] = task
 	run := store.runs["run-1"]
 	run.Status = domain.AutomationRunRunning
@@ -827,7 +845,7 @@ func TestReconcileKeepsSessionClaimedByAnotherBot(t *testing.T) {
 	if err := svc.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
+	if len(store.turnOnly) != 1 || store.turnOnly[0] || len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
 		t.Fatalf("kills=%v run=%+v", spawner.kills, store.runs[run.ID])
 	}
 }

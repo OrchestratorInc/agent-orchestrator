@@ -26,7 +26,7 @@ func (p *promptSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.
 	return domain.Session{}, 0, 0, apierr.Invalid("TEST_STOP", "stop after recording the prompt", nil)
 }
 
-func (p *promptSpawner) RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error) {
+func (p *promptSpawner) RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error) {
 	return sessionmanager.KillResult{}, nil
 }
 

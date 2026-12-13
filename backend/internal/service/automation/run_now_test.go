@@ -32,7 +32,7 @@ func (s *configSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.
 	return domain.Session{}, 0, 0, errors.New("stop after recording the launch")
 }
 
-func (s *configSpawner) RequestKill(_ context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+func (s *configSpawner) RequestAutomationKill(_ context.Context, id domain.SessionID, _ string) (sessionmanager.KillResult, error) {
 	s.kills = append(s.kills, id)
 	return sessionmanager.KillResult{}, nil
 }
