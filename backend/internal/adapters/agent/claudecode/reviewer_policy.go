@@ -77,8 +77,13 @@ const reviewerSubmitCommand = `(?:rtk )?(?:` + ports.ReviewPostCommandPattern +
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
 
-// reviewerReadOperand is a plain word or a single-quoted literal.
-const reviewerReadOperand = `(?:[A-Za-z0-9_@%+=:,./~^-]+|'[^'\n]*')`
+// reviewerReadWord is an unquoted word with no shell metacharacter. Quotes are
+// not allowed in git/gh operands: the shell strips them, which would hide a
+// flag such as '--output=x' from the -o check below.
+const reviewerReadWord = `[A-Za-z0-9_@%+=:,./~^-]+`
+
+// reviewerReadJQ is the only quoted operand: the value of --jq/-q.
+const reviewerReadJQ = `'[^'\n]*'`
 
 // reviewerRTKReadCommand matches the read-only commands RTK (a user-level
 // PreToolUse hook that compacts output) rewrites to `rtk <command>` before the
@@ -88,8 +93,8 @@ const reviewerReadOperand = `(?:[A-Za-z0-9_@%+=:,./~^-]+|'[^'\n]*')`
 // Operands are a conservative charset or a single-quoted literal, so no shell
 // metacharacter, substitution, redirect or chaining can pass.
 var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
-	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadOperand + `)*` +
-	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./?=&%:@^~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadOperand + `))*` +
+	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadWord + `)*` +
+	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./=%:@~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadJQ + `))*` +
 	`)$`)
 
 // ReviewerReadCommandAllowed reports whether command is an RTK-rewritten

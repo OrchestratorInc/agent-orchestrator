@@ -65,6 +65,12 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 		{"rtk gh api repos/acme/app/issues -X POST", false},
 		{"rtk gh api repos/acme/app/issues -f title=x", false},
 		{"rtk gh api graphql", false},
+		{"rtk git diff '--output=/tmp/x' abc...def", false},
+		{"rtk git diff \"--output=/tmp/x\" abc", false},
+		{"rtk git diff --'output'=/tmp/x abc", false},
+		{"rtk gh api repos/a/b/c&&reboot", false},
+		{"rtk gh api repos/a/b/c&ls", false},
+		{"rtk gh api repos/a/b/c?x=1", false},
 		{"rtk rm -rf /", false},
 		{"rtk git diff\ntouch /tmp/x", false},
 	}
