@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
 import type { ArchiveSummary, DashboardSession, DashboardStats, OrchestratorLink, ProjectInfo } from "./api";
 
 // Each paired machine's last board, saved on the phone. A phone that closes
@@ -109,6 +110,7 @@ export function parseBoard(raw: string | null, machine: string, now = Date.now()
  */
 export async function forgetBoard(machine: string): Promise<void> {
 	await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
+	removeSyncItem(boardKey(machine));
 	await AsyncStorage.removeItem(boardKey(machine));
 }
 
@@ -116,9 +118,19 @@ type BoardSaver = { forget(machine: string): Promise<void> };
 /** Every saver made, so forgetting a machine reaches the saves they hold. */
 const boardSavers = new Set<BoardSaver>();
 
+export function loadBoardSync(machine: string): SavedBoard | null {
+	const raw = getSyncItem(boardKey(machine));
+	if (raw === undefined || raw === null) return null;
+	return parseBoard(raw, machine);
+}
+
 export async function loadBoard(machine: string): Promise<SavedBoard | null> {
+	const syncRaw = getSyncItem(boardKey(machine));
+	if (syncRaw != null) return parseBoard(syncRaw, machine);
 	try {
-		return parseBoard(await AsyncStorage.getItem(boardKey(machine)), machine);
+		const raw = await AsyncStorage.getItem(boardKey(machine));
+		if (raw != null) setSyncItem(boardKey(machine), raw);
+		return parseBoard(raw, machine);
 	} catch {
 		return null;
 	}
@@ -129,7 +141,13 @@ export async function loadBoard(machine: string): Promise<SavedBoard | null> {
  * asked (leaving the app). Kept per machine: a poll of another machine inside
  * the window never takes the place of one still waiting to be saved.
  */
-export function createBoardSaver(write: (key: string, text: string) => Promise<void> = (key, text) => AsyncStorage.setItem(key, text), everyMs = 15_000) {
+export function createBoardSaver(
+	write: (key: string, text: string) => Promise<void> = async (key, text) => {
+		setSyncItem(key, text);
+		await AsyncStorage.setItem(key, text);
+	},
+	everyMs = 15_000,
+) {
 	const pending = new Map<string, Omit<SavedBoard, "v">>();
 	let lastWrite = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;

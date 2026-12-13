@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
+import { getSyncItem, setSyncItem } from "./syncStorage";
 
 // Which Workers board sections the user folded, kept across launches. One choice
 // for the whole phone, like desktop's sidebar sections: every board (the Workers
@@ -38,11 +39,31 @@ function parse(raw: string | null): FoldedSections {
 	}
 }
 
+/**
+ * Hydrates folded sections synchronously from native KV storage when present.
+ * Returns true if sync storage already held a value (so cold start can skip
+ * awaiting AsyncStorage under the splash).
+ */
+export function hydrateBoardSectionsSync(): boolean {
+	if (changedSinceLoad) return true;
+	const raw = getSyncItem(BOARD_SECTIONS_KEY);
+	if (raw === undefined || raw === null) return false;
+	const saved = parse(raw);
+	if (saved !== folded) {
+		folded = saved;
+		listeners.forEach((listener) => listener());
+	}
+	return true;
+}
+
 /** Reads the saved folds into memory. Never throws: a failed read leaves every section open. */
 export async function loadBoardSections(): Promise<void> {
+	if (hydrateBoardSectionsSync()) return;
 	let saved: FoldedSections;
 	try {
-		saved = parse(await AsyncStorage.getItem(BOARD_SECTIONS_KEY));
+		const raw = await AsyncStorage.getItem(BOARD_SECTIONS_KEY);
+		saved = parse(raw);
+		if (raw != null) setSyncItem(BOARD_SECTIONS_KEY, raw);
 	} catch {
 		return;
 	}
@@ -70,7 +91,9 @@ export function setSectionFolded(zone: string, fold: boolean): void {
 	if (fold) zones.push(zone);
 	folded = fromZones(zones);
 	listeners.forEach((listener) => listener());
-	AsyncStorage.setItem(BOARD_SECTIONS_KEY, JSON.stringify(zones)).catch(() => {
+	const encoded = JSON.stringify(zones);
+	setSyncItem(BOARD_SECTIONS_KEY, encoded);
+	AsyncStorage.setItem(BOARD_SECTIONS_KEY, encoded).catch(() => {
 		/* a lost save only means the section opens again next launch */
 	});
 }
