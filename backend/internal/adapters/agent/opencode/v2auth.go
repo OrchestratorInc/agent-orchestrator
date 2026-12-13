@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,7 +19,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -37,6 +38,7 @@ type v2SyncFingerprint struct {
 	Source        string `json:"source"`
 	Destination   string `json:"destination"`
 	DestinationID string `json:"destinationID,omitempty"`
+	LocalRefresh  bool   `json:"localRefresh,omitempty"`
 }
 
 const v2AuthStateFile = ".opencode-auth-sync.json"
@@ -46,7 +48,8 @@ type v2AuthState struct {
 	Accounts map[string]v2SyncFingerprint `json:"accounts"`
 	// KnownIDs distinguishes stale rows present before sync (false) and
 	// rows managed by sync (true) from new, isolated native sign-ins (absent).
-	KnownIDs map[string]bool `json:"knownIDs"`
+	KnownIDs      map[string]bool   `json:"knownIDs"`
+	LegacyLogouts map[string]string `json:"legacyLogouts,omitempty"`
 }
 
 // LockV2Credentials serializes AO's sign-in and sync transactions: neither
@@ -65,12 +68,8 @@ func LockV2Credentials(ctx context.Context, home string) (unlock func(), err err
 	return func() { _ = lock.Release() }, nil
 }
 
-// PrepareV2NativeLogin remembers the existing rows if Settings is opened
-// before the first sync. The CLI can then create and select a native account
-// with any label; a later launch will recognize that it was added locally.
-func PrepareV2NativeLogin(ctx context.Context, binary, home string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+// WithV2NativeAuth holds the credential lock in the terminal process for the entire native flow.
+func WithV2NativeAuth(ctx context.Context, binary, home, action string, run func() error) error {
 	unlock, err := LockV2Credentials(ctx, home)
 	if err != nil {
 		return err
@@ -78,14 +77,55 @@ func PrepareV2NativeLogin(ctx context.Context, binary, home string) error {
 	defer unlock()
 	path := filepath.Join(home, v2AuthStateFile)
 	state, err := readV2SyncState(ctx, path)
-	if err != nil || state.KnownIDs != nil {
-		return err
-	}
-	destination, err := exportV2Credentials(ctx, binary, home)
 	if err != nil {
 		return err
 	}
-	state.KnownIDs = v2InitialIDs(destination)
+	var destination []v2Credential
+	if state.KnownIDs == nil || action == "logout" {
+		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+		destination, err = isolatedV2Credentials(probe, binary, home)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if action == "logout" {
+				return errors.Errorf("could not record OpenCode accounts before logout: %w", err)
+			}
+			slog.WarnContext(ctx, "opencode-v2: preserving unknown local accounts after failed pre-login export", "error", err)
+		}
+	}
+	if state.KnownIDs == nil {
+		state.KnownIDs = v2InitialIDs(destination)
+		if err := writeV2SyncState(path, state); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := run(); err != nil || action != "logout" {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	remaining, err := isolatedV2Credentials(probe, binary, home)
+	if err != nil {
+		return errors.Errorf("could not check OpenCode accounts after logout: %w", err)
+	}
+	ids := v2InitialIDs(remaining)
+	for _, removed := range destination {
+		if _, exists := ids[removed.ID]; exists {
+			continue
+		}
+		if !state.KnownIDs[removed.ID] && removed.Active {
+			if state.LegacyLogouts == nil {
+				state.LegacyLogouts = make(map[string]string)
+			}
+			state.LegacyLogouts[removed.IntegrationID] = v2ValueFingerprint(removed.Value)
+		}
+		state.KnownIDs[removed.ID] = true
+	}
 	return writeV2SyncState(path, state)
 }
 
@@ -113,11 +153,11 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 	statePath := filepath.Join(dataHome, v2AuthStateFile)
 	state, err := readV2SyncState(ctx, statePath)
 	if err != nil {
-		return fmt.Errorf("read OpenCode credential sync state: %w", err)
+		return errors.Errorf("read OpenCode credential sync state: %w", err)
 	}
-	destination, err := exportV2Credentials(ctx, binary, dataHome)
+	destination, err := isolatedV2Credentials(ctx, binary, dataHome)
 	if err != nil {
-		return fmt.Errorf("inspect isolated OpenCode credentials: %w", err)
+		return errors.Errorf("inspect isolated OpenCode credentials: %w", err)
 	}
 	previous := state.Accounts
 	knownIDs := maps.Clone(state.KnownIDs)
@@ -141,7 +181,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 			mirrored[credential.ID] = true
 		}
 		if !credential.legacy {
-			if old, ok := previous[v2LegacyID(credential.IntegrationID)]; ok && old.Source == v2ValueFingerprint(credential.Value) {
+			if old, ok := previous[v2LegacyID(credential.IntegrationID)]; ok && matchesV2Fingerprint(old.Source, credential.Value) {
 				legacyMatches[credential.IntegrationID]++
 			}
 		}
@@ -175,13 +215,16 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 			continue
 		}
 		before, known := previous[credential.ID]
+		if credential.legacy && !known && state.LegacyLogouts[credential.IntegrationID] == v2ValueFingerprint(credential.Value) {
+			continue
+		}
 		var migratedID string
 		if !known && !credential.legacy && legacyMatches[credential.IntegrationID] == 1 {
 			// The user's first native migration assigns a permanent ID to
 			// what the snapshots tracked by integration. Transfer its local
 			// association only for an unambiguous match to the old source.
 			id := v2LegacyID(credential.IntegrationID)
-			if old := previous[id]; old.Source == v2ValueFingerprint(credential.Value) {
+			if old := previous[id]; matchesV2Fingerprint(old.Source, credential.Value) {
 				before, migratedID = old, id
 				if before.DestinationID == "" {
 					before.DestinationID = before.localID(id)
@@ -191,7 +234,22 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 				}
 			}
 		}
+		if migratedID != "" {
+			delete(next, migratedID)
+			next[credential.ID] = before
+		}
+		localID := before.DestinationID
+		if localID == "" {
+			localID = credential.ID
+		}
+		if _, observed := state.KnownIDs[localID]; observed && byID[localID].ID == "" {
+			// Native logout removes the row. Failed imports never enter KnownIDs.
+			continue
+		}
 		target := v2CredentialTarget(credential, before, byID, time.Now())
+		if target.ID == "" {
+			continue
+		}
 		if _, exists := byID[target.ID]; !exists {
 			payload, err := json.Marshal([]v2Credential{target})
 			if err == nil {
@@ -202,16 +260,15 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 			if err != nil {
 				// A disabled or unavailable integration must not prevent
 				// unrelated accounts from syncing and saving their baselines.
-				syncErr = errors.Join(syncErr, fmt.Errorf("import OpenCode %s account: %w", credential.IntegrationID, err))
+				syncErr = errors.Join(syncErr, errors.Errorf("import OpenCode %s account: %w", credential.IntegrationID, err))
 				continue
 			}
 			byID[target.ID] = target
 		}
-		if migratedID != "" {
-			delete(next, migratedID)
-		}
+		sourceHash, localHash := v2ValueFingerprint(credential.Value), v2ValueFingerprint(target.Value)
 		next[credential.ID] = v2SyncFingerprint{
-			Source: v2ValueFingerprint(credential.Value), Destination: v2ValueFingerprint(target.Value), DestinationID: target.ID,
+			Source: sourceHash, Destination: localHash, DestinationID: target.ID,
+			LocalRefresh: sourceHash != localHash && before.locallyChanged(target.Value),
 		}
 		knownIDs[target.ID] = true
 		selected := active[credential.IntegrationID]
@@ -219,7 +276,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome, workDir string, pr
 		pinned := selected.ID != "" && !managed && !mirrored[selected.ID] && (!existed || selected.Label == "AO")
 		if credential.Active && !pinned && selected.ID != target.ID {
 			if err := projectCommand("switch", credential.IntegrationID, target.ID).Run(); err != nil {
-				syncErr = errors.Join(syncErr, fmt.Errorf("select OpenCode %s account: %w", credential.IntegrationID, err))
+				syncErr = errors.Join(syncErr, errors.Errorf("select OpenCode %s account: %w", credential.IntegrationID, err))
 				continue
 			}
 			active[credential.IntegrationID] = target
@@ -236,7 +293,7 @@ func exportV2Source(ctx context.Context, binary, dataHome string) ([]v2Credentia
 	sourceHome, database := filepath.Dir(dataHome), os.Getenv("OPENCODE_DB")
 	if override := os.Getenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME"); override != "" {
 		if !filepath.IsAbs(override) {
-			return nil, fmt.Errorf("OpenCode credential source home must be absolute")
+			return nil, errors.New("OpenCode credential source home must be absolute")
 		}
 		sourceHome, database = override, V2DatabaseName
 	}
@@ -247,54 +304,61 @@ func exportV2Source(ctx context.Context, binary, dataHome string) ([]v2Credentia
 	}
 	info, err := os.Stat(sourceDB)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect OpenCode credential source: %w", err)
+		return nil, errors.Errorf("inspect OpenCode credential source: %w", err)
 	}
 	authPath := filepath.Join(store, "auth.json")
-	if info == nil {
-		if _, err := os.Stat(authPath); errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		} else if err != nil {
-			return nil, err
+	_, authErr := os.Stat(authPath)
+	if authErr != nil && !errors.Is(authErr, os.ErrNotExist) {
+		return nil, authErr
+	}
+	if info != nil {
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("OpenCode credential source is not a regular database file")
 		}
-	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("OpenCode credential source is not a regular database file")
-	} else if isolated, err := os.Stat(filepath.Join(dataHome, "opencode", V2DatabaseName)); err == nil && os.SameFile(info, isolated) {
-		// The configured source is already the isolated store.
+		if isolated, err := os.Stat(filepath.Join(dataHome, "opencode", V2DatabaseName)); err == nil && os.SameFile(info, isolated) {
+			return nil, nil
+		}
+		credentials, format, err := readV2CredentialRows(ctx, sourceDB, authErr == nil)
+		if err != nil || format == v2CurrentRows {
+			return credentials, err
+		}
+		if format == v2LegacyFile {
+			info = nil
+		}
+	}
+	if info == nil && authErr != nil {
 		return nil, nil
 	}
 
-	if err := os.MkdirAll(dataHome, 0o700); err != nil {
-		return nil, fmt.Errorf("prepare OpenCode credential snapshot: %w", err)
-	}
 	snapshotHome, err := os.MkdirTemp(dataHome, ".auth-source-")
 	if err != nil {
-		return nil, fmt.Errorf("prepare OpenCode credential snapshot: %w", err)
+		return nil, errors.Errorf("prepare OpenCode credential snapshot: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(snapshotHome) }()
 	snapshotStore := filepath.Join(snapshotHome, "opencode")
 	if err := os.Mkdir(snapshotStore, 0o700); err != nil {
-		return nil, fmt.Errorf("prepare OpenCode credential snapshot: %w", err)
+		return nil, errors.Errorf("prepare OpenCode credential snapshot: %w", err)
 	}
 	var sourceIDs map[string]bool
 	if info != nil {
 		snapshotDB := filepath.Join(snapshotStore, V2DatabaseName)
 		if err := snapshotSQLiteDatabase(ctx, sourceDB, snapshotDB); err != nil {
-			return nil, fmt.Errorf("snapshot OpenCode credential source: %w", err)
+			return nil, errors.Errorf("snapshot OpenCode credential source: %w", err)
 		}
 		sourceIDs, err = v2SnapshotCredentialIDs(ctx, snapshotDB)
 		if err != nil {
-			return nil, fmt.Errorf("inspect OpenCode credential snapshot: %w", err)
+			return nil, errors.Errorf("inspect OpenCode credential snapshot: %w", err)
 		}
 	}
 	// Older stores may still hold credentials in auth.json. A migration on the
 	// private snapshot can import those without changing the original file.
 	if err := copyV2AuthFile(ctx, authPath, filepath.Join(snapshotStore, "auth.json")); err != nil {
-		return nil, fmt.Errorf("snapshot OpenCode legacy credentials: %w", err)
+		return nil, errors.Errorf("snapshot OpenCode legacy credentials: %w", err)
 	}
 
 	source, err := exportV2Credentials(ctx, binary, snapshotHome)
 	if err != nil {
-		return nil, fmt.Errorf("export OpenCode credentials: %w", err)
+		return nil, errors.Errorf("export OpenCode credentials: %w", err)
 	}
 	// A pending auth.json migration invents a new ID on every snapshot.
 	// Credentials absent before the snapshot's migrations ran get an identity
@@ -306,6 +370,80 @@ func exportV2Source(ctx context.Context, binary, dataHome string) ([]v2Credentia
 		}
 	}
 	return source, nil
+}
+
+type v2SourceFormat int
+
+const (
+	v2CurrentRows v2SourceFormat = iota
+	v2LegacyFile
+	v2PendingMigration
+)
+
+func isolatedV2Credentials(ctx context.Context, binary, home string) ([]v2Credential, error) {
+	path := filepath.Join(home, "opencode", V2DatabaseName)
+	if _, err := os.Stat(path); err == nil {
+		credentials, format, err := readV2CredentialRows(ctx, path, true)
+		if err == nil && format == v2CurrentRows {
+			return credentials, nil
+		}
+	}
+	return exportV2Credentials(ctx, binary, home)
+}
+
+func readV2CredentialRows(ctx context.Context, path string, hasLegacyFile bool) ([]v2Credential, v2SourceFormat, error) {
+	db, err := sql.Open("sqlite", ReadOnlyDSN(path, 0))
+	if err != nil {
+		return nil, v2CurrentRows, err
+	}
+	defer func() { _ = db.Close() }()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, v2CurrentRows, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var columns int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('credential')
+		WHERE name IN ('id','integration_id','label','value','active','time_created')`).Scan(&columns); err != nil {
+		return nil, v2CurrentRows, err
+	}
+	if columns == 0 {
+		return nil, v2LegacyFile, nil
+	}
+	if columns != 6 {
+		return nil, v2PendingMigration, nil
+	}
+	if hasLegacyFile {
+		var migrated bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM migration WHERE id='20260805200742_import_legacy_credentials')`).Scan(&migrated); err != nil || !migrated {
+			return nil, v2PendingMigration, nil
+		}
+	}
+	// OpenCode uses the newest row as the selection when older rows have no active flag.
+	rows, err := tx.QueryContext(ctx, `SELECT id, integration_id, label, value,
+		row_number() OVER (PARTITION BY integration_id ORDER BY active DESC, time_created DESC, id DESC) = 1
+		FROM credential WHERE integration_id IS NOT NULL AND integration_id != '' ORDER BY active, time_created, id`)
+	if err != nil {
+		return nil, v2CurrentRows, err
+	}
+	defer func() { _ = rows.Close() }()
+	var result []v2Credential
+	for rows.Next() {
+		var c v2Credential
+		var value []byte
+		if err := rows.Scan(&c.ID, &c.IntegrationID, &c.Label, &value, &c.Active); err != nil {
+			return nil, v2CurrentRows, err
+		}
+		var fields struct {
+			Configuration json.RawMessage `json:"configuration"`
+		}
+		if json.Unmarshal(value, &fields) != nil || fields.Configuration != nil {
+			return nil, v2PendingMigration, nil
+		}
+		c.Value = value
+		result = append(result, c)
+	}
+	return result, v2CurrentRows, rows.Err()
 }
 
 func v2LegacyID(integration string) string {
@@ -320,6 +458,14 @@ func (before v2SyncFingerprint) localID(sourceID string) string {
 	// source digest identifies a previously imported replacement even if it
 	// has since refreshed locally or its original row has been removed.
 	return v2ReplacementID(sourceID, before.Source)
+}
+
+func (before v2SyncFingerprint) locallyChanged(value json.RawMessage) bool {
+	baseline := before.Destination
+	if baseline == "" {
+		baseline = before.Source
+	}
+	return before.LocalRefresh || (baseline != "" && !matchesV2Fingerprint(baseline, value))
 }
 
 func v2CredentialTarget(source v2Credential, before v2SyncFingerprint, byID map[string]v2Credential, now time.Time) v2Credential {
@@ -337,12 +483,19 @@ func v2CredentialTarget(source v2Credential, before v2SyncFingerprint, byID map[
 		// The one-time store copy and the private source snapshot migrate the
 		// same auth.json independently, assigning different credential IDs.
 		// Bind an exact match instead of importing a duplicate on first launch.
+		var hasSelection bool
 		for _, candidate := range byID {
+			if candidate.IntegrationID == source.IntegrationID && candidate.Active {
+				hasSelection = true
+			}
 			if candidate.IntegrationID == source.IntegrationID && candidate.Label == source.Label &&
-				bytes.Equal(candidate.Value, source.Value) &&
+				v2ValueFingerprint(candidate.Value) == fingerprint &&
 				(local.ID == "" || candidate.Active || (!local.Active && candidate.ID < local.ID)) {
 				local = candidate
 			}
+		}
+		if local.ID == "" && hasSelection {
+			return v2Credential{}
 		}
 	}
 	if local.IntegrationID == source.IntegrationID {
@@ -354,11 +507,7 @@ func v2CredentialTarget(source v2Credential, before v2SyncFingerprint, byID map[
 		// source has a usable OAuth access token and the local one expired.
 		// Otherwise propagate a source rotation only if the associated local
 		// credential has not changed since we last observed it.
-		baseline := before.Destination
-		if baseline == "" {
-			baseline = before.Source
-		}
-		sourceOnly := before.Source != "" && before.Source != fingerprint && baseline == localHash
+		sourceOnly := before.Source != "" && !matchesV2Fingerprint(before.Source, source.Value) && !before.locallyChanged(local.Value)
 		firstUsable := before.Source == "" && v2UsableOAuthOverExpired(source.Value, local.Value, now)
 		if !sourceOnly && !firstUsable {
 			return local
@@ -371,7 +520,7 @@ func v2CredentialTarget(source v2Credential, before v2SyncFingerprint, byID map[
 		if !occupied {
 			return source
 		}
-		if existing.IntegrationID == source.IntegrationID && bytes.Equal(existing.Value, source.Value) {
+		if existing.IntegrationID == source.IntegrationID && v2ValueFingerprint(existing.Value) == fingerprint {
 			return existing
 		}
 		source.ID = v2ReplacementID(source.ID, fingerprint)
@@ -392,8 +541,21 @@ func v2UsableOAuthOverExpired(source, local json.RawMessage, now time.Time) bool
 }
 
 func v2ValueFingerprint(value json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, value) == nil {
+		value = compact.Bytes()
+	}
 	sum := sha256.Sum256(value)
 	return fmt.Sprintf("%x", sum)
+}
+
+func matchesV2Fingerprint(hash string, value json.RawMessage) bool {
+	if hash == v2ValueFingerprint(value) {
+		return true
+	}
+	// Earlier sync state hashed the indented value inside OpenCode's auth export array.
+	var exported bytes.Buffer
+	return json.Indent(&exported, value, "    ", "  ") == nil && hash == fmt.Sprintf("%x", sha256.Sum256(exported.Bytes()))
 }
 
 func v2ReplacementID(id, fingerprint string) string {
@@ -463,7 +625,7 @@ func decodeV2SyncState(data []byte) (v2AuthState, error) {
 	var version int
 	if v := entries["version"]; len(v) != 0 && json.Unmarshal(v, &version) == nil && version != 0 {
 		if version != state.Version {
-			return state, fmt.Errorf("unsupported OpenCode credential sync state version %d", version)
+			return state, errors.Errorf("unsupported OpenCode credential sync state version %d", version)
 		}
 		err := json.Unmarshal(data, &state)
 		if state.Accounts == nil {
@@ -513,7 +675,7 @@ func exportV2Credentials(ctx context.Context, binary, home string) ([]v2Credenti
 func v2AuthCommand(ctx context.Context, binary, home string, args ...string) *exec.Cmd {
 	cmd := aoprocess.CommandContext(ctx, binary, append([]string{"auth"}, append(args, "--standalone")...)...)
 	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.Env = append(os.Environ(), V2StoreEnv(home)...)
+	cmd.Env = append(agentlaunch.ProcessEnvForLaunchBinary(ctx, binary), V2StoreEnv(home)...)
 	cmd.Env = append(cmd.Env, "OPENCODE_DATA_DIR=")
 	cmd.WaitDelay = time.Second
 	cmd.Dir = home
@@ -530,7 +692,7 @@ func copyV2AuthFile(ctx context.Context, source, destination string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("OpenCode auth.json is not a regular file")
+		return errors.New("OpenCode auth.json is not a regular file")
 	}
 	input, err := os.Open(source)
 	if err != nil {

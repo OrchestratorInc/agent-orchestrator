@@ -36,6 +36,7 @@ var routineInternalCLICommands = []string{
 	"ao unreal-provider",
 	"ao codex-login",
 	"ao claude-login",
+	"ao opencode-v2-auth",
 }
 
 // CLIActorType infers the actor for legacy loopback CLI telemetry requests that

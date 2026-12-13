@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -156,8 +157,7 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 	if os.Getenv("AO_LIVE_OPENCODE_V2") != "1" || runtime.GOOS == "windows" {
 		t.Skip("requires the opt-in POSIX OpenCode fixture")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	binary := os.Getenv("AO_LIVE_OPENCODE_V2_BIN")
 	if binary == "" {
 		var err error
@@ -165,8 +165,10 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 			t.Skipf("no OpenCode 2 installed: %v", err)
 		}
 	}
-	for _, source := range []string{"legacy file only", "custom database", "refreshed replacement", "source completes legacy migration", "new native sign-in"} {
+	for _, source := range []string{"legacy file only", "divergent legacy account", "custom database", "refreshed replacement", "source completes legacy migration", "new native sign-in", "isolated logout"} {
 		t.Run(source, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
 			const key = "disposable-synced-key"
 			model := newScriptedModel(t, key)
 			isolateOpenCodeV2(t, binary, model.url, "")
@@ -207,7 +209,11 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 				}
 				return "", ""
 			}
-			seed(home, "opencode.db", "stale", "disposable-stale-key")
+			if source != "legacy file only" && source != "source completes legacy migration" && source != "divergent legacy account" {
+				seed(home, "opencode.db", "stale", "disposable-stale-key")
+			} else {
+				auth(home, "opencode.db", "", "export")
+			}
 			sourceStore := filepath.Join(parent, "opencode")
 			if err := os.MkdirAll(sourceStore, 0o700); err != nil {
 				t.Fatal(err)
@@ -216,6 +222,11 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 			switch source {
 			case "legacy file only":
 				if err := os.WriteFile(original, []byte(`{"lab":{"type":"api","key":"`+key+`"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "divergent legacy account":
+				seed(home, "opencode.db", "local", key)
+				if err := os.WriteFile(original, []byte(`{"lab":{"type":"api","key":"outdated"}}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "custom database":
@@ -227,12 +238,12 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 				// commands; the sync itself must never revoke a credential.
 				original = filepath.Join(sourceStore, "opencode.db")
 				seed(parent, original, "stale", "disposable-stale-key")
-				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				auth(parent, original, "", "logout", "lab", "stale")
 				seed(parent, original, "stale", "source-rotation")
-				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				id, value := selected()
@@ -242,11 +253,16 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 				auth(home, "opencode.db", "", "logout", "lab", "stale")
 				auth(home, "opencode.db", "", "logout", "lab", id)
 				seed(home, "opencode.db", id, key)
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", "", nil); err != nil {
+					t.Fatal(err)
+				}
+				auth(parent, original, "", "logout", "lab", "stale")
+				seed(parent, original, "stale", "another-source-rotation")
 			case "source completes legacy migration":
 				if err := os.WriteFile(original, []byte(`{"lab":{"type":"api","key":"source-before-migration"}}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				id, value := selected()
@@ -263,13 +279,32 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 			case "new native sign-in":
 				original = filepath.Join(sourceStore, "opencode.db")
 				seed(parent, original, "source", "unusable-source-key")
-				if err := opencode.PrepareV2NativeLogin(ctx, binary, home); err != nil {
+				if err := opencode.WithV2NativeAuth(ctx, binary, home, "login", func() error {
+					seed(home, "opencode.db", "native-local", key)
+					auth(home, "opencode.db", "", "switch", "lab", "native-local")
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
-				// A native sign-in creates and selects a new isolated ID; its
-				// label is chosen by OpenCode, not AO's API key form.
-				seed(home, "opencode.db", "native-local", key)
-				auth(home, "opencode.db", "", "switch", "lab", "native-local")
+			case "isolated logout":
+				original = filepath.Join(sourceStore, "opencode.db")
+				seed(parent, original, "source", "logged-out-key")
+				seed(home, "opencode.db", "fallback", key)
+				if err := opencode.SyncV2Credentials(ctx, binary, home, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				if id, _ := selected(); id != "source" {
+					t.Fatal("source was never selected before logout")
+				}
+				if err := opencode.WithV2NativeAuth(ctx, binary, home, "logout", func() error {
+					auth(home, "opencode.db", "", "logout", "lab", "source")
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if id, _ := selected(); id != "fallback" {
+					t.Fatal("logout did not select the fallback")
+				}
 			}
 			before, err := os.ReadFile(original)
 			if err != nil {
@@ -328,6 +363,101 @@ func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLiveOpenCodeV2RestoreCustomDatabase(t *testing.T) {
+	if os.Getenv("AO_LIVE_OPENCODE_V2") != "1" || runtime.GOOS == "windows" {
+		t.Skip("requires the opt-in POSIX OpenCode fixture")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	binary := os.Getenv("AO_LIVE_OPENCODE_V2_BIN")
+	if binary == "" {
+		var err error
+		if binary, err = opencodev2.New().ResolveBinary(ctx); err != nil {
+			t.Skipf("no OpenCode 2 installed: %v", err)
+		}
+	}
+	model := newScriptedModel(t, "fixture")
+	isolateOpenCodeV2(t, binary, model.url, "fixture")
+	workspace := t.TempDir()
+	plugin := opencodev2.New()
+	driver := New(plugin, nil)
+	create := func(text string) (string, string) {
+		t.Helper()
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		conv, err := driver.Start(ctx, ports.ChatStartConfig{
+			SessionID: "history", DataDir: t.TempDir(), WorkspacePath: workspace, Env: liveEnv(), Model: "lab/m",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conv.(ports.ChatProviderTerminator).Terminate() }()
+		sendLiveTurn(ctx, t, conv, text)
+		waitForTurnEnd(ctx, t, conv)
+		id, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, conv.ProviderConversationID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		home, err := opencodev2.DataHome(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, filepath.Join(home, "opencode", "opencode.db")
+	}
+	oldID, external := create("OLD-HISTORY")
+	currentID, _ := create("CURRENT-HISTORY")
+	t.Setenv("OPENCODE_DB", external)
+	before, err := os.ReadFile(external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := ports.SessionRef{ID: "history", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: oldID}}
+	probed := make(chan error, 1)
+	go func() {
+		ok, err := plugin.NativeConversationExists(ctx, ref, oldID, liveEnv())
+		if !ok && err == nil {
+			err = errors.New("previous conversation was not found")
+		}
+		probed <- err
+	}()
+	_, ok, err := plugin.GetRestoreCommand(ctx, ports.RestoreConfig{Session: ref, Env: liveEnv()})
+	if probeErr := <-probed; probeErr != nil {
+		t.Fatalf("concurrent history probe failed: %v", probeErr)
+	}
+	if !ok || err != nil {
+		t.Fatalf("restore failed: %v", err)
+	}
+	t.Setenv("OPENCODE_DB", "opencode.db")
+	for id, text := range map[string]string{oldID: "OLD-HISTORY", currentID: "CURRENT-HISTORY"} {
+		doc, err := plugin.ExportConversation(ctx, id, nil)
+		if err != nil || !bytes.Contains(doc, []byte(text)) {
+			t.Fatalf("missing isolated transcript %s: %v", id, err)
+		}
+	}
+	if after, err := os.ReadFile(external); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("restore changed the original database: %v", err)
+	}
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	env := liveEnv()
+	env["OPENCODE_DB"] = external
+	resumed, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		SessionID: "history", DataDir: t.TempDir(), WorkspacePath: workspace, Env: env,
+		ProviderConversationID: opencodeidentity.Encode(domain.HarnessOpenCodeV2, oldID),
+	})
+	if err != nil {
+		t.Fatalf("resume from a session-specific database: %v", err)
+	}
+	defer func() { _ = resumed.(ports.ChatProviderTerminator).Terminate() }()
+	sendLiveTurn(ctx, t, resumed, "RESUMED-HISTORY")
+	waitForTurnEnd(ctx, t, resumed)
+	doc, err := plugin.ExportConversation(ctx, oldID, nil)
+	if err != nil || !bytes.Contains(doc, []byte("OLD-HISTORY")) || !bytes.Contains(doc, []byte("RESUMED-HISTORY")) {
+		t.Fatalf("resumed session did not retain both turns: %v", err)
+	}
+	if after, err := os.ReadFile(external); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("resume changed the original database: %v", err)
 	}
 }
 

@@ -186,7 +186,7 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 	destination := filepath.Join(destinationHome, "opencode")
 	if dest, err := os.Stat(destination); err == nil {
 		if src, err := os.Stat(source); err == nil && os.SameFile(src, dest) {
-			return "", fmt.Errorf("opencode: isolated and legacy data stores are the same directory")
+			return "", errors.New("opencode: isolated and legacy data stores are the same directory")
 		}
 		return destinationHome, nil
 	} else if !os.IsNotExist(err) {
@@ -203,7 +203,7 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 		if _, err := os.Stat(databasePath); os.IsNotExist(err) {
 			return destinationHome, nil
 		} else if err != nil {
-			return "", fmt.Errorf("opencode: inspect legacy database: %w", err)
+			return "", errors.Errorf("opencode: inspect legacy database: %w", err)
 		}
 	} else if err != nil {
 		return "", errors.Errorf("opencode: inspect legacy data store: %w", err)
@@ -423,6 +423,58 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+// V2SessionSnapshot stages the old override only for sessions missing from the canonical store.
+func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, error) {
+	store := filepath.Join(home, "opencode")
+	current := filepath.Join(store, V2DatabaseName)
+	source := v2SourceDatabase(store, database)
+	if source == "" || source == current {
+		return "", nil
+	}
+	if exists, err := v2HasSession(ctx, current, id); exists || err != nil {
+		return "", err
+	}
+	if exists, err := v2HasSession(ctx, source, id); !exists || err != nil {
+		return "", err
+	}
+	snapshot, err := os.MkdirTemp(home, ".session-source-")
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(snapshot, "opencode")
+	if err = os.Mkdir(dir, 0o700); err == nil {
+		err = snapshotSQLiteDatabase(ctx, source, filepath.Join(dir, V2DatabaseName))
+	}
+	if err != nil {
+		return "", errors.Join(err, os.RemoveAll(snapshot))
+	}
+	return snapshot, nil
+}
+
+func v2HasSession(ctx context.Context, path, id string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, errors.New("opencode: session database is not a regular file")
+	}
+	db, err := sql.Open("sqlite", ReadOnlyDSN(path, 0))
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = db.Close() }()
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2')`).Scan(&exists); err != nil || !exists {
+		return false, err
+	}
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id = ?)`, id).Scan(&exists)
+	return exists, err
 }
 
 // ReadOnlyDSN is the SQLite URI that opens path read-only. The path is escaped,

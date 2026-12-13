@@ -20,7 +20,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 	if err != nil {
 		return false, err
 	}
-	home, err := DataHome(ctx)
+	home, err := sessionDataHome(ctx, binary, nativeID, env)
 	if err != nil {
 		return false, err
 	}

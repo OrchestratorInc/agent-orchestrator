@@ -48,7 +48,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if err != nil {
 		return nil, nil, err
 	}
-	dataHome, err := opencodev2.LaunchDataHome(ctx, cfg.ResolvedBinary, cfg.WorkspacePath, cfg.Env)
+	dataHome, err := opencodev2.LaunchDataHome(ctx, cfg.ResolvedBinary, cfg.WorkspacePath, cfg.ProviderConversationID, cfg.Env)
 	if err != nil {
 		return nil, nil, errors.Errorf("opencode-v2 ACP: prepare data home: %w", err)
 	}

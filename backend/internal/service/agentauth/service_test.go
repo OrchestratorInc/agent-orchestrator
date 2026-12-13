@@ -560,17 +560,21 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 		{"codex", []string{"logout"}},
 		{"cursor", []string{"logout"}},
 		{"opencode", []string{"auth", "logout"}},
-		{"opencode-v2", []string{"auth", "logout", "--standalone"}},
+		{"opencode-v2", []string{"opencode-v2-auth", "--executable", "/managed/agent", "logout"}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "logout-terminal"}}
 			resolver := managedExecutableResolver{agentID: tc.agent, path: "/managed/agent"}
 			svc := NewWithAgentResolver(nil, resolver, opener, "")
+			svc.selfExecutable = func() (string, error) { return "/managed/ao", nil }
 			result, err := svc.Logout(context.Background(), tc.agent)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := append([]string{"/managed/agent"}, tc.args...)
+			if tc.agent == "opencode-v2" {
+				want[0] = "/managed/ao"
+			}
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
 			}

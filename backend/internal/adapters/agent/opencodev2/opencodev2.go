@@ -168,10 +168,10 @@ func selectsAOAgent(prompt, model string, mode ports.PermissionMode) bool {
 // highlights off whenever it types the task itself.
 const cliConfigEnv = "OPENCODE_CLI_CONFIG_CONTENT"
 
-// launchEnv reads key as the launched process will see it: cfg.Env overrides
+// launchEnv reads key as the launched process will see it: env overrides
 // the daemon's environment, and a key set to "" there is unset.
-func launchEnv(cfg ports.LaunchConfig, key string) string {
-	if value, ok := cfg.Env[key]; ok {
+func launchEnv(env map[string]string, key string) string {
+	if value, ok := env[key]; ok {
 		return value
 	}
 	return os.Getenv(key)
@@ -196,7 +196,7 @@ func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(
 // off, keeping the other settings from env (falling back to the daemon's
 // environment), as a launch that types its own task gets it.
 func CLIConfigContent(env map[string]string) (string, error) {
-	return prepareCLIConfigContent(launchEnv(ports.LaunchConfig{Env: env}, cliConfigEnv))
+	return prepareCLIConfigContent(launchEnv(env, cliConfigEnv))
 }
 
 func prepareCLIConfigContent(existing string) (string, error) {
@@ -222,14 +222,14 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if err != nil {
 		return nil, err
 	}
-	content, err := prepareConfigContent(launchEnv(cfg, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	content, err := prepareConfigContent(launchEnv(cfg.Env, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, cfg.Env)
+	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, nativeID, cfg.Env)
 	if err != nil {
 		return nil, errors.Errorf("opencode-v2: prepare data home: %w", err)
 	}
@@ -241,7 +241,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	// has cleared cfg.Prompt (see GetPromptDeliveryStrategy); a launch with no
 	// task looks the same and gets the same setting.
 	if content != "" && cfg.Prompt == "" && nativeID == "" {
-		cliContent, err := prepareCLIConfigContent(launchEnv(cfg, cliConfigEnv))
+		cliContent, err := prepareCLIConfigContent(launchEnv(cfg.Env, cliConfigEnv))
 		if err != nil {
 			return nil, err
 		}

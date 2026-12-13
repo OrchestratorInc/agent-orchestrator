@@ -530,6 +530,7 @@ func TestSyncV2CredentialsPreservesRefreshedReplacement(t *testing.T) {
 	t.Setenv("AUTH_TEST_DESTINATION", isolated)
 	t.Setenv("AUTH_TEST_REPLACEMENT", replacementID)
 	t.Setenv("AUTH_TEST_SELECTED", "replacement")
+	t.Setenv("AUTH_TEST_REMOTE", "r1")
 	logPath := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("AUTH_TEST_CALLS", logPath)
 	binary := filepath.Join(t.TempDir(), "opencode")
@@ -540,7 +541,7 @@ export)
     if [ "$AUTH_TEST_SELECTED" = replacement ]; then a=true; b=false; else a=false; b=true; fi
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"r0"}},{"id":"%s","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"oauth","refresh":"r2"}},{"id":"other","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT" "$a" "$b"
   else
-    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"r1"}}]'
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"%s"}}]' "$AUTH_TEST_REMOTE"
   fi
   ;;
 import) printf 'import\n' >>"$AUTH_TEST_CALLS" ;;
@@ -557,6 +558,7 @@ esac
 		t.Fatalf("refreshed active replacement was changed: %v", err)
 	}
 	t.Setenv("AUTH_TEST_SELECTED", "other")
+	t.Setenv("AUTH_TEST_REMOTE", "r3")
 	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -585,6 +587,105 @@ esac
 	}
 	if got := string(calls); got != "switch|"+replacementID+"\nswitch|"+replacementID+"\n" {
 		t.Fatalf("legacy state selection = %q, want refreshed replacement %s", got, replacementID)
+	}
+}
+
+func TestV2NativeAuthAndSync(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, v2DataHomeDirName)
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", "")
+	t.Setenv("OPENCODE_DB", filepath.Join(root, "regular #%.db"))
+	db, err := sql.Open("sqlite", os.Getenv("OPENCODE_DB"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+		CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, value TEXT, active INTEGER, time_created INTEGER);
+		INSERT INTO credential VALUES ('source','lab','Personal','{"type":"key","key":"fixture"}',NULL,1);
+		CREATE TABLE session_v2 (id TEXT, data BLOB);
+		INSERT INTO session_v2 VALUES ('ses_test',zeroblob(1048576));`); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "opencode")
+	t.Setenv("AUTH_HOME", home)
+	script := `#!/bin/sh
+[ "$XDG_DATA_HOME" = "$AUTH_HOME" ] && [ "$OPENCODE_DB" = opencode.db ] || exit 91
+cd "$AUTH_HOME" || exit 92
+case "$2" in
+export) [ ! -f fail-export ] || exit 93; if [ -f local ]; then cat local; else printf '[]'; fi ;;
+import) [ ! -f fail-import ] || exit 94; if [ -f local ]; then cat >additional; else cat >local; fi ;;
+switch) printf '%s\n' "$4" >selected ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() error { return SyncV2Credentials(t.Context(), binary, home, "", nil) }
+	local := filepath.Join(home, "local")
+	switchFile := filepath.Join(home, "selected")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failImport := filepath.Join(home, "fail-import")
+	if err := os.WriteFile(failImport, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sync(); err == nil {
+		t.Fatal("failed import reported success")
+	}
+	if err := os.Remove(failImport); err != nil {
+		t.Fatal(err)
+	}
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := os.ReadFile(switchFile); err != nil || string(selected) != "source\n" {
+		t.Fatalf("retry failed to select imported account: %q, %v", selected, err)
+	}
+	if err := WithV2NativeAuth(t.Context(), binary, home, "logout", func() error { return os.Remove(local) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(switchFile); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := sync(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(local); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("signed-out account was reimported: %v", err)
+		}
+	}
+	if err := os.Remove(filepath.Join(home, v2AuthStateFile)); err != nil {
+		t.Fatal(err)
+	}
+	failExport := filepath.Join(home, "fail-export")
+	if err := os.WriteFile(failExport, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	native := `[{"id":"mine","integrationID":"lab","active":true,"label":"Personal","value":{"type":"key","key":"native"}}]`
+	if err := WithV2NativeAuth(t.Context(), binary, home, "login", func() error {
+		wait, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if err := SyncV2Credentials(wait, binary, home, "", nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("sync overlapped interactive login: %v", err)
+		}
+		if err := os.Remove(failExport); err != nil {
+			return err
+		}
+		return os.WriteFile(local, []byte(native), 0o600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(switchFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed pre-login export lost the native selection: %v", err)
 	}
 }
 
