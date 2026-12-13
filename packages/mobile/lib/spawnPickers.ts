@@ -110,8 +110,8 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 			toggleSetting: noSetting,
 		},
 		permissions: { slider: permissionSlider, choices: permissionChoices, choose: choosePermission },
-		/** For a trigger: put the other two away. */
-		closeAllBut: (keep: "effort" | "model" | "permissions") => {
+		/** For a trigger: put the others away ("harness", the agent menu, puts all three away). */
+		closeAllBut: (keep: "effort" | "model" | "permissions" | "harness") => {
 			if (keep !== "effort") effortSlider.setOpen(false);
 			if (keep !== "model") modelSlider.setOpen(false);
 			if (keep !== "permissions") permissionSlider.setOpen(false);

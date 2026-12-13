@@ -31,6 +31,8 @@ const fixtures = vi.hoisted(() => ({
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
 	emulating: false,
 	setEmulated: vi.fn(),
+	modelPicker: false,
+	setExperiment: vi.fn(),
 }));
 vi.mock("./native-header-button", async () => {
 	const React = await import("react");
@@ -73,6 +75,7 @@ vi.mock("./emulatedMachines", () => ({
 	setEmulatedMachines: fixtures.setEmulated,
 	useEmulatedMachines: () => fixtures.emulating,
 }));
+vi.mock("./experiments", () => ({ useExperiment: () => fixtures.modelPicker, setExperiment: fixtures.setExperiment }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -153,6 +156,7 @@ beforeEach(() => {
 	fixtures.reloadConfig.mockClear();
 	fixtures.setEmulated.mockClear();
 	fixtures.emulating = false;
+	fixtures.modelPicker = false;
 	fixtures.reloadConfig.mockImplementation(async () => null);
 	fixtures.hostStates = [];
 	fixtures.hosts = [DEV];
@@ -200,7 +204,7 @@ function row(root: ReactTestInstance, label: string) {
 describe("Settings", () => {
 	it("has no Developer section in a release build", async () => {
 		const root = await renderSettings();
-		expect(root.findAllByType("SettingsSection" as never).map((node) => node.props.title)).toEqual(["Account", "Machines", "Preferences", "Updates", "Support"]);
+		expect(root.findAllByType("SettingsSection" as never).map((node) => node.props.title)).toEqual(["Account", "Machines", "Preferences", "Updates", "Support", "Experimental"]);
 	});
 
 	// Last, and saying plainly that it is only in development builds.
@@ -215,6 +219,15 @@ describe("Settings", () => {
 		expect(toggle.props.value).toBe(false);
 		act(() => toggle.props.onValueChange(true));
 		expect(fixtures.setEmulated).toHaveBeenCalledWith(true);
+	});
+
+	// In release builds too: the model picker over the keyboard, off until switched on.
+	it("offers the experimental model picker, off by default", async () => {
+		const root = await renderSettings();
+		const toggle = row(section(root, "Experimental"), "Model picker");
+		expect(toggle.props.value).toBe(false);
+		act(() => toggle.props.onValueChange(true));
+		expect(fixtures.setExperiment).toHaveBeenCalledWith("modelPicker", true);
 	});
 
 	// A fake has no page: its row says what it is instead of opening one.
