@@ -52,15 +52,18 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 	const repo = settings ? resolveVoiceRepo(settings, settings.language ?? systemLanguage) : null;
 	const model = findVoiceModel(settings?.modelId ?? null);
 
-	const refreshDownloaded = useCallback(async () => {
+	const [cacheRevision, setCacheRevision] = useState(0);
+	useEffect(() => {
+		let current = true;
 		const repos = VOICE_MODELS.flatMap((entry) => [entry.repo, ...(entry.englishRepo ? [entry.englishRepo] : [])]);
 		if (settings?.customRepo) repos.push(settings.customRepo);
-		setDownloaded(await downloadedRepos(repos).catch(() => new Set<string>()));
-	}, [settings?.customRepo]);
-
-	useEffect(() => {
-		void refreshDownloaded();
-	}, [refreshDownloaded]);
+		void downloadedRepos(repos).catch(() => new Set<string>()).then((result) => {
+			if (current) setDownloaded(result);
+		});
+		return () => {
+			current = false;
+		};
+	}, [settings?.customRepo, cacheRevision]);
 
 	useEffect(() => {
 		if (settings?.customRepo) setCustomDraft(settings.customRepo);
@@ -86,7 +89,7 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 		try {
 			await loadWhisperModel(repo, (progress) => update({ status: "downloading", progress }));
 			if (operations.current.get(repo) !== operation) return;
-			await refreshDownloaded();
+			setCacheRevision((revision) => revision + 1);
 			update({ status: "idle" });
 		} catch (error) {
 			update({ status: "error", message: error instanceof Error ? error.message : String(error) });
@@ -99,7 +102,7 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 		if (!repo) return;
 		await unloadWhisperModel(repo).catch(() => undefined);
 		await deleteModel(repo);
-		await refreshDownloaded();
+		setCacheRevision((revision) => revision + 1);
 	};
 
 	const toggleTest = async () => {
