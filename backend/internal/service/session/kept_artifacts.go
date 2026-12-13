@@ -201,6 +201,30 @@ func (s *Service) ArtifactSession(ctx context.Context, id domain.SessionID) (ses
 	return stand, true, nil
 }
 
+// ArtifactRecord is ArtifactSession without its read model or directory walk,
+// for serving a file: a player requests one range after another.
+func (s *Service) ArtifactRecord(ctx context.Context, id domain.SessionID) (rec domain.SessionRecord, kept bool, err error) {
+	rec, err = s.GetRecord(ctx, id)
+	if err == nil {
+		rec.Metadata.ArtifactDir = cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
+		return rec, false, nil
+	}
+	keeper, ok := s.store.(keptArtifactStore)
+	if !ok || !isNotFound(err) {
+		return domain.SessionRecord{}, false, err
+	}
+	record, found, lookupErr := keeper.GetKeptArtifactSession(ctx, id)
+	if lookupErr != nil {
+		return domain.SessionRecord{}, false, lookupErr
+	}
+	if !found {
+		return domain.SessionRecord{}, false, err
+	}
+	rec = domain.SessionRecord{ID: id, ProjectID: record.ProjectID, DisplayName: record.Title, IsTerminated: true}
+	rec.Metadata.ArtifactDir = sessionartifacts.Dir(s.dataDir, id)
+	return rec, true, nil
+}
+
 // ForgetKeptArtifact forgets a kept artifact whose file was just deleted.
 // Once the session has no files left, its directory and record go too.
 func (s *Service) ForgetKeptArtifact(ctx context.Context, id domain.SessionID, path string) error {

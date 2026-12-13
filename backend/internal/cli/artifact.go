@@ -57,7 +57,7 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			return ctx.artifactAdd(cmd.Context(), cmd.OutOrStdout(), args, asJSON)
 		},
 	}
-	add.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(add, &asJSON)
 	var lsJSON bool
 	ls := &cobra.Command{
 		Use:   "ls <session>",
@@ -67,7 +67,7 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			return ctx.artifactList(cmd.Context(), cmd.OutOrStdout(), strings.TrimSpace(args[0]), lsJSON)
 		},
 	}
-	ls.Flags().BoolVar(&lsJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(ls, &lsJSON)
 	var output string
 	get := &cobra.Command{
 		Use:   "get <session> <path>",
@@ -83,7 +83,7 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	get.Flags().StringVarP(&output, "output", "o", "", "File to save to, or - for standard output")
-	cmd.AddCommand(add, ls, get)
+	cmd.AddCommand(add, ls, markJSON(get))
 	return cmd
 }
 
@@ -122,6 +122,9 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 		return c.checkAccess(ctx, http.MethodGet, "/api/v1/"+filePath, nil, nil)
 	}
 	toStdout, implicit := output == "-", output == ""
+	if toStdout && c.json {
+		return usageError{errors.New("-o - writes the file itself to standard output; leave out --json, or save it to a file")}
+	}
 	if implicit {
 		output = filepath.Base(artifactPath)
 		if _, err := os.Lstat(output); err == nil {
@@ -151,8 +154,7 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 	if err := file.Close(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Saved %s (%d bytes)\n", output, len(raw.body))
-	return err
+	return c.printResult(out, map[string]any{"sessionId": sessionID, "path": artifactPath, "savedTo": output, "bytes": len(raw.body)}, fmt.Sprintf("Saved %s (%d bytes)", output, len(raw.body)))
 }
 
 func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string, asJSON bool) error {

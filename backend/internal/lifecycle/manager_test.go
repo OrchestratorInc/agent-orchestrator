@@ -3853,7 +3853,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 				Activity: domain.Activity{State: domain.ActivityIdle},
 			}
 
-			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false)
+			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false, feedbackFacts{})
 			if err != nil {
 				t.Fatalf("sendOnce: %v", err)
 			}
@@ -4224,6 +4224,31 @@ func TestMarkTerminated_ResolvesNeedsInputNotification(t *testing.T) {
 	}
 	if len(sink.resolutions) != 1 || sink.resolutions[0].Type != domain.NotificationNeedsInput {
 		t.Fatalf("resolutions = %+v", sink.resolutions)
+	}
+}
+
+func TestOverlappingChatRequestsOnlyRepeatForAnOwningBot(t *testing.T) {
+	for _, owner := range []string{"", "bot"} {
+		st := newFakeStore()
+		sink := &fakeNotificationSink{}
+		m := New(st, nil, WithNotificationSink(sink))
+		st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", OwnerID: owner, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{ControllerGeneration: "gen"}, Activity: domain.Activity{State: domain.ActivityActive}}
+		for _, event := range []string{"chat.approval.requested", "chat.input.requested"} {
+			if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Event: event, ControllerGeneration: "gen", ChatRequestID: event + "-id"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(sink.intents) == 0 || sink.intents[0].BotOnly || sink.intents[0].ChatRequestID != "chat.approval.requested-id" {
+			t.Fatalf("first request: %+v", sink.intents)
+		}
+		if owner == "" {
+			if len(sink.intents) != 1 {
+				t.Fatalf("unowned session: %+v", sink.intents)
+			}
+		} else if len(sink.intents) != 2 || !sink.intents[1].BotOnly || sink.intents[1].ChatRequestID != "chat.input.requested-id" {
+			t.Fatalf("second request: %+v", sink.intents)
+		}
 	}
 }
 

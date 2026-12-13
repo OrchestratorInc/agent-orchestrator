@@ -77,17 +77,34 @@ func (c *Catalog) Missing() ([]Skill, error) {
 
 // List returns the loadable skills in roots, the first of each name or folder.
 func List(ctx context.Context, roots []string) []Skill {
+	skills, _ := ListWithUnreadable(ctx, roots)
+	return skills
+}
+
+// ListWithUnreadable is List and, by folder, the skill folders whose SKILL.md
+// cannot be read and that no loadable skill lists.
+func ListWithUnreadable(ctx context.Context, roots []string) ([]Skill, map[string]error) {
 	found, _ := listSkills(ctx, roots)
 	taken := nameSet{}
 	var skills []Skill
+	unreadable := map[string]error{}
 	for _, candidate := range found {
-		if candidate.err != nil || taken.has(candidate) {
+		if candidate.err != nil {
+			if _, seen := unreadable[candidate.folder]; !seen {
+				unreadable[candidate.folder] = candidate.err
+			}
+			continue
+		}
+		if taken.has(candidate) {
 			continue
 		}
 		taken.add(candidate)
 		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real, Folder: candidate.folder})
 	}
-	return skills
+	for _, skill := range skills {
+		delete(unreadable, skill.Folder)
+	}
+	return skills, unreadable
 }
 
 // IndexDocument is the file an agent reads to find a session's skills.

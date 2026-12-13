@@ -23,7 +23,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
@@ -438,10 +438,11 @@ export function invalidateConversationProviderCatalogs(queryClient: QueryClient,
 const LOCAL_INITIAL_PAGE_SIZE = 30;
 const LOCAL_OLDER_PAGE_SIZE = 200;
 // A remote page crosses a tunnel, often on the host's upload: a small live page,
-// larger pages on scroll, and each tool output cut to its head and tail.
+// larger pages on scroll.
 const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
-const REMOTE_OUTPUT_LIMIT = 512;
+// Each tool output in a page is cut to its head and tail; fetchActivityOutput reads a whole one.
+const OUTPUT_LIMIT = 512;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
 const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
@@ -505,8 +506,8 @@ async function fetchConversationWire(sessionId: string, hostId: string | undefin
 }
 
 function conversationPageQuery(hostId: string | undefined, beforeSequence?: number): ConversationPageQuery {
-	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE };
-	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT };
+	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
+	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
@@ -826,7 +827,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
-			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT }, settled));
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
 			// The digest is rechecked against the current page: another write may land during the read.
@@ -919,7 +920,7 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	await Promise.all(unsettled.map(async (item) => {
 		try {
 			const wire = await fetchConversationWire(sessionId, hostId, {
-				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: REMOTE_OUTPUT_LIMIT,
+				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT,
 			});
 			const row = toSnapshot(wire).items.find((candidate) => candidate.id === item.id);
 			if (row?.kind === "activity" && (row.status !== item.status || row.revision !== item.revision)) fresh.set(item.id, row);
@@ -1002,13 +1003,13 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// The tail holds only rows above the live page's floor. A turn long enough to
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
-	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	if (!tailCoversHistory(loaded, prior, floor)) return false;
 	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE }, settled));
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
 	} catch {
 		return false;
 	}
@@ -1135,12 +1136,12 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const tailCovered = Boolean(
 					before &&
 					floor >= 1 &&
-					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+					tailCoversHistory(loaded, before, floor),
 				);
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
 				if (tailCovered && before) {
-					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT });
 					const tail = toSnapshot(wire);
 					if (wire.afterSequence === floor) {
 						const merged = mergeRemoteConversationTail(before, tail, floor);
@@ -1233,10 +1234,6 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	});
 }
 
-function selectConversationPages(data: InfiniteData<ConversationSnapshot>) {
-	return mergeConversationPages(data.pages);
-}
-
 export function useConversation(sessionId: string | undefined, hostId?: string): ConversationQueryResult {
 	const queryClient = useQueryClient();
 	const refreshError = useQuery({
@@ -1253,8 +1250,11 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
-		select: selectConversationPages,
 	});
+	// The query already shares unchanged rows across updates. Flatten after
+	// that pass so the observer does not deep-compare all historical rows again.
+	const pages = query.data?.pages;
+	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
@@ -1271,7 +1271,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 
 	// An older page that failed leaves the pages already loaded usable: the chat
 	// stays, and the button above its first turn asks for that page again.
-	if (query.error && (!query.data || (!hostId && !query.isFetchNextPageError))) {
+	if (query.error && (!snapshot || (!hostId && !query.isFetchNextPageError))) {
 		const code = apiErrorCode(query.error);
 		// The session is currently owned by Terminal UI (or its Chat controller is
 		// absent). A deliberate interface switch can change that later, but this
@@ -1295,7 +1295,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	}
 
 	return {
-		snapshot: query.data,
+		snapshot,
 		savedSnapshot: !hostId && query.isLoading && saved ? saved : undefined,
 		refreshError: hostId && (refreshError || query.error) ? "Could not load this remote conversation." : undefined,
 		isLoading: query.isLoading,
@@ -3177,6 +3177,62 @@ function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): Conversatio
 	return merged;
 }
 
+// Older pages retain identity across live updates. Index them once so each
+// streaming refresh need not concatenate and rescan the entire transcript.
+const settledHistory = new WeakMap<ConversationSnapshot, Set<string> | null>();
+
+function tailCoversHistory(pages: ConversationSnapshot[], live: ConversationSnapshot, floor: number): boolean {
+	if (pages.length === 1) return true;
+	const older = getOlderPagesAggregate(pages.slice(1));
+	let ids = settledHistory.get(older);
+	if (ids === undefined) {
+		ids = older.turns.some((turn) => turn.state === "running" || turn.state === "queued") ? null : new Set<string>();
+		if (ids) {
+			for (const item of older.items) {
+				if (item.kind === "activity" && (item.status === "running" || item.status === "pending")) {
+					ids = null;
+					break;
+				}
+				if (item.turnId) ids.add(item.turnId);
+			}
+		}
+		settledHistory.set(older, ids);
+	}
+	const newest = live.items.findLast((item) => item.turnId)?.turnId;
+	if (ids && newest && !ids.has(newest) && (older.items.at(-1)?.sequence ?? -Infinity) < live.oldestSequence &&
+		!live.turns.some((turn) => (turn.state === "queued" || turn.state === "running") && ids.has(turn.id))) {
+		return floor >= live.oldestSequence - 1;
+	}
+	// Overlapping pages, cross-page turns and corrections need the merged view.
+	return remoteConversationFloor(mergeConversationPages(pages) ?? live) >= live.oldestSequence - 1;
+}
+
+// A text delta leaves the turn arrays intact. Keep just the latest merge
+// per older array so the selector can reuse both the order and the reference.
+type PageTurns = ConversationSnapshot["turns"];
+const turnMerges = new WeakMap<PageTurns, { live: PageTurns; merged: PageTurns }>();
+
+function mergePageTurns(older: PageTurns, live: PageTurns): PageTurns {
+	const cached = turnMerges.get(older);
+	if (cached?.live === live) return cached.merged;
+	const liveTurnIds = new Set(live.map((t) => t.id));
+	const mergedTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of older) {
+		if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+	}
+	for (const turn of live) mergedTurns.push(turn);
+	let turnsSorted = true;
+	for (let i = 1; i < mergedTurns.length; i++) {
+		if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+			turnsSorted = false;
+			break;
+		}
+	}
+	if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+	turnMerges.set(older, { live, merged: mergedTurns });
+	return mergedTurns;
+}
+
 /** Merge the newest live page with any older pages loaded on demand. */
 export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
 	const live = pages[0];
@@ -3188,26 +3244,12 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
 	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
 	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
-		const liveTurnIds = new Set(live.turns.map((t) => t.id));
-		const mergedTurns: ConversationSnapshot["turns"] = [];
-		for (const turn of older.turns) {
-			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
-		}
-		for (const turn of live.turns) mergedTurns.push(turn);
-		let turnsSorted = true;
-		for (let i = 1; i < mergedTurns.length; i++) {
-			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
-				turnsSorted = false;
-				break;
-			}
-		}
-		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		return {
 			...live,
 			oldestSequence: older.oldestSequence,
 			hasMoreBefore: older.hasMoreBefore,
 			items: [...older.items, ...live.items],
-			turns: mergedTurns,
+			turns: mergePageTurns(older.turns, live.turns),
 			batchedDeliveries: undefined,
 		};
 	}

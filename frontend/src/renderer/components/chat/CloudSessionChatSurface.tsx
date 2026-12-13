@@ -1740,7 +1740,9 @@ function isTransportTimeout(error: unknown): boolean {
 function isWorkerOperationFailed(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "WORKER_OPERATION_FAILED";
 }
-const CLOUD_SKILLS_POLL_MS = 60_000;
+// The list changes when the agent restarts (terminalGeneration is in the key)
+// or the worker refreshes the owner's skills, every five minutes.
+const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -2780,16 +2782,20 @@ export function CloudSessionChatSurface({
 	}, [client, cloud, onOpenFile, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
-	// (shortly after typing stops), and an empty query lists its top level.
-	const [fileQuery, setFileQuery] = useState<string>();
-	const [debouncedFileQuery, setDebouncedFileQuery] = useState<string>();
+	// (shortly after typing stops). An empty query lists the folder the `@` menu
+	// has open, its top level at first, folders included so the menu can open them.
+	type FileQuery = { query: string; folder?: string };
+	const [fileQuery, setFileQuery] = useState<FileQuery>();
+	const [debouncedFileQuery, setDebouncedFileQuery] = useState<FileQuery>();
+	const onFileQuery = useCallback((query: string, folder?: string) => setFileQuery({ query, folder }), []);
 	useEffect(() => {
 		if (fileQuery === undefined) return;
-		const timer = window.setTimeout(() => setDebouncedFileQuery(fileQuery.trim()), fileQuery ? 150 : 0);
+		const timer = window.setTimeout(() => setDebouncedFileQuery({ query: fileQuery.query.trim(), folder: fileQuery.folder }), fileQuery.query ? 150 : 0);
 		return () => window.clearTimeout(timer);
 	}, [fileQuery]);
+	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
 	const filesQuery = useQuery<{ paths: string[]; truncated: boolean }>({
-		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery ?? ""],
+		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
 		// A worker still preparing its workspace is not asked (useCloudWorkspaceReady),
 		// and a "still starting" answer is asked again after the session's
 		// backoff, so the list shows what it had rather than an error.
@@ -2798,11 +2804,20 @@ export function CloudSessionChatSurface({
 		...cloudWorkerReadRetry(cloud?.orgId ?? "", session.id, () => false),
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
-			if (!debouncedFileQuery) {
-				const tree = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.getWorkspaceReviewTree(cloud!.orgId, session.id, undefined, { signal }));
-				return { paths: tree.entries.filter((entry) => entry.type === "file").map((entry) => entry.path), truncated: true };
+			const query = debouncedFileQuery?.query ?? "";
+			if (!query) {
+				const folder = listedFolder ?? "";
+				const tree = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.getWorkspaceReviewTree(cloud!.orgId, session.id, folder ? folder.replace(/\/$/, "") : undefined, { signal }));
+				// A folder ends in a slash, as the menu's folder rows do.
+				return {
+					paths: tree.entries.map((entry) => {
+						const path = folder && !entry.path.startsWith(folder) ? `${folder}${entry.path}` : entry.path;
+						return entry.type === "dir" ? `${path.replace(/\/$/, "")}/` : path;
+					}),
+					truncated: tree.truncated,
+				};
 			}
-			const found = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.searchWorkspaceReview(cloud!.orgId, session.id, { query: debouncedFileQuery, limit: 100 }, { signal }));
+			const found = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.searchWorkspaceReview(cloud!.orgId, session.id, { query, limit: 100 }, { signal }));
 			return { paths: found.results.filter((result) => !result.binary).map((result) => result.path), truncated: found.truncated || Boolean(found.nextCursor) };
 		},
 	});
@@ -3087,6 +3102,7 @@ export function CloudSessionChatSurface({
 			models={models}
 			skills={skills}
 			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
+			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (!("value" in choice)) return;
@@ -3204,7 +3220,7 @@ export function CloudSessionChatSurface({
 			fileReferencesEnabled
 			filePaths={filesQuery.data?.paths}
 			filePathsTruncated={filesQuery.data?.truncated}
-			onFileQuery={setFileQuery}
+			onFileQuery={onFileQuery}
 			fileReferenceDelivery="text"
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}

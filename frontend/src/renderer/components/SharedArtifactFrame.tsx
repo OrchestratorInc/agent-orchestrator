@@ -166,6 +166,7 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 	return (
 		<>
 			<iframe
+				allow="clipboard-write *"
 				className="h-full w-full border-0 bg-background"
 				key={view.data.contentUrl}
 				onLoad={() => onShownRef.current?.()}

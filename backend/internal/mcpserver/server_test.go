@@ -352,3 +352,21 @@ func TestMCPMalformedFrameEndsTheSession(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_COMPUTER_USE", "")
+	for _, capability := range []string{"", "test-capability"} {
+		t.Setenv("AO_BROWSER_CAPABILITY", capability)
+		tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+		if slices.ContainsFunc(tools, func(tool mcpListedTool) bool { return tool.Name == "browser" }) != (capability != "") {
+			t.Fatalf("browser visibility with capability = %t", capability != "")
+		}
+	}
+	for _, action := range []string{"--help", "chrome", "target", "batch"} {
+		reply := runMCP(t, mcpCall("browser", map[string]any{"action": action}))[0]
+		if !reply.Result.IsError {
+			t.Fatalf("accepted non-page action %q", action)
+		}
+	}
+}

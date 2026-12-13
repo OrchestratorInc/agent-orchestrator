@@ -5,8 +5,10 @@
  * without noting it in docs/telemetry.md ("Desktop onboarding funnel").
  *
  * - dependencies: the blocking startup dialog for git, tmux or a coding agent
- * - welcome: the first page and its three-part story (the last part is CI/CD)
- * - sign_in: the optional AO Cloud account page
+ * - welcome: the first page and its story (not sent since the welcome page
+ *   was removed; the flow opens on tools, or the first page with something to do)
+ * - sign_in: the optional AO Cloud account page (the last page since the
+ *   welcome page was removed)
  * - tools: Your tools, the GitHub CLI and the coding agents
  * - github_auth: signing the GitHub CLI in, on Your tools
  * - import_chats: importing earlier chats (not reachable since #7767)

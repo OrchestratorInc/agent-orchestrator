@@ -2,6 +2,10 @@
 
 Manage projects: register repos, inspect, configure per-project settings, and remove.
 
+To set Orchestrator up or add the user's first project, read [setup.md](setup.md)
+first. To bring in a repository's Conductor settings, read
+[conductor.md](conductor.md) first.
+
 ## Syntax
 
 ```
@@ -102,6 +106,34 @@ ao project get agent-orchestrator
 
 ---
 
+### ao project move
+
+Move every live session of a project to another machine on your Orchestrator
+account, the orchestrator first, and hand its issue intake over. `--to` takes
+a name or ID from `ao hosts` (needs `ao login`). This machine runs the move,
+so it finishes even if the command stops. It stops at the first session that
+does not move, and issue intake runs here again.
+
+Run from one of the project's own sessions, that session moves when its turn
+ends and the command returns at once: end your turn after it.
+
+**Syntax:**
+```
+ao project move <project> --to <machine> [flags]
+```
+
+**Flags:**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--to string` | Machine to move to, by name or ID from `ao hosts` | - |
+| `--to-project string` | Project on that machine, when several have this repository | - |
+| `--no-wait` | Return once the move starts | - |
+| `--status` | Show where the last move of this project stands | - |
+| `--json` | Output as JSON | - |
+
+---
+
 ### ao project rm
 
 Remove a registered project. Aliases: `rm`, `remove`, `delete`.
@@ -147,7 +179,7 @@ ao project set-config <id> [flags]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--agent-rules string` | Project-specific standing instructions appended to worker session prompts | - |
+| `--agent-rules string` | Project-specific standing instructions appended to worker session prompts. Replaces the full text; an empty string clears it | - |
 | `--agent-rules-file string` | Repo-relative file containing project-specific worker standing instructions | - |
 | `--canonical-repo-url string` | Explicit upstream HTTPS repository URL used for PR claims (same provider, host, and port as `origin`) | - |
 | `--clear` | Clear all config | - |
@@ -157,7 +189,7 @@ ao project set-config <id> [flags]
 | `--json` | Output the updated project as JSON | - |
 | `--model string` | Agent model override (e.g. `claude-opus-4-5`) | - |
 | `--orchestrator-agent string` | Harness override for orchestrator sessions | - |
-| `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts | - |
+| `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts. Replaces the full text; an empty string clears it | - |
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
 | `--pre-remove stringArray` | Command to run before workspace removal (repeatable) | - |

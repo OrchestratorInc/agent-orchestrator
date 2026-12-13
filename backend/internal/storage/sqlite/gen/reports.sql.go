@@ -9,7 +9,38 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+const abandonReportsFrom = `-- name: AbandonReportsFrom :exec
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE session_id = ?1 AND state = ?2 AND delivery_state = 'pending'
+`
+
+type AbandonReportsFromParams struct {
+	SessionID string
+	State     string
+}
+
+func (q *Queries) AbandonReportsFrom(ctx context.Context, arg AbandonReportsFromParams) error {
+	_, err := q.db.ExecContext(ctx, abandonReportsFrom, arg.SessionID, arg.State)
+	return err
+}
+
+const abandonSubagentReports = `-- name: AbandonSubagentReports :exec
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE target_session_id = ?1 AND delivery_state = 'pending'
+  AND session_id IN (SELECT id FROM sessions WHERE kind = 'subagent')
+`
+
+// What subagents had for a session that was stopped or has ended.
+func (q *Queries) AbandonSubagentReports(ctx context.Context, targetSessionID string) error {
+	_, err := q.db.ExecContext(ctx, abandonSubagentReports, targetSessionID)
+	return err
+}
 
 const acknowledgeReport = `-- name: AcknowledgeReport :one
 UPDATE reports
@@ -126,6 +157,37 @@ func (q *Queries) AssignPendingReportsToBatch(ctx context.Context, arg AssignPen
 	return err
 }
 
+const awaitsSubagents = `-- name: AwaitsSubagents :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions child
+    WHERE child.parent_session_id = ?1 AND child.kind = 'subagent' AND child.is_terminated = 0
+      AND NOT EXISTS (
+          SELECT 1 FROM reports r
+          WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+              SELECT m.turn_id FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE c.session_id = child.id
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+              GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
+          ))
+      )
+) OR EXISTS (
+    SELECT 1 FROM reports r
+    JOIN sessions child ON child.id = r.session_id AND child.kind = 'subagent'
+    WHERE r.target_session_id = CAST(?1 AS TEXT) AND r.delivery_state IN ('pending', 'claimed')
+)
+`
+
+// A subagent owes a result until it has reported on its newest turn, and the
+// session awaits it until that report is delivered.
+func (q *Queries) AwaitsSubagents(ctx context.Context, sessionID *domain.SessionID) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, awaitsSubagents, sessionID)
+	var column_1 sql.NullBool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const claimPendingReportsByBatch = `-- name: ClaimPendingReportsByBatch :many
 UPDATE reports
 SET delivery_state = 'claimed', claim_token = ?1,
@@ -236,9 +298,9 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (Repor
 const createReport = `-- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id
+    settlement_deadline, repeat_count, target_session_id, delivery_state
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id
 `
 
@@ -254,6 +316,7 @@ type CreateReportParams struct {
 	SettlementDeadline sql.NullTime
 	RepeatCount        int64
 	TargetSessionID    string
+	DeliveryState      string
 }
 
 func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Report, error) {
@@ -269,6 +332,7 @@ func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Rep
 		arg.SettlementDeadline,
 		arg.RepeatCount,
 		arg.TargetSessionID,
+		arg.DeliveryState,
 	)
 	var i Report
 	err := row.Scan(
