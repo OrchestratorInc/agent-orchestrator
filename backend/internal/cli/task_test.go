@@ -1450,7 +1450,7 @@ func TestTaskWaitCancelledDuringTheFinalReadIsInterrupted(t *testing.T) {
 	})
 
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, 5*time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, 5*time.Second, false)
 	if !res.waitInterrupted || res.waitTimedOut || res.Status != taskStatusQueued || res.TaskID != "repo-orchestrator:t2" || !strings.Contains(res.Reason, "do not start it again") {
 		t.Fatalf("result = %+v; want an interrupted wait for the known task id, not exit 4 from a stale reading", res)
 	}
@@ -1549,7 +1549,7 @@ func TestTaskWaitCancelledDuringSleepIsInterrupted(t *testing.T) {
 	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"provisioning"}}`)
 
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, time.Second, false)
 	if !res.waitInterrupted || !strings.Contains(res.Reason, "the wait was interrupted") || res.TaskID != "repo-1" {
 		t.Fatalf("result = %+v; want an interrupted wait, not a timeout", res)
 	}
@@ -2000,7 +2000,7 @@ func TestTaskWaitCancelAfterTheLastPollIsInterrupted(t *testing.T) {
 		return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"provisioning"}}`
 	})
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, 5*time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, 5*time.Second, false)
 	if !res.waitInterrupted || strings.Contains(res.Reason, "workspace setup had not finished") {
 		t.Fatalf("result = %+v; want an interrupted wait", res)
 	}
@@ -2562,7 +2562,7 @@ func TestTaskWaitKeepsTheStartReadingsPhaseWhenReadsFail(t *testing.T) {
 		TaskID: "repo-2", SessionIDs: []string{"repo-2"}, Status: taskStatusStarting,
 		Reason: "the agent is back at its prompt and its reply to the task has not been recorded yet (terminal session)",
 		phase:  taskPhaseTerminalStopped,
-	}, 10*time.Second)
+	}, 10*time.Second, false)
 	if !res.waitTimedOut || !strings.Contains(res.Reason, "without a recorded reply") || strings.Contains(res.Reason, "has not started yet") {
 		t.Fatalf("result = %+v", res)
 	}
