@@ -30,6 +30,11 @@ const (
 	// changeTimeout bounds an install or a marketplace change, which can clone
 	// a Git repository.
 	changeTimeout = 5 * time.Minute
+	// RequestBudget is the longest one request can take: an install or an
+	// uninstall reads the catalog to find the plugin, then makes its change.
+	// The HTTP layer gives the plugin routes this much instead of the ordinary
+	// REST deadline, which would cut a marketplace clone off halfway.
+	RequestBudget = readTimeout + changeTimeout + time.Minute
 	// DefaultSearchLimit is how many plugins a search returns when not told.
 	DefaultSearchLimit = 50
 	// MaxSearchLimit caps one page of search results.

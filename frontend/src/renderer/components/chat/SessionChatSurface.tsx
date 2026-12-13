@@ -670,6 +670,31 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")]
 		: skills;
 	const composerSkills = goal.supported ? [goalSkill, ...sideSkills.filter((skill) => skill.name !== "goal")] : sideSkills;
+	// /goal sets the agent's goal rather than messaging it, whether the composer
+	// would send the text or steer it into a running turn. The agent then works
+	// toward the goal in turns of its own, which arrive as usual. Reports whether
+	// the text was a goal command.
+	const runGoalCommand = async (text: string, withExtras: boolean): Promise<boolean> => {
+		const command = goal.supported ? /^\/goal(?:\s+|$)/i.exec(text) : null;
+		if (!command) return false;
+		if (withExtras) throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.textOnly"));
+		const args = text.slice(command[0].length).trim();
+		goal.reset();
+		try {
+			switch (args.toLowerCase()) {
+				case "pause": await goal.setStatus.mutateAsync("paused"); break;
+				case "resume": await goal.setStatus.mutateAsync("active"); break;
+				case "clear": await goal.clear.mutateAsync(); break;
+				case "": throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.usage"));
+				default: await goal.start.mutateAsync({ objective: args });
+			}
+		} catch (error) {
+			// The composer reports it and keeps the draft; the bar need not repeat it.
+			goal.reset();
+			throw error;
+		}
+		return true;
+	};
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
 		useUiStore.getState().openTaskTab(uiSessionId, task);
@@ -1186,26 +1211,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					}
 					// /goal sets the agent's goal rather than sending a message. The agent
 					// then works toward it in turns of its own, which arrive as usual.
-					const goalCommand = goal.supported ? /^\/goal(?:\s+|$)/i.exec(text) : null;
-					if (goalCommand) {
-						if (attachments?.length || excerpts?.length || fileReferences?.length) {
-							throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.textOnly"));
-						}
-						const args = text.slice(goalCommand[0].length).trim();
-						goal.reset();
-						try {
-							switch (args.toLowerCase()) {
-								case "pause": await goal.setStatus.mutateAsync("paused"); break;
-								case "resume": await goal.setStatus.mutateAsync("active"); break;
-								case "clear": await goal.clear.mutateAsync(); break;
-								case "": throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.usage"));
-								default: await goal.start.mutateAsync({ objective: args });
-							}
-						} catch (error) {
-							// The composer reports it and keeps the draft; the bar need not repeat it.
-							goal.reset();
-							throw error;
-						}
+					if (await runGoalCommand(text, Boolean(attachments?.length || excerpts?.length || fileReferences?.length))) {
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
@@ -1311,7 +1317,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
 				// A message for another agent is not guidance for the running turn, so it queues.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch
+					? async (text, attachments, clientMessageId, recoverOnly) => {
+						if (await runGoalCommand(text, Boolean(attachments?.length))) return;
+						return commands.steer(text, attachments, clientMessageId, recoverOnly);
+					}
+					: undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
