@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 
-const { explorerProps, contentProps, client } = vi.hoisted(() => ({ explorerProps: vi.fn(), contentProps: vi.fn(), client: {} }));
+const { explorerProps, contentProps, client } = vi.hoisted(() => ({ explorerProps: vi.fn(), contentProps: vi.fn(), client: { resumeSession: vi.fn() } }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: "https://cloud.test", client, ready: true }) }));
 vi.mock("./cloud-workspace/CloudWorkspaceExplorer", () => ({ CloudWorkspaceExplorer: (props: { onOpenFile?: (path: string, options: unknown) => void }) => { explorerProps(props); return <button onClick={() => props.onOpenFile?.("src/App.tsx", { scope: "committed", commitSha: "abc", mode: "diff", editing: true })}>open cloud file</button>; } }));
 vi.mock("./cloud-workspace/CloudFileContentPane", () => ({ CloudFileContentPane: (props: unknown) => { contentProps(props); return <div>cloud content</div>; } }));
@@ -39,6 +39,19 @@ describe("Cloud workspace compatibility exports", () => {
 		expect(contentProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", chatReferences: true }));
 		render(<CloudFileContentPane annotation={annotation} path="../api/README.md" session={session} />);
 		expect(contentProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", chatReferences: false }));
+	});
+
+	it("wakes a paused session once for a shown file it has not read, with Retry when that fails", async () => {
+		client.resumeSession.mockReset().mockRejectedValueOnce(new Error("Could not wake")).mockResolvedValue({});
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		render(<CloudFileContentPane annotation={annotation} path="README.md" session={paused} />);
+		act(() => { contentProps.mock.lastCall?.[0].onNeedsData(); contentProps.mock.lastCall?.[0].onNeedsData(); });
+		expect(client.resumeSession).toHaveBeenCalledTimes(1);
+		expect(client.resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(await screen.findByText("Could not wake")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(client.resumeSession).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.getByText("cloud content")).toBeInTheDocument());
 	});
 
 	it("keeps the dirty-state callback stable across parent renders", () => {

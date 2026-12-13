@@ -1,15 +1,16 @@
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { cloudWorkspaceView } from "../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
+import { cloudLifecycleStage, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { snapshotAnnotationSource } from "../lib/files-review-selection";
 import { splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
-import type { FileAnnotationModel } from "./WorkspaceDiffView";
+import { PanelMessage, RetryButton, type FileAnnotationModel } from "./WorkspaceDiffView";
 import { CloudFileContentPane as CloudFileContent } from "./cloud-workspace/CloudFileContentPane";
 import type { CloudFileViewMode } from "./cloud-workspace/CloudFileContentPane";
 import { CloudWorkspaceExplorer, type CloudFileOpenOptions } from "./cloud-workspace/CloudWorkspaceExplorer";
@@ -61,6 +62,25 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	// A waking or starting session's file waits until its workspace answers;
 	// what was read before stays on screen meanwhile.
 	const ready = useCloudWorkspaceReady(session);
+	// A paused session wakes for a shown file it has not read, once per pause.
+	const paused = cloudLifecycleStage(session) === "paused";
+	const wokeRef = useRef("");
+	if (!paused && wokeRef.current === session.id) wokeRef.current = "";
+	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
+	const wakeError = wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
+	const wakeForFile = useCallback(() => {
+		if (!orgId || !paused || wokeRef.current === session.id) return;
+		wokeRef.current = session.id;
+		setWakeFailure(undefined);
+		const wakingId = session.id;
+		void resumeCloudSession(client, orgId, wakingId).catch((error: unknown) => {
+			setWakeFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
+		});
+	}, [client, orgId, paused, session.id]);
+	const retryWake = () => {
+		wokeRef.current = "";
+		wakeForFile();
+	};
 	const tabKey = fileKey ?? path;
 	const handleDirtyChange = useCallback((dirty: boolean) => onDirtyChange?.(tabKey, dirty), [onDirtyChange, tabKey]);
 	const handleSaveReady = useCallback((save: (() => Promise<true | CloudErrorCopy>) | null) => onSaveReady?.(tabKey, save), [onSaveReady, tabKey]);
@@ -71,7 +91,7 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	const scopedAnnotation = useMemo(() => repositoryAnnotationModel(paneAnnotation, target.repository), [paneAnnotation, target.repository]);
 	return <section className="relative flex h-full min-h-0 flex-col bg-background">
 		<div className="board-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-			<CloudFileContent active={active} annotation={scopedAnnotation} annotationRange={annotationRange} baseUrl={baseUrl} chatReferences={target.repository === undefined} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} onSaveReady={handleSaveReady} orgId={orgId} path={target.path} ready={ready} scope={scope} sessionId={session.id} source={source} split={split} view={view} />
+			{wakeError ? <PanelMessage action={<RetryButton onClick={retryWake} />}>{wakeError}</PanelMessage> : <CloudFileContent active={active} annotation={scopedAnnotation} annotationRange={annotationRange} baseUrl={baseUrl} chatReferences={target.repository === undefined} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} onSaveReady={handleSaveReady} orgId={orgId} path={target.path} ready={ready} scope={scope} sessionId={session.id} source={source} split={split} view={view} onNeedsData={wakeForFile} />}
 		</div>
 	</section>;
 }
