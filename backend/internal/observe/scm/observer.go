@@ -108,6 +108,13 @@ type Lifecycle interface {
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
+// heldFeedbackReporter is an optional Lifecycle extension: it reports a PR
+// whose discussion feedback was held while its session needed input, which
+// only another lifecycle run can send.
+type heldFeedbackReporter interface {
+	HasHeldFeedback(prURL string) bool
+}
+
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
 }
@@ -922,6 +929,9 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 			}
 		}
 		o.clearPendingLifecycle(local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+		if relay {
+			o.keepHeldFeedbackPending(firstNonEmpty(local.URL, prepared.PR.URL), prepared.PR.URL, local.URL)
+		}
 		return dispatchUnchanged
 	}
 	finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
@@ -971,7 +981,26 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		}
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+	if !prepared.PR.Merged && !prepared.PR.Closed {
+		o.keepHeldFeedbackPending(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL), prepared.PR.URL, finalPR.URL, local.URL)
+	}
 	return dispatchApplied
+}
+
+// keepHeldFeedbackPending keeps the lifecycle pending for a PR whose
+// discussion feedback was held for a session that needed input, so unchanged
+// polls run it again and send the feedback once the session can take it.
+func (o *Observer) keepHeldFeedbackPending(pendingURL string, urls ...string) {
+	reporter, ok := o.lifecycle.(heldFeedbackReporter)
+	if !ok {
+		return
+	}
+	for _, u := range urls {
+		if u != "" && reporter.HasHeldFeedback(u) {
+			o.markPendingLifecycle(pendingURL)
+			return
+		}
+	}
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.

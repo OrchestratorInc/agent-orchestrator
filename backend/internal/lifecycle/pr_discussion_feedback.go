@@ -57,7 +57,7 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 			out = append(out, pendingNudge{
 				key: "comment:" + prURL + ":review:" + review.ID + ":" + sig, sig: "commented:" + sig,
 				msg: formatCommentedReviewMessage(review), maxAttempts: reviewMaxNudge,
-				fb: feedbackFacts{eventAt: review.SubmittedAt},
+				fb: feedbackFacts{eventAt: review.SubmittedAt}, discussion: true,
 			})
 		}
 	}
@@ -82,10 +82,47 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 		out = append(out, pendingNudge{
 			key: "comment:" + prURL + ":" + comment.ID + ":" + sig, sig: "conversation:" + sig,
 			msg: formatConversationCommentMessage(comment), maxAttempts: reviewMaxNudge,
-			fb: feedbackFacts{eventAt: comment.CreatedAt},
+			fb: feedbackFacts{eventAt: comment.CreatedAt}, discussion: true,
 		})
 	}
 	return out, nil
+}
+
+// discussionDue reports whether a needs-input hold is about to drop discussion
+// feedback that has not been sent yet.
+func (m *Manager) discussionDue(ctx context.Context, prURL string, nudges []pendingNudge) bool {
+	for _, n := range nudges {
+		if !n.discussion {
+			continue
+		}
+		if due, _, err := m.nudgeDue(ctx, prURL, n.key, n.sig, n.maxAttempts); err != nil || due {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) setHeldFeedback(prURL string, held bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !held {
+		delete(m.heldFeedback, prURL)
+		return
+	}
+	if m.heldFeedback == nil {
+		m.heldFeedback = map[string]bool{}
+	}
+	m.heldFeedback[prURL] = true
+}
+
+// HasHeldFeedback reports whether the last observation of prURL held back a
+// conversation comment or comment-only review because the session needed
+// input. Nothing else on the PR has to change for it to be sent later, so the
+// SCM observer keeps running the lifecycle for the PR until this clears.
+func (m *Manager) HasHeldFeedback(prURL string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.heldFeedback[prURL]
 }
 
 // aoReviewIDs returns the GitHub reviews AO's reviewer recorded posting on

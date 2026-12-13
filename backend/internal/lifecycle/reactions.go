@@ -97,6 +97,9 @@ type pendingNudge struct {
 	threadID string
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
 	fb feedbackFacts
+	// discussion marks a conversation comment or comment-only review, which
+	// no later PR change may bring back once a needs-input hold drops it.
+	discussion bool
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -385,7 +388,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
+		m.setHeldFeedback(o.URL, m.discussionDue(ctx, o.URL, nudges))
 		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
+	} else {
+		m.setHeldFeedback(o.URL, false)
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"

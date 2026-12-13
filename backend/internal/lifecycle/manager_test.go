@@ -2882,6 +2882,35 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 		t.Fatalf("want the person's review and comment during a pass, not AO's marked review: %v", msg.msgs)
 	}
 
+	// A session waiting on input holds the feedback and reports it held until
+	// a later run sends it.
+	m, st, msg = setup(true)
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 || !m.HasHeldFeedback("pr1") {
+		t.Fatalf("needs-input run sent %v, held = %v; want nothing sent and the feedback held", msg.msgs, m.HasHeldFeedback("pr1"))
+	}
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 || m.HasHeldFeedback("pr1") {
+		t.Fatalf("resumed run sent %d, held = %v; want both sent and nothing held", len(msg.msgs), m.HasHeldFeedback("pr1"))
+	}
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("feedback already sent was reported held")
+	}
+
 	// A failed conversation read still sends the rest and reports the error.
 	m, st, msg = setup(true)
 	st.detailsErr = errors.New("details unavailable")
