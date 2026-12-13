@@ -238,23 +238,27 @@ it("clears the outgoing agent's skills at a switch", async () => {
 });
 
 // The screen's effects read the render that first names the new agent: its
-// skills must already be empty, not the outgoing agent's until the next render.
-it("never pairs the new agent with the outgoing agent's skills, even for one render", async () => {
-	const seen: { harness?: string; skills: string[] }[] = [];
+// skills and options must already be empty, not the outgoing agent's until the
+// next render, or New task remembers them as the new agent's.
+it("never pairs the new agent with the outgoing agent's skills or options, even for one render", async () => {
+	const seen: { harness?: string; skills: string[]; options: string[] }[] = [];
 	function Recording({ id }: { id: string }) {
 		conversation = useMobileConversation(config, "qa-host", id);
-		seen.push({ harness: conversation.snapshot?.harness, skills: conversation.skills.map((skill) => skill.name) });
+		seen.push({ harness: conversation.snapshot?.harness, skills: conversation.skills.map((skill) => skill.name), options: conversation.configOptions.map((option) => option.id) });
 		return null;
 	}
 	fixture.skills = [{ name: "compact", displayName: "compact" }];
+	fixture.options = [modelOption];
 	await act(async () => { renderer = create(<Recording id="switch-skills-render" />); });
 	await act(async () => { await conversation.loadSkills(); });
+	await act(async () => { await conversation.loadTurnOptions(); });
 	expect(conversation.skills.map((skill) => skill.name)).toEqual(["compact"]);
+	expect(conversation.configOptions.map((option) => option.id)).toEqual(["model"]);
 
 	fixture.harness = "codex";
 	await act(async () => { await conversation.refresh(); });
 	expect(seen.some((render) => render.harness === "codex")).toBe(true);
-	expect(seen.filter((render) => render.harness === "codex" && render.skills.length)).toEqual([]);
+	expect(seen.filter((render) => render.harness === "codex" && (render.skills.length || render.options.length))).toEqual([]);
 });
 
 it("drops a skills load that was started for the outgoing agent", async () => {

@@ -89,6 +89,8 @@ const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
 const NO_SKILLS: ChatSkill[] = [];
+const NO_MODELS: ChatModel[] = [];
+const NO_CONFIG_OPTIONS: ChatConfigOption[] = [];
 // The read of a page saved on the phone that a chat's first render started,
 // for that chat's effect to take. One chat opens at a time.
 let startedSavedRead: { key: string; page: Promise<ConversationPage | null> } | undefined;
@@ -331,6 +333,8 @@ export function useMobileConversation(
 	const [initialCatalog] = useState(() => rememberedTurnOptions(cacheKey, initialState.pages.length ? mergeConversationPages(initialState.pages)?.harness : undefined));
 	const [models, setModels] = useState<ChatModel[]>(() => initialCatalog?.models ?? []);
 	const [configOptions, setConfigOptions] = useState<ChatConfigOption[]>(() => initialCatalog?.configOptions ?? []);
+	// The agent the models and options were read for: see `skills` below.
+	const [catalogHarness, setCatalogHarness] = useState<string>();
 	// With the agent that reported them: see `skills` below.
 	const [reportedSkills, setReportedSkills] = useState<{ harness?: string; skills: ChatSkill[] }>({ skills: NO_SKILLS });
 	const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
@@ -360,6 +364,8 @@ export function useMobileConversation(
 	// Only the newest catalog load decides what shows: an older one that fails or
 	// lands late must not undo it. `ifMissing` waits on the one in flight.
 	const turnOptionsRequest = useRef(0);
+	// Counts the settings sync's reads of the options: only the newest is applied.
+	const turnOptionsSyncs = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	// Saves of this phone's own picks: how many are on their way, and how many
 	// have started, so a read that crossed one is not shown over it.
@@ -406,6 +412,7 @@ export function useMobileConversation(
 	// the outgoing agent's list would otherwise still be here, and the screen
 	// would remember it for the new agent (rememberedSkills).
 	const skills = reportedSkills.harness === snapshotHarness ? reportedSkills.skills : NO_SKILLS;
+	const catalogCurrent = catalogHarness === undefined || catalogHarness === snapshotHarness;
 	useEffect(() => {
 		if (!snapshotHarness) return;
 		const previous = harnessShown.current;
@@ -413,9 +420,12 @@ export function useMobileConversation(
 		if (previous?.cacheKey !== cacheKey) {
 			// The first snapshot names the agent: a remembered catalog shown before
 			// it (no cached snapshot to check against) must be that agent's.
-			if (!turnOptionsLoaded.current && !rememberedTurnOptions(cacheKey, snapshotHarness)) {
-				setModels([]);
-				setConfigOptions([]);
+			if (!turnOptionsLoaded.current) {
+				setCatalogHarness(snapshotHarness);
+				if (!rememberedTurnOptions(cacheKey, snapshotHarness)) {
+					setModels([]);
+					setConfigOptions([]);
+				}
 			}
 			return;
 		}
@@ -423,6 +433,7 @@ export function useMobileConversation(
 		turnOptionsRequest.current++;
 		turnOptionsLoaded.current = false;
 		turnOptionsCache.delete(cacheKey);
+		setCatalogHarness(snapshotHarness);
 		setModels([]);
 		setConfigOptions([]);
 		// Its "/" list too, which the New task page reuses (rememberedSkills).
@@ -679,6 +690,7 @@ export function useMobileConversation(
 		turnOptionsLoaded.current = !empty;
 		if (!empty) rememberTurnOptions(cacheKey, catalog, harness);
 		if (mounted.current) {
+			setCatalogHarness(harness);
 			setModels(shown.models);
 			setConfigOptions(shown.configOptions);
 		}
@@ -1036,7 +1048,7 @@ export function useMobileConversation(
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
-		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: discarded.draftText });
+		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: retriedDraft(discarded) });
 	}, [pendingKey, pendingSends]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
@@ -1142,6 +1154,7 @@ export function useMobileConversation(
 				if (cacheKeyRef.current !== cacheKey) return options;
 				// A load still in flight is older.
 				turnOptionsRequest.current++;
+				setCatalogHarness(harness);
 				setConfigOptions(options);
 				if (options.length) turnOptionsLoaded.current = true;
 				return options;
@@ -1170,10 +1183,13 @@ export function useMobileConversation(
 		if (!turnOptionsLoaded.current) return;
 		const started = writes.started;
 		const request = turnOptionsRequest.current;
+		const sync = ++turnOptionsSyncs.current;
 		const harness = harnessRef.current;
 		void getConversationConfigOptions(cfg, sessionId).then((options) => {
 			if (!mounted.current || !options.length) return;
-			if (writes.open || writes.started !== started || request !== turnOptionsRequest.current || harnessRef.current !== harness) return;
+			if (writes.open || writes.started !== started || request !== turnOptionsRequest.current || sync !== turnOptionsSyncs.current) return;
+			if (harnessRef.current !== harness || cacheKeyRef.current !== cacheKey) return;
+			setCatalogHarness(harness);
 			setConfigOptions((old) => sameJson(old, options) ? old : options);
 			turnOptionsCache.set(cacheKey, { models, configOptions: options });
 			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
@@ -1190,8 +1206,8 @@ export function useMobileConversation(
 		error,
 		errorUnreachable,
 		unavailable,
-		models,
-		configOptions,
+		models: catalogCurrent ? models : NO_MODELS,
+		configOptions: catalogCurrent ? configOptions : NO_CONFIG_OPTIONS,
 		skills,
 		pendingSends,
 		completedRetry,
