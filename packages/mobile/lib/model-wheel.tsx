@@ -14,30 +14,14 @@ import { iconSize, radius, space, type } from "./tokens";
 import { useEffortSliderOpen, type EffortSliderSwitch } from "./useEffortSlider";
 import { LIST_ROW, LIST_ROWS, ModelList } from "./model-list";
 
-/*
- * The model, picked over the keyboard: the agents as a row of buttons, one tap
- * each (desktop's logo rail), and the agent's models on a wheel under them, as
- * iOS's date picker picks the time. Two wheels side by side made switching
- * agent a fiddly turn that also turned the models; a button is one tap. The
- * pair they stand on as they close is chosen. The provider's other settings
- * are rows under the wheel.
- */
-
-
-// The search row's height, where the input bar is; the agent buttons', and
-// each provider setting's row under the wheel.
 const SEARCH_ROW = 40;
 const AGENT_ROW = 36;
 const SETTING_ROW = 44;
 const SETTINGS_GAP = space.hair;
-// Room above the agent buttons and below the last row, between the agents
-// and the wheel, and how far below the model pill's line the band sits.
 const PANEL_TOP = space.md;
 const PANEL_BOTTOM = space.lg;
 const PANEL_GAP = space.md;
 const PANEL_DROP = space.md + 56;
-// The veil's fade below the wheel, over the keys: long, so the panel melts
-// into the keyboard rather than ending on an edge.
 const WHEEL_VEIL_FALL = 160;
 
 /** The panel's height: the search row, the agent buttons, the wheel under them, and the settings' rows. */
@@ -46,11 +30,6 @@ function wheelPanelHeight(agents: number, settings: number): number {
 	return PANEL_TOP + rows.reduce((sum, row) => sum + row, 0) + (rows.length - 1) * PANEL_GAP + PANEL_BOTTOM;
 }
 
-/**
- * How far the panel reaches down over the keys for its band to lie on the
- * composer's control row, on the model pill it opens from: the agents then sit
- * where the input bar is, and the other models cover most of the keyboard.
- */
 function wheelKeysOverlap(agents: number, settings: number): number {
 	const aboveBand = PANEL_TOP + SEARCH_ROW + PANEL_GAP + (agents > 1 ? AGENT_ROW + PANEL_GAP : 0) + LIST_ROW / 2;
 	return wheelPanelHeight(agents, settings) - (COMPOSER_CONTROL_RISE - PANEL_DROP + aboveBand);
@@ -77,17 +56,6 @@ function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runni
 	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
 }
 
-/**
- * The wheels over the composer, wired to its switch as the effort slider is:
- * built hidden once the screen is idle, revealed on open, closed by a tap
- * outside, back, or the keyboard. No timeout: a list to read.
- *
- * The wheels only look while they are open: where they stand is kept here,
- * and chosen once, as the wheels close (`choose` does nothing for the pair
- * already in force). Choosing at every stop saved a model change, which
- * resets the effort and Fast mode, for each model rolled past on the way, and
- * recorded an agent switch for every agent looked at.
- */
 export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean; settingsLocked?: boolean }) {
 	const moved = useRef<WheelPosition | undefined>(undefined);
 	const latest = useRef(wheel);
@@ -104,12 +72,8 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 		if (moved.current && !choosable(moved.current, { agents, agentsLocked, chosenAgent, runningAgent })) moved.current = undefined;
 	}, [agents, agentsLocked, chosenAgent, runningAgent]);
 	const { open } = useEffortSliderOpen(wheel.agents.length ? [{ selected: true }] : [], busy, commit, slider, null);
-	// As the effort slider's host: a request card replacing the composer must
-	// not leave the wheels to reopen by themselves when the card goes.
 	useEffect(() => () => slider.setOpen(false), [slider]);
 	const onMove = useCallback((at: WheelPosition) => { moved.current = at; }, []);
-	// The search, a page of its own: the panel goes, and the field that had the
-	// keys gets them back once the page has gone.
 	const [searching, setSearching] = useState(false);
 	const field = useRef<{ focus: () => void } | null>(null);
 	const openSearch = useCallback(() => {
@@ -137,11 +101,7 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 		setSearching(false);
 		// iOS says when the page has gone (onDismissed); Android has no such call.
 		if (Platform.OS === "ios") return;
-		// On Android the page is a dialog window of its own, and its field holds
-		// the keys. Handed straight back to the composer, the keys move from
-		// that window to the app's without hiding, so the app never sees them
-		// come up and lays the composer out under them. They go down with the
-		// page instead, and come back up as a fresh show once it has gone.
+		// Android: the keys go down with the search dialog and come back as a fresh show, or the composer lays out under them.
 		Keyboard.dismiss();
 		clearTimeout(refocusTimer.current);
 		refocusTimer.current = setTimeout(searchGone, SEARCH_PAGE_GONE_MS);
@@ -162,9 +122,6 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 	return (
 		<>
 			{open || warm ? (
-				// From the input bar's top down over most of the keys, the band on the
-				// model pill it opens from: a model is picked with a thumb, and the keys'
-				// last rows still show below.
 				<ComposerOverlay overKeyboard keysOverlap={wheelKeysOverlap(wheel.agents.length, wheel.settings.length)} veilFall={WHEEL_VEIL_FALL} visible={open} onDismiss={() => slider.setOpen(false)} fill>
 					<ModelWheel {...wheel} visible={open} onMove={onMove} onEmptyTap={() => slider.setOpen(false)} onSearch={openSearch} />
 				</ComposerOverlay>
@@ -206,8 +163,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const styles = useThemedStyles(makeStyles);
 	const chosen = { agent: chosenAgent, model: chosenModel ?? "" };
 	const [at, setAt] = useState<WheelPosition>(chosen);
-	// Back where the chat stands each time the wheels are put away, and when
-	// it changes from outside while they have not been turned.
 	const turned = useRef(false);
 	useEffect(() => {
 		if (visible && turned.current) return;
@@ -221,8 +176,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 		turned.current = false;
 		setAt({ agent: chosenAgent, model: chosenModel ?? "" });
 	}, [heldNow, chosenAgent, chosenModel]);
-	// A wheel still coasting as the wheels close settles after they are hidden;
-	// that is no choice, and kept would be chosen on the next close.
+	// A wheel still coasting as the wheels close is no choice.
 	const shown = useRef(visible);
 	shown.current = visible;
 	const move = (next: WheelPosition) => {
@@ -231,9 +185,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 		setAt(next);
 		onMove(next);
 	};
-	// An agent not in the list (one with no models to show) leaves the agent
-	// wheel on its first row without that standing for a choice: nothing is
-	// chosen until a wheel is turned.
+	// An agent not listed leaves the agent wheel on its first row without that being a choice.
 	const agentIndex = Math.max(0, agents.findIndex((agent) => agent.id === at.agent));
 	const agent = agents[Math.min(agentIndex, agents.length - 1)];
 	const found = agent.models.findIndex((model) => model.key === at.model);
@@ -262,8 +214,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					visible={visible}
 					onPick={(next) => {
 						if (next.id === agent.id) return;
-						// The pair in force rests on its model, the running agent on
-						// its own; another starts on its default.
 						const model = next.id === chosenAgent && chosenModel !== undefined
 							? chosenModel
 							: next.id === runningAgent && runningModel !== undefined ? runningModel : defaultModel(next);
@@ -320,16 +270,9 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	);
 }
 
-/**
- * The agents as buttons, the one the wheel lists filled: a tap picks it. Held
- * still while the agent is working (a switch waits until it is idle).
- */
 function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
 	const styles = useThemedStyles(makeStyles);
 	const rail = useRef<ScrollView>(null);
-	// The chosen agent in view each time the picker opens, however far along
-	// the row; never while it is open, so a button never slides away from the
-	// finger that tapped it.
 	const placed = useRef<Record<string, number>>({});
 	const chosenNow = useRef(chosen);
 	chosenNow.current = chosen;

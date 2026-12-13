@@ -65,6 +65,16 @@ describe("chat model wheel", () => {
 		expect(wheel.chosenModel).toBe("opus");
 	});
 
+	it("stars the provider's own default choice when the models come from its options", () => {
+		const option = { id: "model", name: "Model", category: "model", type: "select", currentValue: "default", choices: [{ value: "default", name: "Opus 5.5" }, { value: "sonnet", name: "Sonnet 5.5" }] } as ChatConfigOption;
+		function Harness() {
+			wheel = useChatModelWheel({ snapshot: snapshot({ settings: { approvalMode: "auto" } }), models: [], options: [option], onSettings: vi.fn(() => Promise.resolve()), onOption: vi.fn(() => Promise.resolve([] as ChatConfigOption[])) });
+			return null;
+		}
+		act(() => { renderer = create(<Harness />); });
+		expect(wheel.agents[0].models.map((model) => [model.label, Boolean(model.starred)])).toEqual([["Opus 5.5", true], ["Sonnet 5.5", false]]);
+	});
+
 	it("saves the running agent's model where the wheel rests, and nothing for the one already in effect", () => {
 		const { onSettings, onPick } = render();
 		act(() => wheel.choose("claude-code", "opus"));

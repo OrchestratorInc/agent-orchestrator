@@ -55,20 +55,18 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 	const current = snapshot.harness;
 
 	const agents = useMemo<WheelAgent[]>(() => {
-		// A fixed order: the model in force stays where it is in the list, so the
-		// rows never move as it changes (a pick showed at once, and jumped).
 		const split = splitModelChoices(modelRow?.choices ?? [], current, false);
+		const choices = [...split.latest, ...split.older];
+		const catalogDefault = models.find((model) => model.default && choices.some((choice) => choice.value === model.id))?.id;
 		const own: WheelAgent = {
 			id: current,
 			label: agentName(current),
-			// The model the agent runs when none is picked carries the star.
-			models: [...split.latest, ...split.older].map((choice) => ({ key: choice.value, label: choice.label, starred: models.find((model) => model.id === choice.value)?.default === true })),
+			// The catalog's default carries the star; for provider options, their own "default" choice.
+			models: choices.map((choice) => ({ key: choice.value, label: choice.label, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
 		};
 		const others = (otherAgents?.agents ?? []).map((agent) => {
 			const list = modelsOf(otherAgents, agent.id);
 			const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
-			// Its default starred where the catalog lists it; a "Default" row of its
-			// own only when the default is none of the models listed.
 			const starredId = defaultModelOf(otherAgents, agent.id);
 			return {
 				id: agent.id,
@@ -79,8 +77,6 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 				],
 			};
 		});
-		// The agents in one fixed order, the running one among them where it
-		// ranks rather than first: the row kept moving from chat to chat.
 		const all = current && own.models.length ? [own, ...others] : others;
 		return [...all].sort((a, b) => priorityOf(a.id) - priorityOf(b.id) || a.label.localeCompare(b.label));
 	}, [modelRow, models, current, otherAgents?.agents, otherAgents?.models, otherAgents?.allModels]);
@@ -118,12 +114,10 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 			return;
 		}
 		const model = list.find((agent) => agent.id === agentId)?.models.find((item) => item.key === modelKey);
-		// The switch in force stands where chosenModel puts it: one to the agent's
-		// default on its starred model, which must not be saved as that model.
+		// A switch to the agent's default stands on its starred model; that is not a pick of that model.
 		if (!model || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === modelKey)) return;
 		const defaultLabel = switching?.models[agentId]?.defaultLabel;
-		// Another model of the agent already picked keeps its Fast mode where
-		// that model has it too, and its Ultracode (see repickedSwitch).
+		// Another model of the picked agent keeps its Fast mode where it has it, and its Ultracode.
 		switching?.onPick(repickedSwitch({
 			harness: agentId,
 			model: modelKey === AUTOMATIC_MODEL ? undefined : modelKey,

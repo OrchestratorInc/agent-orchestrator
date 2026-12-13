@@ -907,8 +907,7 @@ function Composer({
 	// The gauge shows the switches that are on, and opens the slider for them
 	// even on a model with no levels.
 	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
-	// Fast mode is the effort slider's bolt wherever it is offered (the gauge
-	// shows for it with no levels too), so the wheels leave it out.
+	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
 	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
 	const modelPickerOn = useExperiment("modelPicker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
