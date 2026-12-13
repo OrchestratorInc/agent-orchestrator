@@ -592,14 +592,11 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	touched := make([]ports.WorkspaceRepoInfo, 0, len(repos))
 	out := ports.WorkspaceProjectInfo{SkippedChildren: skipped, Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos))}
 	fail := func(cause error) (ports.WorkspaceProjectInfo, error) {
-		if cfg.FreshBranch {
-			return w.rollbackWorkspaceProjectPreparation(ctx, out, touched, cause)
+		if cfg.FreshBranch || len(skipped) > 0 {
+			return w.rollbackWorkspaceProject(ctx, out, touched, cause)
 		}
 		// A cancelled or expired start must still remove what it created, or a
 		// retry would treat the half-built root as existing on the next attempt.
-		if err := requireEmptySkippedChildPaths(rootPath, skipped); err != nil {
-			return out, errors.Join(cause, err)
-		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		for i := len(created) - 1; i >= 0; i-- {
@@ -634,9 +631,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if err == nil {
 			info.BaseSHA = baseSHA
 			if _, ok := existing[repoIndex]; !ok {
-				if cfg.FreshBranch {
-					touched = append(touched, info)
-				}
+				touched = append(touched, info)
 				baseSHA, err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
 				if err == nil {
 					created = append(created, repo)
@@ -647,35 +642,47 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			return fail(err)
 		}
 		info.BaseSHA = baseSHA
+		if repo.name == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = skipped
+		}
 		out.Worktrees = append(out.Worktrees, info)
 		if repo.name == domain.RootWorkspaceRepoName {
 			rootSHA := baseSHA
 			if cfg.FreshBranch {
 				rootSHA = creationSHA
 			}
-			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
+			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, SkippedChildren: skipped}
 		}
 	}
 	return out, nil
 }
 
-func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out ports.WorkspaceProjectInfo, touched []ports.WorkspaceRepoInfo, cause error) (ports.WorkspaceProjectInfo, error) {
+func (w *Workspace) rollbackWorkspaceProject(ctx context.Context, out ports.WorkspaceProjectInfo, touched []ports.WorkspaceRepoInfo, cause error) (ports.WorkspaceProjectInfo, error) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	keep := make(map[string]bool, len(out.Worktrees)+len(touched))
 	for _, row := range out.Worktrees {
 		keep[row.Path] = true // recovered worktrees are not ours to roll back
 	}
-	for i := len(touched) - 1; i >= 0; i-- {
-		row := touched[i]
+	rootPath := out.Root.Path
+	for _, row := range touched {
 		if row.RepoName == domain.RootWorkspaceRepoName {
-			if err := requireEmptySkippedChildPaths(row.Path, out.SkippedChildren); err != nil {
-				cause = errors.Join(cause, err)
-				keep[row.Path] = true
-				break
-			}
+			rootPath = row.Path
 		}
+	}
+	skippedErr := requireEmptySkippedChildPaths(rootPath, out.SkippedChildren)
+	if skippedErr != nil {
+		cause = errors.Join(cause, skippedErr)
+		for _, row := range touched {
+			keep[row.Path] = true
+		}
+	}
+	for i := len(touched) - 1; skippedErr == nil && i >= 0; i-- {
+		row := touched[i]
 		info := ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID}
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = out.SkippedChildren
+		}
 		if _, err := w.rollbackPreparedAdd(cleanupCtx, info); err != nil {
 			cause = errors.Join(cause, err)
 			keep[row.Path] = true
@@ -691,10 +698,13 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 		if !keep[row.Path] {
 			continue
 		}
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			row.SkippedChildren = out.SkippedChildren
+		}
 		remaining.Worktrees = append(remaining.Worktrees, row)
 		delete(keep, row.Path)
 		if row.RepoName == domain.RootWorkspaceRepoName {
-			remaining.Root = ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID}
+			remaining.Root = ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID, SkippedChildren: out.SkippedChildren}
 		}
 	}
 	return remaining, cause
@@ -775,7 +785,11 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 		if baseSHA == "" {
 			baseSHA = wt.BaseSHA
 		}
-		err := w.Destroy(ctx, ports.WorkspaceInfo{Path: wt.Path, Branch: wt.Branch, BaseSHA: baseSHA, SessionID: wt.SessionID, ProjectID: wt.ProjectID, RepoPath: repoPath})
+		workspace := ports.WorkspaceInfo{Path: wt.Path, Branch: wt.Branch, BaseSHA: baseSHA, SessionID: wt.SessionID, ProjectID: wt.ProjectID, RepoPath: repoPath}
+		if wt.RepoName == domain.RootWorkspaceRepoName {
+			workspace.SkippedChildren = info.SkippedChildren
+		}
+		err := w.Destroy(ctx, workspace)
 		if errors.Is(err, ports.ErrWorkspaceDirty) {
 			return err
 		}
@@ -941,8 +955,14 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
 	// below whenever the move is not clearly safe.
-	if handled, err := w.discardWorktree(ctx, repo, path); handled {
+	if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
 		return reclaim, err
+	}
+	if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren); handled {
+		return reclaim, err
+	}
+	if len(info.SkippedChildren) > 0 && reclaim != ports.WorkspaceReclaimAlreadyAbsent {
+		return reclaim, errors.Errorf("gitworktree: could not safely move workspace %q with skipped children", path)
 	}
 	_, removeErr := w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
 	// The lift reads the registration's lock from porcelain output, which git

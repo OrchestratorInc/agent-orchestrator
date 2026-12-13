@@ -1035,7 +1035,7 @@ func gitRevision(ctx context.Context, root, rev string) (string, bool) {
 }
 
 func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceFiles, error) {
-	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	rows, err := s.workspaceProjectListingRows(ctx, rec, project)
 	if err != nil {
 		return WorkspaceFiles{}, errors.Errorf("list workspace project rows: %w", err)
 	}
@@ -1137,7 +1137,7 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 }
 
 func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, rel string, withCompare bool) (workspaceFileTarget, error) {
-	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	rows, err := s.workspaceProjectListingRows(ctx, rec, project)
 	if err != nil {
 		return workspaceFileTarget{}, errors.Errorf("list workspace project rows: %w", err)
 	}
@@ -1158,9 +1158,16 @@ func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec dom
 		}
 		return workspaceFileTarget{root: rec.Metadata.WorkspacePath, rel: rel, compare: compare, changes: changes}, nil
 	}
+	listing, err := workspaceProjectListingPrefixes(rec.Metadata.WorkspacePath, rows)
+	if err != nil {
+		return workspaceFileTarget{}, err
+	}
 	row, prefix, repoRel, ok := workspaceProjectFileTarget(rec.Metadata.WorkspacePath, rows, rel)
 	if !ok {
 		return workspaceFileTarget{}, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+	}
+	if _, available := listing.available[row.RepoName]; !available {
+		return workspaceFileTarget{}, ports.ErrWorkspaceRepoUnavailable
 	}
 	if !withCompare {
 		return workspaceFileTarget{root: row.WorktreePath, prefix: prefix, rel: repoRel}, nil
@@ -1404,6 +1411,42 @@ type workspaceListingPrefixes struct {
 	partial   bool
 }
 
+func (s *Service) workspaceProjectListingRows(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]domain.SessionWorktreeRecord, error) {
+	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	children, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(children) == 0 {
+		return rows, nil
+	}
+	rows = slices.Clone(rows)
+	if len(rows) == 0 {
+		rows = append(rows, domain.SessionWorktreeRecord{
+			RepoName: domain.RootWorkspaceRepoName, WorktreePath: rec.Metadata.WorkspacePath,
+			BaseSHA: rec.Metadata.DiffBaseSHA, BaseRef: rec.Metadata.DiffBaseRef,
+		})
+	}
+	known := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		known[row.RepoName] = true
+	}
+	for _, child := range children {
+		if child.GitStatus.WithDefault() != domain.GitStatusReady || known[child.Name] {
+			continue
+		}
+		childPath := filepath.Join(rec.Metadata.WorkspacePath, filepath.FromSlash(child.RelativePath))
+		if prefix, ok := workspaceProjectPrefix(rec.Metadata.WorkspacePath, childPath); !ok || prefix == "" {
+			return nil, errors.Errorf("invalid registered child path %q", child.RelativePath)
+		}
+		rows = append(rows, domain.SessionWorktreeRecord{RepoName: child.Name, WorktreePath: childPath, State: "unavailable"})
+	}
+	return rows, nil
+}
+
 // Keep all registered child prefixes excluded from the parent, even when a
 // linked worktree can no longer reach its owning repository.
 func workspaceProjectListingPrefixes(root string, rows []domain.SessionWorktreeRecord) (workspaceListingPrefixes, error) {
@@ -1411,7 +1454,7 @@ func workspaceProjectListingPrefixes(root string, rows []domain.SessionWorktreeR
 	listing := workspaceListingPrefixes{available: prefixes, children: nonEmptyWorkspacePrefixes(prefixes)}
 	for _, row := range rows {
 		prefix, ok := prefixes[row.RepoName]
-		if !ok || !workspaceRepoUnavailable(row.WorktreePath) {
+		if !ok || row.State != "unavailable" && !workspaceRepoUnavailable(row.WorktreePath) {
 			continue
 		}
 		if prefix == "" {

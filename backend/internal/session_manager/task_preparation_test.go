@@ -1134,3 +1134,90 @@ func TestFailedPreparationRollbackDoesNotLeaveRestartOrphans(t *testing.T) {
 	}
 	assertManagerBranchAbsent(t, root, prep.record.Metadata.Branch)
 }
+
+type slowPreparationWorkspace struct{ *fakeWorkspace }
+
+func (w *slowPreparationWorkspace) Create(_ context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	return ports.WorkspaceInfo{Path: "/ws/partial", Branch: cfg.Branch, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, context.Canceled
+}
+
+func (w *slowPreparationWorkspace) Destroy(ctx context.Context, _ ports.WorkspaceInfo) error {
+	time.Sleep(29 * time.Second)
+	return ctx.Err()
+}
+
+type slowPreparationStore struct{ *fakeStore }
+
+func (s *slowPreparationStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, path, repo string, now time.Time) (bool, error) {
+	time.Sleep(2 * time.Second)
+	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, path, repo, now)
+}
+
+func (s *slowPreparationStore) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return s.fakeStore.DeleteTaskPreparation(ctx, id)
+}
+
+func TestFailedPreparationDeletionGetsFreshContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, st, _, ws := newManager()
+		m.runBackground = func(work func()) { work() }
+		m.workspace = &slowPreparationWorkspace{ws}
+		m.store = &slowPreparationStore{st}
+		token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.taskPreparations[token].timer.Stop()
+		if _, exists := st.sessions[domain.SessionID(token)]; exists {
+			t.Fatal("successful slow rollback left a hidden preparation")
+		}
+	})
+}
+
+func TestOrdinarySpawnRetainsPartialWorkspaceOwnership(t *testing.T) {
+	m, st, _, base := newManager()
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	project.Path = t.TempDir()
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "missing", RelativePath: "missing", GitStatus: domain.GitStatusReady}}
+	root := t.TempDir()
+	note := filepath.Join(root, "missing", "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(note, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base.destroyErr = ports.ErrWorkspaceDirty
+	m.workspace = &partialProjectWorkspace{fakeWorkspace: base, partial: ports.WorkspaceProjectInfo{
+		Root: ports.WorkspaceInfo{Path: root, Branch: "ao/partial", SessionID: "mer-1", ProjectID: "mer"},
+		Worktrees: []ports.WorkspaceRepoInfo{{RepoName: domain.RootWorkspaceRepoName,
+			RepoPath: project.Path, Path: root, Branch: "ao/partial", SessionID: "mer-1", ProjectID: "mer"}},
+		SkippedChildren: map[string]string{"missing": filepath.Dir(note)},
+	}}
+	_, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode})
+	if !errors.Is(err, ErrWorkspaceCreate) {
+		t.Fatalf("spawn = %v", err)
+	}
+	rec, ok := st.sessions["mer-1"]
+	if !ok || rec.Metadata.WorkspacePath != root || !rec.IsTerminated || len(st.worktrees["mer-1"]) != 1 {
+		t.Fatalf("partial workspace lost cleanup ownership: %+v, rows=%v", rec, st.worktrees["mer-1"])
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep" {
+		t.Fatalf("partial workspace contents lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+		t.Fatal(err)
+	}
+	base.destroyErr = nil
+	if freed, err := m.Kill(context.Background(), "mer-1"); err != nil || !freed {
+		t.Fatalf("cleanup retry through the retained session = %v, %v", freed, err)
+	}
+	if base.lastDestroyInfo.SkippedChildren["missing"] != filepath.Dir(note) {
+		t.Fatal("cleanup retry lost the skipped-child ownership boundary")
+	}
+}

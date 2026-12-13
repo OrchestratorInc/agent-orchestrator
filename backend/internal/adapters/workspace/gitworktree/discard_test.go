@@ -665,3 +665,56 @@ func TestRepoTeardownLockCanonicalizesRepositoryPath(t *testing.T) {
 		t.Fatal("equivalent repository path did not acquire the released teardown lock")
 	}
 }
+
+func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/missing\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, repo, "add", ".gitignore")
+	runGit(t, git, repo, "commit", "-m", "ignore skipped child")
+	runGit(t, git, repo, "push", "origin", "HEAD:main")
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "race", Kind: domain.KindWorker, Branch: "ao/skipped-race",
+		FreshBranch: true, RootRepoPath: repo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(repo, "missing")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(info.Root.Path, "missing", "notes.txt")
+	actualRun := ws.run
+	lists := 0
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		if err == nil && strings.Contains(strings.Join(args, " "), "worktree list") {
+			lists++
+			if lists == 2 {
+				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(note, []byte("keep these notes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return out, err
+	}
+	err = ws.DestroyWorkspaceProject(context.Background(), info)
+	ws.waitForDiscards()
+	if lists < 2 {
+		t.Fatal("late writer did not run")
+	}
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("teardown after the late write = %v", err)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep these notes" {
+		t.Fatalf("late note lost: %q, %v", data, err)
+	}
+}

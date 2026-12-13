@@ -136,7 +136,9 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 			if ws.Path != "" {
 				m.clearProvisionedWorkspace(recordCtx, prep.record.ID, ws.Path)
 			}
-			_, recordErr := m.store.DeleteTaskPreparation(recordCtx, prep.record.ID)
+			deleteCtx, deleteCancel := spawnRollbackContext(ctx)
+			_, recordErr := m.store.DeleteTaskPreparation(deleteCtx, prep.record.ID)
+			deleteCancel()
 			err = errors.Join(err, recordErr)
 			ws = ports.WorkspaceInfo{}
 			workspaceProject = nil
@@ -440,6 +442,9 @@ func (m *Manager) destroyPreparedWorkspace(ctx context.Context, ws ports.Workspa
 			continue
 		}
 		info := workspaceInfoFromRepoInfo(row)
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = project.SkippedChildren
+		}
 		// CreationSHA fences branch deletion, but an unknown creation SHA must
 		// not disable Destroy's unregistered-nonempty directory guard.
 		info.BaseSHA = firstNonEmptyString(row.CreationSHA, row.BaseSHA)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -213,7 +214,7 @@ func TestWorkspaceIntegrationCreateRefusesOccupiedPathAndLeavesItUntouched(t *te
 			if !strings.Contains(err.Error(), path) {
 				t.Fatalf("create error = %v, want it to name %q", err, path)
 			}
-			if info != (ports.WorkspaceInfo{}) {
+			if !reflect.DeepEqual(info, ports.WorkspaceInfo{}) {
 				t.Fatalf("create info = %#v, want zero", info)
 			}
 			if data, err := os.ReadFile(kept); err != nil || string(data) != "keep me\n" {

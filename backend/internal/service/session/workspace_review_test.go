@@ -775,3 +775,24 @@ func TestScopedReadsKeepToTheirScopeWhenBaseHeadIndexAndWorktreeDiffer(t *testin
 		}
 	})
 }
+
+func TestWorkspaceVersionIncludesDegradedState(t *testing.T) {
+	for _, state := range []struct {
+		degraded bool
+		code     string
+	}{{true, "WORKSPACE_CHILD_REPO_UNAVAILABLE"}, {true, "OTHER_ERROR"}} {
+		files := WorkspaceFiles{SessionID: "ao-1", CompareBaseSHA: "base", CompareBaseRef: "main"}
+		manifest := WorkspaceManifest{SessionID: "ao-1", CompareBaseSHA: "base", CompareBaseRef: "main"}
+		before := finalizeWorkspaceFiles(files).WorkspaceVersion
+		files.Degraded, files.DegradedCode = state.degraded, state.code
+		manifest.Degraded, manifest.DegradedCode = state.degraded, state.code
+		after := finalizeWorkspaceFiles(files).WorkspaceVersion
+		if after == before || after != finalizeWorkspaceManifest(manifest).WorkspaceVersion {
+			t.Fatal("degraded state did not change the matching files and manifest versions")
+		}
+		files.DegradedCode = ""
+		if after == finalizeWorkspaceFiles(files).WorkspaceVersion {
+			t.Fatal("degraded code did not change the workspace version")
+		}
+	}
+}

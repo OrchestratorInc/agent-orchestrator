@@ -697,6 +697,7 @@ type WorkspaceInfo struct {
 	// conversation kept in the workspace (see hookutil.IsRestorableStateDir),
 	// which an archive keeps so a later restore can resume it.
 	ReleaseAgentState bool
+	SkippedChildren   map[string]string
 }
 
 // WorkspaceProjectConfig describes a multi-repo workspace session. RootRepoPath
@@ -755,8 +756,9 @@ type WorkspaceRepoInfo struct {
 	// BaseRef is the repository-default ref persisted with BaseSHA so comparisons
 	// can recompute a merge base after that default advances or the session is
 	// rebased. It can differ from the remote session ref used to seed the worktree.
-	BaseRef      string
-	SessionID    domain.SessionID
-	ProjectID    domain.ProjectID
-	RelativePath string
+	BaseRef         string
+	SessionID       domain.SessionID
+	ProjectID       domain.ProjectID
+	RelativePath    string
+	SkippedChildren map[string]string
 }

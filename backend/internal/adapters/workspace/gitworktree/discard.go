@@ -146,7 +146,7 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 // inconclusive probe routes there so git stays the authority on refusals and
 // their messages. A refusal discovered after the move restores the directory
 // first, because a refused teardown must leave the worktree exactly as it was.
-func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (bool, error) {
+func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skipped map[string]string) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive || locked {
 		return false, nil
@@ -154,6 +154,19 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	discarded, moved := w.discard(path)
 	if !moved {
 		return false, nil
+	}
+	movedSkipped := make(map[string]string, len(skipped))
+	for name, original := range skipped {
+		rel, err := filepath.Rel(path, original)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			w.undiscard(discarded, path)
+			return true, errors.Errorf("gitworktree: invalid skipped child path for %q: %q", name, original)
+		}
+		movedSkipped[name] = filepath.Join(discarded, rel)
+	}
+	if err := requireEmptySkippedChildPaths(discarded, movedSkipped); err != nil {
+		w.undiscard(discarded, path)
+		return true, err
 	}
 	// Dirtiness is judged AFTER the move, deliberately. Checking first and
 	// deleting afterwards leaves a window: teardown stops the agent and gates

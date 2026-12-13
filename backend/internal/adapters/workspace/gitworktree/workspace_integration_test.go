@@ -2065,6 +2065,9 @@ func TestWorkspaceIntegrationSkippedChildSurvivesRollback(t *testing.T) {
 			if data, err := os.ReadFile(saved); err != nil || string(data) != "keep these notes" {
 				t.Fatalf("skipped child files lost during rollback: %q, %v", data, err)
 			}
+			if len(info.Worktrees) != 2 {
+				t.Fatalf("rollback lost a healthy-child cleanup handle: %+v", info.Worktrees)
+			}
 			if len(info.Worktrees) == 0 || len(info.SkippedChildren) != 1 {
 				t.Fatalf("cleanup handles lost: %+v", info)
 			}

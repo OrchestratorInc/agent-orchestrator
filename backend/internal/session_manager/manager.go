@@ -2782,11 +2782,11 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		StartRef:         startRef,
 		Repos:            childRepos,
 	})
-	if err != nil && (cfg.TaskPreparation == "" || len(info.Worktrees) == 0) {
+	if err != nil && len(info.Worktrees) == 0 {
 		return ports.WorkspaceInfo{}, nil, err
 	}
 	persistCtx := ctx
-	if cfg.TaskPreparation != "" {
+	if cfg.TaskPreparation != "" || err != nil {
 		var cancel context.CancelFunc
 		persistCtx, cancel = spawnRollbackContext(ctx)
 		defer cancel()
@@ -6110,7 +6110,7 @@ func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return nil, false, err
 	}
-	if len(rows) <= 1 {
+	if len(rows) == 0 {
 		return nil, false, nil
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
@@ -6138,23 +6138,41 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 		repoPaths[repo.Name] = filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
 		relPaths[repo.Name] = repo.RelativePath
 	}
+	known := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		known[row.RepoName] = true
+	}
+	var skipped map[string]string
+	for _, child := range childRepos {
+		if child.GitStatus.WithDefault() == domain.GitStatusReady && !known[child.Name] {
+			if skipped == nil {
+				skipped = make(map[string]string)
+			}
+			skipped[child.Name] = filepath.Join(rec.Metadata.WorkspacePath, filepath.FromSlash(child.RelativePath))
+		}
+	}
 	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
 	for _, row := range rows {
 		repoPath := repoPaths[row.RepoName]
 		if repoPath == "" {
 			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry", row.RepoName)
 		}
+		var skippedChildren map[string]string
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			skippedChildren = skipped
+		}
 		out = append(out, ports.WorkspaceRepoInfo{
-			RepoName:     row.RepoName,
-			RepoPath:     repoPath,
-			Path:         row.WorktreePath,
-			Branch:       firstNonEmptyString(row.Branch, rec.Metadata.Branch),
-			BaseSHA:      row.BaseSHA,
-			BaseRef:      row.BaseRef,
-			CreationSHA:  row.CreationSHA,
-			SessionID:    rec.ID,
-			ProjectID:    rec.ProjectID,
-			RelativePath: relPaths[row.RepoName],
+			SkippedChildren: skippedChildren,
+			RepoName:        row.RepoName,
+			RepoPath:        repoPath,
+			Path:            row.WorktreePath,
+			Branch:          firstNonEmptyString(row.Branch, rec.Metadata.Branch),
+			BaseSHA:         row.BaseSHA,
+			BaseRef:         row.BaseRef,
+			CreationSHA:     row.CreationSHA,
+			SessionID:       rec.ID,
+			ProjectID:       rec.ProjectID,
+			RelativePath:    relPaths[row.RepoName],
 		})
 	}
 	return out, nil
@@ -9341,12 +9359,13 @@ func workspaceInfo(rec domain.SessionRecord) ports.WorkspaceInfo {
 
 func workspaceInfoFromRepoInfo(info ports.WorkspaceRepoInfo) ports.WorkspaceInfo {
 	return ports.WorkspaceInfo{
-		Path:      info.Path,
-		Branch:    info.Branch,
-		BaseRef:   info.BaseRef,
-		SessionID: info.SessionID,
-		ProjectID: info.ProjectID,
-		RepoPath:  info.RepoPath,
+		Path:            info.Path,
+		Branch:          info.Branch,
+		BaseRef:         info.BaseRef,
+		SessionID:       info.SessionID,
+		ProjectID:       info.ProjectID,
+		RepoPath:        info.RepoPath,
+		SkippedChildren: info.SkippedChildren,
 	}
 }
 

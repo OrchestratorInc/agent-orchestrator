@@ -112,7 +112,7 @@ func (s *Service) gitWorkspaceManifest(
 }
 
 func (s *Service) workspaceProjectManifest(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceManifest, error) {
-	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	rows, err := s.workspaceProjectListingRows(ctx, rec, project)
 	if err != nil {
 		return WorkspaceManifest{}, errors.Errorf("list workspace project rows: %w", err)
 	}

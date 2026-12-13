@@ -74,7 +74,7 @@ func (s *Service) workspacePathSources(ctx context.Context, id domain.SessionID)
 	}
 	var rows []domain.SessionWorktreeRecord
 	if projectKind == domain.ProjectKindWorkspace {
-		rows, err = s.store.ListSessionWorktrees(ctx, rec.ID)
+		rows, err = s.workspaceProjectListingRows(ctx, rec, project)
 		if err != nil {
 			return domain.SessionRecord{}, nil, false, errors.Errorf("list workspace project rows: %w", err)
 		}

@@ -341,3 +341,55 @@ func TestWorkspaceRepoUnavailablePreservesUnreadableGitFile(t *testing.T) {
 		t.Fatal("unreadable .git file classified as missing")
 	}
 }
+
+func TestWorkspaceListingsIncludeSkippedRegisteredChildren(t *testing.T) {
+	root := newWorkspaceRepo(t)
+	child := workspaceChildRepo(t, root, "healthy", "package healthy\n")
+	writeWorkspaceFile(t, root, "missing/notes.txt", "keep\n")
+	st := newFakeStore()
+	st.projects["ws"] = domain.ProjectRecord{ID: "ws", Kind: domain.ProjectKindWorkspace}
+	st.sessions["ws-1"] = domain.SessionRecord{ID: "ws-1", ProjectID: "ws", Metadata: domain.SessionMetadata{WorkspacePath: root}}
+	st.worktrees["ws-1"] = []domain.SessionWorktreeRecord{
+		{RepoName: domain.RootWorkspaceRepoName, WorktreePath: root},
+		{RepoName: "healthy", WorktreePath: child},
+	}
+	store := &workspaceClaimStore{fakeStore: st, repos: []domain.WorkspaceRepoRecord{
+		{Name: "missing", RelativePath: "missing", GitStatus: domain.GitStatusReady},
+		{Name: "healthy", RelativePath: "healthy", GitStatus: domain.GitStatusReady},
+	}}
+	svc := &Service{store: store}
+	ctx := context.Background()
+	files, err := svc.ListWorkspaceFiles(ctx, "ws-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !files.Degraded || files.DegradedCode != workspaceChildRepoUnavailable {
+		t.Fatalf("missing skipped-child warning: %+v", files)
+	}
+	manifest, err := svc.GetWorkspaceManifest(ctx, "ws-1")
+	if err != nil || !manifest.Degraded || manifest.DegradedCode != workspaceChildRepoUnavailable {
+		t.Fatalf("manifest = %+v, %v", manifest, err)
+	}
+	paths, err := svc.ListWorkspaceFilePaths(ctx, "ws-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(paths.Paths, "missing/notes.txt") {
+		t.Fatal("skipped-child note was adopted by the root inventory")
+	}
+	tree, err := svc.ListWorkspaceTree(ctx, "ws-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range tree.Entries {
+		if entry.Path == "missing" {
+			t.Fatal("skipped child was exposed as a root directory")
+		}
+	}
+	if _, err := svc.ListWorkspaceTree(ctx, "ws-1", "missing"); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		t.Fatalf("direct skipped-child tree = %v", err)
+	}
+	if _, err := svc.GetWorkspaceFile(ctx, "ws-1", "missing/notes.txt", ""); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		t.Fatalf("direct skipped-child file = %v", err)
+	}
+}

@@ -154,7 +154,7 @@ func finalizeWorkspaceFiles(files WorkspaceFiles) WorkspaceFiles {
 			file.FileFingerprint = summaryFingerprint(*file)
 		}
 	}
-	parts := []string{string(files.SessionID), files.CompareBaseSHA, files.CompareBaseRef, string(files.CompareMode), strconv.FormatBool(files.Truncated)}
+	parts := []string{string(files.SessionID), files.CompareBaseSHA, files.CompareBaseRef, string(files.CompareMode), strconv.FormatBool(files.Truncated), strconv.FormatBool(files.Degraded), files.DegradedCode}
 	for _, file := range files.Files {
 		if file.Status != WorkspaceFileUnmodified {
 			parts = append(parts, file.FileFingerprint)
@@ -181,7 +181,7 @@ func finalizeWorkspaceManifest(manifest WorkspaceManifest) WorkspaceManifest {
 			(*section)[i].FileFingerprint = summaryFingerprint((*section)[i])
 		}
 	}
-	parts := []string{string(manifest.SessionID), manifest.CompareBaseSHA, manifest.CompareBaseRef, string(manifest.CompareMode), strconv.FormatBool(manifest.Truncated)}
+	parts := []string{string(manifest.SessionID), manifest.CompareBaseSHA, manifest.CompareBaseRef, string(manifest.CompareMode), strconv.FormatBool(manifest.Truncated), strconv.FormatBool(manifest.Degraded), manifest.DegradedCode}
 	for _, file := range manifest.Files {
 		parts = append(parts, file.FileFingerprint)
 	}
