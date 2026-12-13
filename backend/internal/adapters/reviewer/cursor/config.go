@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +13,7 @@ import (
 
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -76,12 +75,12 @@ func installReviewerConfig(ctx context.Context, inv ports.ReviewInvocation) erro
 		return errors.New("cursor reviewer: Orchestrator data directory is required")
 	}
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		return fmt.Errorf("cursor reviewer: create profile: %w", err)
+		return errors.Errorf("cursor reviewer: create profile: %w", err)
 	}
 
 	authInfo, err := hostCursorAuthInfo()
 	if err != nil {
-		return fmt.Errorf("cursor reviewer: read host auth info: %w", err)
+		return errors.Errorf("cursor reviewer: read host auth info: %w", err)
 	}
 	config := reviewerConfig{
 		Version:  1,
@@ -93,12 +92,12 @@ func installReviewerConfig(ctx context.Context, inv ports.ReviewInvocation) erro
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
-		return fmt.Errorf("cursor reviewer: encode configuration: %w", err)
+		return errors.Errorf("cursor reviewer: encode configuration: %w", err)
 	}
 	data = append(data, '\n')
 	configPath := filepath.Join(profileDir, cursorConfigFileName)
 	if err := hookutil.AtomicWriteFile(configPath, data, 0o600); err != nil {
-		return fmt.Errorf("cursor reviewer: write configuration: %w", err)
+		return errors.Errorf("cursor reviewer: write configuration: %w", err)
 	}
 	return nil
 }
@@ -221,16 +220,16 @@ func execMCPServerDisable(ctx context.Context, inv ports.ReviewInvocation, ids [
 	}
 	binary, err := workeragent.ResolveCursorBinary(ctx)
 	if err != nil {
-		return fmt.Errorf("cursor reviewer: resolve cursor binary: %w", err)
+		return errors.Errorf("cursor reviewer: resolve cursor binary: %w", err)
 	}
 	for _, id := range ids {
 		cmd := mcpDisableCommand(ctx, binary, id, inv.WorkspacePath, profileDir)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			detail := strings.Join(strings.Fields(string(out)), " ")
 			if detail != "" {
-				return fmt.Errorf("cursor reviewer: disable MCP server %q: %w: %s", id, err, detail)
+				return errors.Errorf("cursor reviewer: disable MCP server %q: %w: %s", id, err, detail)
 			}
-			return fmt.Errorf("cursor reviewer: disable MCP server %q: %w", id, err)
+			return errors.Errorf("cursor reviewer: disable MCP server %q: %w", id, err)
 		}
 	}
 	return nil
@@ -251,9 +250,9 @@ func validateMCPServerIDs(ids []string) error {
 	for _, id := range ids {
 		switch {
 		case strings.TrimSpace(id) == "":
-			return fmt.Errorf("cursor reviewer: refuse to disable MCP server %q: empty identifiers cannot name a server; remove it from .cursor/mcp.json to review this workspace", id)
+			return errors.Errorf("cursor reviewer: refuse to disable MCP server %q: empty identifiers cannot name a server; remove it from .cursor/mcp.json to review this workspace", id)
 		case strings.HasPrefix(id, "-"):
-			return fmt.Errorf("cursor reviewer: refuse to disable MCP server %q: identifiers starting with '-' would be parsed as cursor-agent options instead of the server id; rename or remove it from .cursor/mcp.json to review this workspace", id)
+			return errors.Errorf("cursor reviewer: refuse to disable MCP server %q: identifiers starting with '-' would be parsed as cursor-agent options instead of the server id; rename or remove it from .cursor/mcp.json to review this workspace", id)
 		}
 	}
 	return nil
@@ -302,7 +301,7 @@ func reviewerMCPConfigIDs(workspacePath string) ([]string, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("cursor reviewer: read MCP config %s: %w", path, err)
+			return nil, errors.Errorf("cursor reviewer: read MCP config %s: %w", path, err)
 		}
 		if strings.TrimSpace(string(data)) == "" {
 			continue
@@ -311,7 +310,7 @@ func reviewerMCPConfigIDs(workspacePath string) ([]string, error) {
 			MCPServers map[string]json.RawMessage `json:"mcpServers"`
 		}
 		if err := json.Unmarshal(data, &config); err != nil {
-			return nil, fmt.Errorf("cursor reviewer: parse MCP config %s: %w", path, err)
+			return nil, errors.Errorf("cursor reviewer: parse MCP config %s: %w", path, err)
 		}
 		fileIDs := make([]string, 0, len(config.MCPServers))
 		for id := range config.MCPServers {

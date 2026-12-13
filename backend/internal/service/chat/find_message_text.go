@@ -10,6 +10,9 @@ import (
 )
 
 var findAttachmentSuffix = regexp.MustCompile(`(?:\n\n|^)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$`)
+
+const findReferenceBlocksPerMessage = 2
+
 var findStagedPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var findInlineImage = regexp.MustCompile(`\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?i:png|jpe?g|gif|webp|bmp)`)
 
@@ -97,7 +100,11 @@ func findMessageText(message domain.ConversationMessage) string {
 			source = source[:index]
 		}
 	}
-	if match := findAttachmentSuffix.FindStringSubmatchIndex(source); match != nil {
+	for block := 0; block < findReferenceBlocksPerMessage; block++ {
+		match := findAttachmentSuffix.FindStringSubmatchIndex(source)
+		if match == nil {
+			break
+		}
 		valid := true
 		for _, line := range strings.Split(strings.TrimRight(source[match[2]:match[3]], "\n"), "\n") {
 			if !findStagedPath.MatchString(strings.TrimPrefix(line, "- ")) {
@@ -105,9 +112,10 @@ func findMessageText(message domain.ConversationMessage) string {
 				break
 			}
 		}
-		if valid {
-			source = source[:match[0]]
+		if !valid {
+			break
 		}
+		source = source[:match[0]]
 	}
 	// Inline image paths are removed per block by FindUserBlocks, which knows
 	// which ones the bubble draws as image chips and which it shows as code.

@@ -54,10 +54,11 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	task: "background_tasks",
 	computerUse: "computer_use",
 	pr: "pr",
+	pullRequests: "pull_requests",
 };
 
 /** The kinds of panel the inspector can show. */
-export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr";
+export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
 export type InspectorView = InspectorPanel | `pr:${string}`;
 
@@ -247,6 +248,7 @@ export function SessionInspectorShellView({
 	onTabDragStart,
 	onViewChange,
 	prView,
+	pullRequestsView,
 	reviewsView,
 	summaryView,
 	tabStripRef,
@@ -257,6 +259,7 @@ export function SessionInspectorShellView({
 	activeView: InspectorView;
 	ariaLabel: string;
 	artifactsView?: ReactNode;
+	pullRequestsView?: ReactNode;
 	browserPoppedOut: boolean;
 	browserView?: ReactNode;
 	closeTabLabel?: (label: string) => string;
@@ -391,7 +394,7 @@ export function SessionInspectorShellView({
 												aria-selected={selected}
 												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 												className={cn(
-													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
+													"inline-flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
 												)}
 												onClick={() => onViewChange(tab.id)}
@@ -435,7 +438,7 @@ export function SessionInspectorShellView({
 													<button
 														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
 														className={cn(
-															"relative isolate grid size-icon-md cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
+															"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
 															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
 														)}
 														data-testid={`inspector-close-tab-${tab.id}`}
@@ -493,7 +496,7 @@ export function SessionInspectorShellView({
 									const addTab = (
 									<button
 										aria-label={resolvedAddTabLabel}
-										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
+										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
 										data-testid="inspector-add-tab"
 										title={resolvedAddTabLabel}
 										type="button"
@@ -589,11 +592,11 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
 					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
+					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests") && "p-0 overflow-hidden",
 					activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
@@ -614,6 +617,7 @@ export function SessionInspectorShellView({
 				{activeView === "task" ? taskView : null}
 				{activeView === "computerUse" ? computerUseView : null}
 				{activeKind === "pr" ? prView : null}
+				{activeView === "pullRequests" ? pullRequestsView : null}
 			</div>
 		</aside>
 	);
@@ -1783,7 +1787,7 @@ function InlineCommentRow({
 		<div className="relative flex min-w-0 flex-col gap-1.5 py-2.5 text-xs">
 			<div
 				{...(canExpand ? { "aria-expanded": expanded, role: "button", tabIndex: 0 } : {})}
-				className={cn("w-full min-w-0 rounded-md py-1 text-left transition-colors", canExpand && "cursor-pointer hover:bg-interactive-hover/20")}
+				className={cn("w-full min-w-0 rounded-md py-1 text-left transition-colors", canExpand && "hover:bg-interactive-hover/20")}
 				onClick={canExpand ? () => setExpanded((current) => !current) : undefined}
 				onKeyDown={canExpand ? (event) => {
 					if (event.key === "Enter" || event.key === " ") {

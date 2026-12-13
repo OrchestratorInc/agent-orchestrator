@@ -197,7 +197,7 @@ export function TopUpDialog({ open, onOpenChange, offer, buy }: {
 					</p>
 					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 					<DialogFooter>
-						<Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
+						<Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
 						<Button type="submit" size="sm" disabled={!valid || pending}>
 							{pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
 							{t("settings.credits.continueToPayment")}

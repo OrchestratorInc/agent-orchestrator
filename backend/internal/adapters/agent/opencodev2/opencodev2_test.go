@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -410,7 +411,7 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
 			out = append(out, arg)
 		}
 	}
@@ -418,4 +419,9 @@ func withoutDataHome(cmd []string) []string {
 		out = out[1:]
 	}
 	return out
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/opencodev2")
 }

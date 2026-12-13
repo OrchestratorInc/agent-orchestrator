@@ -9,9 +9,11 @@ const h = vi.hoisted(() => ({
 		models: Array<{ id: string; label: string; isDefault?: boolean }>;
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
+		source?: string;
 	} | undefined,
+	fail: undefined as string | undefined,
 }));
-afterEach(() => { h.catalog = undefined; });
+afterEach(() => { h.catalog = undefined; h.fail = undefined; });
 
 const update = vi.fn(async () => undefined);
 vi.mock("../../../hooks/useSettings", () => ({
@@ -29,13 +31,16 @@ vi.mock("../../../hooks/useAgentEndpoint", () => ({
 vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: () => ({
 		queryKey: ["agent-models", "cursor"],
-		queryFn: async () => h.catalog ?? ({
+		queryFn: async () => {
+			if (h.fail) throw new Error(h.fail);
+			return h.catalog ?? ({
 			models: [
 				{ id: "claude-opus-4-8-high", label: "Claude Opus 4.8 High", isDefault: true },
 				{ id: "claude-opus-4-8-thinking-high", label: "Claude Opus 4.8 High Thinking" },
 				{ id: "gpt-5.5-high", label: "GPT-5.5 High" },
 			],
-		}),
+		});
+		},
 	}),
 }));
 
@@ -104,5 +109,141 @@ describe("HarnessModelsPanel", () => {
 		);
 		expect(await screen.findByRole("switch", { name: /GPT-5.4/ })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /the default model$/ })).not.toBeInTheDocument();
+	});
+
+	const unlistedEndpoint = (model?: string, models?: string[]) => ({ configured: true, hasApiKey: true, baseUrl: "https://gateway.example.com", authStyles: ["bearer" as const], defaultAuthStyle: "bearer" as const, supportsModel: true, model, models });
+	const renderUnlisted = (customEndpoint: ReturnType<typeof unlistedEndpoint>) => render(
+		<QueryClientProvider client={new QueryClient()}>
+			<HarnessModelsPanel agentId="claude-code" hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={customEndpoint} />
+		</QueryClientProvider>,
+	);
+
+	it("adds a model ID to an endpoint that lists none, saving the whole list", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		expect(await screen.findByText("This endpoint doesn't list its models. Add the model IDs from your provider's docs.")).toBeInTheDocument();
+		const field = screen.getByLabelText("Add a model ID");
+		const add = screen.getByRole("button", { name: "Add" });
+		expect(add).toBeDisabled();
+		// Model IDs are one word: spaces and commas never reach the field.
+		await userEvent.type(field, " gateway tiny, ");
+		expect(field).toHaveValue("gatewaytiny");
+		await userEvent.click(add);
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large", "gateway-small", "gatewaytiny"] }, "host-a"));
+	});
+
+	it("does not add a model ID the endpoint already has", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		await userEvent.type(await screen.findByLabelText("Add a model ID"), "gateway-large");
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+	});
+
+	it("removes an added model but never the default", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		const remove = await screen.findByRole("button", { name: "Remove gateway-small" });
+		expect(screen.queryByRole("button", { name: "Remove gateway-large" })).not.toBeInTheDocument();
+		await userEvent.click(remove);
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large"] }, "host-a"));
+	});
+
+	it("keeps the previous default when another added model becomes the default", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		await userEvent.click(await screen.findByRole("button", { name: "Make gateway-small the default model" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", model: "gateway-small", models: ["gateway-large", "gateway-small"] }, "host-a"));
+	});
+
+	it("asks for a model ID instead of reporting no models when the endpoint has none yet", async () => {
+		h.catalog = { models: [] };
+		renderUnlisted(unlistedEndpoint());
+		expect(await screen.findByLabelText("Add a model ID")).toBeInTheDocument();
+		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
+	});
+
+	it("builds the next change on the list the last save returned", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		endpoint.set.mockResolvedValueOnce({ model: "gateway-large", models: ["gateway-small"] });
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "gateway-small");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(field).toHaveValue(""));
+		// The mocked refresh changes nothing, as a failed one would.
+		await userEvent.type(field, "gateway-tiny");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenLastCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large", "gateway-small", "gateway-tiny"] }, "host-a"));
+	});
+
+	it("lists a saved model ID the catalog does not show yet, to make it the default or remove it", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		endpoint.set.mockResolvedValueOnce({ model: "gateway-large", models: ["gateway-small"] });
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "gateway-small");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		// The mocked refresh changes nothing, as a failed one would.
+		expect(await screen.findByRole("button", { name: "Make gateway-small the default model" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove gateway-small" })).toBeInTheDocument();
+	});
+
+	it("shows a failed model lookup instead of reporting a missing listing", async () => {
+		h.fail = "connection refused";
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<HarnessModelsPanel agentId="claude-code" hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={unlistedEndpoint("gateway-large")} />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent("connection refused");
+		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
+	});
+
+	it("keeps an agent's pending save across a switch to another agent", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		let finishFirst: (value: object) => void = () => {};
+		endpoint.set.mockImplementationOnce(() => new Promise<object>((resolve) => { finishFirst = resolve; }));
+		const client = new QueryClient();
+		const customEndpoint = unlistedEndpoint("gateway-large");
+		const panel = (agentId: "claude-code" | "codex") => <QueryClientProvider client={client}>
+			<HarnessModelsPanel agentId={agentId} hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={customEndpoint} />
+		</QueryClientProvider>;
+		const { rerender } = render(panel("claude-code"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "claude-added");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		// Codex saves and finishes while Claude Code's save is still running.
+		rerender(panel("codex"));
+		await userEvent.type(screen.getByLabelText("Add a model ID"), "codex-added");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toHaveValue(""));
+		// Back on Claude Code, its own save still blocks the next edit.
+		rerender(panel("claude-code"));
+		expect(screen.getByLabelText("Add a model ID")).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+		finishFirst({});
+		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toBeEnabled());
+		await userEvent.type(screen.getByLabelText("Add a model ID"), "claude-next");
+		expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+	});
+
+	it("offers no model ID entry when the endpoint lists its models", async () => {
+		h.catalog = { source: "provider", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		expect(await screen.findByRole("button", { name: "Make gateway-small the default model" })).toBeInTheDocument();
+		expect(screen.queryByLabelText("Add a model ID")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
 	});
 });

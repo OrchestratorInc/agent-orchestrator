@@ -45,7 +45,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// The effort has its slider; everything else the provider offers is listed
 	// under the models, or Android would have no way to reach it.
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? []);
+	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 

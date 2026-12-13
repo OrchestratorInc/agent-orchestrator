@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -128,7 +129,7 @@ func (p *Provider) AuthenticatedIdentity(ctx context.Context) (ports.SCMIdentity
 		Type  string `json:"type"`
 	}
 	if err := json.Unmarshal(resp.Body, &user); err != nil {
-		return ports.SCMIdentity{}, fmt.Errorf("github scm: decode authenticated user: %w", err)
+		return ports.SCMIdentity{}, errors.Errorf("github scm: decode authenticated user: %w", err)
 	}
 	p.identity = ports.SCMIdentity{
 		Login: strings.TrimSpace(user.Login),
@@ -208,7 +209,7 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 
 func scmObserveError(err error) error {
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
 	}
 	return err
 }
@@ -239,7 +240,7 @@ func (p *Provider) fetchRESTPull(ctx context.Context, owner, repo string, number
 	}
 	var pull restPull
 	if err := json.Unmarshal(resp.Body, &pull); err != nil {
-		return restPull{}, fmt.Errorf("github scm: decode pull: %w", err)
+		return restPull{}, errors.Errorf("github scm: decode pull: %w", err)
 	}
 	return pull, nil
 }
@@ -260,7 +261,7 @@ const graphQLCheckContextLimit = 100
 // checkRunFields is the CheckRun selection every rollup query uses. The
 // workflow database ID and run number/attempt identify reruns of the same job
 // (see latestCheckRuns). Suite IDs keep cancellation evidence within one run.
-const checkRunFields = `name status conclusion detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
+const checkRunFields = `name status conclusion completedAt detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
 
 // prObservationQuery is the GraphQL query (derived from PR #28, credited
 // to @whoisasx) that pulls everything we need in one round trip:
@@ -322,7 +323,7 @@ func (p *Provider) fetchGraphQL(ctx context.Context, owner, repo string, number 
 	repoData, _ := data["repository"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, fmt.Errorf("%w: pull request not found in graphql response", ErrNotFound)
+		return nil, errors.Errorf("%w: pull request not found in graphql response", ErrNotFound)
 	}
 	return pr, nil
 }
@@ -809,11 +810,11 @@ func isFailingCheckStatus(s domain.PRCheckStatus) bool {
 // other "PR isn't on GitHub" outcome).
 func parsePRURL(prURL string) (string, string, int, error) {
 	if prURL == "" {
-		return "", "", 0, fmt.Errorf("%w: empty PR url", ErrNotFound)
+		return "", "", 0, errors.Errorf("%w: empty PR url", ErrNotFound)
 	}
 	u, err := url.Parse(prURL)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("%w: parse url: %w", ErrNotFound, err)
+		return "", "", 0, errors.Errorf("%w: parse url: %w", ErrNotFound, err)
 	}
 	host := strings.ToLower(u.Host)
 	// Accept github.com (web) and api.github.com (REST/GraphQL). GitHub
@@ -829,7 +830,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 	case strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".ghe.io"):
 		// enterprise
 	default:
-		return "", "", 0, fmt.Errorf("%w: host %q is not a github host", ErrNotFound, host)
+		return "", "", 0, errors.Errorf("%w: host %q is not a github host", ErrNotFound, host)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	// Web form: /owner/repo/pull/123
@@ -837,7 +838,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[0], parts[1]
 		n, err := strconv.Atoi(parts[3])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
 		}
 		return owner, repo, n, nil
 	}
@@ -846,11 +847,11 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[1], parts[2]
 		n, err := strconv.Atoi(parts[4])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
 		}
 		return owner, repo, n, nil
 	}
-	return "", "", 0, fmt.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
+	return "", "", 0, errors.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
 }
 
 func repoPath(owner, repo string, elems ...string) string {

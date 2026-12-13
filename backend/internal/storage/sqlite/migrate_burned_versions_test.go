@@ -290,6 +290,7 @@ var shippedMigrations = map[int64]string{
 	20261119090000000: "20261119090000000_allow_mastra_code_harness.sql",
 	20261119200201916: "20261119200201916_session_pr_footer_choice.sql",
 	20261121120000000: "20261121120000000_pr_merge_queue.sql",
+	20261107222615402: "20261107222615402_session_transfers.sql",
 	20261123085539604: "20261123085539604_conversation_queue_hold.sql",
 	20261123090620327: "20261123090620327_automation_scratchpad_project.sql",
 	20261123180000000: "20261123180000000_browser_approval_notifications.sql",
@@ -330,7 +331,13 @@ var shippedMigrations = map[int64]string{
 	20261205125655954: "20261205125655954_automation_run_manual.sql",
 	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
 	20261206130229175: "20261206130229175_sessions_cdc_preserved_updated_at.sql",
+	20261208094931183: "20261208094931183_session_owner.sql",
+	20261208095001276: "20261208095001276_report_target_session.sql",
 	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
+	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
+	20261209221500000: "20261209221500000_app_settings_claude_in_chrome.sql",
+	20261210221132980: "20261210221132980_session_subagents.sql",
+	20261213094616272: "20261213094616272_automation_owner.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

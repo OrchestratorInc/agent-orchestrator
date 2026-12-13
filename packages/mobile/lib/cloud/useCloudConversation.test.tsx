@@ -4,6 +4,7 @@ import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
+import { cachedAgentCatalog } from "./modelCatalog";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
@@ -61,6 +62,7 @@ function cloud(newest = 450) {
 		listChatEvents,
 		getSession: vi.fn(async () => ({ session: SESSION })),
 		touchPresence: vi.fn(async () => undefined),
+		listAgentModels: vi.fn(async () => ({ models: [] })),
 	} as unknown as CloudClient & { listChatEvents: typeof listChatEvents };
 }
 
@@ -575,11 +577,11 @@ describe("a shared session's owner-set settings", () => {
 	// not its agent's), so an Opus pick went out with the new agent's messages.
 	it("offers only the running agent's models across a switch", async () => {
 		const model = (id: string) => ({ id, displayName: id, default: true });
-		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"] };
+		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"], agy: ["gemini-4-neon-high", "gemini-4-neon-low"], cursor: ["auto"] };
 		let running = "claude-code";
 		const client = Object.assign(cloud(), {
-			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model) })),
-			listAgentModels: vi.fn(async (_org: string, agent: string) => ({ models: (catalogs[agent] ?? []).map(model) })),
+			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model), accountListed: running === "agy" })),
+			listAgentModels: vi.fn(async (_org: string, agent: string) => ({ models: (catalogs[agent] ?? []).map(model), source: "release" })),
 		});
 		const switchTo = async (harness: string) => {
 			running = harness;
@@ -595,6 +597,12 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.models.map((item) => item.id)).toEqual(["gpt-5.5"]);
 		await switchTo("opencode");
 		expect(chat.models).toEqual([]);
+		await switchTo("cursor");
+		expect(chat.models.map((item) => item.id)).toEqual(["auto"]);
+		await switchTo("agy");
+		expect(chat.models.map((item) => item.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
+		expect(client.listChatModels).toHaveBeenCalledTimes(3);
+		expect(cachedAgentCatalog("org", "agy")).toBeUndefined();
 	});
 
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
