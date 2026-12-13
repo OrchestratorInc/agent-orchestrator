@@ -191,7 +191,7 @@ export function toWorkspaceSession(
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
 		chatProviderPreserved: session.chatProviderPreserved,
 		needsResume: session.needsResume,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -307,7 +307,7 @@ function toLocalWorkspaceSession(
 		workspaceCleanup: session.workspaceCleanup,
 		needsResume: session.needsResume,
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -378,6 +378,9 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			name: project.name,
 			kind,
 			path: project.path,
+			repoKey: project.repoKey || undefined,
+			intakeMovePending: project.intakeMovePending,
+			repo: project.repo || undefined,
 			folderMissing: project.folderMissing,
 			autoSpawnPauses: project.autoSpawnPauses,
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
@@ -425,16 +428,22 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	const sessions = await Promise.all((data?.sessions ?? []).map(async (session) => ({
+	const listed = data?.sessions ?? [];
+	const raw = listed.flatMap((session) =>
+		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
+	);
+	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	let next = 0;
+	const sessions = listed.map((session) => ({
 		...session,
-		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
+		artifactFiles: (session.artifactFiles ?? []).map((artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			rawUrl: artifact.rawUrl ? proxied[next++] : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
-		}))),
-	})));
+		})),
+	}));
 	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
 }
 
@@ -450,6 +459,9 @@ function toRemoteWorkspaces(
 		name: project.name,
 		kind: toProjectKind(project.kind),
 		path: project.path,
+		repoKey: project.repoKey || undefined,
+		intakeMovePending: project.intakeMovePending,
+		repo: project.repo || undefined,
 		folderMissing: project.folderMissing,
 		autoSpawnPauses: project.autoSpawnPauses,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,

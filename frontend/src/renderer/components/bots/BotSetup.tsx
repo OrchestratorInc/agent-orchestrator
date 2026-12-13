@@ -38,7 +38,7 @@ function LetterBadge({ letter, color, picked, children }: { letter?: string; col
 			aria-hidden="true"
 			className={cn(
 				"flex size-[1.375rem] shrink-0 items-center justify-center rounded-md text-caption font-semibold",
-				picked ? "text-neutral-950" : "text-muted-foreground ring-1 ring-inset ring-foreground/10",
+				picked ? "text-(color:--account-badge-foreground)" : "text-muted-foreground ring-1 ring-inset ring-foreground/10",
 			)}
 			style={picked ? { backgroundColor: botColorVar(color) } : undefined}
 		>

@@ -32,6 +32,9 @@ func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, t
 func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
+	return nil
+}
 
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
@@ -362,5 +365,21 @@ func TestClaudeInChromeModeIgnoresAReadOlderThanASave(t *testing.T) {
 	store.mu.Unlock()
 	if got := svc.ClaudeInChromeMode(ctx); got != domain.ClaudeInChromeOff {
 		t.Fatalf("mode after failed read = %q, want the saved off", got)
+	}
+}
+
+func TestSetArchiveOnMergeTellsTheObserverOnlyWhenTurnedOn(t *testing.T) {
+	ctx := context.Background()
+	svc := New(&hibernationSettingsStore{}, nil, Offering{}, nil)
+	turnedOn := 0
+	svc.SetArchiveOnMergeObserver(func() { turnedOn++ })
+	if _, err := svc.SetArchiveOnMerge(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetArchiveOnMerge(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if turnedOn != 1 {
+		t.Fatalf("observer calls = %d, want 1 (on only)", turnedOn)
 	}
 }

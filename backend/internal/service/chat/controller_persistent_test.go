@@ -196,6 +196,48 @@ func TestPersistentCompletionIsAcknowledgedBeforeQueuedTurnDispatch(t *testing.T
 	}
 }
 
+type failingConfigOptionsNoteStore struct{ chatsvc.Store }
+
+func (failingConfigOptionsNoteStore) NoteConfigOptionsChanged(context.Context, string, time.Time) error {
+	return errors.New("injected revision write failure")
+}
+
+func TestPersistentProjectionContinuesPastFailedConfigOptionsNote(t *testing.T) {
+	acknowledged := make(chan string, 4)
+	conv := &receiptConversation{
+		terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()},
+		ack:                     func(id string) error { acknowledged <- id; return nil },
+	}
+	h := newHarnessWithConversationAndStore(t, conv, func(st *sqlite.Store) chatsvc.Store {
+		return failingConfigOptionsNoteStore{Store: st}
+	})
+	turn, err := h.ctrl.Send(context.Background(), ports.ChatUserMessage{Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventConfigOptions, ProviderEventID: "options"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, ProviderEventID: "completion", TurnState: domain.TurnStateCompleted},
+	)
+	for _, want := range []string{"options", "completion"} {
+		select {
+		case got := <-acknowledged:
+			if got != want {
+				t.Fatalf("ack %q, want %q", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing ack %s: a failed refresh hint stopped projection", want)
+		}
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+	})
+	if conv.terminated.Load() {
+		t.Fatal("a failed refresh hint destroyed the provider")
+	}
+}
+
 func TestProviderPreservationReportRequiresLiveController(t *testing.T) {
 	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
 	h := newHarnessWithConversation(t, provider)
