@@ -41,7 +41,8 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 	const retryOffered = features.includes(TURN_RETRY_FEATURE) && !disabled && Boolean(orgId);
 	const rerunOffered = features.includes(MESSAGE_RERUN_FEATURE) && Boolean(orgId);
 	const compactOffered = features.includes(CHAT_COMPACT_FEATURE) && !disabled && Boolean(orgId);
-	// The branches are read again whenever another one is shown.
+	// The branches are read again whenever another one is shown, and stay unknown until that read answers:
+	// the previous answer would show the turns the new branch replaced.
 	const lastActivation = useMemo(
 		() => events?.findLast((event) => event.type === "chat.branch_activated")?.sequence ?? 0,
 		[events],
@@ -51,7 +52,6 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		enabled: rerunOffered && lastActivation > 0,
 		staleTime: Number.POSITIVE_INFINITY,
 		refetchInterval: (query) => (query.state.status === "error" ? BRANCHES_RETRY_MS : false),
-		placeholderData: (previous) => previous,
 		queryFn: ({ signal }) => client.getChatBranches(orgId as string, sessionId, { signal }),
 	});
 	const branches = useMemo<CloudChatBranchView | undefined>(() => {

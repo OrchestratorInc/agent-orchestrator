@@ -52,6 +52,23 @@ describe("useCloudChatControls", () => {
 		expect(result.current.editable).toBe(true);
 	});
 
+	it("holds the chat again while another shown branch is read", async () => {
+		let answer: (value: unknown) => void = () => {};
+		const getChatBranches = vi.fn()
+			.mockResolvedValueOnce({ activeBranchId: "b-1", hiddenTurnIds: ["t-2"], branchPoints: [] })
+			.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const first = [event(1, "chat.user_message"), event(5, "chat.branch_activated")];
+		const { result, rerender } = setup({ getChatBranches }, first);
+		await waitFor(() => expect(result.current.branchesUnknown).toBe(false));
+		rerender({ next: [...first, event(9, "chat.branch_activated")] });
+		expect(result.current.branchesUnknown).toBe(true);
+		expect(result.current.editable).toBe(false);
+		expect(result.current.retryControl).toBeUndefined();
+		await act(async () => answer({ activeBranchId: "b-2", hiddenTurnIds: ["t-3"], branchPoints: [] }));
+		await waitFor(() => expect(result.current.branches?.activeBranchId).toBe("b-2"));
+		expect(result.current.branchesUnknown).toBe(false);
+	});
+
 	it("hands a compaction's failure to its caller, and lets a refusal go once the chat moves on", async () => {
 		const compactChat = vi.fn().mockRejectedValue(new CloudCpError("nothing", { status: 409, code: "NOTHING_TO_COMPACT" }));
 		const { result, rerender } = setup({ compactChat }, [event(1, "session.updated")]);
