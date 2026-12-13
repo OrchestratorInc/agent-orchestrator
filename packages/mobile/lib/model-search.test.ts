@@ -28,14 +28,12 @@ describe("model search", () => {
 		expect(keys("SONNET")).toEqual([["claude-code", ["sonnet"]]]);
 		expect(keys("claude-opus-4-7")).toEqual([["claude-code", ["opus"]]]);
 		expect(keys("gpt mini")).toEqual([["codex", ["gpt-5.5-mini"]]]);
-		// The agent's name finds its models.
 		expect(keys("codex")).toEqual([["codex", ["gpt-5.5", "gpt-5.5-mini"]]]);
 		expect(keys("nothing like it")).toEqual([]);
 	});
 
 	it("goes to the first match an agent can switch to", () => {
 		expect(firstPickable(matchModels(agents, "5", "claude-code", false))).toEqual({ agent: "codex", model: "gpt-5.5" });
-		// While the agent works, the others' models cannot be picked.
 		expect(firstPickable(matchModels(agents, "gpt", "claude-code", true))).toBeUndefined();
 		expect(firstPickable(matchModels(agents, "", "codex", true))).toEqual({ agent: "codex", model: "gpt-5.5" });
 	});

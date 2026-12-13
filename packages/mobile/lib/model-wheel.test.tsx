@@ -87,7 +87,6 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 }
 
 describe("model wheel", () => {
-	// A plain list: a tap is a choice, made once, and puts the list away.
 	it("chooses the model tapped, once, and puts the list away", () => {
 		const { slider, choose, pick } = render();
 		pick(2);
@@ -98,12 +97,10 @@ describe("model wheel", () => {
 	it("looks at another agent without switching to it, and hands back the pair in force when rolled back", () => {
 		const { slider, choose, pickAgent, modelsWheel } = render();
 		pickAgent("codex");
-		// Another agent starts on its starred default, not its first model.
 		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("gpt");
 		pickAgent("claude-code");
 		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("opus");
 		act(() => slider.setOpen(false));
-		// `choose` leaves the pair already in force alone.
 		expect(choose).toHaveBeenCalledExactlyOnceWith("claude-code", "opus");
 	});
 
@@ -114,11 +111,9 @@ describe("model wheel", () => {
 		act(() => slider.setOpen(true));
 		pick(1);
 		act(() => slider.setOpen(true));
-		// The save is still on its way: the wheels show the chat's model.
 		expect(modelsWheel().props.index).toBe(0);
 	});
 
-	// A tap landing as the list goes is no choice.
 	it("drops a pick that lands after the list closes", () => {
 		const { slider, choose, pick, modelsWheel } = render();
 		act(() => slider.setOpen(false));
@@ -129,8 +124,6 @@ describe("model wheel", () => {
 		expect(choose).not.toHaveBeenCalled();
 	});
 
-	// With a switch to Codex picked, rolling back to Claude returns to the
-	// model Claude runs, not Claude's first listed one.
 	it("returns the running agent to its own model while a switch is picked", () => {
 		const { slider, choose, pickAgent, modelsWheel } = render({ chosenAgent: "codex", chosenModel: "gpt-old" });
 		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("gpt-old");
@@ -139,7 +132,6 @@ describe("model wheel", () => {
 		expect(choose).toHaveBeenCalledExactlyOnceWith("claude-code", "opus");
 	});
 
-	// A request card replacing the composer takes the host with it.
 	it("closes its switch, and chooses where it stood, when the host goes away", () => {
 		const { slider, choose, pickAgent } = render();
 		pickAgent("codex");
@@ -148,7 +140,6 @@ describe("model wheel", () => {
 		expect(choose).toHaveBeenCalledExactlyOnceWith("codex", "gpt");
 	});
 
-	// Each agent's list opens on its own model in force.
 	it("rebuilds the model list for each agent", () => {
 		const { pickAgent, modelsWheel } = render();
 		const before = modelsWheel();
@@ -157,7 +148,6 @@ describe("model wheel", () => {
 		expect(modelsWheel().props.accessibilityLabel).toBe("Model");
 	});
 
-	// Switching agent is one tap on its button, not a turn of a second wheel.
 	it("lists the agents as buttons, the one the wheel shows selected", () => {
 		const { agentButton, pickAgent } = render();
 		expect(agentButton("claude-code").props.accessibilityState).toEqual({ selected: true, disabled: false });
@@ -167,7 +157,6 @@ describe("model wheel", () => {
 		expect(agentButton("claude-code").props.accessibilityState).toEqual({ selected: false, disabled: false });
 	});
 
-	// A switch waits until the agent is idle: the other agents are held still.
 	it("holds the other agents' buttons while the agent is working", () => {
 		const { agentButton } = render({ agentsLocked: true });
 		expect(agentButton("codex").props.disabled).toBe(true);
@@ -188,7 +177,6 @@ describe("model wheel", () => {
 		expect(choose).not.toHaveBeenCalled();
 	});
 
-	// The search row opens a page of its own, typing at once: the panel goes.
 	it("opens the search in place of the panel, and drops an agent only looked at", () => {
 		const { slider, choose, pickAgent, openSearch, search } = render();
 		expect(search().props.visible).toBe(false);
@@ -196,7 +184,6 @@ describe("model wheel", () => {
 		openSearch();
 		expect(slider.isOpen()).toBe(false);
 		expect(search().props.visible).toBe(true);
-		// The agent tapped on the way to the search is no choice.
 		expect(choose).not.toHaveBeenCalled();
 	});
 
@@ -214,9 +201,7 @@ describe("model wheel", () => {
 		fixtures.focused.current = null;
 	});
 
-	// Android: the page is a dialog window holding the keys. Handed straight
-	// back, they never hide and the composer stays laid out under them; they go
-	// down with the page and come back as a fresh show once it has slid away.
+	// Android's search page is a dialog window that owns the keys, so they must re-show after it goes.
 	it("on Android, puts the keys down with the search and gives them back once the page has gone", () => {
 		vi.useFakeTimers();
 		fixtures.os = "android";
