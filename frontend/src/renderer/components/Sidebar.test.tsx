@@ -5676,6 +5676,23 @@ describe("Sidebar pins in their home group", () => {
 		expect(titlesIn("session-list-alpha")).toEqual(["pin", "alert", "question", "busy", "empty", "spawned"]);
 	});
 
+	it("keeps normal attention and recency when Cloud history loads after local sessions", () => {
+		const cloud = { orgId: "org-1" };
+		const local = worker("local", "local", 5);
+		const note = { ...worker("note", "old note", 1), cloud, createdAt: "2020-01-01T00:01:00Z" };
+		const question = { ...worker("ask", "question", 2), cloud, createdAt: "2020-01-01T00:02:00Z", status: "needs_input" as const };
+		const busy = { ...worker("busy", "busy", 3), cloud, createdAt: "2020-01-01T00:03:00Z" };
+		const alpha = (...rows: WorkspaceSession[]): WorkspaceSummary => ({ ...project("alpha", "Alpha", rows), kind: "cloud", cloudOrgId: cloud.orgId });
+		const view = mount([scratchpad([local]), alpha()], ["alpha"]);
+		view.rerender([scratchpad([local, note]), alpha(question, busy)]);
+		expect(titlesIn("session-list-alpha")).toEqual(["question", "busy"]);
+		expect(titlesIn(`session-list-${STANDALONE_WORKSPACE_ID}`)).toEqual(["local", "old note · Cloud"]);
+
+		const next = { ...worker("new", "new", 6), cloud, createdAt: new Date().toISOString() };
+		view.rerender([scratchpad([local, note]), alpha(question, busy, next)]);
+		expect(titlesIn("session-list-alpha")).toEqual(["new", "question", "busy"]);
+	});
+
 	it("floats a new question again after successive arrivals into an empty project", () => {
 		const view = mount([project("alpha", "Alpha", [])], ["alpha"]);
 		const first = worker("first", "first", 1);
