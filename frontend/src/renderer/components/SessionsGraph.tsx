@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Maximize2, ZoomIn, ZoomOut } from "@/components/app-icons";
 import type { WorkspaceSession } from "../types/workspace";
@@ -94,7 +94,7 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 		<div className="relative h-full min-h-0" data-testid="session-graph">
 			<div className="h-full overflow-auto p-4" ref={scrollRef}>
 				{links === 0 ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
-				<ul aria-label={t("board.view.graph")} className="flex flex-wrap items-start gap-8" ref={contentRef} style={{ zoom }}>
+				<ul aria-label={t("board.view.graph")} className="session-graph-zoom flex flex-wrap items-start gap-8" ref={contentRef} style={{ "--graph-zoom": zoom } as CSSProperties}>
 					{roots.map((node) => <GraphBranch key={node.session.id} node={node} renderSessionCard={renderSessionCard} />)}
 				</ul>
 			</div>
@@ -106,8 +106,8 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 				{control(t("artifacts.zoomOut"), <ZoomOut aria-hidden="true" className="size-icon-sm" />, () => zoomTo((current) => steppedZoom(current, -1)), zoom <= MIN_ZOOM)}
 				<Tooltip>
 					<TooltipTrigger asChild>
-						<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => zoomTo(() => 1)} size="sm" type="button" variant="quiet">
-							{Math.round(zoom * 100)}%
+						<Button aria-label={t("artifacts.resetZoom")} className="h-control-md min-w-10" onClick={() => zoomTo(() => 1)} size="none" type="button" variant="quiet">
+							<span className="px-1 text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="top">{t("artifacts.resetZoom")}</TooltipContent>
