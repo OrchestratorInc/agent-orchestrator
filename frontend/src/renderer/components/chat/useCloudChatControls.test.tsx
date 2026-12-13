@@ -79,4 +79,16 @@ describe("useCloudChatControls", () => {
 		rerender({ next: [event(1, "session.updated"), event(2, "chat.turn_completed")] });
 		await waitFor(() => expect(result.current.compactUnavailable).toBeUndefined());
 	});
+
+	it("stays compacting while the chat moves on", async () => {
+		let answer: (value: unknown) => void = () => {};
+		const compactChat = vi.fn().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		const { result, rerender } = setup({ compactChat }, [event(1, "session.updated")]);
+		act(() => { void result.current.onCompact?.(); });
+		await waitFor(() => expect(result.current.compacting).toBe(true));
+		rerender({ next: [event(1, "session.updated"), event(2, "chat.assistant_delta")] });
+		expect(result.current.compacting).toBe(true);
+		await act(async () => answer({ event: event(3, "chat.compacted") }));
+		await waitFor(() => expect(result.current.compacting).toBe(false));
+	});
 });
