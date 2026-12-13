@@ -587,6 +587,27 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func TestAutomationOwnerCheckedThroughDelivery(t *testing.T) {
+	st := &fakeStore{sessions: map[domain.SessionID]domain.SessionRecord{"s": {ID: "s", OwnerID: "a"}}}
+	s := &Service{store: st}
+	if err := s.WithSessionOwner(t.Context(), "s", "a", func() error {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.SetOwner(ctx, "s", "b", "Bot"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("claim during delivery: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOwner(t.Context(), "s", "b", "Bot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithSessionOwner(t.Context(), "s", "a", func() error { t.Fatal("sent after claim"); return nil }); err == nil {
+		t.Fatal("accepted previous owner")
+	}
+}
+
 func (f *fakeStore) SetSessionOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {

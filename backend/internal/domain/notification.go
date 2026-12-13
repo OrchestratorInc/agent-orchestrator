@@ -110,7 +110,8 @@ type NotificationRecord struct {
 	// notification. It is internal dedupe metadata and is not exposed over HTTP.
 	SourceKey string
 
-	ChatRequestID string `json:"-"`
+	ChatRequestID        string    `json:"-"`
+	ChatRequestSessionID SessionID `json:"-"`
 }
 
 // Resolved reports whether the issue behind this notification is closed.

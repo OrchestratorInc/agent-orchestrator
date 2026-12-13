@@ -291,7 +291,12 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(context.Context, string) string { return "key-1" })
+	d.SetOwners(func(_ context.Context, id string) string {
+		if id == "s-1" {
+			return "key-1"
+		}
+		return ""
+	})
 	repeated := created("n2", domain.NotificationNeedsInput).Record
 	repeated.ChatRequestID = "b"
 	d.QuestionRepeated(repeated)
@@ -299,12 +304,12 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 		t.Fatalf("bot hits = %+v", hits)
 	}
 	next := created("n3", domain.NotificationNeedsInput)
-	next.Record.ChatRequestID = "c"
+	next.Record.ChatRequestID, next.Record.ChatRequestSessionID = "c", "child"
 	h <- next
-	if hits := bot.wait(t, 1); hits[1].body.RequestID != "c" || hits[1].body.ID != "n3" {
+	if hits := bot.wait(t, 1); hits[1].body.SessionID != "child" || hits[1].body.RequestID != "c" || hits[1].body.ID != "n3" {
 		t.Fatalf("bot hits = %+v", hits)
 	}
-	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.SessionID != "s-1" || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
 		t.Fatalf("person hits = %+v", hits)
 	}
 }

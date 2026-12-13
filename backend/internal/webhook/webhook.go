@@ -243,23 +243,24 @@ func loopback(host string) bool {
 
 // Payload is one event's JSON body.
 type Payload struct {
-	RequestID  string    `json:"requestId,omitempty"`
-	ID         string    `json:"id"`
-	Type       string    `json:"type"`
-	Title      string    `json:"title"`
-	Body       string    `json:"body,omitempty"`
-	SessionID  string    `json:"sessionId,omitempty"`
-	ProjectID  string    `json:"projectId,omitempty"`
-	PRURL      string    `json:"prUrl,omitempty"`
-	ApprovalID string    `json:"approvalId,omitempty"`
-	HostID     string    `json:"hostId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	botOnly    bool
+	RequestID        string    `json:"requestId,omitempty"`
+	ID               string    `json:"id"`
+	Type             string    `json:"type"`
+	Title            string    `json:"title"`
+	Body             string    `json:"body,omitempty"`
+	SessionID        string    `json:"sessionId,omitempty"`
+	ProjectID        string    `json:"projectId,omitempty"`
+	PRURL            string    `json:"prUrl,omitempty"`
+	ApprovalID       string    `json:"approvalId,omitempty"`
+	HostID           string    `json:"hostId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	botOnly          bool
+	requestSessionID string
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
 	p := Payload{
-		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body, RequestID: rec.ChatRequestID,
+		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body, RequestID: rec.ChatRequestID, requestSessionID: string(rec.ChatRequestSessionID),
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
 		CreatedAt: rec.CreatedAt.UTC(),
 	}
@@ -362,7 +363,8 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if p.SessionID == "" || owners == nil {
 		return
 	}
-	owner := owners(ctx, p.SessionID)
+	route := p.SessionID
+	owner := owners(ctx, route)
 	if owner == "" {
 		return
 	}
@@ -374,12 +376,15 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 		return
 	}
 	if bot, ok := bots[owner]; ok {
+		if p.RequestID != "" && p.requestSessionID != "" {
+			p.SessionID = p.requestSessionID
+		}
 		go d.deliver(ctx, ctx, d.bots, bot, p, func() bool {
 			d.mu.Lock()
 			now, err := loadBots(d.dataDir)
 			d.mu.Unlock()
 			return err == nil && now[owner] == bot &&
-				(botActive == nil || botActive(ctx, owner)) && owners(ctx, p.SessionID) == owner
+				(botActive == nil || botActive(ctx, owner)) && owners(ctx, route) == owner
 		})
 	}
 }

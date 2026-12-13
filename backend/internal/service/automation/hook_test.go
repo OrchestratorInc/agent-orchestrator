@@ -34,7 +34,7 @@ func (p *promptSpawner) ResumeAgent(context.Context, domain.SessionID) error {
 	return nil
 }
 
-func (p *promptSpawner) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+func (p *promptSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string) error {
 	return nil
 }
 

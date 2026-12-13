@@ -179,6 +179,7 @@ type recordingSpawner struct {
 	resumed        []domain.SessionID
 	sent           map[domain.SessionID][]string
 	clientIDs      []string
+	sentOwner      string
 	sendErr        error
 	killErr        error
 	killFreed      bool
@@ -219,7 +220,8 @@ func (s *recordingSpawner) ResumeAgent(_ context.Context, id domain.SessionID) e
 	return nil
 }
 
-func (s *recordingSpawner) SendWithClientMessageID(_ context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
+	s.sentOwner = ownerID
 	s.clientIDs = append(s.clientIDs, clientMessageID)
 	if s.sendErr != nil {
 		return s.sendErr
@@ -701,7 +703,7 @@ func TestAutomationSessionOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.continueSession {
-				if len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
+				if spawner.sentOwner != tc.schedule || len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
 					t.Fatal("did not continue the previous session")
 				}
 			} else if len(spawner.calls) != 1 || spawner.calls[0].AutomationOwnerID != task.OwnerID || spawner.calls[0].AutomationOwnerName != task.OwnerName || len(spawner.sent) != 0 {

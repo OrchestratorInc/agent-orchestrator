@@ -4018,7 +4018,8 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 &&
 			s.Activities[0].Status == domain.ActivityStatusPending &&
-			s.Activities[1].Status == domain.ActivityStatusPending
+			s.Activities[1].Status == domain.ActivityStatusPending &&
+			countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.approval.requested") == 2
 	})
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {

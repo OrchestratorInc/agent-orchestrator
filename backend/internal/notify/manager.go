@@ -101,6 +101,7 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	if intent.CreatedAt.IsZero() {
 		intent.CreatedAt = m.clock().UTC()
 	}
+	source := intent.SessionID
 	if m.owner != nil {
 		if id, name := m.owner(ctx, intent.SessionID); id != intent.SessionID {
 			intent.SessionID, intent.SessionDisplayName = id, name
@@ -113,20 +114,17 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	rec.ID = m.newID()
 	m.barrier.Lock()
 	defer m.barrier.Unlock()
-	if intent.BotOnly {
-		if m.onRepeat != nil {
-			rec.ChatRequestID = intent.ChatRequestID
-			m.onRepeat(rec)
+	var created domain.NotificationRecord
+	var inserted bool
+	if !intent.BotOnly {
+		created, inserted, err = m.store.CreateNotification(ctx, rec)
+		if err != nil {
+			return errors.Errorf("notify store: %w", err)
 		}
-		return nil
-	}
-	created, inserted, err := m.store.CreateNotification(ctx, rec)
-	if err != nil {
-		return errors.Errorf("notify store: %w", err)
 	}
 	if !inserted {
 		if rec.Type == domain.NotificationNeedsInput && m.onRepeat != nil {
-			rec.ChatRequestID = intent.ChatRequestID
+			rec.ChatRequestID, rec.ChatRequestSessionID = intent.ChatRequestID, source
 			m.onRepeat(rec)
 		}
 		return nil
@@ -136,7 +134,7 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	if m.publisher == nil {
 		return nil
 	}
-	created.ChatRequestID = intent.ChatRequestID
+	created.ChatRequestID, created.ChatRequestSessionID = intent.ChatRequestID, source
 	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationCreated, Record: created}); err != nil {
 		return errors.Errorf("notify publish: %w", err)
 	}

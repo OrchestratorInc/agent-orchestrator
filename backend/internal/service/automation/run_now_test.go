@@ -39,7 +39,7 @@ func (s *configSpawner) RequestKill(_ context.Context, id domain.SessionID) (ses
 
 func (s *configSpawner) ResumeAgent(context.Context, domain.SessionID) error { return nil }
 
-func (s *configSpawner) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+func (s *configSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string) error {
 	return nil
 }
 

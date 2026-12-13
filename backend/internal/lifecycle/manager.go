@@ -1154,7 +1154,7 @@ retryProjection:
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
-	if rec.Activity.State.NeedsInput() && s.State.NeedsInput() && s.ChatRequestID != "" && rec.OwnerID != "" {
+	if rec.Activity.State.NeedsInput() && s.State.NeedsInput() && s.ChatRequestID != "" && (rec.OwnerID != "" || rec.Kind == domain.KindSubagent) {
 		intent = &ports.NotificationIntent{
 			Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID,
 			SessionDisplayName: rec.DisplayName, CreatedAt: act.LastActivityAt, ChatRequestID: s.ChatRequestID, BotOnly: true,

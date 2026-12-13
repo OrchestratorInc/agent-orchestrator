@@ -69,6 +69,6 @@ func (s automationSpawner) ResumeAgent(ctx context.Context, id domain.SessionID)
 	return err
 }
 
-func (s automationSpawner) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, _ string) error {
+func (s automationSpawner) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, _, _ string) error {
 	return s.Send(ctx, id, message, nil)
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,15 +24,16 @@ import (
 )
 
 type fakeAutomationService struct {
-	created automationsvc.CreateInput
-	updated automationsvc.UpdateInput
-	items   []domain.Automation
-	deleted domain.AutomationID
-	called  automationsvc.CallInput
-	result  automationsvc.CallResult
-	ranNow  domain.AutomationID
-	run     domain.AutomationRun
-	runErr  error
+	created   automationsvc.CreateInput
+	updated   automationsvc.UpdateInput
+	items     []domain.Automation
+	deleted   domain.AutomationID
+	called    automationsvc.CallInput
+	result    automationsvc.CallResult
+	ranNow    domain.AutomationID
+	run       domain.AutomationRun
+	runErr    error
+	updateErr error
 }
 
 func (f *fakeAutomationService) Create(_ context.Context, input automationsvc.CreateInput) (domain.Automation, error) {
@@ -45,7 +48,7 @@ func (f *fakeAutomationService) List(_ context.Context, filter domain.Automation
 }
 func (f *fakeAutomationService) Update(_ context.Context, id domain.AutomationID, input automationsvc.UpdateInput) (domain.Automation, error) {
 	f.updated = input
-	return f.items[0], nil
+	return f.items[0], f.updateErr
 }
 func (f *fakeAutomationService) Delete(_ context.Context, id domain.AutomationID) error {
 	f.deleted = id
@@ -228,7 +231,9 @@ func TestRunNowRoute(t *testing.T) {
 func TestAutomationOwnerUsesTheSessionClaimRules(t *testing.T) {
 	svc := &fakeAutomationService{items: []domain.Automation{{ID: "task"}}}
 	router := chi.NewRouter()
-	(&AutomationsController{Svc: svc, Webhook: webhook.NewDispatcher(t.TempDir(), "", nil)}).Register(router)
+	dir := t.TempDir()
+	ctrl := &AutomationsController{Svc: svc}
+	ctrl.Register(router)
 	send := func(method, path, owner string, agent bool, want int) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(`{"displayName":"Daily"}`))
@@ -244,6 +249,14 @@ func TestAutomationOwnerUsesTheSessionClaimRules(t *testing.T) {
 		}
 	}
 	owner := `{"id":"bot-a","name":"First  bot","webhookUrl":"https://example.test/private-hook","webhookKey":"private-hook"}`
+	send(http.MethodPatch, "/automations/task", owner, false, http.StatusNotImplemented)
+	ctrl.Webhook = webhook.NewDispatcher(dir, "", nil)
+	svc.updateErr = apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
+	send(http.MethodPatch, "/automations/task", owner, false, http.StatusNotFound)
+	if _, err := os.Stat(filepath.Join(dir, "bot-webhooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("failed update wrote webhook: %v", err)
+	}
+	svc.updateErr = nil
 	send(http.MethodPost, "/automations", owner, true, http.StatusForbidden)
 	send(http.MethodPost, "/automations", strings.Replace(owner, "https:", "http:", 1), false, http.StatusBadRequest)
 	send(http.MethodPost, "/automations", owner, false, http.StatusCreated)
