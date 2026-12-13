@@ -297,6 +297,7 @@ function restoredDeliveryNotice(delivery: ChatComposerDelivery | undefined, park
 /** A retained server-owned attachment; image bytes stay in durable storage. */
 export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?: string };
 export type ChatComposerHandle = {
+	hasUnsavedText?(): boolean;
 	focus(): void;
 	isEmpty(): boolean;
 	/** Files still being read or prepared, which land in the draft once done. */
@@ -864,7 +865,6 @@ export const ChatComposer = memo(function ChatComposer({
    if (getChatComposerMutation(draftScope).pending || draft.composer.delivery) return false;
    const files = draft.composer.fileReferences ?? [];
    if(files.some(file => file.path===reference.path && file.side===reference.side && file.line===reference.line && file.endLine===reference.endLine && file.scope===reference.scope && file.commitSha===reference.commitSha && JSON.stringify(file.source)===JSON.stringify(reference.source) && JSON.stringify(file.lines)===JSON.stringify(reference.lines)))return true;
-   if (files.length + (draft.composer.excerpts?.length ?? 0) >= 8) { setSendError({ message: "chat.draft.annotationLimit", code: "ANNOTATION_LIMIT" }); return false; }
    const order = Math.max(Date.now(), ...files.map(item => item.order + 1), ...(draft.composer.excerpts ?? []).map(item => (item.order ?? 0) + 1));
    const result = writeChatFileReferences(draftScope, [...files, { ...reference, order }]);
    composerRevision.current = result.draft.composer.revision;
@@ -2123,6 +2123,7 @@ export const ChatComposer = memo(function ChatComposer({
 		focusRef,
 		() => ({
 			focus: focusEditor,
+			hasUnsavedText: () => Boolean(unsavedText.current),
 			isEmpty: () => !hasDraft,
 			hasPendingAttachments: () => fileAttachments.preparing || fileAttachments.hasPendingReads(),
 			setDraft: (text: string) => {
@@ -2664,7 +2665,7 @@ export const ChatComposer = memo(function ChatComposer({
   }
 		const sizeError = !recoveringDelivery && excerptSizeError(chatReferences);
 		if (sizeError) {
-			setSendError({ message: sizeError, code: sizeError === "chat.draft.annotationLimit" ? "ANNOTATION_LIMIT" : "EXCERPT_TOO_LONG" });
+			setSendError({ message: sizeError, code: "EXCERPT_TOO_LONG" });
 			return;
 		}
 		const requestText = recoveringDelivery
@@ -3638,7 +3639,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-label!"
+											className="max-w-none text-label!"
 											onCloseAutoFocus={(event) => {
 												if (!mentionFromAddMenu.current) return;
 												mentionFromAddMenu.current = false;
