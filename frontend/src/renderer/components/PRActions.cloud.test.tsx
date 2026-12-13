@@ -39,12 +39,16 @@ describe("PRActionButton in AO Cloud", () => {
 	it("merges a Cloud PR on its own even when a local stack is cached for it", async () => {
 		cloudCp.mergeSessionPullRequest.mockReset().mockResolvedValue({ status: "merge_accepted" });
 		const queryClient = new QueryClient();
-		queryClient.setQueryData(["pr-stack", "local", "https://github.com/o/r/pull/7"], { stack: { number: 1, baseBranch: "main", layers: [
-			{ number: 6, state: "open", headSha: "a6" }, { number: 7, state: "open", headSha: "abc" },
-		] } });
+		// An open stack of two ready layers: read, it would make this button merge through the stack on the local daemon.
+		const layer = (number: number, headSha: string) => ({ number, headSha, headBranch: `l${number}`, state: "open", title: `Layer ${number}`,
+			url: `https://github.com/o/r/pull/${number}`, ci: "passing", mergeability: "mergeable", reviewDecision: "approved" });
+		queryClient.setQueryData(["pr-stack", "local", "https://github.com/o/r/pull/7"], { stack: {
+			number: 1, url: "https://github.com/o/r/pull/6", baseBranch: "main", open: true, layers: [layer(6, "a6"), layer(7, "abc")],
+		} });
 		renderButton("open", queryClient);
 		fireEvent.click(screen.getByRole("button", { name: "Squash and merge: PR #7" }));
 		await waitFor(() => expect(cloudCp.mergeSessionPullRequest).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText(/Merge through/)).not.toBeInTheDocument();
 	});
 
 	// The tab reads the control plane's summary: a confirmed change shows there at once.
