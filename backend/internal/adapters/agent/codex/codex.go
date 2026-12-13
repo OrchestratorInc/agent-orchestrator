@@ -555,10 +555,6 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 
 var loginShellLookupTimeout = 3 * time.Second
 
-// lookupCodexInLoginShell asks the user's login shell where codex is, so a
-// directory added to its PATH after the daemon started is still found. It
-// returns "" when the shell is unusable, times out, or answers with anything
-// but an absolute executable file. Only the caller's context ending is an error.
 func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	shell := strings.TrimSpace(os.Getenv("SHELL"))
 	if !filepath.IsAbs(shell) {
