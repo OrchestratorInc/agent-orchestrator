@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,8 +34,8 @@ import (
 // entitlements it needs, and launches the adapter with the copy. The app
 // bundle itself is never modified, so its signature stays intact.
 
-// jitSmokeScript runs long enough for V8 to tier the loop up to optimized code.
-const jitSmokeScript = `let s=0;for(let i=0;i<1e8;i++)s+=i;console.log("ok")`
+// jitSmokeScript runs about ten times the iterations V8 needs to enter TurboFan OSR code.
+const jitSmokeScript = `let s=0;for(let i=0;i<1e7;i++)s+=i;console.log("ok")`
 
 const jitSmokeTimeout = 60 * time.Second
 
@@ -88,6 +89,19 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 		jitNodes[node] = resolved
 	}
 	return resolved, err
+}
+
+// WarmIntelNode settles the Intel Mac Node check at daemon start, so the first
+// Chat start does not wait for the smoke test or the re-signed copy.
+func WarmIntelNode(ctx context.Context, log *slog.Logger) {
+	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
+		return
+	}
+	started := time.Now()
+	_, err := resolveRuntime(ctx)
+	if log != nil {
+		log.Debug("claude chat: packaged Node checked at startup", "duration", time.Since(started), "error", err)
+	}
 }
 
 // resolveJITCapableNode picks the Node to launch. settled is false when the

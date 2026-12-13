@@ -222,3 +222,45 @@ func TestJITCapableNodeRetriesFailedRepair(t *testing.T) {
 		t.Fatalf("retry = %q, %v with %d codesign calls; want the repair retried", repaired, err, *calls)
 	}
 }
+
+func TestWarmIntelNodeSettlesTheCheckBeforeChatStarts(t *testing.T) {
+	root, calls := withIntelMac(t, fixingCodesign)
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	smokes := 0
+	runNodeSmoke = func(ctx context.Context, node string) (int, string, error) {
+		smokes++
+		return oldSmoke(ctx, node)
+	}
+	runtimeDir := t.TempDir()
+	node := filepath.Join(runtimeDir, "node", "bin", "node")
+	entry := filepath.Join(runtimeDir, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js")
+	for _, dir := range []string{filepath.Dir(node), filepath.Dir(entry)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // Test directory.
+			t.Fatal(err)
+		}
+	}
+	shippedNode := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo v22.23.5; exit 0; fi\n" + strings.TrimPrefix(crashingNodeScript, "#!/bin/sh\n")
+	if err := os.WriteFile(node, []byte(shippedNode), 0o755); err != nil { //nolint:gosec // Test executable.
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
+	t.Setenv("AO_ACP_RUNTIME_DIR", runtimeDir)
+
+	WarmIntelNode(context.Background(), nil)
+	if *calls != 1 {
+		t.Fatalf("warm-up ran codesign %d times, want the repair done once at startup", *calls)
+	}
+
+	smokes = 0
+	launch, err := resolveRuntime(context.Background())
+	if err != nil {
+		t.Fatalf("resolveRuntime: %v", err)
+	}
+	if !strings.HasPrefix(launch.command, root+string(filepath.Separator)) || smokes != 0 || *calls != 1 {
+		t.Fatalf("first Chat start = %q after %d smoke tests and %d codesign calls; want the warmed copy under %q with no new work", launch.command, smokes, *calls, root)
+	}
+}
