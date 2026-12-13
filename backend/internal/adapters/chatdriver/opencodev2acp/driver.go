@@ -105,8 +105,7 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	return options
 }
 
-// splitModelVariant turns provider/model#high into the provider/model base and
-// its effort option, for when the catalog offers the base but not the suffixed id.
+// splitModelVariant maps provider/model#high to the base model plus an effort option.
 func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
 	base, variant, found := strings.Cut(model, "#")
 	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {

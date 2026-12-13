@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,12 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			heldPrompt = nil
 		case "session/new":
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"provider/model","name":"Model"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"},{"value":"high","name":"High"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+		case "session/set_config_option":
+			if request.Params.ConfigID == "effort" && !slices.Contains([]string{"default", "low", "high"}, request.Params.Value) {
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: effort not offered: %s"}}`+"\n", request.ID, request.Params.Value)
+				continue
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		case "session/set_mode":
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
@@ -338,6 +345,22 @@ func TestStartTranslatesModelEffortSuffixOverACP(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStartRejectsUnofferedEffortSuffix(t *testing.T) {
+	_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+	conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+		SessionID: "v2-bad-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		Model: "provider/model#unsupported",
+	})
+	if err == nil {
+		_ = conversation.(ports.ChatProviderTerminator).Terminate()
+		t.Fatal("Start accepted an effort the catalog does not offer")
+	}
+	data, _ := os.ReadFile(calls)
+	if !strings.Contains(string(data), "session/set_config_option:effort=unsupported\n") {
+		t.Fatalf("suffix was not translated into an effort option:\n%s", data)
 	}
 }
 
