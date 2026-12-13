@@ -2906,9 +2906,21 @@ export function CloudSessionChatSurface({
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	// The inspector hides its Side chat tab while this surface will not host side
+	// chats, such as when a shared session's role turns to viewer.
+	const sideHosted = Boolean(sideEnabled && sideBackend);
+	const reportedSideState = useRef<SideChatsState | undefined>(undefined);
 	useEffect(() => {
-		if (sideChatsPresent !== undefined) onSideChatsChange?.({ present: sideChatsPresent, creating: sideChats.pending });
-	}, [onSideChatsChange, sideChats.pending, sideChatsPresent]);
+		if (!sideHosted) {
+			reportedSideState.current = { present: false, creating: false, unavailable: true };
+			onSideChatsChange?.(reportedSideState.current);
+			return;
+		}
+		// Coming back, clear the hidden state before the list has reloaded.
+		if (sideChatsPresent === undefined && !reportedSideState.current?.unavailable) return;
+		reportedSideState.current = { present: sideChatsPresent, creating: sideChats.pending };
+		onSideChatsChange?.(reportedSideState.current);
+	}, [onSideChatsChange, sideChats.pending, sideChatsPresent, sideHosted]);
 	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
 	const attachToSide = useAttachSelectionToSide(sideUiSessionId, session.id, sideChats, openSideInspector);
 	// The row a mention opens at: the message, or the steer its event asked for.

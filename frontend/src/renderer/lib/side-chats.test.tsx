@@ -93,6 +93,18 @@ describe("Side chat tab", () => {
 		expect(result.current.showTab).toBe(false);
 	});
 
+	it("hides a selected Side chat tab while the surface cannot host side chats, and offers it again after", () => {
+		const { result } = renderHook(() => useSideChatTab(key, true));
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
+		// A shared session's role turns to viewer.
+		act(() => result.current.onSideChatsChange({ present: false, creating: false, unavailable: true }));
+		expect(result.current.showTab).toBe(false);
+		expect(view()).toBe("summary");
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		expect(result.current.showTab).toBe(true);
+	});
+
 	it("never shows the tab where side chats are unavailable", () => {
 		const { result } = renderHook(() => useSideChatTab(key, false));
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));

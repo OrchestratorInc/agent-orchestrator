@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SideChatsState } from "../../lib/side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import type { CloudCpClientEvent } from "../../lib/cloud-cp";
@@ -4527,12 +4528,27 @@ describe("Cloud side chats", () => {
 		cloudMocks.chatProps.mockClear();
 		useUiStore.setState({ inspectorSessions: {} });
 	});
-	const renderSurface = (sideChats?: { available: boolean }) => {
+	const renderSurface = (sideChats?: { available: boolean }, options: { shared?: boolean; onSideChatsChange?: (state: SideChatsState) => void } = {}) => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const container = document.createElement("div");
-		const cloudSession = { ...session, cloud: { orgId: "org-1", createdByUserId: "user-1", ...(sideChats ? { sideChats } : {}) } } as WorkspaceSession;
-		return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} sideChatContainer={container} /></QueryClientProvider>);
+		const cloudSession = { ...session, cloud: { orgId: "org-1", createdByUserId: "user-1", ...(options.shared ? { shared: true } : {}), ...(sideChats ? { sideChats } : {}) } } as WorkspaceSession;
+		return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} sideChatContainer={container} onSideChatsChange={options.onSideChatsChange} /></QueryClientProvider>);
 	};
+
+	it("tells the inspector to hide its Side chat tab while this person cannot compose", async () => {
+		const reported = vi.fn();
+		// A shared session gives no role until the server names it, so its reader cannot compose yet.
+		renderSurface({ available: true }, { shared: true, onSideChatsChange: reported });
+		await waitFor(() => expect(reported).toHaveBeenCalledWith({ present: false, creating: false, unavailable: true }));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeUndefined();
+	});
+
+	it("reports its side chats to the inspector for a person who can compose", async () => {
+		const reported = vi.fn();
+		renderSurface({ available: true }, { onSideChatsChange: reported });
+		await waitFor(() => expect(reported).toHaveBeenCalledWith({ present: false, creating: false }));
+		expect(reported).not.toHaveBeenCalledWith(expect.objectContaining({ unavailable: true }));
+	});
 
 	it("opens /btw as a side chat in the session's sandbox, not as a message to its agent", async () => {
 		renderSurface({ available: true });
