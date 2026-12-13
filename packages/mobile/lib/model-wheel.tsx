@@ -29,6 +29,7 @@ import { LIST_ROW, LIST_ROWS, ModelList } from "./model-list";
 const SEARCH_ROW = 40;
 const AGENT_ROW = 36;
 const SETTING_ROW = 44;
+const SETTINGS_GAP = space.hair;
 // Room above the agent buttons and below the last row, between the agents
 // and the wheel, and how far below the model pill's line the band sits.
 const PANEL_TOP = space.md;
@@ -39,9 +40,9 @@ const PANEL_DROP = space.md + 56;
 // into the keyboard rather than ending on an edge.
 const WHEEL_VEIL_FALL = 160;
 
-/** The panel's height: the search row, the agent buttons, the wheel under them, and a row per setting. */
+/** The panel's height: the search row, the agent buttons, the wheel under them, and the settings' rows. */
 function wheelPanelHeight(agents: number, settings: number): number {
-	const rows = [SEARCH_ROW, ...(agents > 1 ? [AGENT_ROW] : []), LIST_ROW * LIST_ROWS, ...Array.from({ length: settings }, () => SETTING_ROW)];
+	const rows = [SEARCH_ROW, ...(agents > 1 ? [AGENT_ROW] : []), LIST_ROW * LIST_ROWS, ...(settings ? [settings * SETTING_ROW + (settings - 1) * SETTINGS_GAP] : [])];
 	return PANEL_TOP + rows.reduce((sum, row) => sum + row, 0) + (rows.length - 1) * PANEL_GAP + PANEL_BOTTOM;
 }
 
@@ -405,7 +406,7 @@ const makeStyles = (t: Theme) =>
 		agentLocked: { opacity: 0.4 },
 		agentLabel: { ...type.subheadline, color: t.textSecondary },
 		agentLabelOn: { color: t.textPrimary },
-		settings: { gap: space.hair },
+		settings: { gap: SETTINGS_GAP },
 		settingsHidden: { opacity: 0 },
 		setting: {
 			flexDirection: "row",
