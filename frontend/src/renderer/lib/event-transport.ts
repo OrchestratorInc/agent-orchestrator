@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationConfigOptionsQueryKey, conversationConfigOptionsWriting, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -306,7 +306,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
 									// The agent's options are not in the chat's page: read them again too.
-									if (payload.turnSettings === true && !conversationConfigOptionsWriting(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
+									if (payload.turnSettings === true && readConversationConfigOptionsNow(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
@@ -412,9 +412,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					}
 					pendingConversationSessions.clear();
 					// The agent's options are not in the chat's page: read them again too.
-					// Not while a pick is being saved: its own answer brings them.
+					// While a pick is being saved, once the save settles.
 					for (const sessionId of pendingTurnSettingsSessions) {
-						if (!conversationConfigOptionsWriting(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
+						if (readConversationConfigOptionsNow(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
 					}
 					pendingTurnSettingsSessions.clear();
 					for (const sessionId of pendingReviewSessions) {
