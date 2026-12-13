@@ -62,7 +62,7 @@ describe("NewOrchestratorDialog", () => {
 		expect(createCloud).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
 		expect(create).not.toHaveBeenCalled();
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before);
-		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "cloud-orchestrator" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "cloud-orchestrator" } });
 		requestCloud.mockRestore();
 	});
 
