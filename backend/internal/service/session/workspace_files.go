@@ -351,7 +351,7 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 			DegradedCode:   workspaceDegradedCode(err),
 		}), nil
 	}
-	return finalizeWorkspaceFiles(WorkspaceFiles{
+	result := finalizeWorkspaceFiles(WorkspaceFiles{
 		SessionID:        id,
 		CompareBaseSHA:   compare.BaseSHA,
 		CompareBaseRef:   compare.BaseRef,
@@ -364,7 +364,14 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 		Summary:          workspaceSummaryFromFiles(files),
 		Ahead:            ahead,
 		Behind:           behind,
-	}), nil
+	})
+	// History is lazy enrichment, absent from the manifest. Preserve its
+	// warning without changing the shared review snapshot's version.
+	if commits.err != nil {
+		result.Degraded = true
+		result.DegradedCode = workspaceDegradedCode(commits.err)
+	}
+	return result, nil
 }
 
 // GetWorkspaceHistory loads commit and upstream metadata without paying for
@@ -2001,58 +2008,26 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 type workspaceCommits struct {
 	list      []CommitSummary
 	truncated bool
+	err       error // optional history failure, independent of review sections
 }
 
-// workspaceGitState computes the git-state sections, the commit list between
-// base and HEAD, and ahead/behind counts for one worktree root. The four
-// section diffs, the commit log, and the ahead/behind lookup are independent
-// git subprocesses and run concurrently.
+// workspaceGitState enriches the shared review sections with commit history
+// and ahead/behind counts. History failure must not cancel valid sections or
+// change the version also used by the history-free manifest.
 func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSections, workspaceCommits, *int, *int, error) {
 	var sections WorkspaceFileSections
-	var uncommittedTracked []WorkspaceFileSummary
 	var commits workspaceCommits
 	var ahead, behind *int
+	base = strings.TrimSpace(base)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) {
-		uncommittedTracked, err = workspaceUncommittedTracked(gctx, root)
+		sections, err = workspaceGitSections(gctx, root, base)
 		return err
 	})
-	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
-		if err != nil {
-			return err
-		}
-		sections.Staged = buildSectionSummaries(root, statuses, counts, previous)
-		return nil
-	})
-	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root)
-		if err != nil {
-			return err
-		}
-		sections.Unstaged = buildSectionSummaries(root, statuses, counts, previous)
-		return nil
-	})
-	g.Go(func() error {
-		paths, err := gitUntrackedFiles(gctx, root)
-		if err != nil {
-			return err
-		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
-		return nil
-	})
-	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
+	if base != "" && base != "HEAD" {
 		g.Go(func() error {
-			statuses, previous, counts, err := workspaceDiffStats(gctx, root, base, "HEAD")
-			if err != nil {
-				return err
-			}
-			sections.Committed = buildSectionSummaries(root, statuses, counts, previous)
+			commits.list, commits.truncated, commits.err = gitCommitLog(gctx, root, base)
 			return nil
-		})
-		g.Go(func() (err error) {
-			commits.list, commits.truncated, err = gitCommitLog(gctx, root, base)
-			return err
 		})
 	}
 	g.Go(func() error {
@@ -2062,7 +2037,6 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 	if err := g.Wait(); err != nil {
 		return WorkspaceFileSections{}, workspaceCommits{}, nil, nil, err
 	}
-	sections.Uncommitted = mergeUncommittedFiles(uncommittedTracked, sections.Untracked)
 	return sections, commits, ahead, behind, nil
 }
 

@@ -141,12 +141,13 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 // discardWorktree is Destroy's fast path: it applies the same checks git would
 // have applied (registered, unlocked, clean), then moves the directory aside
 // and prunes the registration instead of waiting for git to walk the tree.
+// ForceDestroy permits captured edits but still validates skipped paths.
 //
 // handled=false means "not my business, run the git-driven path": every
 // inconclusive probe routes there so git stays the authority on refusals and
 // their messages. A refusal discovered after the move restores the directory
 // first, because a refused teardown must leave the worktree exactly as it was.
-func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skipped map[string]string) (bool, error) {
+func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skipped map[string]string, force bool) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive || locked {
 		return false, nil
@@ -177,7 +178,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skip
 	// anyone, so what git reports here is exactly what gets unlinked. The
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
-	if registered {
+	if registered && !force {
 		dirty, conclusive := w.worktreeDirty(ctx, discarded)
 		if !conclusive {
 			w.undiscard(discarded, path)
@@ -196,8 +197,8 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skip
 	// no longer a safe undo: it would put a de-registered worktree back on disk,
 	// and the next teardown would treat it as an unregistered stray and delete
 	// it without a dirty check. Nothing is at risk in letting it go instead,
-	// because the move only happened after a conclusive clean status: every
-	// change in there is already committed on the session branch.
+	// because the move only happened after a conclusive clean status or a
+	// force teardown of edits already captured by StashUncommitted.
 	stillRegistered, _, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive {
 		w.removeInBackground(discarded)

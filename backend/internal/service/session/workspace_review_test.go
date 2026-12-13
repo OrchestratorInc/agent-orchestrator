@@ -796,3 +796,36 @@ func TestWorkspaceVersionIncludesDegradedState(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceHistoryFailureKeepsReviewVersion(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo, DiffBaseSHA: base}}
+	for _, changed := range []bool{false, true} {
+		if changed {
+			writeWorkspaceFile(t, repo, "README.md", "changed\n")
+		}
+		runGit(t, repo, "config", "log.date", "bogus")
+		svc := NewWithDeps(Deps{Store: st})
+		files, err := svc.ListWorkspaceFiles(context.Background(), "ao-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := svc.GetWorkspaceManifest(context.Background(), "ao-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !files.Degraded || manifest.Degraded {
+			t.Fatalf("history-only warning: files=%v manifest=%v", files.Degraded, manifest.Degraded)
+		}
+		if files.WorkspaceVersion != manifest.WorkspaceVersion {
+			t.Fatalf("history-only failure split review versions (changed=%v): files=%s manifest=%s", changed, files.WorkspaceVersion, manifest.WorkspaceVersion)
+		}
+		_, err = svc.GetWorkspaceDiffs(context.Background(), "ao-1", WorkspaceDiffInput{Paths: []string{"README.md"}, WorkspaceVersion: files.WorkspaceVersion})
+		if err != nil {
+			t.Fatalf("history warning prevented diff loading: %v", err)
+		}
+		runGit(t, repo, "config", "--unset", "log.date")
+	}
+}

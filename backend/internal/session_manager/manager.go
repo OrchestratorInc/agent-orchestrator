@@ -6105,6 +6105,18 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 	return out, nil
 }
 
+// workspaceProjectInfoFromRows preserves the root's skipped boundaries when a
+// published workspace is reconstructed for retry or interrupted-start cleanup.
+func workspaceProjectInfoFromRows(root ports.WorkspaceInfo, rows []ports.WorkspaceRepoInfo) *ports.WorkspaceProjectInfo {
+	for _, row := range rows {
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			root.SkippedChildren = row.SkippedChildren
+			break
+		}
+	}
+	return &ports.WorkspaceProjectInfo{Root: root, Worktrees: rows, SkippedChildren: root.SkippedChildren}
+}
+
 func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRecord) ([]ports.WorkspaceRepoInfo, bool, error) {
 	rows, err := m.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {

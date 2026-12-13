@@ -691,11 +691,12 @@ func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
 	note := filepath.Join(info.Root.Path, "missing", "notes.txt")
 	actualRun := ws.run
 	lists := 0
+	writeAt := 2
 	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 		out, err := actualRun(ctx, binary, args...)
 		if err == nil && strings.Contains(strings.Join(args, " "), "worktree list") {
 			lists++
-			if lists == 2 {
+			if lists == writeAt {
 				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -706,14 +707,17 @@ func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
 		}
 		return out, err
 	}
-	for _, destroy := range []func() error{
+	for i, destroy := range []func() error{
 		func() error { return ws.DestroyWorkspaceProject(context.Background(), info) },
 		func() error { return ws.ForceDestroy(context.Background(), info.Root) },
 	} {
 		lists = 0
+		if i == 1 {
+			writeAt = 1
+		}
 		err = destroy()
 		ws.waitForDiscards()
-		if lists < 2 {
+		if lists < writeAt {
 			t.Fatal("late writer did not run")
 		}
 		if !errors.Is(err, ports.ErrWorkspaceDirty) {
@@ -725,5 +729,47 @@ func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
 		if err := os.RemoveAll(filepath.Dir(note)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestForceDestroyWithSkippedChildRestoresCapturedEdits(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "preserve-skipped", Branch: "feature/preserve-skipped"}
+	info, err := ws.Create(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+	target := filepath.Join(info.Path, "preserved.txt")
+	if err := os.WriteFile(target, []byte("captured edits\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := ws.StashUncommitted(ctx, info)
+	if err != nil || ref == "" {
+		t.Fatalf("preserve: %s, %v", ref, err)
+	}
+	if err := ws.ForceDestroy(ctx, info); err != nil {
+		t.Fatalf("remove captured edits with absent skipped child: %v", err)
+	}
+	ws.waitForDiscards()
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("captured dirty checkout retained: %v", err)
+	}
+	restored, err := ws.Restore(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.ApplyPreserved(ctx, restored, ref); err != nil {
+		t.Fatalf("replay onto clean checkout: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(restored.Path, "preserved.txt")); err != nil || string(data) != "captured edits\n" {
+		t.Fatalf("restored edits = %q, %v", data, err)
 	}
 }

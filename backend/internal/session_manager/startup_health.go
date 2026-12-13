@@ -214,7 +214,7 @@ func (m *Manager) rollbackLegacyClientSetup(ctx context.Context, rec domain.Sess
 	}
 	var info *ports.WorkspaceProjectInfo
 	if isProject {
-		info = &ports.WorkspaceProjectInfo{Root: workspaceInfo(current), Worktrees: rows}
+		info = workspaceProjectInfoFromRows(workspaceInfo(current), rows)
 	}
 	// The old build saved this unacknowledged path; clear it so the seed row
 	// can be deleted once the worktree is gone.

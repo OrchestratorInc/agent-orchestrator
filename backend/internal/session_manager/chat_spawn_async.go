@@ -156,7 +156,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			var rows []ports.WorkspaceRepoInfo
 			rows, _, err = m.workspaceProjectRows(ctx, in.record)
 			if err == nil {
-				workspaceProject = &ports.WorkspaceProjectInfo{Root: ws, Worktrees: rows}
+				workspaceProject = workspaceProjectInfoFromRows(ws, rows)
 			}
 		}
 	}

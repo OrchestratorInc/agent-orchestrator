@@ -958,7 +958,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
 		return reclaim, err
 	}
-	if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren); handled {
+	if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, false); handled {
 		return reclaim, err
 	}
 	if len(info.SkippedChildren) > 0 && reclaim != ports.WorkspaceReclaimAlreadyAbsent {
@@ -1016,9 +1016,6 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 // discards agent work. For interactive teardown (ao session kill, ao cleanup)
 // use Destroy, which refuses dirty worktrees via ErrWorkspaceDirty.
 func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
-	if len(info.SkippedChildren) > 0 {
-		return w.Destroy(ctx, info)
-	}
 	if info.Path == "" {
 		return errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
@@ -1037,6 +1034,19 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	defer unlock()
 	if err := w.requireReachableRepo(repo); err != nil {
 		return err
+	}
+	if len(info.SkippedChildren) > 0 {
+		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
+			return err
+		}
+		// Edits were captured before ForceDestroy. Keep the skipped-path
+		// boundary checks, including after the move, but permit those edits.
+		if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, true); handled {
+			return err
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errors.Errorf("gitworktree: cannot safely force-remove workspace with skipped children: %w", ports.ErrWorkspaceDirty)
+		}
 	}
 	// Force teardown has no refusal to honour, so the move is unconditional:
 	// rename the directory out of the way, drop the registration, unlink in the

@@ -1111,12 +1111,14 @@ func TestFailedPreparationRollbackDoesNotLeaveRestartOrphans(t *testing.T) {
 	project.Kind = domain.ProjectKindWorkspace
 	st.projects["mer"] = project
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api", GitStatus: domain.GitStatusReady}}
+	deferred := deferredBackground(m)
 	st.upsertWTErr = errors.New("worktree row write failed")
 	token, err := m.PrepareTaskWorkspace(context.Background(), project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	prep := m.taskPreparations[token]
+	(*deferred)[0]()
 	if prep.err == nil {
 		t.Fatal("preparation succeeded, want the worktree row write to fail it")
 	}
@@ -1163,14 +1165,16 @@ func (s *slowPreparationStore) DeleteTaskPreparation(ctx context.Context, id dom
 func TestFailedPreparationDeletionGetsFreshContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, st, _, ws := newManager()
-		m.runBackground = func(work func()) { work() }
+		deferred := deferredBackground(m)
 		m.workspace = &slowPreparationWorkspace{ws}
 		m.store = &slowPreparationStore{st}
 		token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.taskPreparations[token].timer.Stop()
+		prep := m.taskPreparations[token]
+		(*deferred)[0]()
+		prep.timer.Stop()
 		if _, exists := st.sessions[domain.SessionID(token)]; exists {
 			t.Fatal("successful slow rollback left a hidden preparation")
 		}
@@ -1219,5 +1223,143 @@ func TestOrdinarySpawnRetainsPartialWorkspaceOwnership(t *testing.T) {
 	}
 	if base.lastDestroyInfo.SkippedChildren["missing"] != filepath.Dir(note) {
 		t.Fatal("cleanup retry lost the skipped-child ownership boundary")
+	}
+}
+
+type failingPreparationPublicationStore struct {
+	*fakeStore
+	fail bool
+}
+
+func TestRetriedWorkspaceCleanupKeepsSkippedChildren(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			m, st, ws, root := newGitTaskPreparationManager(t)
+			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/missing/\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, root, "add", ".gitignore")
+			runManagerGit(t, root, "commit", "-m", "ignore unavailable child")
+			project := st.projects["mer"]
+			project.Kind = domain.ProjectKindWorkspace
+			st.projects["mer"] = project
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "missing", RelativePath: "missing", GitStatus: domain.GitStatusReady}}
+			info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+				ProjectID: "mer", SessionID: "mer-retry", Kind: domain.KindWorker, Branch: "ao/retry", RootRepoPath: root, BaseBranch: "main", FreshBranch: true,
+				Repos: []ports.WorkspaceProjectRepoConfig{{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(root, "missing")}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := domain.SessionRecord{ID: "mer-retry", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+				ProvisionState: domain.SessionProvisionProvisioning, Metadata: domain.SessionMetadata{Branch: info.Root.Branch, WorkspacePath: info.Root.Path, WorkspaceRepoPath: root}}
+			if legacy {
+				rec.ClientRequestID = "legacy-retry"
+				rec.ProvisionSteps = []domain.SessionProvisionStep{{ID: domain.SessionProvisionStepSetup, Status: domain.SessionProvisionStepRunning}}
+			}
+			st.sessions[rec.ID] = rec
+			for _, row := range info.Worktrees {
+				if err := st.UpsertSessionWorktree(context.Background(), domain.SessionWorktreeRecord{SessionID: rec.ID, RepoName: row.RepoName, WorktreePath: row.Path, Branch: row.Branch, BaseSHA: row.BaseSHA}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			note := filepath.Join(info.Root.Path, "missing", "notes.txt")
+			if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(note, []byte("keep retry notes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if legacy {
+				if _, _, err := m.rollbackLegacyClientSetup(context.Background(), rec); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				m.store = &failingPreparationPublicationStore{fakeStore: st, fail: true}
+				m.completeAsyncChatSpawn(context.Background(), asyncChatSpawn{record: rec, project: project, projectKind: domain.ProjectKindWorkspace,
+					cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}, retry: true})
+			}
+			if data, err := os.ReadFile(note); err != nil || string(data) != "keep retry notes" {
+				t.Fatalf("retry rollback lost ignored notes: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func (s *failingPreparationPublicationStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, path, repo string, now time.Time) (bool, error) {
+	if s.fail {
+		return false, errors.New("transient workspace publication failure")
+	}
+	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, path, repo, now)
+}
+
+func TestFailedPreparationCanStartOnFirstAttempt(t *testing.T) {
+	for _, claimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, st, _, ws := newManager()
+				deferred := deferredBackground(m)
+				publication := &failingPreparationPublicationStore{fakeStore: st, fail: true}
+				m.store = publication
+				token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskPreparation: token}
+				var spawned domain.SessionRecord
+				var spawnErr error
+				done := make(chan struct{})
+				if claimed {
+					go func() { spawned, _, _, spawnErr = m.Spawn(context.Background(), cfg); close(done) }()
+					synctest.Wait()
+				}
+				(*deferred)[0]()
+				publication.fail = false
+				if !claimed {
+					spawned, _, _, spawnErr = m.Spawn(context.Background(), cfg)
+					close(done)
+				}
+				<-done
+				if spawnErr != nil {
+					t.Fatalf("first Start Task after successful rollback: %v", spawnErr)
+				}
+				if spawned.Metadata.WorkspacePath == "" || st.sessions[spawned.ID].IsTaskPreparation {
+					t.Fatalf("fresh fallback did not publish a visible workspace: %+v", spawned)
+				}
+				if ws.createCount != 2 {
+					t.Fatalf("workspace creates = %d, want failed preparation and fresh fallback", ws.createCount)
+				}
+				for _, rec := range st.sessions {
+					if rec.IsTaskPreparation {
+						t.Fatalf("hidden preparation leaked: %s", rec.ID)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFailedClaimedAsyncPreparationFallsBack(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+	publication := &failingPreparationPublicationStore{fakeStore: st, fail: true}
+	m.store = publication
+	token, err := m.PrepareTaskWorkspace(context.Background(), st.projects[string(chatTestProject)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := asyncChatSpawnConfig("start after preparation rollback")
+	cfg.TaskPreparation = token
+	rec, _, _, err := m.Spawn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	publication.fail = false
+	(*deferred)[1]()
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionReady || stored.Metadata.WorkspacePath == "" || stored.IsTaskPreparation {
+		t.Fatalf("async fallback did not publish ready session: %+v", stored)
 	}
 }

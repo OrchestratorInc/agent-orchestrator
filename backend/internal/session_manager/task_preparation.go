@@ -28,6 +28,7 @@ type taskPreparation struct {
 	workspace        ports.WorkspaceInfo
 	workspaceProject *ports.WorkspaceProjectInfo
 	err              error
+	claimed          bool // guarded by taskPreparationsMu
 	promoted         bool
 	cancelled        bool
 	cleaning         bool
@@ -136,10 +137,24 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 			if ws.Path != "" {
 				m.clearProvisionedWorkspace(recordCtx, prep.record.ID, ws.Path)
 			}
-			deleteCtx, deleteCancel := spawnRollbackContext(ctx)
-			_, recordErr := m.store.DeleteTaskPreparation(deleteCtx, prep.record.ID)
-			deleteCancel()
-			err = errors.Join(err, recordErr)
+			// Claim and deletion share one lock: a claimed row belongs to Spawn,
+			// which can still promote it and create a fresh fallback workspace.
+			// An unclaimed deleted row must no longer be offered by the cache.
+			m.taskPreparationsMu.Lock()
+			if !prep.claimed {
+				deleteCtx, deleteCancel := spawnRollbackContext(ctx)
+				_, recordErr := m.store.DeleteTaskPreparation(deleteCtx, prep.record.ID)
+				deleteCancel()
+				err = errors.Join(err, recordErr)
+				if recordErr == nil {
+					token := domain.TaskPreparationToken(prep.record.ID)
+					if m.taskPreparations[token] == prep {
+						delete(m.taskPreparations, token)
+						prep.timer.Stop()
+					}
+				}
+			}
+			m.taskPreparationsMu.Unlock()
 			ws = ports.WorkspaceInfo{}
 			workspaceProject = nil
 		} else {
@@ -168,6 +183,7 @@ func (m *Manager) claimTaskPreparation(token domain.TaskPreparationToken, projec
 		return nil
 	}
 	delete(m.taskPreparations, token)
+	prep.claimed = true
 	prep.timer.Stop()
 	return prep
 }
