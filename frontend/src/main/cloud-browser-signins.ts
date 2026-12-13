@@ -29,6 +29,7 @@ export type CloudSigninsSaved = {
 	failed: number;
 	skippedOrigins: number;
 	siteDataRefused: boolean;
+	partitionedDropped: boolean;
 };
 export type CloudSigninsStatus = { keepFromSessions: boolean | null };
 export type CloudSigninsKept = { keepFromSessions: boolean; sessions: number; failed: number };
@@ -189,15 +190,16 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		const { orgId, projectId } = target(input);
 		const prepared = picked ? signinsBody(picked) : undefined;
 		let { response, answer } = await write(orgId, projectId, prepared?.body);
-		let siteDataRefused = false;
-		const extended = prepared && (prepared.body.storage || prepared.body.cookies.some((cookie) => cookie.partitionKey));
-		if (response.status === 400 && picked && extended) {
+		let retried = false;
+		const hasStorage = Boolean(prepared?.body.storage);
+		const hasPartitioned = Boolean(prepared?.body.cookies.some((cookie) => cookie.partitionKey));
+		if (response.status === 400 && picked && (hasStorage || hasPartitioned)) {
 			const fallback = cookiesOnly(picked);
 			if (fallback.cookies.length > 0) {
-				const retried = await write(orgId, projectId, fallback);
-				if (retried.response.ok) {
-					({ response, answer } = retried);
-					siteDataRefused = true;
+				const retry = await write(orgId, projectId, fallback);
+				if (retry.response.ok) {
+					({ response, answer } = retry);
+					retried = true;
 				}
 			}
 		}
@@ -210,8 +212,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			origins: answer?.storageOrigins ?? 0,
 			sessions,
 			failed,
-			skippedOrigins: siteDataRefused ? 0 : prepared?.skippedOrigins ?? 0,
-			siteDataRefused,
+			skippedOrigins: retried ? 0 : prepared?.skippedOrigins ?? 0,
+			siteDataRefused: retried && hasStorage,
+			partitionedDropped: retried && hasPartitioned,
 		};
 	};
 

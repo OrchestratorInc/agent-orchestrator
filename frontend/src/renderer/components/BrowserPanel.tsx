@@ -1844,6 +1844,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							const notes = [
 								t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
 								...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
+								...(saved.partitionedDropped ? [t("browser.signins.partitionedDropped")] : []),
 								...(saved.skippedOrigins > 0 ? [t("browser.signins.siteDataTooBig")] : []),
 								...(saved.failed > 0 ? [t("browser.signins.notReloaded", { count: saved.failed })] : []),
 							];

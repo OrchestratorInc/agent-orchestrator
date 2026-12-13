@@ -911,6 +911,7 @@
 	"browser.signins.warning": "L’agent Cloud peut lire chaque cookie et toutes les données de site qu’il reçoit.",
 	"browser.signins.siteData": "données de site",
 	"browser.signins.siteDataRefused": "Cet Orchestrator Cloud a enregistré les cookies, mais pas les données de site.",
+	"browser.signins.partitionedDropped": "Cet Orchestrator Cloud n'accepte pas les cookies partitionnés : ils ont été ignorés.",
 	"browser.signins.siteDataTooBig": "Certaines données de site ont été ignorées : Orchestrator Cloud accepte jusqu’à 16 Mo.",
 	"browser.signins.sharedNote": "Les personnes avec qui vous partagez une session Cloud peuvent utiliser son navigateur tant qu’il est connecté avec vos comptes.",
 	"browser.signins.send_one": "Envoyer {{count}} site",

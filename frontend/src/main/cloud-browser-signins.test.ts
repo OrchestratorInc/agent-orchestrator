@@ -64,7 +64,7 @@ describe("browser sign-ins for Cloud", () => {
 		expect(JSON.stringify(prepared)).not.toContain("v-SID");
 
 		const saved = await signins.send({ token: prepared.token, sites: ["google.com", "evil.test"], orgId: "org-1", projectId: "proj-1" });
-		expect(saved).toEqual({ sites: 2, cookies: 3, origins: 0, sessions: 3, failed: 1, skippedOrigins: 0, siteDataRefused: false });
+		expect(saved).toEqual({ sites: 2, cookies: 3, origins: 0, sessions: 3, failed: 1, skippedOrigins: 0, siteDataRefused: false, partitionedDropped: false });
 		expect(calls[0]!.body).not.toHaveProperty("storage");
 		expect(calls[0]).toMatchObject({ method: "PUT", url: "https://cp.example.test/api/cloud/v1/orgs/org-1/projects/proj-1/browser-signins", auth: "Bearer bearer-1", redirect: "error" });
 		expect((calls[0]!.body as { sites: number; cookies: Array<{ name: string }> }).sites).toBe(1);
@@ -101,7 +101,7 @@ describe("browser sign-ins for Cloud", () => {
 		expect(saved).toMatchObject({ skippedOrigins: 2, siteDataRefused: false });
 	});
 
-	it("falls back to plain cookies when an older Cloud refuses site data, and says so", async () => {
+	it("falls back to plain cookies when an older Cloud refuses site data or partitioned cookies, and says which", async () => {
 		const chip: SigninCookie = { url: "https://embed.example/", name: "chip", value: "p", secure: true, partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } };
 		const storage = [{ origin: "https://mail.google.com", items: [{ key: "k", value: "v" }] }, { origin: "https://only.example", items: [{ key: "k", value: "v" }] }];
 		const bodies: unknown[] = [];
@@ -117,11 +117,16 @@ describe("browser sign-ins for Cloud", () => {
 		const prepared = await signins.prepare({});
 
 		const saved = await signins.send({ token: prepared.token, sites: ["google.com", "embed.example"], orgId: "o", projectId: "p" });
-		expect(saved).toMatchObject({ sites: 1, cookies: 2, origins: 0, siteDataRefused: true });
+		expect(saved).toMatchObject({ sites: 1, cookies: 2, origins: 0, siteDataRefused: true, partitionedDropped: true });
 		expect(bodies[1]).toEqual({ sites: 1, cookies: [expect.objectContaining({ name: "SID" }), expect.objectContaining({ name: "__Host-GAPS" })] });
 
 		const again = await signins.prepare({});
 		await expect(signins.send({ token: again.token, sites: ["only.example"], orgId: "o", projectId: "p" })).rejects.toThrow(/unknown field/);
+
+		const cookiesOnly = createCloudSignins(deps({ fetch: older, readSignins: async () => ({ cookies: [...COOKIES, chip], storage: [], warnings: [] }) }).value);
+		const read = await cookiesOnly.prepare({});
+		await expect(cookiesOnly.send({ token: read.token, sites: ["google.com", "embed.example"], orgId: "o", projectId: "p" }))
+			.resolves.toMatchObject({ siteDataRefused: false, partitionedDropped: true });
 	});
 
 	it("reads and changes keeping session sign-ins, and says when the Cloud cannot keep them", async () => {
