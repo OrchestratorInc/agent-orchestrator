@@ -874,6 +874,14 @@ function Composer({
 		};
 	}, [pendingAgent, otherAgents]);
 	const permissions = useChatPermissions({ ...settingsProps, pendingSwitch: pendingSwitchPermissions });
+	// Busy keeps an open picker up through a save; a lock is no save, and puts them away.
+	const effortSlider = effort.slider;
+	const permissionSlider = permissions.slider;
+	useEffect(() => {
+		if (!settingsLocked) return;
+		effortSlider.setOpen(false);
+		permissionSlider.setOpen(false);
+	}, [settingsLocked, effortSlider, permissionSlider]);
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has
