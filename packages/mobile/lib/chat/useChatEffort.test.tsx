@@ -396,7 +396,7 @@ describe("chat effort", () => {
 		let fail = false;
 		const { onSettings, update } = render({ models: fastModels, onSettings: () => (fail ? Promise.reject(new Error("no")) : Promise.resolve()) });
 		expect(effort.fast?.on).toBe(false);
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(true);
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", fastMode: true });
 		update(snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }));
@@ -412,7 +412,7 @@ describe("chat effort", () => {
 		vi.useFakeTimers();
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		render({ models: fastModels, snapshot: snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }) });
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(false);
 		act(() => { vi.advanceTimersByTime(EFFORT_CONFIRM_MS); });
 		expect(effort.fast?.on).toBe(true);
@@ -464,7 +464,7 @@ describe("chat effort", () => {
 		// whatever it later changes to.
 		report("high");
 		report("low");
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", reasoningEffort: "low", fastMode: undefined });
 	});
 
@@ -475,7 +475,7 @@ describe("chat effort", () => {
 		const answers: (() => void)[] = [];
 		const { onSettings } = render({ models: fastModels, onSettings: () => new Promise<void>((resolve) => { answers.push(resolve); }) });
 		act(() => permissions.choose("accept-edits"));
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(onSettings).toHaveBeenCalledTimes(1);
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "accept-edits" });
 		await act(async () => answers[0]());
@@ -489,8 +489,8 @@ describe("chat effort", () => {
 	it("keeps the newest Fast flip through the report of an older one", () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const { update } = render({ models: fastModels });
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(false);
 		// The first flip (on) is reported while the second (off) is on its way.
 		update(snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }));
@@ -503,9 +503,9 @@ describe("chat effort", () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const saves: { reject: (cause: Error) => void }[] = [];
 		render({ models: fastModels, onSettings: () => new Promise<void>((_resolve, reject) => { saves.push({ reject }); }) });
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(true);
 		// The saves go one at a time.
 		expect(saves).toHaveLength(1);

@@ -255,7 +255,7 @@ function Composer({
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
 	/**
 	 * A send whose delivery was uncertain, discarded from its banner: its text
 	 * comes back to the field (see `deliveryUncertain`).
@@ -546,6 +546,8 @@ function Composer({
 	}, [draftKey, draftLoaded, text, quotes]);
 	useEffect(() => {
 		if (!completedRetry) return;
+		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
+		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;

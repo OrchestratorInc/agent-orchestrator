@@ -177,7 +177,7 @@ function holdScope(rows: TurnSettingRow[], row: TurnSettingRow | undefined): str
  * failure drops it: a report of an older flip, or an older save failing,
  * leaves the newest showing.
  */
-function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption }: Pick<ChatTurnSettingsControlProps, "snapshot" | "onSettings" | "onOption">): FastToggle | undefined {
+function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption }: Pick<ChatTurnSettingsControlProps, "snapshot" | "onSettings" | "onOption">): (FastToggle & { toggle: () => Promise<boolean> }) | undefined {
 	const row = rows.find((item) => item.kind === "boolean" && turnSettingTopic(item) === "fast");
 	const saved = Boolean(row?.enabled);
 	const [flipped, setFlipped] = useState<boolean | undefined>(undefined);
@@ -201,7 +201,7 @@ function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption 
 	// Stable, so the slider's memoised host is left alone between flips.
 	const toggle = useCallback(() => {
 		const { row: current, snapshot: snap, onSettings: save, onOption: option, on } = latest.current;
-		if (!current) return;
+		if (!current) return Promise.resolve(false);
 		const next = !on;
 		const flip = ++flips.current;
 		setFlipped(next);
@@ -209,8 +209,10 @@ function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption 
 		if (unconfirmed.current !== undefined) clearTimeout(unconfirmed.current);
 		unconfirmed.current = setTimeout(() => setFlipped(undefined), EFFORT_CONFIRM_MS);
 		const write = turnSettingWrite(snap.settings, current, next);
-		void (write.kind === "option" ? option(write.id, write.value) : save(write.settings)).catch(() => {
+		// Whether it was saved, for the hand-over from New task (usePendingFast).
+		return (write.kind === "option" ? option(write.id, write.value) : save(write.settings)).then(() => true, () => {
 			if (flips.current === flip) setFlipped(undefined);
+			return false;
 		});
 	}, []);
 	const on = flipped ?? saved;

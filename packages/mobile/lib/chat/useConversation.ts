@@ -170,7 +170,7 @@ export type MobileConversation = {
 	configOptions: ChatConfigOption[];
 	skills: ChatSkill[];
 	pendingSends: PendingSend[];
-	completedRetry?: { id: string; draftText: string };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
 	/** The last plain send discarded from its banner, whose text the composer takes back. */
 	discardedSend?: { id: string; text: string };
 	pendingActions: readonly ConversationAction[];
@@ -352,7 +352,7 @@ export function useMobileConversation(
 	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
 		if (pendingKeyRef.current === key) setPendingSends(update);
 	}, []);
-	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string }>();
+	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string; switchUltracode?: boolean }>();
 	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
@@ -1037,7 +1037,8 @@ export function useMobileConversation(
 			const pending = pendingSends.find((item) => item.id === id);
 			if (pending) {
 				await deliver(pending);
-				setCompletedRetry({ id, draftText: retriedDraft(pending) });
+				// A switch's Ultracode, as its send asked for it (the prefix the composer added).
+				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: pending.typedDraft !== undefined } : {}) });
 			}
 		},
 		[pendingSends, deliver],
