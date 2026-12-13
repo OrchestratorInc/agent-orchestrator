@@ -397,8 +397,12 @@ func (s *Service) SetPlan(ctx context.Context, id domain.GoalID, in PlanInput) (
 		for i, input := range normalizeInputs(in.Steps) {
 			seen[input.Key] = true
 			if current, ok := byKey[input.Key]; ok {
+				before := current
 				current.Position, current.Title, current.Detail = i, input.Title, input.Detail
 				current.AcceptanceCriteria, current.DependsOn, current.UpdatedAt = input.AcceptanceCriteria, input.DependsOn, now
+				if taskChanged(before, current) && s.taskFixed(ctx, *goal, before) {
+					return domain.GoalStepChanges{}, stepTaskFixed(before.Key, "leave it as it is or out of the plan, and put the new work in a step with a new key")
+				}
 				changes.Update = append(changes.Update, current)
 				final = append(final, current)
 				continue
@@ -457,12 +461,13 @@ func (s *Service) AddStep(ctx context.Context, id domain.GoalID, in StepInput) (
 
 // UpdateStep edits one step or records its outcome.
 func (s *Service) UpdateStep(ctx context.Context, id domain.GoalID, ref string, in StepUpdateInput) (View, error) {
-	return s.mutate(ctx, id, func(_ *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
+	return s.mutate(ctx, id, func(goal *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
 		index, err := findStep(steps, ref)
 		if err != nil {
 			return domain.GoalStepChanges{}, err
 		}
-		step := steps[index]
+		before := steps[index]
+		step := before
 		if in.Title != nil {
 			step.Title = strings.TrimSpace(*in.Title)
 		}
@@ -487,6 +492,9 @@ func (s *Service) UpdateStep(ctx context.Context, id domain.GoalID, ref string, 
 				return domain.GoalStepChanges{}, apierr.Invalid("INVALID_STEP", fmt.Sprintf("Note must be at most %d characters", domain.GoalResolutionNoteMax), nil)
 			}
 			step.ResolutionNote = note
+		}
+		if taskChanged(before, step) && s.taskFixed(ctx, *goal, before) {
+			return domain.GoalStepChanges{}, stepTaskFixed(before.Key, "retry it first, or add the new work as a new step")
 		}
 		step.UpdatedAt = s.now().UTC()
 		steps[index] = step
@@ -558,6 +566,27 @@ func (s *Service) DeleteStep(ctx context.Context, id domain.GoalID, ref string) 
 		}
 		return changes, nil
 	})
+}
+
+// taskFixed reports whether a step's worker is on it or it is done, so its task must not change.
+func (s *Service) taskFixed(ctx context.Context, goal domain.Goal, step domain.GoalStep) bool {
+	switch {
+	case step.Resolution == domain.GoalStepDone:
+		return true
+	case step.Resolution != domain.GoalStepOpen || step.SessionID == "":
+		return false
+	}
+	worker := s.worker(ctx, step.SessionID)
+	return worker == nil || domain.DeriveGoalStepStatus(step, goal.State, true, workerFacts(worker)) != domain.StepFailed
+}
+
+func taskChanged(before, after domain.GoalStep) bool {
+	return before.Title != after.Title || before.Detail != after.Detail ||
+		before.AcceptanceCriteria != after.AcceptanceCriteria || !slices.Equal(before.DependsOn, after.DependsOn)
+}
+
+func stepTaskFixed(key, hint string) error {
+	return apierr.Conflict("GOAL_STEP_STARTED", fmt.Sprintf("Step %s is under way or done, so its task can't change: %s", key, hint), nil)
 }
 
 func (s *Service) afterPlan(goal domain.Goal) domain.GoalState {

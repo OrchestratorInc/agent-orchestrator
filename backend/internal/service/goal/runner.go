@@ -428,7 +428,7 @@ func planMessage(goal domain.Goal, steps []domain.GoalStep, view View) string {
 			}
 			b.WriteString("\n")
 		}
-		b.WriteString("Revise it: keep the keys of steps you keep, so their workers stay linked.\n")
+		b.WriteString("Revise it: keep the keys of steps you keep, so their workers stay linked. A step that is under way or done keeps its task: leave it unchanged or out of the plan, and put new work in a step with a new key.\n")
 	}
 	fmt.Fprintf(&b, "\nRead the code you need, then break the goal into 2 to 12 steps that one worker each can finish in one pull request. Write the plan as JSON and save it with `ao plan set %s --request %d --file plan.json`:\n", goal.ID, goal.PlanRequest)
 	b.WriteString(`{"summary": "<why this plan, one paragraph>", "steps": [{"key": "short-slug", "title": "...", "detail": "what the worker must do", "acceptanceCriteria": "how to tell it is done", "dependsOn": ["other-key"]}]}`)

@@ -220,7 +220,16 @@ func TestGoalPlanDispatchAndReplan(t *testing.T) {
 		t.Fatal("a started step was removed")
 	}
 
-	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "toggle", Title: "Settings toggle"}}}); err != nil {
+	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "toggle", Title: "Dark toggle", DependsOn: []string{"tokens"}}}}); err == nil {
+		t.Fatal("a plan rewrote the task of a step under way")
+	}
+	if _, err := svc.UpdateStep(ctx, created.ID, "tokens", StepUpdateInput{Title: ptr("Other tokens")}); err == nil {
+		t.Fatal("an edit rewrote the task of a done step")
+	}
+	if _, err := svc.UpdateStep(ctx, created.ID, "docs", StepUpdateInput{Detail: ptr("Write the docs page")}); err != nil {
+		t.Fatalf("editing a retried step: %v", err)
+	}
+	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "toggle", Title: "Settings toggle", DependsOn: []string{"tokens"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = svc.Get(ctx, created.ID)
@@ -562,3 +571,5 @@ func TestGoalFirstManualStepFollowsTheReviewSetting(t *testing.T) {
 		})
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
