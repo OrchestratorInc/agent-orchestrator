@@ -69,6 +69,8 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -88,6 +90,9 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				detail := request.Params.ModeID
+				if request.Method == "session/set_config_option" {
+					detail = request.Params.ConfigID + "=" + request.Params.Value
+				}
 				if detail == "" {
 					detail = request.Params.SessionID
 				}
@@ -133,7 +138,7 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", heldPrompt)
 			heldPrompt = nil
 		case "session/new":
-			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"provider/model","name":"Model"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"},{"value":"high","name":"High"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
 		case "session/set_mode":
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
@@ -296,6 +301,43 @@ func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) 
 	}
 	if !strings.Contains(string(data), "session/set_mode:build\n") {
 		t.Fatalf("v2 approval mode was not applied through ACP:\n%s", data)
+	}
+}
+
+func TestStartTranslatesModelEffortSuffixOverACP(t *testing.T) {
+	for _, test := range []struct {
+		name, model, effort string
+		want, reject        []string
+	}{
+		{"ordinary id", "provider/model", "", []string{"model=provider/model"}, []string{"effort="}},
+		{"suffix", "provider/model#high", "", []string{"model=provider/model", "effort=high"}, []string{"#high"}},
+		{"explicit effort wins", "provider/model#high", "low", []string{"model=provider/model", "effort=low"}, []string{"effort=high", "#high"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+			conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+				SessionID: "v2-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+				Model: test.model, Effort: test.effort,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(string(data), "session/set_config_option:"+want+"\n") {
+					t.Errorf("missing set_config_option %s:\n%s", want, data)
+				}
+			}
+			for _, reject := range test.reject {
+				if strings.Contains(string(data), "set_config_option:"+reject) || (strings.HasPrefix(reject, "#") && strings.Contains(string(data), reject+"\n")) {
+					t.Errorf("unexpected %s:\n%s", reject, data)
+				}
+			}
+		})
 	}
 }
 
