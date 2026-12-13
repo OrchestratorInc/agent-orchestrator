@@ -9815,6 +9815,25 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
   });
 
+  it("gives the session's changes a tab of their own, beside Files", async () => {
+    const onOpenFiles = vi.fn();
+    renderWithQuery(<SessionInspector filesView={<div>workspace file review</div>} onOpenFiles={onOpenFiles} session={session([], { outputType: "pr" })} />);
+
+    // The tree's tab does not open (or reset) the review.
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("workspace file review")).toBeInTheDocument();
+    expect(onOpenFiles).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-changes"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files", "Changes"]);
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("workspace file review")).toBeInTheDocument();
+    expect(onOpenFiles).toHaveBeenCalledTimes(1);
+  });
+
   it("closes Summary like any tab and brings it back from the + menu", async () => {
     useUiStore.setState({ developerMode: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);

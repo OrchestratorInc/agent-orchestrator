@@ -104,6 +104,7 @@ import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFiles } from "./SessionFiles";
+import type { FilesPanelMode } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
@@ -3571,7 +3572,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		setBrowserPopOutState({ sessionId, phase: "docked" });
 		setFilesPoppedOut(false);
 		setFilesChangedOnly(uiSessionId, true);
-		transitionInspectorView("files");
+		transitionInspectorView("changes");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
 
@@ -3650,7 +3651,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		const inspector = inspectorSessions[uiSessionId];
 		const view = shownInspectorView(inspectorSessions, uiSessionId);
 		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
-			|| Boolean(inspector?.isOpen && (view === "files" || (isBrowserInspectorView(view) && hasBrowserContent)));
+			|| Boolean(inspector?.isOpen && (view === "files" || view === "changes" || (isBrowserInspectorView(view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		// The panel keeps its view while closed, so one closed on anything but Summary stays closed.
 		const keptView = inspector?.isOpen ? view : inspector?.view ?? "summary";
@@ -3932,7 +3933,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		if (source === "artifact") {
 			handleOpenArtifact({ path });
 		} else if (session.cloud) {
-			prepareFilesInspector();
+			if (!browserOnly) {
+				setFilesPoppedOut(false);
+				transitionInspectorView("files");
+				setInspectorOpenForSession(uiSessionId, true);
+			} else prepareFilesInspector();
 			openCenterFile(path, { mode: "file" });
 		} else {
 			handleOpenFile(path, line);
@@ -3942,22 +3947,37 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		clearWorkspaceFileOpenRequest,
 		handleOpenArtifact,
 		handleOpenFile,
+		browserOnly,
 		openCenterFile,
 		prepareFilesInspector,
 		session,
+		setInspectorOpenForSession,
+		transitionInspectorView,
 		uiSessionId,
 		workspaceFileOpenRequest,
 	]);
 
+	// An orchestrator's rail has no Changes tab; its Files tab holds both views.
+	const splitFilesTabs = !browserOnly;
+	const [filesPopOutMode, setFilesPopOutMode] = useState<FilesPanelMode>("files");
 	const handleToggleFilesPopOut = useCallback(
 		(next: boolean) => {
 			if (next) setBrowserPopOutState({ sessionId, phase: "docked" });
+			const mode: FilesPanelMode = next ? (inspectorViewRef.current === "changes" ? "changes" : "files") : filesPopOutMode;
+			if (next) setFilesPopOutMode(mode);
 			setFilesPoppedOut(next);
-			transitionInspectorView("files");
+			transitionInspectorView(splitFilesTabs ? mode : "files");
 			setInspectorOpenForSession(uiSessionId, true);
 		},
-		[sessionId, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
+		[filesPopOutMode, sessionId, splitFilesTabs, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
 	);
+	const handleFilesModeChange = useCallback((mode: FilesPanelMode) => {
+		setFilesPopOutMode(mode);
+		transitionInspectorView(mode);
+	}, [transitionInspectorView]);
+	const filesPanelShown = inspectorView === "files" || inspectorView === "changes";
+	const dockedFilesMode: FilesPanelMode | undefined = splitFilesTabs ? (inspectorView === "changes" ? "changes" : "files") : undefined;
+	const poppedOutFilesMode = splitFilesTabs ? filesPopOutMode : undefined;
 
 	const handleToggleBrowserPopOut = useCallback(
 		(next: boolean) => {
@@ -4325,8 +4345,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			if (browserOnly) return;
 			const showingDiff =
 				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
-				inspectorView === "files" &&
-				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
+				inspectorView === "changes";
 			if (showingDiff) {
 				setInspectorOpenForSession(uiSessionId, false);
 				return;
@@ -4989,6 +5008,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
+							changesTab={splitFilesTabs}
 							cloudDesktopOffered={cloudDesktopAvailable || (session?.cloud && !sessionOffering.loaded ? null : false)}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
@@ -5001,16 +5021,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 							browserPoppedOut={browserPoppedOut}
 							filesMaximized={filesPoppedOut}
 							filesView={
-								inspectorView === "files" && session ? (
+								filesPanelShown && session ? (
 									<SessionFiles
 										hostId={hostId}
+										mode={dockedFilesMode}
+										onModeChange={handleFilesModeChange}
 										onOpenFile={openCenterFile}
 										onSplitChange={setFilesSplit}
 										onToggleMaximized={handleToggleFilesPopOut}
 										projectKind={filesKind}
 										session={session}
 										split={filesSplit}
-										threadRequest={shownThreadRequest}
+										threadRequest={dockedFilesMode === "files" ? undefined : shownThreadRequest}
 										onThreadRequestHandled={handleThreadRequestHandled}
 										onThreadRequestMissed={handleThreadRequestMissed}
 									/>
@@ -5179,13 +5201,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								<SessionFiles
 									hostId={hostId}
 									isMaximized
+									mode={poppedOutFilesMode}
+									onModeChange={handleFilesModeChange}
 									onOpenFile={openCenterFile}
 									onSplitChange={setFilesSplit}
 									onToggleMaximized={handleToggleFilesPopOut}
 									projectKind={filesKind}
 									session={session}
 									split={filesSplit}
-									threadRequest={shownThreadRequest}
+									threadRequest={poppedOutFilesMode === "files" ? undefined : shownThreadRequest}
 									onThreadRequestHandled={handleThreadRequestHandled}
 									onThreadRequestMissed={handleThreadRequestMissed}
 								/>
