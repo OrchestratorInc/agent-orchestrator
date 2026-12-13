@@ -197,7 +197,7 @@ describe("a session on a remote host", () => {
 		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 		renderDialog(remote);
 		const user = userEvent.setup();
-		expect(await screen.findByText("feat/x")).toBeTruthy();
+		await screen.findByTestId("move-summary");
 		await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 		// Stop, push and archive all ran on the remote host, in order.
@@ -217,7 +217,7 @@ describe("a session on a remote host", () => {
 		renderDialog(remote);
 		expect(await screen.findByText(hostAuth)).toBeTruthy();
 		expect(screen.queryByText(localAuth)).toBeNull();
-		expect(screen.getByRole("button", { name: "Move to cloud" }).hasAttribute("disabled")).toBe(true);
+		expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
 		expect(daemon.postCalls).toEqual([]);
 	});
 
