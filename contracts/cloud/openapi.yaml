@@ -141,9 +141,10 @@ paths:
         The caller's personal skill library: the skills their Cloud sessions
         get, whether the library is on, how many skills a session receives
         whole, and the storage used against the caller's limit. Each skill
-        is the caller's own, in every organization. A session gets its
-        creator's skills; a child session an orchestrator started gets the
-        orchestrator session's creator's.
+        is the caller's own. A session gets its creator's skills (a child
+        session an orchestrator started gets the orchestrator session's
+        creator's) only while they are on, and only in the creator's
+        personal organization or in an organization listed in orgIds.
       responses:
         "200":
           description: The caller's skill library.
@@ -174,14 +175,17 @@ paths:
         computes it); a body whose hash differs is refused and not kept.
         Uploading a skill whose hash is unchanged changes nothing. source says
         where the skill comes from: laptop for a skill the desktop app syncs
-        from the user's skill folders, cloud for one added in Cloud. A laptop
-        upload never replaces a skill added in Cloud (skill_source_conflict).
+        from the user's skill folders, with device naming the computer; cloud
+        for one added in Cloud. An upload never replaces a skill from the
+        other source, nor a laptop skill another computer uploaded
+        (skill_source_conflict); delete that one first.
       parameters:
         - name: source
           in: query
           required: true
           schema:
             $ref: "#/components/schemas/PersonalSkillSource"
+        - $ref: "#/components/parameters/SkillDevice"
         - name: X-AO-Skill-SHA256
           in: header
           required: true
@@ -210,8 +214,8 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: >-
-            skill_source_conflict. A laptop upload names a skill that was
-            added in Cloud, which wins over it.
+            skill_source_conflict. The folder holds a skill from the other
+            source, or a laptop skill another computer uploaded.
           content:
             application/json:
               schema:
@@ -220,7 +224,8 @@ paths:
           description: >-
             skill_too_large: the skill is over its own limit.
             skill_library_full: storing it would take the caller's skills
-            over their limit (details.limitBytes, details.usedBytes).
+            over their limit (details.limitBytes, details.usedBytes) or over
+            maxSkills skills (details.maxSkills).
           content:
             application/json:
               schema:
@@ -241,15 +246,19 @@ paths:
       tags: [Skills]
       description: >-
         Removes one personal skill. With source, only a skill from that
-        source is removed: the desktop app's sync passes laptop, so a skill
-        added in Cloud under the same folder stays (skill_source_conflict).
-        Sessions drop the skill when their agent next starts.
+        source is removed, and with device too only a laptop skill that
+        computer uploaded: the desktop app's sync passes both, so a skill
+        added in Cloud or by another computer stays (skill_source_conflict).
+        Without source any skill in the folder is removed, as the app's
+        list of Cloud skills does. Sessions drop the skill at their next
+        refresh.
       parameters:
         - name: source
           in: query
           required: false
           schema:
             $ref: "#/components/schemas/PersonalSkillSource"
+        - $ref: "#/components/parameters/SkillDevice"
       responses:
         "204":
           description: The skill is removed, or there was none.
@@ -260,7 +269,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: skill_source_conflict. The skill comes from the other source.
+          description: >-
+            skill_source_conflict. The skill comes from the other source or
+            another computer.
           content:
             application/json:
               schema:
@@ -272,11 +283,13 @@ paths:
       operationId: putPersonalSkillSettings
       tags: [Skills]
       description: >-
-        Turns the caller's personal skills in Cloud sessions on or off and
-        sets how many of their most used skills a session receives whole; the
+        Turns the caller's personal skills in Cloud sessions on or off, sets
+        the organizations besides their personal one whose sessions get them
+        (orgIds, replaced whole; each must be one the caller belongs to), and
+        how many of their most used skills a session receives whole; the
         rest are placeholders the agent fetches when it needs one. Sessions
-        follow at their agent's next start. Turning skills off keeps the
-        stored skills; delete them one by one to remove them.
+        follow at their next refresh. Turning skills off keeps the stored
+        skills; delete them to remove them.
       requestBody:
         required: true
         content:
@@ -291,7 +304,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/PersonalSkillLibrary"
         "400":
-          description: invalid_request. preloadCount is out of range.
+          description: >-
+            invalid_request. preloadCount is out of range, or orgIds names an
+            organization the caller does not belong to.
           content:
             application/json:
               schema:
@@ -5099,7 +5114,9 @@ paths:
         the composer's `/` menu: what the running agent lists, less the
         built-ins AO's own controls own, then the sandbox's skills it does not
         list (the repository's, AO's bundled ones, and the session owner's
-        personal skills). Answered by the session's worker.
+        personal skills, which only the owner is shown; for Claude Code a
+        personal skill comes before a repository one of the same name, as
+        Claude Code orders them). Answered by the session's worker.
       responses:
         "200":
           description: The session's skills and commands.
@@ -7171,9 +7188,10 @@ paths:
         The personal skills of the worker's own session's creator (for a
         child session, the orchestrator session's creator), with which to
         install whole (preload) and which as placeholders. Anyone who may
-        write in the session uses them. Empty when the creator has none or
-        has them turned off; the worker then removes any it installed.
-        Requires `worker:connect`.
+        write in the session uses them. Empty when the creator has none, has
+        them turned off, or the session's organization is neither the
+        creator's personal one nor one they listed in orgIds; the worker then
+        removes any it installed. Requires `worker:connect`.
       responses:
         "200":
           description: The session's skills.
@@ -7195,8 +7213,12 @@ paths:
       description: |
         Saves a skill the agent made in the session (`ao skills save`) to its
         creator's library as added in Cloud, under the folder its SKILL.md
-        lives in. The body and errors are those of putPersonalSkill. Requires
-        `worker:connect`.
+        lives in. It adds a skill, or replaces one this same session saved;
+        a folder holding a laptop skill or a skill saved elsewhere is
+        skill_source_conflict, so code in a sandbox cannot replace the
+        owner's skills. Refused where the session does not get the
+        creator's skills. The body and other errors are those of
+        putPersonalSkill. Requires `worker:connect`.
       parameters:
         - name: folder
           in: query
@@ -7228,6 +7250,10 @@ paths:
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
           $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
         "413":
           $ref: "#/components/responses/Error"
         "422":
@@ -7276,7 +7302,8 @@ paths:
         - workerAuth: []
       description: |
         Adds uses of the session creator's skills seen in the session, such as
-        a fetch on demand or a skill the user named, to their counts. Requires
+        a fetch on demand or a skill the user named. A session counts as at
+        most one use of each skill, whatever count it sends. Requires
         `worker:connect`.
       requestBody:
         required: true
@@ -8631,6 +8658,16 @@ components:
       schema:
         type: string
         maxLength: 128
+    SkillDevice:
+      name: device
+      in: query
+      required: false
+      description: >-
+        The computer a laptop skill comes from: an id the desktop app keeps,
+        32 lowercase hex characters. Required with source=laptop on upload.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{32}$"
     ComputeConnectionId:
       name: connectionId
       in: path
@@ -10113,12 +10150,11 @@ components:
       description: >-
         Where a personal skill comes from: laptop, synced by the desktop app
         from the user's skill folders; cloud, added in Cloud or saved from a
-        session. A skill added in Cloud wins over a laptop one of the same
-        folder.
+        session. Neither replaces a skill of the other source.
     PersonalSkill:
       type: object
       additionalProperties: false
-      required: [folder, name, description, source, hash, bytes, files, uses, lastUsedAt, updatedAt]
+      required: [folder, name, description, source, device, hash, bytes, files, uses, lastUsedAt, updatedAt]
       properties:
         folder:
           type: string
@@ -10130,6 +10166,9 @@ components:
           type: string
         source:
           $ref: "#/components/schemas/PersonalSkillSource"
+        device:
+          type: [string, "null"]
+          description: The computer that uploaded a laptop skill.
         hash:
           type: string
           pattern: "^[0-9a-f]{64}$"
@@ -10152,11 +10191,22 @@ components:
     PersonalSkillLibrary:
       type: object
       additionalProperties: false
-      required: [enabled, preloadCount, usedBytes, limitBytes, skills]
+      required: [enabled, orgIds, preloadCount, usedBytes, limitBytes, maxSkills, skills]
       properties:
         enabled:
           type: boolean
-          description: Whether the caller's Cloud sessions get these skills.
+          description: >-
+            Whether the caller's Cloud sessions get these skills: those in
+            their personal organization and in orgIds.
+        orgIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Organizations besides the caller's personal one whose sessions
+            the caller creates also get these skills. Their members who may
+            write in such a session can use them.
         preloadCount:
           type: integer
           description: >-
@@ -10170,6 +10220,9 @@ components:
           type: integer
           format: int64
           description: The most the caller's skills may take, packed.
+        maxSkills:
+          type: integer
+          description: The most skills the caller may store.
         skills:
           type: array
           items:
@@ -10180,6 +10233,12 @@ components:
       properties:
         enabled:
           type: boolean
+        orgIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
         preloadCount:
           type: integer
           minimum: 0

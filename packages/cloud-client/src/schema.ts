@@ -45,7 +45,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The caller's personal skill library: the skills their Cloud sessions get, whether the library is on, how many skills a session receives whole, and the storage used against the caller's limit. Each skill is the caller's own, in every organization. A session gets its creator's skills; a child session an orchestrator started gets the orchestrator session's creator's. */
+        /** @description The caller's personal skill library: the skills their Cloud sessions get, whether the library is on, how many skills a session receives whole, and the storage used against the caller's limit. Each skill is the caller's own. A session gets its creator's skills (a child session an orchestrator started gets the orchestrator session's creator's) only while they are on, and only in the creator's personal organization or in an organization listed in orgIds. */
         get: operations["listPersonalSkills"];
         put?: never;
         post?: never;
@@ -66,10 +66,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Adds or replaces one personal skill: its folder as a gzipped tar of regular files with SKILL.md (frontmatter name and description) at its root, no links, no .git, and paths inside the folder. X-AO-Skill-SHA256 is the skill's content hash (each file's path, contents and owner execute bit, as the public skillbridge package computes it); a body whose hash differs is refused and not kept. Uploading a skill whose hash is unchanged changes nothing. source says where the skill comes from: laptop for a skill the desktop app syncs from the user's skill folders, cloud for one added in Cloud. A laptop upload never replaces a skill added in Cloud (skill_source_conflict). */
+        /** @description Adds or replaces one personal skill: its folder as a gzipped tar of regular files with SKILL.md (frontmatter name and description) at its root, no links, no .git, and paths inside the folder. X-AO-Skill-SHA256 is the skill's content hash (each file's path, contents and owner execute bit, as the public skillbridge package computes it); a body whose hash differs is refused and not kept. Uploading a skill whose hash is unchanged changes nothing. source says where the skill comes from: laptop for a skill the desktop app syncs from the user's skill folders, with device naming the computer; cloud for one added in Cloud. An upload never replaces a skill from the other source, nor a laptop skill another computer uploaded (skill_source_conflict); delete that one first. */
         put: operations["putPersonalSkill"];
         post?: never;
-        /** @description Removes one personal skill. With source, only a skill from that source is removed: the desktop app's sync passes laptop, so a skill added in Cloud under the same folder stays (skill_source_conflict). Sessions drop the skill when their agent next starts. */
+        /** @description Removes one personal skill. With source, only a skill from that source is removed, and with device too only a laptop skill that computer uploaded: the desktop app's sync passes both, so a skill added in Cloud or by another computer stays (skill_source_conflict). Without source any skill in the folder is removed, as the app's list of Cloud skills does. Sessions drop the skill at their next refresh. */
         delete: operations["deletePersonalSkill"];
         options?: never;
         head?: never;
@@ -84,7 +84,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Turns the caller's personal skills in Cloud sessions on or off and sets how many of their most used skills a session receives whole; the rest are placeholders the agent fetches when it needs one. Sessions follow at their agent's next start. Turning skills off keeps the stored skills; delete them one by one to remove them. */
+        /** @description Turns the caller's personal skills in Cloud sessions on or off, sets the organizations besides their personal one whose sessions get them (orgIds, replaced whole; each must be one the caller belongs to), and how many of their most used skills a session receives whole; the rest are placeholders the agent fetches when it needs one. Sessions follow at their next refresh. Turning skills off keeps the stored skills; delete them to remove them. */
         put: operations["putPersonalSkillSettings"];
         post?: never;
         delete?: never;
@@ -2421,7 +2421,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills). Answered by the session's worker. */
+        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills, which only the owner is shown; for Claude Code a personal skill comes before a repository one of the same name, as Claude Code orders them). Answered by the session's worker. */
         get: operations["listChatSkills"];
         put?: never;
         post?: never;
@@ -3589,15 +3589,20 @@ export interface paths {
         /** @description The personal skills of the worker's own session's creator (for a
          *     child session, the orchestrator session's creator), with which to
          *     install whole (preload) and which as placeholders. Anyone who may
-         *     write in the session uses them. Empty when the creator has none or
-         *     has them turned off; the worker then removes any it installed.
-         *     Requires `worker:connect`.
+         *     write in the session uses them. Empty when the creator has none, has
+         *     them turned off, or the session's organization is neither the
+         *     creator's personal one nor one they listed in orgIds; the worker then
+         *     removes any it installed. Requires `worker:connect`.
          *      */
         get: operations["getWorkerSkills"];
         /** @description Saves a skill the agent made in the session (`ao skills save`) to its
          *     creator's library as added in Cloud, under the folder its SKILL.md
-         *     lives in. The body and errors are those of putPersonalSkill. Requires
-         *     `worker:connect`.
+         *     lives in. It adds a skill, or replaces one this same session saved;
+         *     a folder holding a laptop skill or a skill saved elsewhere is
+         *     skill_source_conflict, so code in a sandbox cannot replace the
+         *     owner's skills. Refused where the session does not get the
+         *     creator's skills. The body and other errors are those of
+         *     putPersonalSkill. Requires `worker:connect`.
          *      */
         put: operations["putWorkerSkill"];
         post?: never;
@@ -3638,7 +3643,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Adds uses of the session creator's skills seen in the session, such as
-         *     a fetch on demand or a skill the user named, to their counts. Requires
+         *     a fetch on demand or a skill the user named. A session counts as at
+         *     most one use of each skill, whatever count it sends. Requires
          *     `worker:connect`.
          *      */
         post: operations["recordWorkerSkillUsage"];
@@ -4932,7 +4938,7 @@ export interface components {
             sessionsToDelete: number;
         };
         /**
-         * @description Where a personal skill comes from: laptop, synced by the desktop app from the user's skill folders; cloud, added in Cloud or saved from a session. A skill added in Cloud wins over a laptop one of the same folder.
+         * @description Where a personal skill comes from: laptop, synced by the desktop app from the user's skill folders; cloud, added in Cloud or saved from a session. Neither replaces a skill of the other source.
          * @enum {string}
          */
         PersonalSkillSource: "laptop" | "cloud";
@@ -4943,6 +4949,8 @@ export interface components {
             name: string;
             description: string;
             source: components["schemas"]["PersonalSkillSource"];
+            /** @description The computer that uploaded a laptop skill. */
+            device: string | null;
             /** @description The skill's content hash. */
             hash: string;
             /**
@@ -4959,8 +4967,10 @@ export interface components {
             updatedAt: string;
         };
         PersonalSkillLibrary: {
-            /** @description Whether the caller's Cloud sessions get these skills. */
+            /** @description Whether the caller's Cloud sessions get these skills: those in their personal organization and in orgIds. */
             enabled: boolean;
+            /** @description Organizations besides the caller's personal one whose sessions the caller creates also get these skills. Their members who may write in such a session can use them. */
+            orgIds: string[];
             /** @description How many skills, most used and then most recently used first, a session receives whole; the rest are placeholders. */
             preloadCount: number;
             /**
@@ -4973,10 +4983,13 @@ export interface components {
              * @description The most the caller's skills may take, packed.
              */
             limitBytes: number;
+            /** @description The most skills the caller may store. */
+            maxSkills: number;
             skills: components["schemas"]["PersonalSkill"][];
         };
         PutPersonalSkillSettingsInput: {
             enabled?: boolean;
+            orgIds?: string[];
             preloadCount?: number;
         };
         PersonalSkillUsageInput: {
@@ -9739,6 +9752,8 @@ export interface components {
     parameters: {
         /** @description The skill's folder name, one path segment. */
         SkillFolder: string;
+        /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+        SkillDevice: string;
         /** @description The compute connection's ID. */
         ComputeConnectionId: string;
         /** @description The link's public ID, the slug of an ArtifactShare. */
@@ -9919,6 +9934,8 @@ export interface operations {
         parameters: {
             query: {
                 source: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
             };
             header: {
                 "X-AO-Skill-SHA256": string;
@@ -9953,7 +9970,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description skill_source_conflict. A laptop upload names a skill that was added in Cloud, which wins over it. */
+            /** @description skill_source_conflict. The folder holds a skill from the other source, or a laptop skill another computer uploaded. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9962,7 +9979,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description skill_too_large: the skill is over its own limit. skill_library_full: storing it would take the caller's skills over their limit (details.limitBytes, details.usedBytes). */
+            /** @description skill_too_large: the skill is over its own limit. skill_library_full: storing it would take the caller's skills over their limit (details.limitBytes, details.usedBytes) or over maxSkills skills (details.maxSkills). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -9987,6 +10004,8 @@ export interface operations {
         parameters: {
             query?: {
                 source?: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
             };
             header?: never;
             path: {
@@ -10013,7 +10032,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description skill_source_conflict. The skill comes from the other source. */
+            /** @description skill_source_conflict. The skill comes from the other source or another computer. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10047,7 +10066,7 @@ export interface operations {
                     "application/json": components["schemas"]["PersonalSkillLibrary"];
                 };
             };
-            /** @description invalid_request. preloadCount is out of range. */
+            /** @description invalid_request. preloadCount is out of range, or orgIds names an organization the caller does not belong to. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16820,6 +16839,8 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             413: components["responses"]["Error"];
             422: components["responses"]["Error"];
             default: components["responses"]["Error"];

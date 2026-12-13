@@ -2206,6 +2206,8 @@ export interface CloudCpPersonalSkill {
 	name: string;
 	description: string;
 	source: "laptop" | "cloud";
+	/** The computer that uploaded a laptop skill. */
+	device: string | null;
 	hash: string;
 	bytes: number;
 	files: number;
@@ -2213,9 +2215,12 @@ export interface CloudCpPersonalSkill {
 
 export interface CloudCpPersonalSkillLibrary {
 	enabled: boolean;
+	/** Organizations besides the personal one whose sessions also get the skills. */
+	orgIds: string[];
 	preloadCount: number;
 	usedBytes: number;
 	limitBytes: number;
+	maxSkills: number;
 	skills: CloudCpPersonalSkill[];
 }
 

@@ -156,6 +156,24 @@ func TestForeignGitignoreFallsBackToTheRepositoryExclude(t *testing.T) {
 	if strings.Count(string(exclude), "/.opencode/skills/.using-ao.ao-managed") != 1 {
 		t.Fatalf("exclude = %q", exclude)
 	}
+
+	opencode := filepath.Join(worktree, ".opencode")
+	if err := os.WriteFile(filepath.Join(opencode, ".gitignore"), []byte("*.tmp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(opencode, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureWorkspaceGitignore(opencode, "package.json", "node_modules"); err != nil {
+		t.Fatal(err)
+	}
+	exclude, _ = os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if strings.Contains(string(exclude), "package.json") || strings.Contains(string(exclude), "node_modules") {
+		t.Fatalf("a name a user may write went to the exclude every worktree shares: %q", exclude)
+	}
+	if status := git(worktree, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(status, ".opencode/package.json") {
+		t.Fatalf("a user's package.json would be removed with the worktree: %q", status)
+	}
 }
 
 func TestBugTriageSkillInstallsCleanlyAndUninstalls(t *testing.T) {

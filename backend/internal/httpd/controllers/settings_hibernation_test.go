@@ -94,39 +94,51 @@ func (s *skillSharingSettingsService) Get(context.Context) (settingssvc.Snapshot
 	return settingssvc.Snapshot{SkillSharing: s.sharing}, nil
 }
 
-func TestSharedSkillsArePackedOnlyWhileSharing(t *testing.T) {
+func TestLocalSkillsListWhatTheyPackAndKeepUnreadableOnes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".claude", "skills", "deploy")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	t.Setenv("USERPROFILE", home)
+	skills := filepath.Join(home, ".claude", "skills")
+	for folder, doc := range map[string]string{
+		"deploy": "---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n",
+		"broken": "no frontmatter",
+	} {
+		if err := os.MkdirAll(filepath.Join(skills, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, folder, "SKILL.md"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(skills, "deploy", ".env"), []byte("TOKEN=x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc := &skillSharingSettingsService{}
 	router := chi.NewRouter()
-	(&SettingsController{Svc: svc}).Register(router)
+	(&SettingsController{Svc: &skillSharingSettingsService{}, DataDir: t.TempDir()}).Register(router)
 	get := func(target string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
 		return w
 	}
-	var list SharedSkillsResponse
-	if w := get("/settings/skill-sharing/skills"); json.Unmarshal(w.Body.Bytes(), &list) != nil || list.Enabled || len(list.Skills) != 0 {
-		t.Fatalf("while off = %s", w.Body.String())
+	var list LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Skills) != 1 ||
+		list.Skills[0].Folder != "deploy" || list.Skills[0].Files != 1 || len(list.Device) != 32 {
+		t.Fatalf("list = %s", w.Body.String())
 	}
-	if w := get("/settings/skill-sharing/skills/deploy/bundle"); w.Code != http.StatusNotFound {
-		t.Fatalf("bundle while off = %d", w.Code)
+	if len(list.Unreadable) != 1 || list.Unreadable[0].Folder != "broken" {
+		t.Fatalf("unreadable = %+v", list.Unreadable)
 	}
-	svc.sharing = true
-	if w := get("/settings/skill-sharing/skills"); json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Skills) != 1 || list.Skills[0].Folder != "deploy" {
-		t.Fatalf("while on = %s", w.Body.String())
+	var again LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &again) != nil || again.Device != list.Device {
+		t.Fatalf("device changed: %s", w.Body.String())
 	}
-	w := get("/settings/skill-sharing/skills/deploy/bundle")
+	w := get("/settings/cloud-skills/local/deploy/bundle")
 	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
-	if w.Code != http.StatusOK || err != nil || info.Hash != list.Skills[0].Hash || w.Header().Get(sharedSkillHashHeader) != info.Hash {
+	if w.Code != http.StatusOK || err != nil || info.Hash != list.Skills[0].Hash || w.Header().Get(localSkillHashHeader) != info.Hash {
 		t.Fatalf("bundle = %d %v %+v", w.Code, err, info)
+	}
+	if w := get("/settings/cloud-skills/local/broken/bundle"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("broken bundle = %d %s", w.Code, w.Body.String())
 	}
 }
 

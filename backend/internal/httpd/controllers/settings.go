@@ -37,6 +37,8 @@ type SettingsService interface {
 // disagree with the others.
 type SettingsController struct {
 	Svc SettingsService
+	// DataDir holds this computer's id for Cloud skills.
+	DataDir string
 }
 
 // Register mounts the settings routes.

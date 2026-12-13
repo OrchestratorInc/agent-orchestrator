@@ -2,9 +2,14 @@ package controllers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -13,75 +18,92 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
-const sharedSkillHashHeader = "X-AO-Skill-SHA256"
+const (
+	localSkillHashHeader = "X-AO-Skill-SHA256"
+	cloudSkillDeviceFile = "cloud-skills-device"
+)
 
 func (c *SettingsController) registerSharedSkills(r chi.Router) {
-	r.Get("/settings/skill-sharing/skills", c.sharedSkills)
-	r.Get("/settings/skill-sharing/skills/{folder}/bundle", c.sharedSkillBundle)
+	r.Get("/settings/cloud-skills/local", c.localSkills)
+	r.Get("/settings/cloud-skills/local/{folder}/bundle", c.localSkillBundle)
 }
 
-func (c *SettingsController) sharedSkills(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/skill-sharing/skills")
+func (c *SettingsController) localSkills(w http.ResponseWriter, r *http.Request) {
+	if c.DataDir == "" {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/cloud-skills/local")
 		return
 	}
-	snapshot, err := c.Svc.Get(r.Context())
+	device, err := c.cloudSkillDevice()
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	out := SharedSkillsResponse{Enabled: snapshot.SkillSharing, Skills: []SharedSkillResponse{}}
-	if !snapshot.SkillSharing {
-		envelope.WriteJSON(w, http.StatusOK, out)
-		return
+	out := LocalSkillsResponse{Device: device, Skills: []LocalSkillResponse{}, Unreadable: []UnreadableLocalSkill{}}
+	skills, unreadable := userSkills(r.Context())
+	for folder, err := range unreadable {
+		out.Unreadable = append(out.Unreadable, UnreadableLocalSkill{Folder: folder, Reason: err.Error()})
 	}
-	for _, skill := range userSkills(r.Context()) {
-		packed, info, err := skillbridge.PackSkill(r.Context(), skill.Path, skillbridge.BundleLimits)
+	slices.SortFunc(out.Unreadable, func(a, b UnreadableLocalSkill) int { return strings.Compare(a.Folder, b.Folder) })
+	for _, skill := range skills {
+		info, err := skillbridge.DescribeSkill(r.Context(), skill.Path, skillbridge.BundleLimits)
 		if err != nil {
+			out.Unreadable = append(out.Unreadable, UnreadableLocalSkill{Folder: skill.Folder, Reason: err.Error()})
 			continue
 		}
-		out.Skills = append(out.Skills, SharedSkillResponse{
+		out.Skills = append(out.Skills, LocalSkillResponse{
 			Folder: skill.Folder, Name: info.Name, Description: info.Description,
-			Hash: info.Hash, PackedBytes: int64(len(packed)), Files: info.Files,
+			Hash: info.Hash, Bytes: info.Bytes, Files: info.Files,
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
-func (c *SettingsController) sharedSkillBundle(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/skill-sharing/skills/{folder}/bundle")
-		return
-	}
-	snapshot, err := c.Svc.Get(r.Context())
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
+func (c *SettingsController) localSkillBundle(w http.ResponseWriter, r *http.Request) {
 	folder := chi.URLParam(r, "folder")
-	for _, skill := range userSkills(r.Context()) {
-		if !snapshot.SkillSharing || skill.Folder != folder {
+	skills, _ := userSkills(r.Context())
+	for _, skill := range skills {
+		if skill.Folder != folder {
 			continue
 		}
 		packed, info, err := skillbridge.PackSkill(r.Context(), skill.Path, skillbridge.BundleLimits)
 		if err != nil {
-			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "SKILL_NOT_PACKABLE", err.Error(), nil)
+			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "SKILL_NOT_PACKABLE", "the skill could not be packed", nil)
 			return
 		}
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Length", strconv.Itoa(len(packed)))
-		w.Header().Set(sharedSkillHashHeader, info.Hash)
+		w.Header().Set(localSkillHashHeader, info.Hash)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(packed)
 		return
 	}
-	envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SHARED_SKILL_NOT_FOUND", "no shared skill has that folder", nil)
+	envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "LOCAL_SKILL_NOT_FOUND", "no skill has that folder", nil)
 }
 
-func userSkills(ctx context.Context) []skillbridge.Skill {
+// cloudSkillDevice is this computer's id for the skills it uploads, made once
+// and kept in the data dir, so each computer removes only its own uploads.
+func (c *SettingsController) cloudSkillDevice() (string, error) {
+	path := filepath.Join(c.DataDir, cloudSkillDeviceFile)
+	if data, err := os.ReadFile(path); err == nil {
+		if id := strings.TrimSpace(string(data)); len(id) == 32 {
+			return id, nil
+		}
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(raw)
+	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
+		return "", err
+	}
+	return id, os.WriteFile(path, []byte(id+"\n"), 0o600)
+}
+
+func userSkills(ctx context.Context) ([]skillbridge.Skill, map[string]error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return skillbridge.List(ctx, skillbridge.UserRoots(home))
+	return skillbridge.ListWithUnreadable(ctx, skillbridge.UserRoots(home))
 }

@@ -112,6 +112,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
 	"/api/v1/agents/{agent}/logout",
 	"/api/v1/settings/harness-defaults/{agent}",
+	"/api/v1/settings/cloud-skills/local", "/api/v1/settings/cloud-skills/local/{folder}/bundle",
 	"/api/v1/agents/{agent}/install",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/accounts/{accountId}",
