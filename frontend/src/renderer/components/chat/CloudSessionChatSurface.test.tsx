@@ -1122,12 +1122,13 @@ describe("CloudSessionChatSurface", () => {
 			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
 			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
 		];
+		let queryClient = new QueryClient();
 		const mount = async (features: string[], ended = false) => {
 			cloudSetup.features = features;
 			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
 			cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 			cloudMocks.chatProps.mockClear();
-			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
 			return view;
@@ -1151,6 +1152,25 @@ describe("CloudSessionChatSurface", () => {
 		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
 		// Once accepted, a later Continue of the same Stop (its continuation deleted from the queue) is a new message.
 		expect(third[3].idempotencyKey).not.toBe(second[3].idempotencyKey);
+
+		// An answer lost after the control plane took the Continue: history shows it queued, then the person deletes it.
+		// The next Continue is a new message, not a replay of the deleted one.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		const reread = async (more: ReturnType<typeof at>[]) => {
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [...events, ...more], hasMore: false, nextAfter: events.length + more.length, hasOlder: false, nextBefore: 0 });
+			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", "org-1", session.id] }); });
+		};
+		const queuedContinue = at(4, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-c", continuation: true });
+		await reread([queuedContinue]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe(""));
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+		await act(async () => { await offered()!(); });
+		const [lost, fresh] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(fresh[3].idempotencyKey).not.toBe(lost[3].idempotencyKey);
 
 		// With another agent picked, the next message goes to it: Send, not a Continue to the running agent.
 		cleanup();
