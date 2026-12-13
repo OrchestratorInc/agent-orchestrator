@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as agentAuth from "../../hooks/useAgentAuth";
+import * as readiness from "../../hooks/useAgentReadinessQuery";
+import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { FirstRunOnboarding } from "./FirstRunOnboarding";
@@ -47,7 +50,7 @@ vi.mock("../../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useSystemRequirementsGate")>()),
 	// As in the app, the requirements query waits for the daemon's URL, so it is still checking until then.
 	useSystemRequirementsGate: () => ({ checking: mocks.daemonStatus.state !== "ready", requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
-	useGitHubAuthRequirement: () => ({ isPending: false, data: { satisfied: mocks.ghReady } }),
+	useGitHubAuthRequirement: () => ({ isPending: false, refetch: vi.fn(), data: { satisfied: mocks.ghReady } }),
 }));
 
 vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
@@ -70,8 +73,7 @@ vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
 
 const queryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-function renderOnboarding() {
-	const client = queryClient();
+function renderOnboarding(client = queryClient()) {
 	const view = render(
 		<QueryClientProvider client={client}>
 			<FirstRunOnboarding />
@@ -191,6 +193,36 @@ describe("FirstRunOnboarding flow", () => {
 		renderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+	});
+
+	it("checks the only ready OpenCode login while Codex still needs sign-in", async ({ onTestFinished }) => {
+		const client = queryClient();
+		const codex = agentReadiness("codex", "Codex", { authentication: "unauthorized" });
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" });
+		client.setQueryData(readiness.agentReadinessQueryKey, { agents: [codex, openCode] });
+		const actual = await vi.importActual<typeof readiness>("../../hooks/useAgentReadinessQuery");
+		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockImplementation(actual.useAgentReadinessQuery);
+		const probe = vi.spyOn(agentAuth, "probeAgentAuth").mockRejectedValue(new Error("verification unavailable"));
+		let signedIn = false;
+		const ensure = vi.spyOn(readiness, "ensureAgentReadiness").mockImplementation(async (ids) => ({
+			agents: (ids ?? []).map((id) => id === "codex" ? codex : agentReadiness(id, "OpenCode 2", { authentication: signedIn ? "authorized" : "unknown" })),
+		}));
+		onTestFinished(() => {
+			query.mockRestore();
+			probe.mockRestore();
+			ensure.mockRestore();
+		});
+		renderOnboarding(client);
+		const check = await screen.findByRole("button", { name: "Check again" });
+		const next = screen.getByRole("button", { name: "Continue" });
+		expect(next).toBeEnabled();
+		fireEvent.click(check);
+		await waitFor(() => expect(next).toBeDisabled());
+		expect(probe).toHaveBeenCalledExactlyOnceWith("codex");
+		signedIn = true;
+		fireEvent.click(check);
+		await waitFor(() => expect(next).toBeEnabled());
+		expect(probe).toHaveBeenCalledWith("opencode-v2");
 	});
 
 	it("passes over Tools when everything is ready, and offers no Back to it", async () => {
