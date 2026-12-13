@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "../lib/bridge";
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../../shared/voice-settings";
 
@@ -40,7 +41,7 @@ export function getVoiceSettings(): Promise<VoiceSettings> {
 
 export async function setVoiceSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
 	const bridge = voiceBridge();
-	if (!bridge) throw new Error("Voice settings need the desktop app.");
+	if (!bridge) throw new AoError("VOICE_BRIDGE_UNAVAILABLE", "Voice settings need the desktop app.");
 	const next = await bridge.setSettings(patch);
 	publish(next);
 	return next;

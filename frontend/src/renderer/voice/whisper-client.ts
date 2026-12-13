@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { WhisperRequest, WhisperResponse } from "./whisper-protocol";
 
 export type DownloadProgress = { loaded: number; total: number };
@@ -55,14 +56,14 @@ function onMessage(event: MessageEvent<WhisperResponse>) {
 			return;
 		case "error":
 			pending.delete(message.id);
-			entry.reject(new Error(message.message));
+			entry.reject(new AoError("WHISPER_REQUEST_FAILED", message.message));
 			return;
 	}
 }
 
 function onError(event: ErrorEvent) {
 	// The worker itself failed (a bad bundle, out of memory): fail everything waiting on it.
-	const error = new Error(event.message || "The voice model stopped unexpectedly.");
+	const error = new AoError("WHISPER_WORKER_FAILED", event.message || "The voice model stopped unexpectedly.");
 	for (const entry of pending.values()) entry.reject(error);
 	pending.clear();
 	worker?.terminate();
@@ -79,7 +80,7 @@ function send(body: RequestBody, onProgress?: (progress: DownloadProgress) => vo
 			(target) => target.postMessage({ ...body, id } as WhisperRequest, transfer),
 			(error: unknown) => {
 				pending.delete(id);
-				reject(error instanceof Error ? error : new Error(String(error)));
+				reject(error instanceof Error ? error : new AoError("WHISPER_WORKER_START_FAILED", String(error)));
 			},
 		);
 	});
