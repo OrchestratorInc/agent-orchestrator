@@ -638,3 +638,37 @@ func TestGoalStackBaseWaitsForOneOpenBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalChangedTaskDropsTheOldWorker(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}}
+	svc := New(Deps{Store: st, Sessions: sessions})
+	off := false
+	created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "By hand", Plan: &off, RequireApproval: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddStep(ctx, created.ID, StepInput{Key: "a", Title: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := svc.Get(ctx, created.ID)
+	worker := stepByKey(t, view, "a").SessionID
+	sessions.setStatus(worker, domain.StatusMerged)
+	if _, err := svc.UpdateStep(ctx, created.ID, "a", StepUpdateInput{Resolution: ptr(domain.GoalStepFailed)}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = svc.UpdateStep(ctx, created.ID, "a", StepUpdateInput{Title: ptr("A, done differently"), Resolution: ptr(domain.GoalStepOpen)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := stepByKey(t, view, "a"); step.SessionID == worker || step.Attempt != 2 || step.Status == domain.StepDone {
+		t.Fatalf("the old worker still serves the changed step: %+v", step)
+	}
+}

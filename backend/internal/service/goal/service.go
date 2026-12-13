@@ -411,6 +411,7 @@ func (s *Service) SetPlan(ctx context.Context, id domain.GoalID, in PlanInput) (
 				if taskChanged(before, current) && s.taskFixed(ctx, *goal, before) {
 					return domain.GoalStepChanges{}, stepTaskFixed(before.Key, "leave it as it is or out of the plan, and put the new work in a step with a new key")
 				}
+				detachOldWorker(before, &current)
 				changes.Update = append(changes.Update, current)
 				final = append(final, current)
 				continue
@@ -516,6 +517,7 @@ func (s *Service) UpdateStep(ctx context.Context, id domain.GoalID, ref string, 
 		if taskChanged(before, step) && s.taskFixed(ctx, *goal, before) {
 			return domain.GoalStepChanges{}, stepTaskFixed(before.Key, "retry it first, or add the new work as a new step")
 		}
+		detachOldWorker(before, &step)
 		step.UpdatedAt = s.now().UTC()
 		steps[index] = step
 		if err := domain.ValidateGoalPlan(steps); err != nil {
@@ -601,6 +603,15 @@ func (s *Service) taskFixed(ctx context.Context, goal domain.Goal, step domain.G
 	}
 	worker := s.worker(ctx, step.SessionID)
 	return worker == nil || domain.DeriveGoalStepStatus(step, goal.State, true, workerFacts(worker)) != domain.StepFailed
+}
+
+// detachOldWorker starts a fresh attempt when the task of a step that had a
+// worker changes, so that worker's outcome never counts for the new task.
+func detachOldWorker(before domain.GoalStep, after *domain.GoalStep) {
+	if before.SessionID != "" && taskChanged(before, *after) {
+		after.SessionID = ""
+		after.Attempt++
+	}
 }
 
 func checkDependsOn(keys []string) error {
