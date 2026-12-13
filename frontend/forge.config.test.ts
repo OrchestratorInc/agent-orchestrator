@@ -412,6 +412,15 @@ describe("Linux package maintainer", () => {
 		expect(deb?.config?.options?.maintainer).toBe(appPackage.author);
 	});
 
+	it("requires ALSA in the .deb, which the executable links at startup", () => {
+		const makers = config.makers as Array<{
+			name?: string;
+			config?: { options?: { depends?: string[] } };
+		}>;
+		const deb = makers.find((maker) => maker.name === "@electron-forge/maker-deb");
+		expect(deb?.config?.options?.depends).toContain("libasound2t64 | libasound2");
+	});
+
 	// package.json "description" becomes the Linux .desktop Comment= and the
 	// deb/rpm package description, which app menus show to users (#7834).
 	it("keeps the Linux menu description and category user-facing", () => {
