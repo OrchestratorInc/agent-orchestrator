@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, cloudWorkspaceReviewTreeQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
+import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../../hooks/useFilesReviewSelection";
 import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
@@ -134,10 +134,12 @@ export function CloudWorkspaceExplorer({ annotation, session, isMaximized = fals
 	}, [mainSummaryQuery.data, repository, activeRepository, session.id, setRepository]);
 	// The tree shows the worktree, so another branch or a PR is only reviewed.
 	const showChanges = storedShowChanges || viewing;
-	// Files read before stay on screen while paused; a shown view with none wakes the session.
-	const treeCached = queryClient.getQueryData(cloudWorkspaceReviewTreeQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id }).queryKey) !== undefined;
+	// Files read before stay on screen while paused; a shown summary, folder or search with none wakes the session.
+	const [treeWaitingFor, setTreeWaitingFor] = useState("");
+	const onTreeNeedsData = useCallback(() => setTreeWaitingFor(session.id), [session.id]);
 	const paused = cloudLifecycleStage(session) === "paused";
-	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || (!showChanges && !treeCached));
+	if (!paused && treeWaitingFor) setTreeWaitingFor("");
+	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || (!showChanges && treeWaitingFor === session.id));
 	const wokeForFilesRef = useRef("");
 	const shownSessionRef = useRef(session.id);
 	shownSessionRef.current = session.id;
@@ -205,7 +207,7 @@ export function CloudWorkspaceExplorer({ annotation, session, isMaximized = fals
 				</PanelMessage>
 			) : showChanges ? (
 				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
-			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
+			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onNeedsData={onTreeNeedsData} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
 		</section>
 	);
 }

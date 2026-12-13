@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, File, Folder } from "@/components/app-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudWorkspaceReviewSearchQueryOptions, cloudWorkspaceReviewTreeQueryOptions } from "../../hooks/useCloudWorkspaceReview";
 import type { CloudCpClient, CloudCpWorkspaceReviewStatus } from "../../lib/cloud-cp";
@@ -18,7 +18,15 @@ type CloudFileTreeProps = {
 	selectedPath?: string | null;
 	/** False while the session's workspace cannot answer yet (useCloudWorkspaceReady): reads wait, and what was read before stays. */
 	ready?: boolean;
+	/** Called while a shown folder or search has nothing read before and the workspace cannot answer yet. */
+	onNeedsData?: () => void;
 };
+
+function useNeedsData(waiting: boolean, onNeedsData?: () => void) {
+	useEffect(() => {
+		if (waiting) onNeedsData?.();
+	}, [onNeedsData, waiting]);
+}
 
 const statusLabel: Partial<Record<CloudCpWorkspaceReviewStatus, string>> = {
 	modified: "M", added: "A", deleted: "D", renamed: "R", copied: "C", untracked: "U",
@@ -35,6 +43,7 @@ function CloudTreeLevel(props: CloudFileTreeProps & { path: string; depth: numbe
 	const query = useQuery(cloudWorkspaceReviewTreeQueryOptions({
 		client: props.client, baseUrl: props.baseUrl, orgId: props.orgId, sessionId: props.sessionId, path: props.path || undefined, enabled: props.ready,
 	}));
+	useNeedsData(props.ready === false && query.data === undefined, props.onNeedsData);
 	if (query.isPending) return props.depth === 0 ? <PanelMessage>{t("files.loading")}</PanelMessage> : null;
 	if (query.isError) return props.depth === 0 ? <PanelMessage action={<RetryButton onClick={() => void query.refetch()} />}>{query.error.message}</PanelMessage> : null;
 	return (
@@ -88,6 +97,7 @@ function CloudFileSearchResults(props: CloudFileTreeProps & { filterText: string
 			query: { query: props.filterText, limit: 100 }, enabled: props.ready,
 		}),
 	});
+	useNeedsData(props.ready === false && query.data === undefined, props.onNeedsData);
 	if (query.isPending) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (query.isError) return <PanelMessage action={<RetryButton onClick={() => void query.refetch()} />}>{query.error.message}</PanelMessage>;
 	return (
