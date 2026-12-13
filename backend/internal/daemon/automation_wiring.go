@@ -61,5 +61,5 @@ func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.
 	if ownerID == "" {
 		return send()
 	}
-	return s.Service.WithSessionOwner(ctx, id, ownerID, send)
+	return s.WithSessionOwner(ctx, id, ownerID, send)
 }

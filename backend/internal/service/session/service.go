@@ -1790,6 +1790,7 @@ func (s *Service) lockOwner(ctx context.Context, id domain.SessionID) (func(), e
 	}
 }
 
+// WithSessionOwner holds the session's ownership stable through delivery.
 func (s *Service) WithSessionOwner(ctx context.Context, id domain.SessionID, ownerID string, send func() error) error {
 	unlock, err := s.lockOwner(ctx, id)
 	if err != nil {
