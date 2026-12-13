@@ -1172,6 +1172,19 @@ describe("CloudSessionChatSurface", () => {
 		const [lost, fresh] = cloudMocks.sendSessionMessage.mock.calls;
 		expect(fresh[3].idempotencyKey).not.toBe(lost[3].idempotencyKey);
 
+		// The same when one read holds both the continuation and its deletion (another person deleted it):
+		// the stopped turn never stops being offered, yet the next Continue is still a new message.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.latestSequence).toBe(5));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run");
+		await act(async () => { await offered()!(); });
+		const [lostAgain, freshAgain] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(freshAgain[3].idempotencyKey).not.toBe(lostAgain[3].idempotencyKey);
+
 		// With another agent picked, the next message goes to it: Send, not a Continue to the running agent.
 		cleanup();
 		cloudSetup.agentSwitchHarnesses = ["claude-code", "codex"];

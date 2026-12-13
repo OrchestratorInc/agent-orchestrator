@@ -2681,10 +2681,14 @@ export function CloudSessionChatSurface({
 	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
 	// One id per stopped turn until the control plane answers, so a click after an unanswered Continue cannot send it twice.
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number }>(undefined);
+	// A continuation in history, even one deleted since (a single read can hold both), settles a Continue whose answer was lost.
+	const latestContinuation = useMemo(() => (eventsQuery.data ?? []).findLast((event) =>
+		event.type === "chat.user_message" && eventPayload(event).continuation === true)?.sequence ?? 0, [eventsQuery.data]);
 	useEffect(() => {
-		// History settles a Continue whose answer was lost: once it moved on with no stopped turn left, the next Continue is a new message.
-		if (!snapshot.continueTurnId && continueIntent.current && snapshot.latestSequence > continueIntent.current.sequence) continueIntent.current = undefined;
-	}, [snapshot.continueTurnId, snapshot.latestSequence]);
+		const intent = continueIntent.current;
+		if (!intent) return;
+		if (latestContinuation > intent.sequence || (!snapshot.continueTurnId && snapshot.latestSequence > intent.sequence)) continueIntent.current = undefined;
+	}, [latestContinuation, snapshot.continueTurnId, snapshot.latestSequence]);
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
