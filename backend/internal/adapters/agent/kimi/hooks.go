@@ -148,9 +148,21 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	} else if ok {
 		data = seeded
 	}
-	body, err := mergeValidKimiHooksConfig(string(data))
-	if err != nil {
-		return errors.Errorf("merge hooks into %s: %w", path, err)
+	body := mergeKimiHooksConfig(string(data))
+	if toml.Unmarshal([]byte(body), &map[string]any{}) != nil {
+		// Inline `hooks = [...]` cannot coexist with `[[hooks]]`; rewrite it as tables.
+		var parsed map[string]any
+		if err := toml.Unmarshal([]byte(removeKimiManagedHooks(string(data))), &parsed); err != nil {
+			return errors.Errorf("%s is not valid TOML; fix it or remove the AO-managed copy: %w", path, err)
+		}
+		normalized, err := toml.Marshal(parsed)
+		if err != nil {
+			return errors.Errorf("normalize hooks in %s: %w", path, err)
+		}
+		body = mergeKimiHooksConfig(string(normalized))
+		if err := toml.Unmarshal([]byte(body), &map[string]any{}); err != nil {
+			return errors.Errorf("%s cannot be merged with AO hooks; fix its hooks entry or remove the AO-managed copy: %w", path, err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
@@ -372,28 +384,6 @@ func sameKimiConfigPath(a, b string) bool {
 		return absA == absB
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
-}
-
-// Inline `hooks = [...]` cannot coexist with `[[hooks]]`, so it is rewritten as tables.
-func mergeValidKimiHooksConfig(existing string) (string, error) {
-	body := mergeKimiHooksConfig(existing)
-	if toml.Unmarshal([]byte(body), &map[string]any{}) == nil {
-		return body, nil
-	}
-	user := removeKimiManagedHooks(existing)
-	var parsed map[string]any
-	if err := toml.Unmarshal([]byte(user), &parsed); err != nil {
-		return "", errors.Errorf("existing Kimi config is not valid TOML; fix it or remove the AO-managed copy: %w", err)
-	}
-	normalized, err := toml.Marshal(parsed)
-	if err != nil {
-		return "", errors.Errorf("normalize Kimi config hooks: %w", err)
-	}
-	body = mergeKimiHooksConfig(string(normalized))
-	if err := toml.Unmarshal([]byte(body), &map[string]any{}); err != nil {
-		return "", errors.Errorf("Kimi config cannot be merged with AO hooks; fix its hooks entry or remove the AO-managed copy: %w", err)
-	}
-	return body, nil
 }
 
 func mergeKimiHooksConfig(existing string) string {
