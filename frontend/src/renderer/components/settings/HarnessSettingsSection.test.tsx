@@ -886,7 +886,7 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Codex update diagnostics\nError: npm ERR! EACCES")));
 	});
 
-	it("keeps auth attempt details in the report instead of the Health UI", async () => {
+	it("shows an authentication check timeout in the Health UI and keeps the attempt details in the report", async () => {
 		const readiness = readyCatalog();
 		Object.assign(readiness.agents[1].authentication, {
 			state: "authorized", freshness: "stale", reasonCode: "auth_check_timeout",
