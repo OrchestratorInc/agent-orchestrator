@@ -744,6 +744,13 @@ export function useCloudConversation(input: {
 
 	const canConfigure = live?.canConfigure === true;
 	const sessionKey = `${orgId}/${sessionId}`;
+	// The settings shared with the session carry Fast mode only where the listed
+	// model offers it, as a turn does: a control plane without Fast mode refuses
+	// the field, and lists no model with it. The saved choice itself is kept.
+	const shareable = useCallback((chosen: CloudTurnSettings): CloudSessionChatSettings => {
+		const fastOffered = Boolean(session && cloudTurnSettings(models, session, chosen).fastMode);
+		return toSessionChatSettings(fastOffered ? chosen : { ...chosen, fastMode: undefined });
+	}, [models, session]);
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
@@ -755,8 +762,8 @@ export function useCloudConversation(input: {
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
-		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
-	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId]);
+		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: shareable(merged) });
+	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId, shareable]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
@@ -789,9 +796,9 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
-		const shared = toSessionChatSettings(ownSettings);
+		const shared = shareable(ownSettings);
 		if (Object.keys(shared).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: shared }));
-	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead]);
+	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
 
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 

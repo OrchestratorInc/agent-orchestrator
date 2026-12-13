@@ -665,6 +665,21 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
+	// Fast mode saved before a control plane without it: sharing it would be
+	// refused (and retried) with no Fast switch on screen to clear it.
+	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { await chat.chooseSettings({ reasoningEffort: "high" }); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", reasoningEffort: "high" });
+		expect(chat.settings).toMatchObject({ model: "sonnet", fastMode: true });
+	});
+
 	// The read started on open could land after the person chose, putting the
 	// old model back on their screen and in the turns they send.
 	it("keeps a choice made while the stored settings were still being read", async () => {

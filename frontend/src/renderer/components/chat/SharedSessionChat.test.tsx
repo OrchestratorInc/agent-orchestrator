@@ -169,6 +169,29 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", reasoningEffort: "high" }));
 	});
 
+	// Fast mode saved before a control plane without it would be refused there.
+	it("shares Fast mode only on a model the session lists with it, keeping the saved choice", async () => {
+		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
+		localStorage.setItem(key, JSON.stringify({ model: "sonnet", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface();
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "sonnet" }));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ fastMode: true });
+	});
+
+	it("shares Fast mode on a model the session lists with it", async () => {
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }], model: "opus" });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, runtimeConnected: true });
+		await waitFor(() => expect(mocks.listChatModels).toHaveBeenCalled());
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalled());
+		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void };
+		props.onChooseSettings({ model: "opus", fastMode: true }, "model");
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+	});
+
 	it("shares the worker's model with the session when it replaces the owner's choice", async () => {
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
 		mocks.listChatModels.mockResolvedValue({ models: [{ id: "gpt-5.5", displayName: "GPT-5.5" }], model: "gpt-5.5", reasoningEffort: "high" });
