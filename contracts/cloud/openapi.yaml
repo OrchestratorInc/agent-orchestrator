@@ -7738,7 +7738,8 @@ paths:
       description: >-
         Gives a guest of the organization a seat, by userId or by email (for
         someone added to a team by email who has no AO account yet). An unused
-        paid seat is used first. Otherwise one more seat is bought on the
+        paid seat is used first (one paid for this period that would not
+        renew is renewed, at no charge). Otherwise one more seat is bought on the
         organization's seat subscription: charged at once for the rest of the
         billing period, and the seat is given only once that charge succeeds.
         A client shows the price and asks the caller to confirm before a call
@@ -7750,7 +7751,8 @@ paths:
         SEAT_NOT_NEEDED for a member of the organization, 409
         SEAT_ALREADY_ASSIGNED, 409 SEAT_CHECKOUT_OPEN while the first seat's
         Checkout is still open, 402 SEAT_PAYMENT_FAILED when the card was
-        refused. The organization's owners and admins.
+        refused, 404 SEATS_DISABLED while seats are not sold to the
+        organization. The organization's owners and admins.
       parameters:
         - $ref: "#/components/parameters/OrgId"
       requestBody:
@@ -9066,7 +9068,11 @@ components:
       properties:
         enabled:
           type: boolean
-          description: The server sells seats and enforces them for this organization.
+          description: >-
+            The organization's seats can be managed: the server sells and
+            enforces them for it, or seats were withdrawn while its seat
+            subscription still bills (then canBuy is false, and the seats can
+            only be taken back or lowered).
         unitAmount:
           type: integer
           description: One seat's price per interval, in the currency's smallest unit. Absent when it could not be read.
