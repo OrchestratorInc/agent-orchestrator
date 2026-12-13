@@ -995,6 +995,7 @@ const api = {
 		usage: (id: string) => ipcRenderer.invoke("browserProfiles:usage", { id }) as Promise<BrowserProfileUsageResult>,
 		delete: (id: string, confirmedViewIds: string[]) => ipcRenderer.invoke("browserProfiles:delete", { id, confirmedViewIds }) as Promise<BrowserProfileDeleteResult>,
 		setDefault: (id: string | null) => ipcRenderer.invoke("browserProfiles:setDefault", { id }) as Promise<void>,
+		hasSiteData: (id: string) => ipcRenderer.invoke("browserProfiles:hasSiteData", { id }) as Promise<boolean>,
 		discoverImportSources: (input?: BrowserImportDiscoveryRequest) =>
 			(input === undefined
 				? ipcRenderer.invoke("browserProfiles:import:discover")
@@ -1170,6 +1171,8 @@ const api = {
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
 		onLendChanged: (listener: () => void) => {
 			const handler = () => listener();
 			ipcRenderer.on("remotes:lendChanged", handler);

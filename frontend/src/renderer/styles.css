@@ -2558,6 +2558,13 @@ html[data-new-desktop-ui] .chat-tree {
 	--chat-tree-elbow: 5px;
 	--chat-tree-indent: calc(var(--chat-tree-x) + var(--chat-tree-arm) + 4px);
 	--chat-tree-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
+	/* A straight arm with a round above and below where it leaves the spine. */
+	--chat-tree-arm-paint:
+		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
 	margin-left: 0;
 	border-left: 0;
 	padding-left: var(--chat-tree-indent);
@@ -2589,12 +2596,7 @@ html[data-new-desktop-ui] .chat-tree > :not(:last-child)::after {
 	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
 	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
 	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
-	background:
-		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
+	background: var(--chat-tree-arm-paint);
 }
 
 /* The last child: the spine runs down to its header and turns into its arm. */
@@ -3957,9 +3959,45 @@ html:not([data-new-desktop-ui]) {
 		background: var(--thread-arm);
 	}
 }
-/* Interface v2 has no rail on a subagent team: its rows keep their plain inset. */
-html[data-new-desktop-ui] .subagent-thread {
-	padding-left: 12px;
+/* Interface v2: a subagent team hangs from the chat's tree rail (`.chat-tree`), its spine
+   under the first (18px) mark in the team's row. An agent's row is one or two lines tall
+   and can open its conversation under itself, so the row (`data-thread-anchor`), not the
+   list item, draws the arm at its own middle; the list item keeps the spine. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread {
+	--chat-tree-x: 9px;
+	--chat-tree-gap: 0px;
+	padding-left: var(--chat-tree-indent);
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li::after,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child::before {
+	display: none;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor],
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor] {
+	position: relative;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor]::before {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	top: calc(50% - var(--chat-tree-stroke) / 2 - var(--chat-tree-fillet));
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
+	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
+	background: var(--chat-tree-arm-paint);
+}
+/* The last agent: the spine runs down to its row's middle and turns into its arm. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [data-thread-anchor]::before {
+	top: 0;
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) - var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) + var(--chat-tree-stroke) / 2);
+	height: calc(50% + var(--chat-tree-stroke) / 2);
+	border-left: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom-left-radius: var(--chat-tree-elbow);
+	background: none;
 }
 
 /* Keep Worked disclosure motion in lockstep with tool-call accordions. Radix
@@ -4227,7 +4265,7 @@ html[data-new-desktop-ui] .subagent-thread {
    fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
 	margin: 0 1rem;
-	padding: 0 0.75rem;
+	padding: 0.25rem 0.75rem;
 	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 	border-bottom: 0;
 	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
@@ -4238,14 +4276,44 @@ html[data-new-desktop-ui] .subagent-thread {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
 
+/* Controls keep the arrow cursor, so each clickable row (the toggle and the
+ * tasks) lightens under the pointer as a rounded row 6px in from the strip's
+ * edges: 4px of strip padding plus each row's 2px margin top and bottom, and
+ * the list spanning the strip's side padding with each row taking it back, so
+ * the text stays put. The fill is the strip's with a little more ink, so it
+ * stays opaque. */
+.chat-composer-tasks > ul {
+	/* A column of flex items, so the rows' margins add up (4px apart) instead of collapsing. */
+	display: flex;
+	flex-direction: column;
+	margin-inline: -0.75rem;
+}
+
+.chat-composer-tasks [data-tasks-toggle] {
+	margin-inline: -0.375rem;
+	padding-inline: 0.375rem;
+	width: calc(100% + 0.75rem);
+}
+
+.chat-composer-tasks > ul > li {
+	margin-inline: 0.375rem;
+	padding-inline: 0.375rem;
+	/* The strip's corner less the 6px inset, so the curves stay concentric. */
+	border-radius: var(--radius-lg);
+}
+
+.chat-composer-tasks [data-tasks-toggle]:hover,
+.chat-composer-tasks > ul[data-clickable] > li:hover {
+	background: color-mix(in srgb, var(--color-text-primary) 6%, var(--solid-bg-primary, var(--color-bg-primary)));
+}
+
 /* Five rows, then the list scrolls inside itself, never the transcript. */
 .chat-composer-tasks-list {
-	max-height: calc(2rem * 5 + 0.25rem);
+	max-height: calc(2rem * 5);
 	overflow-x: hidden;
 	overflow-y: auto;
 	scrollbar-width: thin;
 	overscroll-behavior: contain;
-	padding-bottom: 0.25rem;
 }
 
 .chat-composer-startup-shimmer {
@@ -8952,6 +9020,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .c
 	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
 	background: var(--composer-float-fill);
 	background-clip: padding-box;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks [data-tasks-toggle]:hover, .chat-composer-tasks > ul[data-clickable] > li:hover) {
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--composer-float-fill));
 }
 
 /* Notices carry border-border, which the chat-block edge rule further down
