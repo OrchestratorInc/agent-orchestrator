@@ -891,9 +891,16 @@ html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspect
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface and does
- * not darken on hover. */
-html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
+/* Light: the centre panel's selected tab takes the panel's own surface, so it
+ * reads as part of the panel it opens, and does not darken on hover. A mix
+ * toward --secondary lands on the bar's own grey once the tab has no edge.
+ * The browser pop-out's tab row is already that surface, so its selected tab
+ * keeps the mix. */
+html[data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
@@ -8668,7 +8675,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab
 	background-color: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
 }
 
-html[data-new-desktop-ui][data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
+html[data-new-desktop-ui][data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-new-desktop-ui][data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
