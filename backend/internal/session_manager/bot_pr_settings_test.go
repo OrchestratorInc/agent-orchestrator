@@ -5,23 +5,24 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // A bot's worker starts with its bot's PR settings, as a project worker
 // starts with its project's.
 func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
-	off, on := false, true
+	off := false
 	for _, tc := range []struct {
 		name                                string
 		settings                            domain.BotSettings
 		autoReview, injectCI, injectReview  bool
 		terminateOnMerge, requestsReviewNow bool
 	}{
-		{name: "defaults", injectCI: true, injectReview: true},
+		{name: "defaults", injectCI: true, injectReview: true, terminateOnMerge: true},
 		{
 			name:       "all set",
-			settings:   domain.BotSettings{AutoReview: true, AutoInjectCI: &off, AutoInjectReview: &off, TerminateOnPRMerge: &on, WorkersRequestReview: true},
-			autoReview: true, terminateOnMerge: true, requestsReviewNow: true,
+			settings:   domain.BotSettings{AutoReview: true, AutoInjectCI: &off, AutoInjectReview: &off, TerminateOnPRMerge: &off, WorkersRequestReview: true},
+			autoReview: true, requestsReviewNow: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,5 +77,12 @@ func TestBotScratchWorkerPromptHasNoPRSections(t *testing.T) {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("scratch worker prompt has %q", unwanted)
 		}
+	}
+}
+
+func TestBotHomeNeverTerminatesOnPRMerge(t *testing.T) {
+	on := true
+	if (&Manager{}).botTerminateOnPRMerge(ports.SpawnConfig{Kind: domain.KindBot, TerminateOnPRMerge: &on}, domain.BotSettings{TerminateOnPRMerge: &on}) {
+		t.Fatal("a bot's home session must not terminate on PR merge")
 	}
 }
