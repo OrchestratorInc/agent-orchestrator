@@ -628,6 +628,7 @@ if (typeof window !== "undefined") {
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
+			startMove: async () => ({ ok: false, status: 501, body: {} }),
 			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,

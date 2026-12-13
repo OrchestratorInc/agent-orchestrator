@@ -270,7 +270,9 @@ vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
-		GET: reviewGetMock,
+		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
+		GET: vi.fn((path: string, ...args: unknown[]) =>
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
