@@ -58,7 +58,7 @@ export function useHeldSettings(
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const saving = useRef(0);
 	const generation = useRef(0);
-	const ownModel = useRef<string | undefined>(undefined);
+	const ownModel = useRef<{ model: string | undefined } | undefined>(undefined);
 
 	const shownSnapshot = useMemo(() => {
 		const shown = pickedValues(picks, true);
@@ -86,7 +86,7 @@ export function useHeldSettings(
 	useEffect(() => {
 		const previous = scope.current;
 		scope.current = { harness, model };
-		if (previous.harness === harness && (same(previous.model, model) || same(model, ownModel.current))) return;
+		if (previous.harness === harness && (same(previous.model, model) || (ownModel.current && same(model, ownModel.current.model)))) return;
 		generation.current++;
 		ownModel.current = undefined;
 		change(() => NO_PICKS);
@@ -102,7 +102,7 @@ export function useHeldSettings(
 		const write = ++writes.current;
 		const fields = [...new Set([...Object.keys(settings), ...Object.keys(shown)])] as Field[];
 		const changed = fields.filter((field) => !same(settings[field], shown[field]));
-		if (changed.includes("model")) ownModel.current = settings.model;
+		if (changed.includes("model")) ownModel.current = { model: settings.model };
 		change((current) => changed.length
 			? { ...current, ...Object.fromEntries(changed.map((field) => [field, { value: settings[field], write, settled: false }])) }
 			: current);
@@ -137,7 +137,7 @@ export function useHeldSettings(
 			return rest;
 		});
 		if (held) {
-			if (latest.current.modelOptionIds.has(id)) ownModel.current = held.value;
+			if (latest.current.modelOptionIds.has(id)) ownModel.current = { model: held.value };
 			setHeldOptions((current) => ({ ...current, [id]: held }));
 			after(SETTINGS_CONFIRM_MS, () => release(false));
 		}

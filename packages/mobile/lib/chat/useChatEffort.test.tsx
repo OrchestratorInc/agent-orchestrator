@@ -526,17 +526,18 @@ describe("chat effort", () => {
 		expect(onSettings).toHaveBeenCalledOnce();
 	});
 
-	it("drops a held effort when another client changes the model, so a Fast flip does not carry it", async () => {
+	it.each([["sonnet"], [undefined]])("drops a held effort when another client changes the model to %s, so a Fast flip does not carry it", async (model) => {
 		const fastModels = [
 			{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true },
-			{ id: "sonnet", displayName: "Sonnet", efforts: ["low", "high"], supportsFast: true },
+			{ id: "sonnet", displayName: "Sonnet", efforts: ["low", "high"], supportsFast: true, default: true },
 		] as ChatModel[];
 		const { onSettings, update } = render({ models: fastModels });
 		act(() => slider.toggle());
 		await act(async () => { effort.choose("high"); effort.commit(); });
-		update(snapshot({ settings: { model: "sonnet", approvalMode: "auto" } }));
+		update(snapshot({ settings: { model, approvalMode: "auto" } }));
 		await act(async () => effort.fast!.toggle());
-		expect(onSettings).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "auto", fastMode: true });
+		expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "auto", fastMode: true }));
+		expect(onSettings).not.toHaveBeenLastCalledWith(expect.objectContaining({ reasoningEffort: "high" }));
 	});
 
 	it("carries an effort save slower than its hold into a Fast save queued behind it", async () => {
