@@ -118,7 +118,7 @@ func runJITCheck(ctx context.Context, node string, done chan struct{}) (string, 
 	return resolved, err
 }
 
-// WarmIntelNode runs the Intel Mac Node check before the first Chat start needs it.
+// WarmIntelNode runs the Intel Mac Node check at daemon start.
 func WarmIntelNode(ctx context.Context, log *slog.Logger) {
 	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
 		return
