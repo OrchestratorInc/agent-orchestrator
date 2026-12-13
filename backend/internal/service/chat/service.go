@@ -3257,7 +3257,9 @@ func (s *Service) SetConfigOption(
 	// Other clients with the chat open read the options again: a mode that maps
 	// to no AO setting (Claude's Don't Ask) changes no column the settings
 	// trigger watches. Best effort: the pick itself has landed.
-	_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	if !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	return composerConfigOptions(record.Harness, options), nil
 }
 
@@ -3483,10 +3485,21 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	// Fast and Plan are not stored, so the settings trigger cannot announce them.
+	if settings != previous && !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
 	}
 	return controller.Settings(), nil
+}
+
+// storedSettingsChanged reports whether a change moves a column the settings
+// trigger watches: Fast and Plan live in the controller's memory only.
+func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
+	previous.FastMode, previous.PlanMode = next.FastMode, next.PlanMode
+	return previous != next
 }
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
