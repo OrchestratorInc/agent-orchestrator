@@ -793,11 +793,21 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
-	it("reads Cloud site data from a macOS Chrome profile without cookies without asking for the Safe Storage key", async () => {
+	it.each(["no cookie database", "an empty cookie database", "only plain cookies"] as const)("reads Cloud site data from a macOS Chrome profile with %s without asking for the Safe Storage key", async (cookieState) => {
 		const root = await fixtureRoot();
 		const userData = path.join(root, "Library", "Application Support", "Google", "Chrome");
 		const profileRoot = path.join(userData, "Default");
 		await mkdir(path.join(profileRoot, "Local Storage", "leveldb"), { recursive: true });
+		await mkdir(path.join(profileRoot, "Network"), { recursive: true });
+		if (cookieState !== "no cookie database") {
+			const cookies = new Database(path.join(profileRoot, "Network", "Cookies"));
+			cookies.exec("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER, last_access_utc INTEGER, creation_utc INTEGER)");
+			const future = chromiumMicros("2030-01-01T00:00:00.000Z");
+			if (cookieState === "only plain cookies") {
+				cookies.prepare("INSERT INTO cookies VALUES ('.example.com', 'plain', 'v', x'', '/', ?, 1, 1, 1, ?, ?)").run(future, future, future);
+			}
+			cookies.close();
+		}
 		await writeFile(path.join(userData, "Local State"), JSON.stringify({ profile: { info_cache: { Default: { name: "Personal" } } } }));
 		const history = new Database(path.join(profileRoot, "History"));
 		history.exec("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER)");
@@ -819,7 +829,7 @@ describe("BrowserProfileImportService", () => {
 
 		const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
 
-		expect(read.cookies).toEqual([]);
+		expect(read.cookies.map((cookie) => cookie.name)).toEqual(cookieState === "only plain cookies" ? ["plain"] : []);
 		expect(read.storage.map((origin) => origin.origin)).toEqual(["http://app.example"]);
 	});
 
@@ -878,6 +888,10 @@ describe("BrowserProfileImportService", () => {
 			]);
 			await writeStorage("https+++app.example.com^userContextId=2", [["token", Buffer.from("container"), 1, 0]]);
 			await writeStorage("moz-extension+++abc", [["x", Buffer.from("y"), 1, 0]]);
+			await writeStorage("https+++denied.example", [["x", Buffer.from("y"), 1, 0]]);
+			const deniedDirectory = path.join(profileRoot, "storage", "default", "https+++denied.example", "ls");
+			const denied = process.getuid?.() !== 0;
+			if (denied) await chmod(deniedDirectory, 0o000);
 			const stateDir = path.join(root, "ao-state");
 			const profileStore = new BrowserProfileStore({ stateDir });
 			await profileStore.load();
@@ -893,12 +907,14 @@ describe("BrowserProfileImportService", () => {
 			});
 			const source = (await service.discover()).sources[0]!;
 
-			const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+			const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal).finally(() => chmod(deniedDirectory, 0o700));
 
+			if (denied) expect(read.warnings).toContainEqual({ code: "local-storage-skipped", count: 1 });
 			expect(read.cookies.map((cookie) => cookie.name).sort()).toEqual(["chip", "session"]);
 			expect(read.cookies.find((cookie) => cookie.name === "chip")?.partitionKey).toEqual({ topLevelSite: "https://top.example", hasCrossSiteAncestor: true });
 			expect(read.warnings).toContainEqual({ code: "isolated-cookies-skipped", count: 1 });
-			expect(read.storage).toEqual([{ origin: "https://app.example.com", items: [{ key: "lone", value: "\ud801" }, { key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] }]);
+			expect(read.storage.find((origin) => origin.origin === "https://app.example.com")).toEqual({ origin: "https://app.example.com", items: [{ key: "lone", value: "\ud801" }, { key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] });
+			expect(read.storage.map((origin) => origin.origin)).toEqual(denied ? ["https://app.example.com"] : ["https://app.example.com", "https://denied.example"]);
 		} finally {
 			fixture.close();
 		}

@@ -1002,12 +1002,11 @@ async function readProfileData(
 			const outcome = source.descriptor.family === "safari"
 				? readSafariCookies(await readFile(await snapshotFile(cookieDatabase, profile.root, staging, budget)), now)
 				: source.descriptor.family === "chromium"
-					? readChromiumCookies(
-						await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name),
-						typeof decryptor === "function" ? await decryptor() : decryptor,
-						now,
-						cookieOptions,
-					)
+					? await (async () => {
+						const snapshot = await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name);
+						const key = typeof decryptor === "function" ? (hasEncryptedCookies(snapshot) ? await decryptor() : null) : decryptor;
+						return readChromiumCookies(snapshot, key, now, cookieOptions);
+					})()
 					: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now, cookieOptions);
 			if (!outcome) {
 				warnings.push({ code: "cookie-database-missing" });
@@ -1418,7 +1417,14 @@ async function readFirefoxLocalStorage(
 		throwIfImportAborted(signal);
 		const origin = firefoxStorageOrigin(name);
 		if (!origin) continue;
-		const file = await findDatabase(profile.root, [path.join("storage", "default", name, "ls", "data.sqlite")]);
+		let file: string | null;
+		try {
+			file = await findDatabase(profile.root, [path.join("storage", "default", name, "ls", "data.sqlite")], true);
+		} catch {
+			throwIfImportAborted(signal);
+			skipped += 1;
+			continue;
+		}
 		if (!file) continue;
 		seen += 1;
 		if (seen > LOCAL_STORAGE_MAX_FIREFOX_ORIGINS) {
@@ -1458,6 +1464,11 @@ function readFirefoxStorageItems(file: string): LocalStorageItem[] {
 		}
 		return items;
 	});
+}
+
+function hasEncryptedCookies(file: string): boolean {
+	return withReadOnlyDatabase(file, (database) => hasTable(database, "cookies") && tableColumns(database, "cookies").has("encrypted_value")
+		&& database.prepare("SELECT 1 FROM cookies WHERE COALESCE(value, '') = '' AND length(encrypted_value) > 0 LIMIT 1").get() !== undefined);
 }
 
 function readChromiumCookies(
