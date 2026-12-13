@@ -382,6 +382,34 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(screen.getByText("Loading files...")).toBeInTheDocument();
 	});
 
+	it("drops an automatic wake's refusal when the pause ends, including one that lands late", async () => {
+		getWorkspaceReview.mockReset().mockReturnValue(new Promise(() => {}));
+		resumeSession.mockReset().mockRejectedValueOnce(new Error("Refused while paused"));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const running: WorkspaceSession = { ...paused, runtimeConnected: true, cloud: { ...paused.cloud!, desiredState: "running", observedState: "running" } };
+		const explorer = (shown: WorkspaceSession) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={shown} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer(paused));
+		expect(await screen.findByText("Refused while paused")).toBeInTheDocument();
+		view.rerender(explorer(running));
+		expect(screen.queryByText("Refused while paused")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+
+		let refuse: (error: unknown) => void = () => {};
+		resumeSession.mockReset().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+		view.rerender(explorer(paused));
+		expect(screen.queryByText("Refused while paused")).not.toBeInTheDocument();
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+		view.rerender(explorer(running));
+		await act(async () => { refuse(new Error("Late refusal")); await Promise.resolve(); });
+		view.rerender(explorer(paused));
+		expect(screen.queryByText("Late refusal")).not.toBeInTheDocument();
+	});
+
 	it("shows a refused Files wake with a Retry that resumes again", async () => {
 		resumeSession.mockReset().mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue({});
 		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });

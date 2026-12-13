@@ -67,7 +67,10 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 		(session.isTerminated === true || startupProblem?.phase === "failed" || startupProblem?.phase === "unavailable");
 	const queryClient = useQueryClient();
 	const [restartFailure, setRestartFailure] = useState<{ sessionId: string; message: string }>();
-	const restartError = restartFailure?.sessionId === session.id ? restartFailure.message : undefined;
+	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
+	const paused = cloudLifecycleStage(session) === "paused";
+	const restartError = restartFailure?.sessionId === session.id ? restartFailure.message
+		: paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
 	// One start at a time: Retry waits while this session's resume or retry is in flight.
 	const restarting = useCloudSessionStartRequestInFlight(orgId, session.id);
 	// A failed startup is retried, as the session's own failure card does: a
@@ -78,6 +81,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const restart = () => {
 		if (!orgId || restarting) return;
 		setRestartFailure(undefined);
+		setWakeFailure(undefined);
 		const restartingId = session.id;
 		// A startup retry that fails says so as the failure card does, in the
 		// app's language.
@@ -141,20 +145,26 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	// Files read before stay on screen while paused; a shown summary, diff, folder or search with none wakes the session.
 	const [viewWaitingFor, setViewWaitingFor] = useState("");
 	const onViewNeedsData = useCallback(() => setViewWaitingFor(session.id), [session.id]);
-	const paused = cloudLifecycleStage(session) === "paused";
 	if (!paused && viewWaitingFor) setViewWaitingFor("");
 	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || viewWaitingFor === session.id);
 	const wokeForFilesRef = useRef("");
+	const wakeAttemptRef = useRef(0);
 	useLayoutEffect(() => {
-		if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
-	}, [paused, session.id]);
+		if (paused) return;
+		if (wokeForFilesRef.current) {
+			wokeForFilesRef.current = "";
+			wakeAttemptRef.current += 1;
+		}
+		setWakeFailure(undefined);
+	}, [paused]);
 	useEffect(() => {
 		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
 		wokeForFilesRef.current = session.id;
-		setRestartFailure(undefined);
+		setWakeFailure(undefined);
+		const attempt = ++wakeAttemptRef.current;
 		const wakingId = session.id;
 		void resumeCloudSession(client, orgId, wakingId).catch((error: unknown) => {
-			setRestartFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
+			if (attempt === wakeAttemptRef.current) setWakeFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
 		});
 	}, [client, orgId, session.id, wakeForFiles]);
 	const changedFiles = useMemo(() => {
