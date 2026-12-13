@@ -10405,6 +10405,16 @@ paths:
         schema:
           description: Stable project identifier.
           type: string
+      - description: Only reports filed by these sessions. Repeat the parameter for
+          several sessions.
+        in: query
+        name: sessionId
+        schema:
+          description: Only reports filed by these sessions. Repeat the parameter
+            for several sessions.
+          items:
+            type: string
+          type: array
       responses:
         "200":
           content:
@@ -32693,12 +32703,17 @@ components:
       type: object
     ListReportsResponse:
       properties:
+        recordsDeliveredTurn:
+          description: True when this daemon records deliveredTurnId on the reports
+            it delivers.
+          type: boolean
         reports:
           items:
             $ref: '#/components/schemas/ReportResponse'
           type: array
       required:
       - reports
+      - recordsDeliveredTurn
       type: object
     ListReviewsResponse:
       properties:
@@ -34915,6 +34930,19 @@ components:
       properties:
         createdAt:
           format: date-time
+          type: string
+        deliveredTurnId:
+          description: The orchestrator chat turn the report was delivered into. Empty
+            while undelivered, for a terminal orchestrator, and for reports delivered
+            before the daemon recorded it.
+          type: string
+        deliveryState:
+          enum:
+          - pending
+          - claimed
+          - acknowledged
+          - failed
+          - abandoned
           type: string
         id:
           type: string

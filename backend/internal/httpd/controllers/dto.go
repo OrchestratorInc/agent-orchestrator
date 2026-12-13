@@ -85,25 +85,29 @@ type ReportOutputResponse struct {
 
 // ReportResponse is one persisted worker claim, independent of delivery state.
 type ReportResponse struct {
-	ID          string                 `json:"id"`
-	SessionID   string                 `json:"sessionId"`
-	ProjectID   string                 `json:"projectId"`
-	State       string                 `json:"state,omitempty"`
-	Note        string                 `json:"note,omitempty"`
-	Message     string                 `json:"message,omitempty"`
-	Outputs     []ReportOutputResponse `json:"outputs,omitempty"`
-	CreatedAt   time.Time              `json:"createdAt"`
-	RepeatCount int64                  `json:"repeatCount"`
+	ID              string                 `json:"id"`
+	SessionID       string                 `json:"sessionId"`
+	ProjectID       string                 `json:"projectId"`
+	State           string                 `json:"state,omitempty"`
+	Note            string                 `json:"note,omitempty"`
+	Message         string                 `json:"message,omitempty"`
+	Outputs         []ReportOutputResponse `json:"outputs,omitempty"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	RepeatCount     int64                  `json:"repeatCount"`
+	DeliveryState   string                 `json:"deliveryState,omitempty" enum:"pending,claimed,acknowledged,failed,abandoned"`
+	DeliveredTurnID string                 `json:"deliveredTurnId,omitempty" description:"The orchestrator chat turn the report was delivered into. Empty while undelivered, for a terminal orchestrator, and for reports delivered before the daemon recorded it."`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
 type ListReportsResponse struct {
-	Reports []ReportResponse `json:"reports"`
+	Reports              []ReportResponse `json:"reports"`
+	RecordsDeliveredTurn bool             `json:"recordsDeliveredTurn" description:"True when this daemon records deliveredTurnId on the reports it delivers."`
 }
 
 // ListReportsQuery selects reports by stable project identity.
 type ListReportsQuery struct {
-	ProjectID string `query:"projectId" required:"true" description:"Stable project identifier."`
+	ProjectID string   `query:"projectId" required:"true" description:"Stable project identifier."`
+	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
 }
 
 // HTTP response envelopes for the projects surface — the SINGLE definition of

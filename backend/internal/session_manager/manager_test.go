@@ -12522,13 +12522,13 @@ func TestSendSemanticTUIRequiresCorrelatedPromptAcceptance(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	if err := m.SendSemantic(context.Background(), "s1", "Reports since your previous turn:", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "Reports since your previous turn:", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("pane writes = %d, want 1", len(msg.msgs))
 	}
-	if err := m.SendSemantic(context.Background(), "s1", "retry", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "retry", deliveryID); err != nil {
 		t.Fatalf("idempotent SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
@@ -12555,7 +12555,7 @@ func TestSendSemanticTUIAcceptsCheckpointRecordedBeforeUpgrade(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = newFakeSemanticReceiptStore(st)
 
-	if err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 0 {
@@ -12579,7 +12579,7 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unaccepted")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unaccepted")
 	if !errors.Is(err, ErrTerminated) {
 		t.Fatalf("SendSemantic error = %v, want terminated", err)
 	}
@@ -12611,7 +12611,7 @@ func TestSendSemanticTUIReadsReceiptBeforeLaterOwnerExit(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	if err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
@@ -12631,7 +12631,7 @@ func TestSendSemanticTUIRejectsAdapterWithoutAcceptanceSignal(t *testing.T) {
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 	m.store = receipts
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
 	if !errors.Is(err, ErrSemanticAcceptanceUnsupported) {
 		t.Fatalf("SendSemantic error = %v", err)
 	}
@@ -12650,7 +12650,7 @@ func TestSendSemanticTUIRejectsMissingReceiptStore(t *testing.T) {
 	msg := &fakeMessenger{}
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
 	if !errors.Is(err, ErrSemanticAcceptanceUnsupported) {
 		t.Fatalf("SendSemantic error = %v, want unsupported", err)
 	}

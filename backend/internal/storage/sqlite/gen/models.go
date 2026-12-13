@@ -735,6 +735,7 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	DeliveredTurnID        string
 }
 
 type ReportOutput struct {

@@ -6482,7 +6482,7 @@ func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.Session
 			return ErrInterfaceTransitionInProgress
 		}
 	}
-	handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID})
+	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID})
 	if err != nil {
 		return err
 	}
@@ -6504,21 +6504,25 @@ var ErrPromptSubmissionUnobserved = errors.New("prompt submission was not observ
 // agent has accepted that exact message. Chat uses its native accepted-turn
 // boundary. Supported TUIs correlate the durable id through UserPromptSubmit;
 // a successful pane write alone never satisfies this method.
-func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) (string, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return ErrNotFound
+		return "", ErrNotFound
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
+		turnID, handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
 		if !handled {
-			return ErrSemanticAcceptanceUnsupported
+			return "", ErrSemanticAcceptanceUnsupported
 		}
-		return sendErr
+		return turnID, sendErr
 	}
+	return "", m.sendSemanticTerminal(ctx, rec, id, message, clientMessageID)
+}
+
+func (m *Manager) sendSemanticTerminal(ctx context.Context, rec domain.SessionRecord, id domain.SessionID, message, clientMessageID string) error {
 	receipts, ok := m.store.(semanticDeliveryStore)
 	if !ok {
 		return errors.Errorf("%w: durable delivery receipts are unavailable", ErrSemanticAcceptanceUnsupported)
@@ -6792,7 +6796,7 @@ func (m *Manager) sendWithConfirmationStop(
 	// refused as "missing runtime handles" — true of the handles, wrong about the
 	// session, and it left `ao send` and orchestrator-to-worker relay unable to
 	// reach a chat worker.
-	if handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
+	if _, handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
 		return err
 	}
 
