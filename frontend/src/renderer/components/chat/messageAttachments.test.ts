@@ -36,6 +36,7 @@ describe("file chip details", () => {
 		expect(types).toEqual(["application/x-powershell", "application/x-bat", "application/x-bat"]);
 		expect(spawnAttachmentPaths(types)).toEqual([".ao/attachments/attachment-1.ps1", ".ao/attachments/attachment-2.bat", ".ao/attachments/attachment-3.bat"]);
 		expect(attachmentMimeType({ name: "notes", type: "" })).toBe("application/octet-stream");
+		expect(attachmentMimeType({ name: "sample.constructor", type: "" })).toBe("application/octet-stream");
 		expect(attachmentMimeType({ name: "a.png", type: "image/png" })).toBe("image/png");
 	});
 

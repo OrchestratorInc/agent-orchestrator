@@ -103,12 +103,12 @@ export function withSpawnAttachmentReferences(text: string, paths: readonly stri
 }
 
 // Browsers report no type for these scripts, which the daemon would stage as .bin.
-const SCRIPT_MIME_TYPES: Record<string, string> = { ps1: "application/x-powershell", bat: "application/x-bat", cmd: "application/x-bat" };
+const SCRIPT_MIME_TYPES = new Map([["ps1", "application/x-powershell"], ["bat", "application/x-bat"], ["cmd", "application/x-bat"]]);
 
 /** The type a file is staged with, which names the extension the daemon gives it. */
 export function attachmentMimeType(file: { name: string; type: string }): string {
 	const extension = /\.([A-Za-z0-9]+)$/.exec(file.name)?.[1]?.toLowerCase();
-	return (extension && SCRIPT_MIME_TYPES[extension]) || file.type || "application/octet-stream";
+	return (extension && SCRIPT_MIME_TYPES.get(extension)) || file.type || "application/octet-stream";
 }
 
 export function attachmentName(path: string): string {
