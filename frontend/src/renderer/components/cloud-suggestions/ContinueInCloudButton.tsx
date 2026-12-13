@@ -27,14 +27,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
  */
 export function useContinueInCloud(session: WorkspaceSession): { available: boolean; signingIn: boolean; busy: boolean; start: () => void } {
 	const queryClient = useQueryClient();
-	// Cloud is this computer's setting, whichever host runs the session; a
-	// remote session reads it from the shell's polled cache without a fetch.
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(!session.hostId);
 	const { status } = useCloudSession();
 	const movable = cloudEnabled && canMoveToCloud(session);
 	const project = useQuery({
-		// Shares the project details cache the rest of the app reads; a remote
-		// host's project is keyed by its host, since ids repeat across daemons.
+		// Keyed by host for a remote session: project ids repeat across daemons.
 		queryKey: session.hostId ? ["project", session.hostId, session.workspaceId] : ["project", session.workspaceId],
 		// Standalone chats have no daemon project row to read.
 		enabled: movable && session.workspaceId !== STANDALONE_WORKSPACE_ID,
