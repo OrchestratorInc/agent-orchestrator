@@ -636,20 +636,66 @@ func TestPackedSkillUnpacksWholeWithAStableHash(t *testing.T) {
 	}
 }
 
+func cutTrailer(bundle []byte) []byte { return bundle[:len(bundle)-4] }
+
+func TestPackSkillLeavesOutSecretsAndDescribesWhatItPacked(t *testing.T) {
+	dir := writeSkill(t, t.TempDir(), "deploy", "deploy", "Run it.")
+	for _, name := range []string{".env", ".env.local", "certs/server.key", "id_ed25519", "notes.md", ".env.example", "id_ed25519.pub"} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "x")
+	}
+	packed, info, err := PackSkill(context.Background(), dir, BundleLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	described, err := DescribeSkill(context.Background(), dir, BundleLimits)
+	if err != nil || described != info {
+		t.Fatalf("DescribeSkill = %+v, %v, want %+v", described, err, info)
+	}
+	dest := filepath.Join(t.TempDir(), "deploy") + string(filepath.Separator)
+	if _, err := UnpackSkill(bytes.NewReader(packed), dest, BundleLimits); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".env.local", "certs/server.key", "id_ed25519"} {
+		if _, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("%s was packed", name)
+		}
+	}
+	for _, name := range []string{"SKILL.md", "notes.md", ".env.example", "id_ed25519.pub"} {
+		if _, err := os.Lstat(filepath.Join(dest, name)); err != nil {
+			t.Errorf("%s was left out: %v", name, err)
+		}
+	}
+}
+
+func TestPackSkillRefusesPathsTheReaderRefuses(t *testing.T) {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		t.Skip("needs a case-sensitive file system")
+	}
+	dir := writeSkill(t, t.TempDir(), "deploy", "deploy", "Run it.")
+	writeFile(t, filepath.Join(dir, "README.md"), "a")
+	writeFile(t, filepath.Join(dir, "readme.md"), "b")
+	if _, _, err := PackSkill(context.Background(), dir, BundleLimits); err == nil {
+		t.Fatal("PackSkill packed two paths that differ only in case")
+	}
+}
+
 func TestBundleRefusesWhatIsNotOneSkill(t *testing.T) {
 	cases := map[string][]byte{
-		"not gzip":       []byte("plain"),
-		"no SKILL.md":    tarGz(t, file("README.md", "hi", 0o644)),
-		"bad SKILL.md":   tarGz(t, file("SKILL.md", "no frontmatter", 0o644)),
-		"parent path":    tarGz(t, file("SKILL.md", skillDoc, 0o644), file("../escape", "x", 0o644)),
-		"absolute path":  tarGz(t, file("SKILL.md", skillDoc, 0o644), file("/etc/escape", "x", 0o644)),
-		"backslash path": tarGz(t, file("SKILL.md", skillDoc, 0o644), file(`a\..\..\escape`, "x", 0o644)),
-		"git folder":     tarGz(t, file("SKILL.md", skillDoc, 0o644), file(".git/config", "x", 0o644)),
-		"symlink":        tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeSymlink, Name: "leak", Linkname: "/etc/passwd"}),
-		"hard link":      tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeLink, Name: "leak", Linkname: "SKILL.md"}),
-		"duplicate":      tarGz(t, file("SKILL.md", skillDoc, 0o644), file("skill.md", skillDoc, 0o644)),
-		"too large":      tarGz(t, file("SKILL.md", skillDoc, 0o644), file("big", strings.Repeat("x", 2048), 0o644)),
-		"too many files": tarGz(t, file("SKILL.md", skillDoc, 0o644), file("a", "", 0o644), file("b", "", 0o644), file("c", "", 0o644)),
+		"not gzip":        []byte("plain"),
+		"no SKILL.md":     tarGz(t, file("README.md", "hi", 0o644)),
+		"bad SKILL.md":    tarGz(t, file("SKILL.md", "no frontmatter", 0o644)),
+		"parent path":     tarGz(t, file("SKILL.md", skillDoc, 0o644), file("../escape", "x", 0o644)),
+		"absolute path":   tarGz(t, file("SKILL.md", skillDoc, 0o644), file("/etc/escape", "x", 0o644)),
+		"backslash path":  tarGz(t, file("SKILL.md", skillDoc, 0o644), file(`a\..\..\escape`, "x", 0o644)),
+		"git folder":      tarGz(t, file("SKILL.md", skillDoc, 0o644), file(".git/config", "x", 0o644)),
+		"symlink":         tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeSymlink, Name: "leak", Linkname: "/etc/passwd"}),
+		"hard link":       tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeLink, Name: "leak", Linkname: "SKILL.md"}),
+		"duplicate":       tarGz(t, file("SKILL.md", skillDoc, 0o644), file("skill.md", skillDoc, 0o644)),
+		"too large":       tarGz(t, file("SKILL.md", skillDoc, 0o644), file("big", strings.Repeat("x", 2048), 0o644)),
+		"too many files":  tarGz(t, file("SKILL.md", skillDoc, 0o644), file("a", "", 0o644), file("b", "", 0o644), file("c", "", 0o644)),
+		"file and folder": tarGz(t, file("SKILL.md", skillDoc, 0o644), file("scripts", "x", 0o644), file("scripts/run.sh", "x", 0o644)),
+		"folder and file": tarGz(t, file("SKILL.md", skillDoc, 0o644), file("scripts/run.sh", "x", 0o644), file("scripts", "x", 0o644)),
+		"cut gzip":        cutTrailer(tarGz(t, file("SKILL.md", skillDoc, 0o644))),
 	}
 	limits := Limits{SkillBytes: 1024, SkillFiles: 3}
 	for name, bundle := range cases {

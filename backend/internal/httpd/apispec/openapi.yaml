@@ -21202,6 +21202,78 @@ paths:
         on, or off'
       tags:
       - settings
+  /api/v1/settings/cloud-skills/local:
+    get:
+      operationId: listLocalSkills
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalSkillsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the user's own skills on this computer as AO Cloud would store
+        them, and this computer's id
+      tags:
+      - settings
+  /api/v1/settings/cloud-skills/local/{folder}/bundle:
+    get:
+      operationId: getLocalSkillBundle
+      parameters:
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving
+        out files that look like secrets
+      tags:
+      - settings
   /api/v1/settings/commit-attribution:
     patch:
       operationId: updateCommitAttribution
@@ -21444,77 +21516,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Turn sharing the user's skills with every agent on or off
-      tags:
-      - settings
-  /api/v1/settings/skill-sharing/skills:
-    get:
-      operationId: listSharedSkills
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SharedSkillsResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List the user's skills that sharing gives sessions, packed as AO Cloud
-        stores them, or none while sharing is off
-      tags:
-      - settings
-  /api/v1/settings/skill-sharing/skills/{folder}/bundle:
-    get:
-      operationId: getSharedSkillBundle
-      parameters:
-      - description: The skill's folder name.
-        in: path
-        name: folder
-        required: true
-        schema:
-          description: The skill's folder name.
-          type: string
-      responses:
-        "200":
-          content:
-            application/gzip:
-              schema:
-                type: string
-          description: OK
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Pack one of the user's shared skills as a gzipped tar for AO Cloud
       tags:
       - settings
   /api/v1/settings/version-refresh:
@@ -32022,6 +32023,50 @@ components:
       required:
       - prUrl
       type: object
+    LocalSkillResponse:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        description:
+          type: string
+        files:
+          type: integer
+        folder:
+          type: string
+        hash:
+          description: SHA-256 over the skill's files, as AO Cloud stores it.
+          type: string
+        name:
+          type: string
+      required:
+      - folder
+      - name
+      - description
+      - hash
+      - bytes
+      - files
+      type: object
+    LocalSkillsResponse:
+      properties:
+        device:
+          description: This computer's id for the skills it uploads.
+          type: string
+        skills:
+          items:
+            $ref: '#/components/schemas/LocalSkillResponse'
+          type: array
+        unreadable:
+          description: Skill folders that exist but could not be read; keep their
+            Cloud copies.
+          items:
+            $ref: '#/components/schemas/UnreadableLocalSkill'
+          type: array
+      required:
+      - device
+      - skills
+      - unreadable
+      type: object
     MarkAllNotificationsReadRequest:
       properties:
         ids:
@@ -36222,42 +36267,6 @@ components:
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
       type: object
-    SharedSkillResponse:
-      properties:
-        description:
-          type: string
-        files:
-          type: integer
-        folder:
-          type: string
-        hash:
-          description: SHA-256 over the skill's files, as AO Cloud stores it.
-          type: string
-        name:
-          type: string
-        packedBytes:
-          format: int64
-          type: integer
-      required:
-      - folder
-      - name
-      - description
-      - hash
-      - packedBytes
-      - files
-      type: object
-    SharedSkillsResponse:
-      properties:
-        enabled:
-          type: boolean
-        skills:
-          items:
-            $ref: '#/components/schemas/SharedSkillResponse'
-          type: array
-      required:
-      - enabled
-      - skills
-      type: object
     ShellTerminalEnvelope:
       properties:
         shellTerminal:
@@ -37547,6 +37556,16 @@ components:
           type: array
       required:
       - agents
+      type: object
+    UnreadableLocalSkill:
+      properties:
+        folder:
+          type: string
+        reason:
+          type: string
+      required:
+      - folder
+      - reason
       type: object
     UnregisterPushDeviceResponse:
       properties:

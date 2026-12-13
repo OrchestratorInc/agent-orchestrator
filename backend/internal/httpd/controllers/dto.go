@@ -5080,25 +5080,32 @@ type UpdateBotsExperienceRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
-// SharedSkillFolderParam names one of the user's shared skills.
-type SharedSkillFolderParam struct {
+// LocalSkillFolderParam names one of the user's own skills on this computer.
+type LocalSkillFolderParam struct {
 	Folder string `path:"folder" description:"The skill's folder name."`
 }
 
-// SharedSkillResponse is one of the user's skills that sharing gives sessions.
-type SharedSkillResponse struct {
+// LocalSkillResponse is one of the user's own skills on this computer.
+type LocalSkillResponse struct {
 	Folder      string `json:"folder"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Hash        string `json:"hash" description:"SHA-256 over the skill's files, as AO Cloud stores it."`
-	PackedBytes int64  `json:"packedBytes"`
+	Bytes       int64  `json:"bytes"`
 	Files       int    `json:"files"`
 }
 
-// SharedSkillsResponse lists the user's skills that sharing gives sessions.
-type SharedSkillsResponse struct {
-	Enabled bool                  `json:"enabled"`
-	Skills  []SharedSkillResponse `json:"skills"`
+// UnreadableLocalSkill is a skill folder that could not be read whole.
+type UnreadableLocalSkill struct {
+	Folder string `json:"folder"`
+	Reason string `json:"reason"`
+}
+
+// LocalSkillsResponse lists the user's own skills on this computer, for Cloud.
+type LocalSkillsResponse struct {
+	Device     string                 `json:"device" description:"This computer's id for the skills it uploads."`
+	Skills     []LocalSkillResponse   `json:"skills"`
+	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.

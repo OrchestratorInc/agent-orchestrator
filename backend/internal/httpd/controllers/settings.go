@@ -39,6 +39,8 @@ type SettingsController struct {
 	Svc SettingsService
 	// ClaudeInChrome reports the Claude in Chrome page; nil answers 501.
 	ClaudeInChrome ClaudeInChromeStatusSource
+	// DataDir holds this computer's id for Cloud skills.
+	DataDir string
 }
 
 // Register mounts the settings routes.

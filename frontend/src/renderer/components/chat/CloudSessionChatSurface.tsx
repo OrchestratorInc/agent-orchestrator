@@ -1740,7 +1740,9 @@ function isTransportTimeout(error: unknown): boolean {
 function isWorkerOperationFailed(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "WORKER_OPERATION_FAILED";
 }
-const CLOUD_SKILLS_POLL_MS = 60_000;
+// The list changes when the agent restarts (terminalGeneration is in the key)
+// or the worker refreshes the owner's skills, every five minutes.
+const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -3100,6 +3102,7 @@ export function CloudSessionChatSurface({
 			models={models}
 			skills={skills}
 			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
+			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (!("value" in choice)) return;

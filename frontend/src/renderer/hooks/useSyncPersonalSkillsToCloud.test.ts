@@ -1,56 +1,92 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CloudCpError } from "../lib/cloud-cp/errors";
-import type { CloudCpClient } from "../lib/cloud-cp/client";
+import { CloudSkillUploadError } from "../lib/cloud-personal-skills";
 
 const get = vi.fn();
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: (...args: unknown[]) => get(...args) } }));
 const { syncPersonalSkillsToCloud } = await import("./useSyncPersonalSkillsToCloud");
 
-function cloud(library: { enabled: boolean; skills: Array<{ folder: string; hash: string; source: "laptop" | "cloud" }> }) {
+const DEVICE = "a".repeat(32);
+const OTHER = "b".repeat(32);
+
+type Stored = { folder: string; hash: string; source: "laptop" | "cloud"; device?: string | null };
+
+function deps(enabled: boolean, stored: Stored[], upload = vi.fn(async (_folder: string, _device: string, _bundle: Uint8Array, _hash: string, _signal?: AbortSignal) => undefined)) {
 	return {
-		listPersonalSkills: vi.fn(async () => ({ preloadCount: 15, usedBytes: 0, limitBytes: 15 << 20, ...library, skills: library.skills.map((skill) => ({ name: skill.folder, description: "", bytes: 1, files: 1, ...skill })) })),
-		putPersonalSkill: vi.fn(async (_folder: string, _bundle: Blob, _hash: string, _options?: unknown) => ({})),
-		deletePersonalSkill: vi.fn(async (_folder: string, _options?: unknown) => undefined),
-		putPersonalSkillSettings: vi.fn(async (_body: { enabled?: boolean }, _options?: unknown) => ({})),
+		cloud: {
+			listPersonalSkills: vi.fn(async (_options?: unknown) => ({
+				enabled, orgIds: [], preloadCount: 15, usedBytes: 0, limitBytes: 15 << 20, maxSkills: 200,
+				skills: stored.map((skill) => ({ name: skill.folder, description: "", bytes: 1, files: 1, device: null, ...skill })),
+			})),
+			deletePersonalSkill: vi.fn(async (_folder: string, _only?: unknown, _options?: unknown) => undefined),
+		},
+		upload,
 	};
 }
 
-function local(enabled: boolean, skills: Array<{ folder: string; hash: string }>) {
-	get.mockImplementation(async (path: unknown) => { return String(path).endsWith("/bundle")
-		? { data: new Blob(["gz"]) }
-		: { data: { enabled, skills: skills.map((skill) => ({ name: skill.folder, description: "", packedBytes: 2, files: 1, ...skill })) } }; });
+function local(skills: Array<{ folder: string; hash: string }>, unreadable: string[] = []) {
+	get.mockImplementation(async (path: unknown) => String(path).endsWith("/bundle")
+		? { data: new Uint8Array([31, 139]).buffer, response: new Response(null, { headers: { "X-AO-Skill-SHA256": "h" } }) }
+		: {
+			data: {
+				device: DEVICE,
+				skills: skills.map((skill) => ({ name: skill.folder, description: "", bytes: 2, files: 1, ...skill })),
+				unreadable: unreadable.map((folder) => ({ folder, reason: "no frontmatter" })),
+			},
+			response: new Response(null),
+		});
 }
 
 describe("syncPersonalSkillsToCloud", () => {
 	beforeEach(() => get.mockReset());
 
-	it("uploads changed skills, keeps Cloud's own, drops removed ones and turns skills on", async () => {
-		local(true, [{ folder: "same", hash: "a" }, { folder: "changed", hash: "new" }, { folder: "made-in-cloud", hash: "x" }]);
-		const cp = cloud({ enabled: false, skills: [
-			{ folder: "same", hash: "a", source: "laptop" },
-			{ folder: "changed", hash: "old", source: "laptop" },
+	it("reads and sends nothing while Cloud skills are off", async () => {
+		local([{ folder: "deploy", hash: "a" }]);
+		const d = deps(false, [{ folder: "old", hash: "o", source: "laptop", device: DEVICE }]);
+		expect(await syncPersonalSkillsToCloud(d)).toEqual({ enabled: false, device: "", skipped: [] });
+		expect(get).not.toHaveBeenCalled();
+		expect(d.upload).not.toHaveBeenCalled();
+		expect(d.cloud.deletePersonalSkill).not.toHaveBeenCalled();
+	});
+
+	it("uploads changed skills and removes only this computer's removed ones", async () => {
+		local([{ folder: "same", hash: "a" }, { folder: "changed", hash: "new" }, { folder: "made-in-cloud", hash: "x" }, { folder: "theirs", hash: "t" }], ["half-edited"]);
+		const d = deps(true, [
+			{ folder: "same", hash: "a", source: "laptop", device: DEVICE },
+			{ folder: "changed", hash: "old", source: "laptop", device: DEVICE },
 			{ folder: "made-in-cloud", hash: "y", source: "cloud" },
-			{ folder: "gone", hash: "g", source: "laptop" },
-		] });
-		await syncPersonalSkillsToCloud(cp as unknown as CloudCpClient);
-		expect(cp.putPersonalSkill.mock.calls.map((call) => call[0])).toEqual(["changed"]);
-		expect(cp.deletePersonalSkill.mock.calls.map((call) => call[0])).toEqual(["gone"]);
-		expect(cp.putPersonalSkillSettings).toHaveBeenCalledWith({ enabled: true }, expect.anything());
+			{ folder: "theirs", hash: "u", source: "laptop", device: OTHER },
+			{ folder: "half-edited", hash: "h", source: "laptop", device: DEVICE },
+			{ folder: "gone", hash: "g", source: "laptop", device: DEVICE },
+			{ folder: "gone-elsewhere", hash: "g", source: "laptop", device: OTHER },
+		]);
+		const result = await syncPersonalSkillsToCloud(d);
+		expect(d.upload.mock.calls.map((call) => [call[0], call[1], call[3]])).toEqual([["changed", DEVICE, "h"]]);
+		expect(d.upload.mock.calls[0]?.[2]).toBeInstanceOf(Uint8Array);
+		expect(d.cloud.deletePersonalSkill.mock.calls.map((call) => [call[0], call[1]])).toEqual([["gone", { source: "laptop", device: DEVICE }]]);
+		expect(result.skipped.map((skip) => [skip.folder, skip.reason])).toEqual([
+			["half-edited", "unreadable"], ["made-in-cloud", "elsewhere"], ["theirs", "elsewhere"],
+		]);
 	});
 
-	it("turns Cloud skills off while sharing is off", async () => {
-		local(false, []);
-		const cp = cloud({ enabled: true, skills: [] });
-		await syncPersonalSkillsToCloud(cp as unknown as CloudCpClient);
-		expect(cp.putPersonalSkillSettings).toHaveBeenCalledWith({ enabled: false }, expect.anything());
-		expect(cp.listPersonalSkills).not.toHaveBeenCalled();
+	it("keeps every local skill's Cloud copy when the library fills up", async () => {
+		local([{ folder: "a-new", hash: "n" }, { folder: "b-new", hash: "m" }, { folder: "z-existing", hash: "z2" }, { folder: "_bad", hash: "q" }]);
+		const upload = vi.fn(async () => {
+			throw new CloudSkillUploadError(413, "skill_library_full", "full");
+		});
+		const d = deps(true, [{ folder: "z-existing", hash: "z1", source: "laptop", device: DEVICE }], upload);
+		const result = await syncPersonalSkillsToCloud(d);
+		expect(upload).toHaveBeenCalledTimes(1);
+		expect(d.cloud.deletePersonalSkill).not.toHaveBeenCalled();
+		expect(result.skipped.map((skip) => [skip.folder, skip.reason])).toEqual([
+			["a-new", "full"], ["b-new", "full"], ["z-existing", "full"], ["_bad", "folder"],
+		]);
 	});
 
-	it("stops uploading once the library is full", async () => {
-		local(true, [{ folder: "one", hash: "1" }, { folder: "two", hash: "2" }]);
-		const cp = cloud({ enabled: true, skills: [] });
-		cp.putPersonalSkill.mockRejectedValueOnce(new CloudCpError("full", { status: 413, code: "skill_library_full" }));
-		await syncPersonalSkillsToCloud(cp as unknown as CloudCpClient);
-		expect(cp.putPersonalSkill).toHaveBeenCalledTimes(1);
+	it("stops on a control plane that cannot answer", async () => {
+		local([{ folder: "deploy", hash: "a" }]);
+		const d = deps(true, [], vi.fn(async () => {
+			throw new CloudSkillUploadError(503, "", "down");
+		}));
+		await expect(syncPersonalSkillsToCloud(d)).rejects.toThrow("down");
 	});
 });

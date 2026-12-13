@@ -125,7 +125,9 @@ const CopilotAgentProfileSentinel = "<!-- managed by agent-orchestrator: copilot
 // directory still counts as dirt and keeps blocking teardown.
 //
 // A .gitignore at the same path that lacks the sentinel is the project's and
-// is left untouched; the same patterns go to the repository's info/exclude.
+// is left untouched. The repository's info/exclude then takes the names only
+// AO writes (aoOwnedPath), since it covers every worktree of the repository;
+// any other name keeps the worktree dirty.
 func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	path := filepath.Join(dir, ".gitignore")
 	existing, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
@@ -294,6 +296,9 @@ func excludeFromGit(dir string, names []string) error {
 	}
 	var add []string
 	for _, name := range names {
+		if !aoOwnedPath(filepath.Join(rel, name)) {
+			continue
+		}
 		pattern := "/" + filepath.ToSlash(filepath.Join(rel, name))
 		if strings.HasSuffix(name, "/") {
 			pattern += "/"
@@ -318,6 +323,19 @@ func excludeFromGit(dir string, names []string) error {
 		return errors.Errorf("create %s: %w", filepath.Dir(excludePath), err)
 	}
 	return AtomicWriteFile(excludePath, []byte(body), 0o600)
+}
+
+// aoOwnedPath reports whether a workspace path can only be AO's: it passes
+// through AO's using-ao skill or names an AO marker or AO-prefixed file.
+func aoOwnedPath(rel string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		lower := strings.ToLower(part)
+		if lower == "using-ao" || strings.Contains(lower, "ao-managed") ||
+			strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao-") || strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao_") {
+			return true
+		}
+	}
+	return false
 }
 
 // gitRepository finds the worktree root above dir and its repository's common git directory.
