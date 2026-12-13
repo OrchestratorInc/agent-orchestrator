@@ -31,7 +31,7 @@ describe("ChatComposer connectors", () => {
 		render(<ChatComposer onSend={vi.fn()} holdAttachments connectors={value} />, { wrapper: TooltipProvider });
 		const add = screen.getByRole("button", { name: "Add" });
 		expect(add).toHaveAttribute("title", "Add files or change mode");
-		expect(add.querySelector("svg")).not.toHaveClass("text-warning");
+		expect(add.querySelector("[data-connectors-attention]")).toBeNull();
 		await user.click(add);
 		await user.click(await screen.findByRole("menuitem", { name: /Connectors\s*2 connectors in this chat/ }));
 		expect(value.watch).toHaveBeenCalledWith(true);
@@ -44,10 +44,11 @@ describe("ChatComposer connectors", () => {
 		expect(value.watch).toHaveBeenLastCalledWith(false);
 	});
 
-	it("marks the add button and names why when a connector needs the user", () => {
+	it("badges the add button and names why when a connector needs the user", () => {
 		render(<ChatComposer onSend={vi.fn()} holdAttachments connectors={connectors({ attention: "Needs sign-in" })} />, { wrapper: TooltipProvider });
 		const add = screen.getByRole("button", { name: "Add" });
-		expect(add.querySelector("svg")).toHaveClass("text-warning");
+		expect(add.querySelector("[data-connectors-attention]")).toHaveClass("bg-warning");
+		expect(add.querySelector("svg")).not.toHaveClass("text-warning");
 		expect(add).toHaveAttribute("title", "Add files or change mode · Connectors: Needs sign-in");
 	});
 });

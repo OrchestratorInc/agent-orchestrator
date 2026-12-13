@@ -3638,7 +3638,11 @@ export const ChatComposer = memo(function ChatComposer({
 											title={connectors?.attention ? t("chat.connectors.addAttention", { state: connectors.attention }) : "Add files or change mode"}
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className={cn("size-icon-sm", connectors?.attention && "text-warning")} />
+											<span className="relative inline-flex">
+												<Plus aria-hidden="true" className="size-icon-sm" />
+												{/* A connector needs the user; the tooltip says why. */}
+												{connectors?.attention ? <span aria-hidden="true" className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-warning ring-1 ring-(--composer-bg)" data-connectors-attention="" /> : null}
+											</span>
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
