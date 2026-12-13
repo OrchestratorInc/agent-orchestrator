@@ -1172,6 +1172,7 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
+	const turnEnds = new Map<string, number>();
 	const assistant = new Map<string, ConversationMessage>();
 	const approvals = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
@@ -1246,6 +1247,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// An edited thread send (an older app could edit one) is its new text,
 				// not the thread its card showed.
 				delete edited.fromAside;
+				delete edited.continuation;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -1253,6 +1255,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		const turnID = eventTurnID(event);
+		if (turnID) turnEnds.set(turnID, event.sequence);
 		if (turnID && !turns.has(turnID)) {
 			// A turn starts with its prompt. One whose first event here is any
 			// other began before the loaded events (a page starts inside the
@@ -1678,7 +1681,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
-	const continueTurn = orderedTurns.findLast((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt !== undefined));
+	// By each turn's last event, not first: a partial page can load a later turn's queued prompt before an earlier turn's end.
+	const continueTurn = orderedTurns.some((turn) => turn.state === "queued" || turn.state === "running") ? undefined : orderedTurns
+		.filter((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt !== undefined))
+		.reduce<ConversationTurn | undefined>((latest, turn) => !latest || (turnEnds.get(turn.id) ?? 0) >= (turnEnds.get(latest.id) ?? 0) ? turn : latest, undefined);
 	// A cloud Claude worker also sends its quota refusal, or the API error that
 	// failed the turn, as the turn's reply. A local turn has no reply there, only
 	// the outcome carrying the sentence, so the echo is dropped and the two read
@@ -2342,7 +2348,7 @@ export function CloudSessionChatSurface({
 	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
 	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside),
+		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside && !message.continuation),
 		[ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the

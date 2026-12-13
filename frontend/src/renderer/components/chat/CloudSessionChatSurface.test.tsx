@@ -931,19 +931,21 @@ describe("CloudSessionChatSurface", () => {
 			message(4, "theirs", { text: "theirs", authorUserId: "teammate" }),
 			// A thread "Also send to agent" sent: its text is the thread, drawn as its card.
 			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
+			// A Continue: its words are the marker, and the agent also gets the hidden task context.
+			message(6, "continue", { text: "Continue from where you stopped.", continuation: true, authorUserId: "user-1" }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 6, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(4));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(5));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -1095,6 +1097,14 @@ describe("CloudSessionChatSurface", () => {
 		]);
 		expect(continued.items.find((item) => item.kind === "message" && item.turnId === "turn-continue")).toMatchObject({ continuation: true, text: "Continue from where you stopped." });
 		expect(continued.continueTurnId).toBe("");
+		// A page that starts inside A, with B queued before A's end, orders turns by their last event: B ran last.
+		expect(toSnapshot(session, [
+			at(5, "chat.user_message", { text: "then this", turnId: "turn-b" }),
+			at(6, "chat.assistant_delta", { turnId: "turn-a", itemId: "a", text: "partial" }),
+			at(7, "chat.turn_interrupted", { turnId: "turn-a", attempt: 1 }),
+			at(8, "chat.turn_started", { turnId: "turn-b", attempt: 1 }),
+			at(9, "chat.turn_completed", { turnId: "turn-b", attempt: 1 }),
+		], undefined, { partial: true }).continueTurnId).toBe("");
 	});
 
 	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
