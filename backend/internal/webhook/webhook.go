@@ -85,7 +85,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	gen     context.Context
 	endGen  context.CancelFunc
-	owners  func(context.Context, string) string
+	owners  func(context.Context, string) (string, string)
 
 	botActive func(context.Context, string) bool
 }
@@ -201,7 +201,7 @@ func loadBots(dataDir string) (map[string]Config, error) {
 }
 
 // SetOwners sets how the dispatcher finds the bot that owns a session.
-func (d *Dispatcher) SetOwners(owners func(context.Context, string) string) {
+func (d *Dispatcher) SetOwners(owners func(context.Context, string) (string, string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.owners = owners
@@ -363,17 +363,22 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if p.SessionID == "" || owners == nil {
 		return
 	}
-	group := p.SessionID
-	if p.RequestID != "" && p.requestSessionID != "" {
+	question := p.RequestID != "" && p.requestSessionID != ""
+	if question {
 		p.SessionID = p.requestSessionID
 	}
 	recipient := func() string {
-		if p.SessionID != group {
-			if owner := owners(ctx, p.SessionID); owner != "" {
+		id := p.SessionID
+		seen := map[string]bool{}
+		for id != "" && !seen[id] {
+			owner, parent := owners(ctx, id)
+			if owner != "" || !question {
 				return owner
 			}
+			seen[id] = true
+			id = parent
 		}
-		return owners(ctx, group)
+		return ""
 	}
 	owner := recipient()
 	if owner == "" {

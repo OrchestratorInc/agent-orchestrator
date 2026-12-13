@@ -244,6 +244,13 @@ func TestAutomationOwnerUsesTheSessionClaimRules(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
+		id := "task"
+		if method == http.MethodPost {
+			id = "automation-1"
+		}
+		if want == http.StatusConflict && (!strings.Contains(w.Body.String(), "AUTOMATION_WEBHOOK_NOT_SAVED") || !strings.Contains(w.Body.String(), "Schedule "+id+" was saved")) {
+			t.Fatalf("missing committed schedule: %s", w.Body.String())
+		}
 		if w.Code != want || strings.Contains(w.Body.String(), "private-hook") {
 			t.Fatalf("%s %s: status = %d, want %d or webhook leaked", method, path, w.Code, want)
 		}
@@ -264,4 +271,9 @@ func TestAutomationOwnerUsesTheSessionClaimRules(t *testing.T) {
 	if svc.created.OwnerID != "bot-a" || svc.created.OwnerName != "First bot" || svc.updated.OwnerID != "bot-b" || svc.updated.OwnerName != "Second bot" {
 		t.Fatal("bot identity was not forwarded on create and update")
 	}
+	if err := os.WriteFile(filepath.Join(dir, "bot-webhooks.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	send(http.MethodPost, "/automations", owner, false, http.StatusConflict)
+	send(http.MethodPatch, "/automations/task", owner, false, http.StatusConflict)
 }

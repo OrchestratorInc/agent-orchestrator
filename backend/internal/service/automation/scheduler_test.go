@@ -811,13 +811,36 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 	}
 }
 
+func TestReconcileKeepsSessionClaimedByAnotherBot(t *testing.T) {
+	now := time.Now().UTC()
+	previous := domain.SessionRecord{ID: "s", Kind: domain.KindWorker, Mode: domain.SessionModeChat, OwnerID: "b", Activity: domain.Activity{State: domain.ActivityIdle}}
+	store := continuedRunStore(now, previous)
+	store.ready = true
+	task := store.automations["automation-1"]
+	task.OwnerID = "a"
+	store.automations[task.ID] = task
+	run := store.runs["run-1"]
+	run.Status = domain.AutomationRunRunning
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
+		t.Fatalf("kills=%v run=%+v", spawner.kills, store.runs[run.ID])
+	}
+}
+
 func TestFreshOrchestratorRunClosesTheIdleOrchestratorTheLastRunKept(t *testing.T) {
 	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name  string
-		state domain.ActivityState
-		kills int
+		name    string
+		state   domain.ActivityState
+		kills   int
+		claimed bool
 	}{
+		{name: "reclaimed", state: domain.ActivityIdle, claimed: true},
 		{name: "idle", state: domain.ActivityIdle, kills: 1},
 		{name: "stopped", state: domain.ActivityExited, kills: 1},
 		{name: "busy", state: domain.ActivityActive},
@@ -827,6 +850,11 @@ func TestFreshOrchestratorRunClosesTheIdleOrchestratorTheLastRunKept(t *testing.
 			store := continuedRunStore(now, kept)
 			a := store.automations["automation-1"]
 			a.Kind, a.ContinueSession = domain.KindOrchestrator, false
+			if tc.claimed {
+				a.OwnerID, a.ContinueSession = "a", true
+				kept.OwnerID = "b"
+				store.sessions[kept.ID] = kept
+			}
 			store.automations["automation-1"] = a
 			spawner := &recordingSpawner{store: store}
 			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})

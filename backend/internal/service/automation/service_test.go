@@ -143,6 +143,9 @@ func (f *fakeStore) UpdateAutomation(_ context.Context, rec domain.Automation) (
 	if _, ok := f.automations[rec.ID]; !ok {
 		return false, nil
 	}
+	if rec.OwnerID == "" {
+		rec.OwnerID, rec.OwnerName = f.automations[rec.ID].OwnerID, f.automations[rec.ID].OwnerName
+	}
 	f.automations[rec.ID] = rec
 	return true, nil
 }

@@ -1127,10 +1127,12 @@ func (q *Queries) SupersedePendingAutomationRuns(ctx context.Context, now sql.Nu
 
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?, owner_id = ?, owner_name = ?
-WHERE id = ?
+SET display_name = ?1, prompt = ?2, kind = ?3, harness = ?4, model = ?5, mode = ?6, effort = ?7, rrule_text = ?8,
+    timezone = ?9, enabled = ?10, next_run_at = ?11, last_run_at = ?12, updated_at = ?13, use_case = ?14,
+    hook_secret = ?15, hook_signature_header = ?16, hook_filters = ?17, hook_dedupe_key = ?18, continue_session = ?19,
+    owner_id = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?20 ELSE owner_id END,
+    owner_name = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?21 ELSE owner_name END
+WHERE id = ?22
 `
 
 type UpdateAutomationParams struct {

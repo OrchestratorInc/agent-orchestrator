@@ -100,6 +100,10 @@ func (c *AutomationsController) owner(w http.ResponseWriter, r *http.Request, ro
 	return owner, true
 }
 
+func writeWebhookFailure(w http.ResponseWriter, r *http.Request, rec domain.Automation) {
+	envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "AUTOMATION_WEBHOOK_NOT_SAVED", "Schedule "+string(rec.ID)+" was saved, but its webhook was not. Retry the webhook by updating this schedule with the same name. Do not create another schedule.", map[string]any{"automation": automationResponse(rec)})
+}
+
 func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/automations")
@@ -124,7 +128,10 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey, ContinueSession: req.ContinueSession,
 	})
 	if err == nil && owner.WebhookURL != "" {
-		err = c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey})
+		if err := c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey}); err != nil {
+			writeWebhookFailure(w, r, rec)
+			return
+		}
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -212,7 +219,10 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := c.Svc.Update(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")), input)
 	if err == nil && owner.WebhookURL != "" {
-		err = c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey})
+		if err := c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey}); err != nil {
+			writeWebhookFailure(w, r, rec)
+			return
+		}
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)

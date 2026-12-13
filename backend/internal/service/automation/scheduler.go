@@ -163,7 +163,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		return err
 	}
 	if definition.Kind == domain.KindOrchestrator {
-		if err := s.closeLastRunOrchestrator(ctx, store, definition.ID); err != nil {
+		if err := s.closeLastRunOrchestrator(ctx, store, definition); err != nil {
 			if run.Manual && ctx.Err() == nil {
 				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 				return errors.Join(err, markErr)
@@ -190,7 +190,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 				_, markErr := store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 				return errors.Join(spawnErr, markErr)
 			}
-			if !session.IsTerminated {
+			if !session.IsTerminated && !ownerChanged(definition, session) {
 				_, killErr := s.spawner.RequestKill(context.WithoutCancel(ctx), session.ID)
 				if killErr != nil {
 					return errors.Join(spawnErr, killErr)
@@ -244,13 +244,13 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 	return id, true
 }
 
-func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, id domain.AutomationID) error {
-	sessionID, found, err := store.LatestAutomationRunSessionID(ctx, id)
+func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, definition domain.Automation) error {
+	sessionID, found, err := store.LatestAutomationRunSessionID(ctx, definition.ID)
 	if err != nil || !found {
 		return err
 	}
 	session, found, err := store.GetSession(ctx, sessionID)
-	if err != nil || !found || session.IsTerminated || session.Kind != domain.KindOrchestrator {
+	if err != nil || !found || session.IsTerminated || session.Kind != domain.KindOrchestrator || ownerChanged(definition, session) {
 		return err
 	}
 	if session.Activity.State != domain.ActivityIdle && session.Activity.State != domain.ActivityExited {
@@ -266,7 +266,7 @@ func (s *Service) continuable(ctx context.Context, definition domain.Automation,
 	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return false, nil
 	}
-	if definition.OwnerID != "" && session.OwnerID != definition.OwnerID {
+	if ownerChanged(definition, session) {
 		return false, nil
 	}
 	harness := definition.Harness
@@ -307,6 +307,17 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+func ownerChanged(definition domain.Automation, session domain.SessionRecord) bool {
+	return definition.OwnerID != "" && session.OwnerID != definition.OwnerID
+}
+
+func (s *Service) retainSession(ctx context.Context, definition domain.Automation, session domain.SessionRecord) (bool, error) {
+	if ownerChanged(definition, session) {
+		return true, nil
+	}
+	return s.continuable(ctx, definition, session)
 }
 
 func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerStore, now time.Time) error {
@@ -372,7 +383,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 				continue
 			}
-			keep, err := s.continuable(ctx, definition, session)
+			keep, err := s.retainSession(ctx, definition, session)
 			if err != nil {
 				problems = append(problems, err)
 				continue
@@ -434,7 +445,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			continue
 		}
 		if session.Kind == domain.KindOrchestrator && s.spawner != nil {
-			keep, err := s.continuable(ctx, definition, session)
+			keep, err := s.retainSession(ctx, definition, session)
 			if err != nil {
 				problems = append(problems, err)
 				continue
@@ -482,7 +493,7 @@ func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore,
 		if err != nil {
 			return err
 		}
-		keep, err := s.continuable(ctx, definition, session)
+		keep, err := s.retainSession(ctx, definition, session)
 		if err != nil {
 			return err
 		}
@@ -500,6 +511,16 @@ func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore,
 }
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
+	if session.OwnerID != "" {
+		definition, err := s.definition(ctx, run.AutomationID)
+		if err != nil {
+			return err
+		}
+		if ownerChanged(definition, session) {
+			_, err = store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
+			return err
+		}
+	}
 	if s.spawner == nil {
 		return errors.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
 	}

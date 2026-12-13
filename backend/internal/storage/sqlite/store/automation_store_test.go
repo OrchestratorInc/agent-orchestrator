@@ -53,6 +53,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 		t.Fatalf("automation round trip = %#v, want %#v", got, want)
 	}
 
+	stale := want
 	want.OwnerID, want.OwnerName = "b", "Second bot"
 	want.Model, want.Mode, want.Effort = "capable", "", "low"
 	want.UpdatedAt = now.Add(time.Minute)
@@ -62,6 +63,14 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	got, ok, err = store.GetAutomation(ctx, want.ID)
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("updated automation = %#v, want %#v; ok=%v err=%v", got, want, ok, err)
+	}
+	stale.OwnerID, stale.OwnerName = "", ""
+	stale.DisplayName = "Renamed"
+	if ok, err := store.UpdateAutomation(ctx, stale); err != nil || !ok {
+		t.Fatal("rename failed", err)
+	}
+	if renamed, ok, err := store.GetAutomation(ctx, want.ID); err != nil || !ok || renamed.OwnerID != "b" || renamed.OwnerName != "Second bot" || renamed.DisplayName != stale.DisplayName {
+		t.Fatal("rename changed owner", err)
 	}
 	got.TemplateID = "custom" // Store updates must never rewrite origin.
 	got.UseCase = "ci_triage"

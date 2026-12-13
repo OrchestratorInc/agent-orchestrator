@@ -37,10 +37,12 @@ WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
 
 -- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?, owner_id = ?, owner_name = ?
-WHERE id = ?;
+SET display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt), kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model), mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
+    timezone = sqlc.arg(timezone), enabled = sqlc.arg(enabled), next_run_at = sqlc.arg(next_run_at), last_run_at = sqlc.arg(last_run_at), updated_at = sqlc.arg(updated_at), use_case = sqlc.arg(use_case),
+    hook_secret = sqlc.arg(hook_secret), hook_signature_header = sqlc.arg(hook_signature_header), hook_filters = sqlc.arg(hook_filters), hook_dedupe_key = sqlc.arg(hook_dedupe_key), continue_session = sqlc.arg(continue_session),
+    owner_id = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_id) ELSE owner_id END,
+    owner_name = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_name) ELSE owner_name END
+WHERE id = sqlc.arg(id);
 
 -- name: DeleteAutomation :execrows
 DELETE FROM automations WHERE id = ?;

@@ -438,9 +438,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
-	if input.OwnerID != "" {
-		rec.OwnerID, rec.OwnerName = input.OwnerID, input.OwnerName
-	}
+	rec.OwnerID, rec.OwnerName = input.OwnerID, input.OwnerName
 	if input.ContinueSession != nil {
 		rec.ContinueSession = *input.ContinueSession
 	}
