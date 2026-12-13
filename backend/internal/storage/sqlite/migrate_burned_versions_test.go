@@ -381,8 +381,7 @@ func burnedVersion(v int64) bool {
 		// automation Run now column's numbers before main's 20261203143023430,
 		// 20261204164523378 and 20261205090000000 landed above them.
 		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860 ||
-		// 20261211105630093 was the goals migration's number before main's
-		// 20261213094616272 landed above it.
+		// Goals migration's number before main's 20261213094616272.
 		v == 20261211105630093
 }
 
