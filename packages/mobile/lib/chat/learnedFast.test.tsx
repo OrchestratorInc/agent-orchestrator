@@ -2,9 +2,13 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, string>());
+const failRead = vi.hoisted(() => ({ next: false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: {
-		getItem: async (key: string) => store.get(key) ?? null,
+		getItem: async (key: string) => {
+			if (failRead.next) { failRead.next = false; throw new Error("storage unavailable"); }
+			return store.get(key) ?? null;
+		},
 		setItem: async (key: string, value: string) => { store.set(key, value); },
 		removeItem: async (key: string) => { store.delete(key); },
 	},
@@ -39,6 +43,14 @@ describe("learned Fast mode", () => {
 		act(() => renderer!.update(<Harness machine="mac" harness="codex" />));
 		await flush();
 		expect(seen.size).toBe(0);
+	});
+
+	it("keeps the models it learned when storage cannot be read", async () => {
+		await rememberFastModel("mac", "claude-code", "Opus 5.5");
+		failRead.next = true;
+		await rememberFastModel("mac", "claude-code", "Sonnet 5.5");
+		await rememberFastModel("mac", "claude-code", "Haiku 5");
+		expect(JSON.parse(store.get("ao.fastModels.mac.claude-code")!)).toEqual(["opus 5.5", "haiku 5"]);
 	});
 
 	// The chat a Fast task opens turns Claude's Fast on once it shows, once.

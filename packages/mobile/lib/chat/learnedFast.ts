@@ -30,9 +30,15 @@ export function fastPendingKey(machine: string, sessionId: string): string {
 	return `ao.chat.fastPending.${machine}.${sessionId}`;
 }
 
-async function readModels(machine: string, harness: string): Promise<string[]> {
+async function readModels(machine: string, harness: string): Promise<string[] | undefined> {
+	let saved: string | null;
 	try {
-		const parsed: unknown = JSON.parse((await AsyncStorage.getItem(modelsKey(machine, harness))) ?? "[]");
+		saved = await AsyncStorage.getItem(modelsKey(machine, harness));
+	} catch {
+		return undefined;
+	}
+	try {
+		const parsed: unknown = JSON.parse(saved ?? "[]");
 		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
 	} catch {
 		return [];
@@ -44,7 +50,7 @@ export async function rememberFastModel(machine: string, harness: string, label:
 	const name = fastModelName(label);
 	if (!name || !LEARNED_FAST_HARNESSES.includes(harness)) return;
 	const known = await readModels(machine, harness);
-	if (known.includes(name)) return;
+	if (!known || known.includes(name)) return;
 	await AsyncStorage.setItem(modelsKey(machine, harness), JSON.stringify([...known, name])).catch(() => {});
 }
 
@@ -55,7 +61,7 @@ export function useLearnedFastModels(machine: string | null | undefined, harness
 		setModels(new Set());
 		if (!machine || !LEARNED_FAST_HARNESSES.includes(harness)) return;
 		let live = true;
-		void readModels(machine, harness).then((names) => { if (live) setModels(new Set(names)); });
+		void readModels(machine, harness).then((names) => { if (live && names) setModels(new Set(names)); });
 		return () => { live = false; };
 	}, [machine, harness]);
 	return models;
