@@ -138,10 +138,19 @@ describe("browser sign-ins for Cloud", () => {
 		expect(sent.at(-1)).toEqual({ keep: true, version: 9 });
 		expect(reads - readsBefore).toBe(2);
 
+		version += 1;
+		await expect(signins.keep({ ...at, keep: true })).rejects.toThrow(/changed in the meantime/);
+		const puts = sent.length;
+		const down = createCloudSignins(deps({ fetch: (async (input: RequestInfo | URL, init?: RequestInit) => init?.method === "GET"
+			? Response.json({ message: "busy" }, { status: 503 })
+			: versioned(input, init)) as unknown as typeof fetch }).value);
+		await expect(down.keep({ ...at, keep: true })).rejects.toThrow(/busy/);
+		expect(sent.length).toBe(puts);
+
 		const fresh = createCloudSignins(deps({ fetch: versioned }).value);
 		await fresh.keep({ ...at, keep: false });
 		await fresh.keep({ ...at, keep: true });
-		expect(sent.slice(-2)).toEqual([{ keep: false }, { keep: true, version: 11 }]);
+		expect(sent.slice(-2)).toEqual([{ keep: false }, { keep: true, version: 12 }]);
 	});
 
 	it("sends a Clear, and reads keeping, only after a pending keep change has been answered", async () => {
