@@ -731,3 +731,33 @@ func TestBundleRefusesWhatIsNotOneSkill(t *testing.T) {
 		})
 	}
 }
+
+func TestListWithUnreadableFailsWhenItCannotLookEverywhere(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions that apply")
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "skills")
+	writeSkill(t, root, "deploy", "deploy", "Run it.")
+	writeSkill(t, root, "locked", "locked", "Run it.")
+	empty := filepath.Join(home, "missing")
+	skills, unreadable, err := ListWithUnreadable(context.Background(), []string{root, empty})
+	if err != nil || len(skills) != 2 || len(unreadable) != 0 {
+		t.Fatalf("ListWithUnreadable = %v, %v, %v", skills, unreadable, err)
+	}
+	if err := os.Chmod(filepath.Join(root, "locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o700) })
+	skills, unreadable, err = ListWithUnreadable(context.Background(), []string{root})
+	if err != nil || len(skills) != 1 || unreadable["locked"] == nil {
+		t.Fatalf("a locked folder: %v, %v, %v", skills, unreadable, err)
+	}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, _, err := ListWithUnreadable(context.Background(), []string{root}); err == nil {
+		t.Fatal("a root that cannot be listed passed as empty")
+	}
+}

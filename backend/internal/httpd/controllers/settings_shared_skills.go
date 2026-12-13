@@ -118,6 +118,5 @@ func userSkills(ctx context.Context) ([]skillbridge.Skill, map[string]error, err
 	if err != nil {
 		return nil, nil, err
 	}
-	skills, unreadable := skillbridge.ListWithUnreadable(ctx, skillbridge.UserRoots(home))
-	return skills, unreadable, nil
+	return skillbridge.ListWithUnreadable(ctx, skillbridge.UserRoots(home))
 }
