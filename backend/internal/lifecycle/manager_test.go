@@ -2674,7 +2674,7 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		rec.AutoInjectReview = false
 		st.sessions[rec.ID] = rec
 
-		outcome, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false)
+		outcome, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false, feedbackFacts{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2688,7 +2688,7 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		// Re-enabling AutoInjectReview later must not retro-deliver the suppressed key.
 		rec.AutoInjectReview = true
 		st.sessions[rec.ID] = rec
-		if _, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false); err != nil {
+		if _, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false, feedbackFacts{}); err != nil {
 			t.Fatal(err)
 		}
 		if len(msg.msgs) != 0 {
