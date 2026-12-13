@@ -66,12 +66,15 @@ export type ModelWheelProps = {
 	agentsLocked: boolean;
 	choose: (agentId: string, modelKey: string) => void;
 	toggleSetting: (id: string) => void;
-	/** Opens an agent's whole catalog, offered by search for an agent with `catalogTotal`. */
 	onBrowse?: (agentId: string) => void;
 };
 
 /** Where the wheels stand: an agent and one of its models. */
 export type WheelPosition = { agent: string; model: string };
+
+function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runningAgent }: Pick<ModelWheelProps, "agents" | "agentsLocked" | "chosenAgent" | "runningAgent">): boolean {
+	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
+}
 
 /**
  * The wheels over the composer, wired to its switch as the effort slider is:
@@ -91,13 +94,12 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 	const commit = useCallback(() => {
 		const at = moved.current;
 		moved.current = undefined;
-		const { choose, agentsLocked, chosenAgent, runningAgent } = latest.current;
-		if (at && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent)) choose(at.agent, at.model);
+		if (at && choosable(at, latest.current)) latest.current.choose(at.agent, at.model);
 	}, []);
-	const { agentsLocked, chosenAgent, runningAgent } = wheel;
+	const { agents, agentsLocked, chosenAgent, runningAgent } = wheel;
 	useEffect(() => {
-		if (moved.current && agentHeld(moved.current.agent, agentsLocked, chosenAgent, runningAgent)) moved.current = undefined;
-	}, [agentsLocked, chosenAgent, runningAgent]);
+		if (moved.current && !choosable(moved.current, { agents, agentsLocked, chosenAgent, runningAgent })) moved.current = undefined;
+	}, [agents, agentsLocked, chosenAgent, runningAgent]);
 	const { open } = useEffortSliderOpen(wheel.agents.length ? [{ selected: true }] : [], busy, commit, slider, null);
 	// As the effort slider's host: a request card replacing the composer must
 	// not leave the wheels to reopen by themselves when the card goes.
@@ -142,7 +144,6 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 		refocusTimer.current = setTimeout(searchGone, SEARCH_PAGE_GONE_MS);
 	}, [searchGone]);
 	const closeSearch = useCallback(() => leaveSearch(refocus), [leaveSearch, refocus]);
-	// The whole catalog opens as a sheet of its own once the search has gone, the keys left down.
 	const browse = useCallback((agentId: string) => {
 		field.current = null;
 		leaveSearch(() => latest.current.onBrowse?.(agentId));
@@ -205,7 +206,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 		setAt({ agent: chosenAgent, model: chosenModel ?? "" });
 	}, [chosenAgent, chosenModel, visible]);
 	const held = (id: string) => agentHeld(id, agentsLocked, chosenAgent, runningAgent);
-	// An agent looked at as the agent starts working goes back to the pair in force.
 	const heldNow = held(at.agent);
 	useEffect(() => {
 		if (!heldNow) return;
@@ -229,8 +229,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const agent = agents[Math.min(agentIndex, agents.length - 1)];
 	const found = agent.models.findIndex((model) => model.key === at.model);
 	const modelIndex = found >= 0 ? found : Math.max(0, agent.models.findIndex((model) => model.key === defaultModel(agent)));
-	// The provider's settings are the running agent's: not shown under another's models.
-	const shownSettings = runningAgent === undefined || agent.id === runningAgent ? settings : [];
+	const ownSettings = runningAgent === undefined || agent.id === runningAgent;
 
 	return (
 		<View style={styles.panel} testID="model-wheel">
@@ -279,9 +278,14 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					onEmptyTap?.();
 				}}
 			/>
-			{shownSettings.length ? (
-				<View style={styles.settings}>
-					{shownSettings.map((setting) => (
+			{settings.length ? (
+				<View
+					style={[styles.settings, !ownSettings && styles.settingsHidden]}
+					pointerEvents={ownSettings ? "auto" : "none"}
+					accessibilityElementsHidden={!ownSettings}
+					importantForAccessibility={ownSettings ? "auto" : "no-hide-descendants"}
+				>
+					{settings.map((setting) => (
 						<Pressable
 							key={setting.id}
 							onPress={() => { haptics.select(); toggleSetting(setting.id); }}
@@ -309,8 +313,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 
 /**
  * The agents as buttons, the one the wheel lists filled: a tap picks it. Held
- * still while the agent is working (a switch waits until it is idle), all but
- * the running one, which drops a switch picked.
+ * still while the agent is working (a switch waits until it is idle).
  */
 function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
 	const styles = useThemedStyles(makeStyles);
@@ -403,6 +406,7 @@ const makeStyles = (t: Theme) =>
 		agentLabel: { ...type.subheadline, color: t.textSecondary },
 		agentLabelOn: { color: t.textPrimary },
 		settings: { gap: space.hair },
+		settingsHidden: { opacity: 0 },
 		setting: {
 			flexDirection: "row",
 			alignItems: "center",

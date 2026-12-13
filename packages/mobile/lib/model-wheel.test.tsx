@@ -52,11 +52,11 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 	const slider = createEffortSliderSwitch();
 	const choose = vi.fn();
 	const browse = vi.fn();
-	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean }) => (
+	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[] }) => (
 		<ModelWheelHost
 			slider={slider}
 			busy={false}
-			agents={agents}
+			agents={props.agents ?? agents}
 			chosenAgent={props.chosenAgent ?? "claude-code"}
 			chosenModel={props.chosenModel ?? "opus"}
 			runningAgent="claude-code"
@@ -79,7 +79,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
 		pick: (index: number) => act(() => wheel("model-wheel-models").props.onPick(index)),
-		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean }) => act(() => renderer!.update(element(props))),
+		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[] }) => act(() => renderer!.update(element(props))),
 		openSearch: () => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === "model-wheel-search")[0].props.onPress()),
 		search: () => renderer!.root.findAll((node) => hostType(node) === "ModelSearchSheet")[0],
 	};
@@ -173,7 +173,6 @@ describe("model wheel", () => {
 		expect(agentButton("claude-code").props.disabled).toBe(false);
 	});
 
-	// The running agent stays a tap away, so a switch picked can still be dropped.
 	it("keeps the running agent's button while a switch is picked and the agent works", () => {
 		const { agentButton } = render({ chosenAgent: "codex", chosenModel: "gpt", agentsLocked: true });
 		expect(agentButton("claude-code").props.disabled).toBe(false);
@@ -239,7 +238,14 @@ describe("model wheel", () => {
 		}
 	});
 
-	// The whole catalog (the default by its id, Cursor's variants, a custom id) is a sheet of its own.
+	it("chooses no agent looked at once it is no longer offered", () => {
+		const { slider, choose, pickAgent, rerender } = render();
+		pickAgent("codex");
+		rerender({ agents: [agents[0]] });
+		act(() => slider.setOpen(false));
+		expect(choose).not.toHaveBeenCalled();
+	});
+
 	it("opens an agent's whole catalog from the search once the search has gone, leaving the keys down", () => {
 		const field = { focus: vi.fn() };
 		fixtures.focused.current = field;
