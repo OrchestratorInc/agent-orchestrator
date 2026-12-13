@@ -974,6 +974,27 @@ describe("BrowserPanel", () => {
 		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
 	});
 
+	it("does not apply a keep answer for the previous project to the next one", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false });
+		let answerKeep: (kept: { keepFromSessions: boolean; sessions: number; failed: number }) => void = () => undefined;
+		vi.spyOn(aoBridge.cloud, "keepBrowserSignins").mockImplementation(() => new Promise((resolve) => { answerKeep = resolve; }));
+		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" })).getByRole("button", { name: "Keep sign-ins" }));
+		view.rerender(
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...cloudSession, workspaceId: "ws-2" }} />
+			</TooltipProvider>,
+		);
+		await act(async () => answerKeep({ keepFromSessions: true, sessions: 0, failed: 0 }));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
+	});
+
 	it("opens download history from the browser controls menu", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		await openBrowserControls();
