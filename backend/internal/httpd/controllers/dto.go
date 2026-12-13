@@ -389,7 +389,7 @@ type ListSessionsQuery struct {
 	Active           *bool  `query:"active,omitempty" description:"When true, return non-terminated sessions; when false, return terminated sessions."`
 	OrchestratorOnly *bool  `query:"orchestratorOnly,omitempty" description:"When true, return only orchestrator sessions."`
 	Fresh            *bool  `query:"fresh,omitempty" description:"When true, return only fresh non-terminated sessions."`
-	Kind             string `query:"kind,omitempty" enum:"worker,orchestrator" description:"Session kind filter. worker keeps every session that is not an orchestrator."`
+	Kind             string `query:"kind,omitempty" enum:"worker,orchestrator,subagent" description:"Session kind filter. worker keeps every session that is not an orchestrator. Subagents are listed only with subagent."`
 	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 	PRState          string `query:"prState,omitempty" enum:"open,draft,merged,closed" description:"Keep sessions owning a pull request in this state. The list is then ordered by when each session's newest such PR reached the state, and the response echoes prState and carries total."`
@@ -741,9 +741,19 @@ type SpawnSessionRequest struct {
 	// validates it before deriving inherited worker settings.
 	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
-	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
-	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
-	Branch          string                 `json:"branch,omitempty"`
+	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator,subagent"`
+	// Isolation is where a subagent works: its parent's folder (shared, the
+	// default) or its own worktree at the parent's commit.
+	Isolation string `json:"isolation,omitempty" enum:"shared,worktree"`
+	// SenderSessionID is the session whose agent starts a subagent. The result
+	// is sent to the parent only when it is the parent; any other caller reads
+	// it from subagent-result.
+	SenderSessionID domain.SessionID `json:"senderSessionId,omitempty"`
+	// AwaitResult says the sender reads the subagent's result itself, so it
+	// need not be able to receive it.
+	AwaitResult bool                `json:"awaitResult,omitempty"`
+	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
+	Branch      string              `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
 	BaseBranch string `json:"baseBranch,omitempty" maxLength:"255"`
@@ -1316,6 +1326,8 @@ type BrowserStatusResponse struct {
 	// Client and ClientVersion identify the connected Chrome extension.
 	Client        string `json:"client,omitempty"`
 	ClientVersion string `json:"clientVersion,omitempty"`
+	// RunsOn names the Mac whose Browser panel runs this computer's steps.
+	RunsOn string `json:"runsOn,omitempty"`
 }
 
 // BrowserChromeChannel is Chrome-mode registration for one Chrome channel.
@@ -2824,20 +2836,29 @@ type ComputerUseAgentToolsResponse struct {
 // of every change to it. It never carries the stored credential.
 type ComputerUseRemoteSettings = computeruse.RemoteSettings
 
-// UpdateComputerUseRemoteAllowRequest turns "Let agents on your other
-// computers use this computer" on or off.
-type UpdateComputerUseRemoteAllowRequest struct {
-	Enabled *bool `json:"enabled"`
+// UpdateComputerUseRemoteDeviceRequest turns one paired computer's row in
+// "Other computers" on or off.
+type UpdateComputerUseRemoteDeviceRequest struct {
+	On *bool `json:"on"`
 }
 
-// SetComputerUseRemoteTargetRequest is the body of PUT
-// /api/v1/computer-use/remote/target.
-type SetComputerUseRemoteTargetRequest = computeruse.SetRemoteTargetRequest
+// UpdateComputerUseRemoteTargetRequest is a saved host's new address and
+// credential, applied to the stored target when it names that host.
+type UpdateComputerUseRemoteTargetRequest struct {
+	HostID     string `json:"hostId"`
+	URL        string `json:"url"`
+	Credential string `json:"credential"`
+}
 
-// ClearComputerUseRemoteTargetQuery names the session computer use was moved
-// back to this computer from, for DELETE /api/v1/computer-use/remote/target.
-type ClearComputerUseRemoteTargetQuery struct {
-	SessionID string `query:"sessionId,omitempty" description:"The AO session the change was made from. That session's calls run on this computer from now on, though it started with computer use elsewhere."`
+// ComputerUseRemoteDevicePath names the paired device a row belongs to.
+type ComputerUseRemoteDevicePath struct {
+	DeviceID string `path:"deviceId" description:"The paired device's ID."`
+}
+
+// RemoteComputerUseToolsQuery names the calling computer's host, so its row
+// can be matched to the Mac that lends it a screen.
+type RemoteComputerUseToolsQuery struct {
+	CallerHostID string `query:"callerHostId,omitempty" description:"The calling computer's host ID."`
 }
 
 // RemoteComputerUseOfferResponse is the body of GET
@@ -2862,7 +2883,7 @@ type ComputerUseTimelineResponse struct {
 // ComputerUseSessionTargetResponse is the body of
 // GET /api/v1/computer-use/sessions/{sessionId}/target.
 type ComputerUseSessionTargetResponse struct {
-	Target string `json:"target,omitempty" description:"Where the session's computer-use calls run: \"local\" or the remote host ID. A session that started before \"Run computer use on\" changed keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started."`
+	Target string `json:"target,omitempty" description:"Where the session's computer-use calls run: \"local\" or the remote host ID. A session that started before computer use moved keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started."`
 }
 
 // ComputerUseScreenshotParam names one saved screenshot.
@@ -4074,6 +4095,21 @@ type SessionHistoryResponse struct {
 	Turns  []domain.HandoffTurn `json:"turns"`
 	Total  int                  `json:"total"`
 	Offset int                  `json:"offset"`
+}
+
+// SubagentResultQuery names who reads a subagent's result.
+type SubagentResultQuery struct {
+	CallerSessionID string `query:"callerSessionId,omitempty" description:"The session reading it. When that is the one that started the subagent, the result is not delivered to it again."`
+}
+
+// SubagentResultResponse is what a subagent has to show for its newest turn.
+type SubagentResultResponse struct {
+	SessionID string `json:"sessionId"`
+	State     string `json:"state" enum:"working,needs_input,done,stopped,failed"`
+	// Result is its final message, why it failed, or what it asks.
+	Result string `json:"result,omitempty"`
+	// Delivered says the session that started it already had the result.
+	Delivered bool `json:"delivered,omitempty"`
 }
 
 // ConversationImageContentRequest is a native raster image prompt block.
@@ -5311,6 +5347,7 @@ type AgentAccountSessionIDParam struct {
 // AgentAccountListQuery documents GET /agents/accounts.
 type AgentAccountListQuery struct {
 	Refresh bool `query:"refresh" description:"Read identity and limits again even when the last reading is fresh."`
+	Cached  bool `query:"cached" description:"Return cached readings and refresh stale accounts in the background. For polling displays."`
 }
 
 // AgentAccountUsageQuery documents GET /agents/accounts/usage.
@@ -5915,15 +5952,40 @@ type DevicePlatformStatus struct {
 	Platform  string `json:"platform" enum:"ios,android"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	Phones    bool   `json:"phones,omitempty" description:"Set when only connected phones can be used: adb is installed but the emulator tools are not."`
 }
 
-// DeviceSummary is one iOS Simulator or Android Emulator.
+// DeviceSummary is one iOS Simulator, Android Emulator or connected phone.
 type DeviceSummary struct {
-	ID       string `json:"id" description:"Simulator UDID or emulator serial (AVD name while stopped)."`
+	ID       string `json:"id" description:"Simulator UDID, emulator serial (AVD name while stopped) or phone serial."`
 	Name     string `json:"name"`
 	Platform string `json:"platform" enum:"ios,android"`
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
+	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
+	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected,no_permission" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule)."`
+	Wireless bool   `json:"wireless,omitempty" description:"A connected phone reached over Wireless debugging rather than a cable."`
+}
+
+// WirelessPairingView is a QR code an Android phone scans to pair over Wireless
+// debugging, and how pairing with it goes.
+type WirelessPairingView struct {
+	ID        string         `json:"id"`
+	QR        string         `json:"qr" description:"Text to show as a QR code, for the phone's Developer options > Wireless debugging > Pair device with QR code."`
+	State     string         `json:"state" enum:"waiting,pairing,connecting,connected,failed,expired" description:"waiting for the phone to scan the code, pairing with it, waiting for it to connect, done, failed (message says why), or no scan in time."`
+	Message   string         `json:"message,omitempty"`
+	ExpiresAt time.Time      `json:"expiresAt" description:"When the code stops working if no phone scanned it."`
+	Device    *DeviceSummary `json:"device,omitempty" description:"The phone, once it connected."`
+}
+
+// WirelessPairingResponse wraps one wireless pairing.
+type WirelessPairingResponse struct {
+	Pairing WirelessPairingView `json:"pairing"`
+}
+
+// WirelessPairingIDParam names a wireless pairing.
+type WirelessPairingIDParam struct {
+	PairingID string `path:"pairingId" description:"Wireless pairing identifier."`
 }
 
 // DeviceAgentControl is the agent-device invocation pinned to a session's

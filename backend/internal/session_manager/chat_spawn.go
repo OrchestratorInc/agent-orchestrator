@@ -57,7 +57,8 @@ type ChatLauncher interface {
 	// QueueChatPrompt records the opening prompt as a queued turn instead of
 	// sending it. An asynchronous spawn has no controller yet; DrainChatQueue
 	// delivers this turn, and anything the user typed after it, in order.
-	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error)
+	// sender is the session whose agent wrote it, or empty.
+	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error)
 	// DrainChatQueue dispatches what accumulated while the session had no
 	// controller.
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
@@ -408,6 +409,16 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
 func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+	delete(env, envComputerUseTarget)
+	if m.computerUseEnabled(ctx) && env != nil {
+		session := env[EnvSessionID]
+		target, _ := m.takeComputerUseTarget(ctx, domain.SessionID(session))
+		if target == "" {
+			target = "local"
+		}
+		env[envComputerUseTarget] = target
+		m.bindComputerUse(domain.SessionID(session), target)
+	}
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
 		return nil
@@ -428,14 +439,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 			serverEnv[key] = value
 		}
 	}
-	if m.computerUseEnabled(ctx) {
+	if target := env[envComputerUseTarget]; target != "" {
 		serverEnv[envComputerUse] = "1"
-		target := "local"
-		if hostID, _ := m.takeComputerUseTarget(ctx, domain.SessionID(env[EnvSessionID])); hostID != "" {
-			target = hostID
-		}
 		serverEnv[envComputerUseTarget] = target
-		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
 	}
 	if m.canvasEnabled(ctx) {
 		serverEnv[envCanvas] = "1"
@@ -607,7 +613,11 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	}
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
-	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, rec, project, ws.Path)
+	folderOwner := rec
+	if rec.BorrowsWorkspace() {
+		folderOwner.ID = ws.SessionID
+	}
+	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, folderOwner, project, ws.Path)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace roots", errors.Errorf("%s %s: workspace roots: %w", operation, rec.ID, err))
 	}
@@ -768,8 +778,10 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				metadata.ImportSource = &adopted
 			}
 
-			metadata.WorkspacePath = ws.Path
-			metadata.WorkspaceRepoPath = ws.RepoPath
+			if !rec.BorrowsWorkspace() {
+				metadata.WorkspacePath = ws.Path
+				metadata.WorkspaceRepoPath = ws.RepoPath
+			}
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}

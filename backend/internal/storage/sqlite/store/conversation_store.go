@@ -1380,6 +1380,20 @@ func (s *Store) appendUserMessage(
 ) (created bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if msg.ExpectedOwnerID != "" {
+		rec, err := s.qw.GetSession(ctx, session)
+		if err != nil {
+			return false, err
+		}
+		if rec.OwnerID != msg.ExpectedOwnerID || rec.IsTerminated || domain.NormalizeSessionMode(rec.SessionMode) != domain.SessionModeChat {
+			return false, errors.New("bot automation can no longer continue this session")
+		}
+		if _, err := s.qw.GetActiveSessionInterfaceTransition(ctx, session); err == nil {
+			return false, errors.New("cannot continue bot automation during an interface switch")
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
 	if generation == "" && reviewID == "" {
 		// A Send may have read "provisioning" just before Kill or Ready.
 		// Session writes share writeMu, so this check and the append are atomic.

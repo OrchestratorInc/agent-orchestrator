@@ -1578,6 +1578,41 @@ func TestProviderSwitchWakesASleepingChatFirst(t *testing.T) {
 // A relay queued for a hibernated session keeps the sender facts the live
 // controller path records: transcript attribution and the orchestrator's
 // interaction with its worker.
+func TestBotAutomationChatAdmission(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := t.Context()
+	if ok, err := h.st.SetSessionOwner(ctx, testSession, "b", "Bot B", h.now()); err != nil || !ok {
+		t.Fatalf("set owner: %v %v", ok, err)
+	}
+	send := func(owner, id string) error {
+		_, err := h.svc.RelaySessionChatTurn(ctx, testSession, "check", id, ports.MessageDeliveryOptions{ExpectedOwnerID: owner})
+		return err
+	}
+	if err := send("a", "claimed"); err == nil {
+		t.Fatal("former owner sent to an active chat")
+	}
+	if ok, err := h.svc.HibernateChat(ctx, testSession); err != nil || !ok {
+		t.Fatalf("hibernate: %v %v", ok, err)
+	}
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error { <-ctx.Done(); return ctx.Err() })
+	if err := send("b", "asleep"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+		ID: "switch", SessionID: testSession, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeTUI,
+		Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+		Phase: domain.SessionInterfaceTransitionRequested, CreatedAt: h.now(), UpdatedAt: h.now(),
+	}); err != nil || !ok {
+		t.Fatalf("switch: %v %v", ok, err)
+	}
+	if err := send("b", "switching"); err == nil {
+		t.Fatal("bot queued a prompt after the interface switch started")
+	}
+	if err := send("", "regular"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
 	ctx := context.Background()
