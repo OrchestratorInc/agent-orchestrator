@@ -2005,8 +2005,10 @@ paths:
         few minutes and when the session stops, so the next session starts
         signed in. That includes what people the session is shared with sign in
         to. The response lists the caller's live sessions in the project, whose
-        workers learn the change when told to refresh. A control plane that
-        predates keeping answers 404.
+        workers learn the change when told to refresh. With a version, the
+        change applies only while the setting is still at that version; one
+        that a later change or a clear moved past answers 409 keep_changed. A
+        control plane that predates keeping answers 404.
       requestBody:
         required: true
         content:
@@ -11661,6 +11663,11 @@ components:
         keepFromSessions:
           type: boolean
           description: Whether the sign-ins of the caller's Cloud sessions in the project replace these. Absent from a control plane that predates keeping.
+        keepVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Moves on with every change to keepFromSessions and every clear; 0 before the caller ever chose. Absent from a control plane that predates it.
         updatedAt:
           type: string
           format: date-time
@@ -11676,6 +11683,11 @@ components:
       properties:
         keep:
           type: boolean
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The keepVersion this change was made from. Without it, the change applies whatever came before.
     BrowserSigninCookie:
       type: object
       additionalProperties: false

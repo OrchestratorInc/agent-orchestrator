@@ -177,7 +177,21 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		});
 	};
 
-	type Answer = { sites?: number; cookies?: number; storageOrigins?: number; keepFromSessions?: boolean; sessions?: string[]; message?: string } | null;
+	type Answer = {
+		sites?: number;
+		cookies?: number;
+		storageOrigins?: number;
+		keepFromSessions?: boolean;
+		keepVersion?: number;
+		sessions?: string[];
+		message?: string;
+	} | null;
+
+	const keepVersions = new Map<string, number>();
+	const remember = (orgId: string, projectId: string, answer: Answer): void => {
+		const version = answer?.keepVersion;
+		if (typeof version === "number" && Number.isSafeInteger(version) && version >= 0) keepVersions.set(`${orgId}/${projectId}`, version);
+	};
 
 	const refresh = async (orgId: string, answer: Answer): Promise<{ sessions: number; failed: number }> => {
 		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
@@ -189,7 +203,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 
 	const write = async (orgId: string, projectId: string, body?: SigninsBody, method = body ? "PUT" : "DELETE"): Promise<{ response: Response; answer: Answer }> => {
 		const response = await call(method, `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins`, body);
-		return { response, answer: (await response.json().catch(() => null)) as Answer };
+		const answer = (await response.json().catch(() => null)) as Answer;
+		if (response.ok) remember(orgId, projectId, answer);
+		return { response, answer };
 	};
 
 	const save = async (input: unknown, picked?: SiteSignins[]): Promise<CloudSigninsSaved> => {
@@ -225,13 +241,23 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	};
 
 	const setKeep = async (orgId: string, projectId: string, keep: boolean): Promise<CloudSigninsKept> => {
-		const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, { keep });
+		const key = `${orgId}/${projectId}`;
+		const version = keep ? keepVersions.get(key) : undefined;
+		const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, {
+			keep,
+			...(version === undefined ? {} : { version }),
+		});
 		const answer = (await response.json().catch(() => null)) as Answer;
 		if (response.status === 404 || response.status === 405) {
 			throw new AoError("CLOUD_SIGNINS_KEEP_UNSUPPORTED", "This Orchestrator Cloud cannot keep sign-ins from sessions yet.");
 		}
+		if (response.status === 409) {
+			keepVersions.delete(key);
+			throw new AoError("CLOUD_SIGNINS_KEEP_CHANGED", "Your sign-ins changed in the meantime, so keeping was not turned on. Try again.");
+		}
 		if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
 		if (answer?.keepFromSessions !== keep) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
+		remember(orgId, projectId, answer);
 		return { keepFromSessions: keep, ...(await refresh(orgId, answer)) };
 	};
 

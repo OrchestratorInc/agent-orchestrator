@@ -779,9 +779,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			const done = t(keep ? "browser.signins.keepOn" : "browser.signins.keepOff", { project });
 			showGlobalToast(kept.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: kept.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
+			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	}, [readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);

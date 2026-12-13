@@ -101,6 +101,37 @@ describe("browser sign-ins for Cloud", () => {
 		expect(saved).toMatchObject({ skippedOrigins: 2, siteDataRefused: false });
 	});
 
+	it("turns keeping on only from the version it last saw, so a clear cannot be undone", async () => {
+		const sent: unknown[] = [];
+		let version = 4;
+		const versioned = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.endsWith("/browser-signins/keep")) {
+				const body = JSON.parse(String(init?.body)) as { keep: boolean; version?: number };
+				sent.push(body);
+				if (body.version !== undefined && body.version !== version) return Response.json({ code: "keep_changed" }, { status: 409 });
+				version += 1;
+				return Response.json({ keepFromSessions: body.keep, keepVersion: version, sessions: [] });
+			}
+			if (init?.method === "DELETE") version += 1;
+			return Response.json({ sites: 0, cookies: 0, keepFromSessions: false, keepVersion: version, sessions: [] });
+		}) as unknown as typeof fetch;
+		const signins = createCloudSignins(deps({ fetch: versioned }).value);
+		const at = { orgId: "o", projectId: "p" };
+
+		await signins.status(at);
+		await signins.keep({ ...at, keep: true });
+		await signins.keep({ ...at, keep: false });
+		await signins.clear(at);
+		await signins.keep({ ...at, keep: true });
+		expect(sent).toEqual([{ keep: true, version: 4 }, { keep: false }, { keep: true, version: 7 }]);
+
+		version += 1;
+		await expect(signins.keep({ ...at, keep: true })).rejects.toThrow(/changed in the meantime/);
+		await signins.keep({ ...at, keep: true });
+		expect(sent.at(-1)).toEqual({ keep: true });
+	});
+
 	it("sends a Clear only after a pending keep change has been answered", async () => {
 		const order: string[] = [];
 		let answerKeep: () => void = () => undefined;

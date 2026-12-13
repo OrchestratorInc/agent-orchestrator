@@ -881,7 +881,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Turn keeping the sign-ins of the caller's Cloud sessions in the project on or off. While on, what the agent browser of a session the caller started holds (every cookie, and the localStorage of the sites it showed and the sign-ins filled) replaces the caller's browser sign-ins, every few minutes and when the session stops, so the next session starts signed in. That includes what people the session is shared with sign in to. The response lists the caller's live sessions in the project, whose workers learn the change when told to refresh. A control plane that predates keeping answers 404. */
+        /** @description Turn keeping the sign-ins of the caller's Cloud sessions in the project on or off. While on, what the agent browser of a session the caller started holds (every cookie, and the localStorage of the sites it showed and the sign-ins filled) replaces the caller's browser sign-ins, every few minutes and when the session stops, so the next session starts signed in. That includes what people the session is shared with sign in to. The response lists the caller's live sessions in the project, whose workers learn the change when told to refresh. With a version, the change applies only while the setting is still at that version; one that a later change or a clear moved past answers 409 keep_changed. A control plane that predates keeping answers 404. */
         put: operations["putBrowserSigninsKeep"];
         post?: never;
         delete?: never;
@@ -5648,6 +5648,11 @@ export interface components {
             storageOrigins?: number;
             /** @description Whether the sign-ins of the caller's Cloud sessions in the project replace these. Absent from a control plane that predates keeping. */
             keepFromSessions?: boolean;
+            /**
+             * Format: int64
+             * @description Moves on with every change to keepFromSessions and every clear; 0 before the caller ever chose. Absent from a control plane that predates it.
+             */
+            keepVersion?: number;
             /** Format: date-time */
             updatedAt?: string;
             /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
@@ -5655,6 +5660,11 @@ export interface components {
         };
         PutBrowserSigninsKeepInput: {
             keep: boolean;
+            /**
+             * Format: int64
+             * @description The keepVersion this change was made from. Without it, the change applies whatever came before.
+             */
+            version?: number;
         };
         BrowserSigninCookie: {
             name: string;
