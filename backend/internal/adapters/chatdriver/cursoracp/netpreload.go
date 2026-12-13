@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // netPreload makes Cursor reuse its API connections: its CLI closes one after
@@ -31,10 +32,10 @@ func writeNetPreload(dataDir string) (string, error) {
 	// can go once this version's is in place.
 	defer removeStaleNetPreloads(filepath.Dir(path), filepath.Base(path))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", fmt.Errorf("create Cursor preload directory: %w", err)
+		return "", errors.Errorf("create Cursor preload directory: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, netPreload, 0o600); err != nil {
-		return "", fmt.Errorf("write Cursor preload: %w", err)
+		return "", errors.Errorf("write Cursor preload: %w", err)
 	}
 	return path, nil
 }

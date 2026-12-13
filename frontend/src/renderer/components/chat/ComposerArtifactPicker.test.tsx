@@ -7,16 +7,17 @@ import { recordArtifactOpened } from "../../lib/opened-artifacts";
 import { artifactKey } from "../../lib/artifacts";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 import { ArtifactBrowseDialog, ArtifactMenuPanel } from "./ComposerArtifactPicker";
+import { ArtifactMenuLoading } from "./ComposerArtifactEntry";
 
 const mocks = vi.hoisted(() => {
 	// A local midday, so "an hour ago" is always today, whatever time the suite runs.
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date(2026, 11, 5, 12, 0, 0));
-	return { groups: [] as ArtifactGroup[] };
+	return { groups: [] as ArtifactGroup[], pending: false };
 });
 
 vi.mock("../../hooks/useAllArtifacts", () => ({
-	useAllArtifacts: () => ({ groups: mocks.groups, workspaceQuery: { isLoading: false } }),
+	useAllArtifacts: () => ({ groups: mocks.groups, pending: mocks.pending }),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }),
@@ -93,6 +94,18 @@ describe("ArtifactMenuPanel", () => {
 		expect(onBack).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps the rows already in while other sources still load", async () => {
+		mocks.pending = true;
+		renderMenu();
+		expect(await screen.findByRole("menuitem", { name: /churn-q3\.csv/ })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Loading…" })).toHaveAttribute("data-disabled");
+		fireEvent.change(screen.getByRole("searchbox", { name: "Search artifacts" }), { target: { value: "zzz-nothing" } });
+		// No match yet, but more may come: still loading, not "no matches".
+		expect(await screen.findByRole("menuitem", { name: "Loading…" })).toBeInTheDocument();
+		expect(screen.queryByText("No matching artifacts")).toBeNull();
+		mocks.pending = false;
+	});
+
 	it("adds nothing when Enter is pressed on a search with no matches", async () => {
 		const { onAdd } = renderMenu();
 		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
@@ -106,6 +119,23 @@ describe("ArtifactMenuPanel", () => {
 		const { onBrowse } = renderMenu();
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Browse all artifacts…" }));
 		expect(onBrowse).toHaveBeenCalled();
+	});
+});
+
+describe("ArtifactMenuLoading", () => {
+	it("keeps Back and says the list is loading", async () => {
+		const onBack = vi.fn();
+		render(
+			<OptionMenu defaultOpen>
+				<OptionMenuTrigger>Add</OptionMenuTrigger>
+				<OptionMenuContent>
+					<ArtifactMenuLoading onBack={onBack} />
+				</OptionMenuContent>
+			</OptionMenu>,
+		);
+		expect(await screen.findByRole("menuitem", { name: "Loading…" })).toHaveAttribute("data-disabled");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Artifacts" }));
+		expect(onBack).toHaveBeenCalled();
 	});
 });
 
@@ -133,6 +163,36 @@ describe("ArtifactBrowseDialog", () => {
 		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deck" } });
 		expect(within(list).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("board-deck.pdf")]);
 		expect(within(list).queryByText("Today")).not.toBeInTheDocument();
+	});
+
+	it("adds the ticked artifacts with a double-clicked one", async () => {
+		const onAdd = vi.fn();
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={onAdd} />);
+		const list = await screen.findByRole("listbox");
+		await userEvent.click(within(list).getByText("pricing-analysis.html"));
+		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		expect(onAdd).toHaveBeenCalledTimes(1);
+		expect(onAdd.mock.calls[0]?.[0]).toEqual([pricing, churn]);
+	});
+
+		it("keeps a loading row under the rows already in while other sources load", async () => {
+		mocks.pending = true;
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={vi.fn()} />);
+		const list = await screen.findByRole("listbox");
+		expect(within(list).getByText("pricing-analysis.html")).toBeInTheDocument();
+		expect(within(list).getByRole("status")).toHaveTextContent("Loading…");
+		mocks.pending = false;
+	});
+
+		it("says why a double-click past the message's room adds nothing", async () => {
+		const onAdd = vi.fn();
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={1} onAdd={onAdd} />);
+		const list = await screen.findByRole("listbox");
+		await userEvent.click(within(list).getByText("pricing-analysis.html"));
+		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		expect(onAdd).not.toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toHaveTextContent("1");
+		expect(screen.getByRole("button", { name: "Add 2" })).toBeDisabled();
 	});
 
 	it("leaves Enter to a focused button", async () => {

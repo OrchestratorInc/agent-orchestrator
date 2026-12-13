@@ -284,8 +284,9 @@ interface MobileStatus {
 	};
 }
 
-export async function fetchMobileStatus(): Promise<MobileStatus> {
-	const { data, error } = await apiClient.GET("/api/v1/mobile/status");
+// As a query function it gets the query's signal, so a cancelled request stops.
+export async function fetchMobileStatus({ signal }: { signal?: AbortSignal } = {}): Promise<MobileStatus> {
+	const { data, error } = await apiClient.GET("/api/v1/mobile/status", { signal });
 	if (error || !data) throw apiErrorException(error);
 	return data;
 }

@@ -6,7 +6,33 @@ const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
 const BUILD_ONLY_CONTENT = ["include", "lib", "node_modules", "share", "CHANGELOG.md", "README.md"];
 
 export function runtimeSourceFiles() {
-	return ["package.json", "package-lock.json"];
+	return ["package.json", "package-lock.json", "claude-host.mjs"];
+}
+
+export function patchClaudeSharedHost(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const start = `export function runAcp(logger) {
+    const input = nodeToWebWritable(process.stdout);
+    const output = nodeToWebReadable(process.stdin);
+    const stream = ndJsonStream(input, output);`;
+	const init = "agent = new ClaudeAcpAgent(new ClientConnection(connection.client), logger);";
+	const env = "...userProvidedOptions?.env,";
+	const abort = "const abortController = userProvidedOptions?.abortController || new AbortController();";
+	if (![start, init, env, abort].every(marker => source.split(marker).length === 2)) {
+		throw new Error("The Claude ACP adapter changed. Check the shared host integration.");
+	}
+	const patched = source
+		.replace(start, `export function runAcp(logger, transport) {
+    const stream = transport ?? ndJsonStream(nodeToWebWritable(process.stdout), nodeToWebReadable(process.stdin));`)
+		.replace(init, init + "\n    agent.aoTransport = transport;")
+		.replace(env, env + "\n            ...this.aoTransport?.env,")
+		.replace(abort, abort + `
+        if (this.aoTransport) {
+            const { signal } = this.aoTransport;
+            signal.throwIfAborted();
+            signal.addEventListener("abort", () => abortController.abort(), { once: true, signal: abortController.signal });
+        }`);
+	writeFileSync(adapterPath, patched);
 }
 
 export function createWorkDirectory(outputRoot) {

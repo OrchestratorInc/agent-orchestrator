@@ -84,6 +84,19 @@ export function projectDefaultsConfig(defaults: ProjectDefaults | null, fallback
 	};
 }
 
+/** The config a project added outside Add Project starts with, from the
+ * choices alone: their agents too, which Add Project picks for itself
+ * (createProjectConfig). Used by onboarding's chat import. */
+export function chosenProjectConfig(defaults: ProjectDefaults | null): Partial<ProjectConfig> {
+	if (!defaults) return {};
+	const agent = (id: string) => ({ agent: id as components["schemas"]["RoleOverride"]["agent"] });
+	return {
+		...(defaults.workerAgent ? { worker: agent(defaults.workerAgent) } : {}),
+		...(defaults.orchestratorAgent ? { orchestrator: agent(defaults.orchestratorAgent) } : {}),
+		...projectDefaultsConfig(defaults),
+	};
+}
+
 /** The choices for a project on another machine (a remote host): how agents
  * finish their work carries over, but the agents picked were this machine's,
  * so the host's own ranking (the create request's reviewer) stands. */

@@ -35,7 +35,7 @@ export function useCenterPanelBox(): CenterPanelBox | null {
 			for (const panel of document.querySelectorAll(PANEL_SELECTOR)) {
 				const rect = panel.getBoundingClientRect();
 				if (rect.width === 0 || rect.height === 0) continue;
-				const radiusKey = `${panel.className}|${panel.parentElement?.className ?? ""}|${document.documentElement.dataset.newDesktopUi ?? ""}`;
+				const radiusKey = `${panel.className}|${panel.parentElement?.className ?? ""}`;
 				if (panel !== cachedRadiusPanel || radiusKey !== cachedRadiusKey) {
 					cachedRadiusPanel = panel;
 					cachedRadiusKey = radiusKey;

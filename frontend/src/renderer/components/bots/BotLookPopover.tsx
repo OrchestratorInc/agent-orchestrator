@@ -41,7 +41,8 @@ export function BotLookPopover({ name, look, onChange, size = "lg", mascotClassN
 							size="none"
 							disabled={disabled}
 							aria-label={label}
-							className={cn("relative rounded-xl p-1.5 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring/60", className)}
+							// The ghost hover pill is a ::before layer: hide it, so hovering shows the tooltip and nothing behind the character.
+							className={cn("relative rounded-xl p-1.5 before:hidden hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring/60", className)}
 						>
 							{shadow ? (
 								<span aria-hidden="true" className="absolute bottom-1.5 left-1/2 h-2.75 w-21.5 -translate-x-1/2 rounded-[50%]" style={{ backgroundColor: `color-mix(in oklch, ${botColorVar(look)} 42%, black)` }} />
