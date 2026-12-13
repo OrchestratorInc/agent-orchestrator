@@ -2610,6 +2610,19 @@ func isAutoInjectReviewClientMessage(clientMessageID string) bool {
 	return strings.HasPrefix(clientMessageID, "review-feedback:")
 }
 
+func reviewDoneRunID(clientMessageID string) (string, bool) {
+	const prefix = "review-done:"
+	if !strings.HasPrefix(clientMessageID, prefix) {
+		return "", false
+	}
+	value := strings.TrimPrefix(clientMessageID, prefix)
+	separator := strings.LastIndexByte(value, ':')
+	if separator <= 0 || separator == len(value)-1 {
+		return "", false
+	}
+	return value[:separator], true
+}
+
 func hasAutoInjectReviewTurn(batch []domain.QueuedTurn) bool {
 	for _, q := range batch {
 		if isAutoInjectReviewClientMessage(q.ClientMessageID) {
@@ -2634,14 +2647,53 @@ func (c *Controller) autoInjectReviewDisabled(ctx context.Context, batch []domai
 	return found && !rec.AutoInjectReview, nil
 }
 
+type reviewRunReader interface {
+	GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error)
+}
+
+func (c *Controller) reviewDoneNoticeDisabled(ctx context.Context, q domain.QueuedTurn) (bool, error) {
+	runID, ok := reviewDoneRunID(q.ClientMessageID)
+	if !ok {
+		return false, nil
+	}
+	runs, ok := c.store.(reviewRunReader)
+	if !ok {
+		return false, nil
+	}
+	run, found, err := runs.GetReviewRun(ctx, runID)
+	if err != nil || !found {
+		return false, err
+	}
+	if run.WorkerNotice != domain.ReviewWorkerNoticePending ||
+		(run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview) {
+		return true, nil
+	}
+	sessions, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	worker, found, err := sessions.GetSession(ctx, run.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return !found || !worker.AutoInjectReview, nil
+}
+
 func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, preview []domain.QueuedTurn) (bool, error) {
-	disabled, err := c.autoInjectReviewDisabled(ctx, preview)
-	if err != nil || !disabled {
+	feedbackDisabled, err := c.autoInjectReviewDisabled(ctx, preview)
+	if err != nil {
 		return false, err
 	}
 	cancelled := false
 	for _, q := range preview {
-		if !isAutoInjectReviewClientMessage(q.ClientMessageID) {
+		disabled := feedbackDisabled && isAutoInjectReviewClientMessage(q.ClientMessageID)
+		if !disabled {
+			disabled, err = c.reviewDoneNoticeDisabled(ctx, q)
+			if err != nil {
+				return false, err
+			}
+		}
+		if !disabled {
 			continue
 		}
 		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
@@ -2650,6 +2702,23 @@ func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, pre
 		cancelled = true
 	}
 	return cancelled, nil
+}
+
+func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	for {
+		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview)
+		if err != nil {
+			return nil, err
+		}
+		if !cancelled {
+			break
+		}
+	}
+	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 }
 
 // queuedSwitchInterrupted is why a message sent to another agent failed when the
