@@ -1,6 +1,6 @@
 import { useRouter, type Href } from "expo-router";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { BackHandler, Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, interpolate, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -75,6 +75,11 @@ export function BoardSidebar({ unread = 0, paired = true, children }: {
 		aside.value = withTiming(0, SLIDE_OUT, (done) => { if (done) runOnJS(settle)(); });
 	}, [aside, reduceMotion]);
 	const control = useMemo(() => ({ open, close }), [open, close]);
+	useEffect(() => {
+		if (!isOpen) return;
+		const subscription = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
+		return () => subscription.remove();
+	}, [isOpen, close]);
 
 	// Dragging the board back toward the edge carries it with the finger; let
 	// go past a third of the way, or with a flick, and it slides home.
@@ -150,7 +155,13 @@ export function BoardSidebar({ unread = 0, paired = true, children }: {
 				</Animated.View>
 				{/* The board itself, pushed aside whole: header, list and tab bar. */}
 				<Animated.View style={[styles.board, boardStyle]}>
-					{children}
+					<View
+						style={styles.boardContent}
+						accessibilityElementsHidden={isOpen}
+						importantForAccessibility={isOpen ? "no-hide-descendants" : "auto"}
+					>
+						{children}
+					</View>
 					{isOpen ? (
 						<GestureDetector gesture={drag}>
 							<Animated.View style={StyleSheet.absoluteFill}>
@@ -174,6 +185,7 @@ const makeStyles = (t: Theme) =>
 		mascot: { width: 36, height: 28 },
 		brandName: { ...type.title3, fontSize: 20, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
 		board: { flex: 1, overflow: "hidden", borderCurve: "continuous", backgroundColor: t.bgBase, shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: -4, height: 0 } },
+		boardContent: { flex: 1 },
 		shade: { backgroundColor: "#000" },
 		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: space.md, borderRadius: radius.lg, borderCurve: "continuous" },
 		rowPressed: { backgroundColor: t.bgElevated },

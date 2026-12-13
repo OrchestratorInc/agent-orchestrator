@@ -8,7 +8,7 @@ const fixtures = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { Image: host("Image"), Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
+	return { BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Image: host("Image"), Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
 });
 vi.mock("react-native-gesture-handler", async () => {
 	const React = await import("react");
