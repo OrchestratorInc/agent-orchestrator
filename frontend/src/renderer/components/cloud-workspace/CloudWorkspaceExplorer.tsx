@@ -14,6 +14,7 @@ import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspac
 import { cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
+import type { FilesPanelMode } from "../../lib/modular-sidebar";
 import { startupRetryErrorText } from "../CloudSessionStartupError";
 import { PanelMessage, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { Button } from "../ui/button";
@@ -37,6 +38,10 @@ type CloudWorkspaceExplorerProps = {
 	annotation?: FileAnnotationModel;
 	session: WorkspaceSession;
 	isMaximized?: boolean;
+	/** Pins the explorer to the review or the tree for a sidebar that gives each its own tab; see SessionFileExplorer. */
+	mode?: FilesPanelMode;
+	/** With `mode` set: the explorer asks for the other view (its tab) instead of switching itself. */
+	onModeChange?: (mode: FilesPanelMode) => void;
 	onOpenFile?: (path: string, options?: CloudFileOpenOptions) => void;
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
@@ -45,7 +50,7 @@ type CloudWorkspaceExplorerProps = {
 
 const noAnnotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: () => undefined, draftFor: () => "", statusFor: () => "idle", setDraft: () => undefined, cancel: () => undefined, submit: async () => undefined };
 
-export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit }: CloudWorkspaceExplorerProps) {
+export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isMaximized = false, mode, onModeChange, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit }: CloudWorkspaceExplorerProps) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp();
 	const orgId = session.cloud?.orgId;
@@ -93,11 +98,16 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const activeRepository = switchable && repositories.some((entry) => !entry.main && entry.present && entry.name === repository) ? repository : "";
 	const reviewUi = useUiStore((state) => state.inspectorSessions[session.id]?.cloudReviewUi?.[activeRepository]);
 	const setReviewUi = useUiStore((state) => state.setCloudReviewUi);
-	const storedShowChanges = reviewUi?.showChanges ?? true;
-	const filter = reviewUi?.filter ?? "";
+	const storedShowChanges = mode ? mode === "changes" : reviewUi?.showChanges ?? true;
+	// Each tab filters its own list: a review's filter would otherwise hide the tree's files.
+	const filterField = mode === "files" ? "treeFilter" : "filter";
+	const filter = reviewUi?.[filterField] ?? "";
 	const selectedPath = reviewUi?.selectedPath ?? null;
-	const setShowChanges = (value: boolean) => setReviewUi(session.id, activeRepository, { showChanges: value });
-	const setFilter = (value: string) => setReviewUi(session.id, activeRepository, { filter: value });
+	const setShowChanges = (value: boolean) => {
+		if (!mode) setReviewUi(session.id, activeRepository, { showChanges: value });
+		else if (value !== storedShowChanges) onModeChange?.(value ? "changes" : "files");
+	};
+	const setFilter = (value: string) => setReviewUi(session.id, activeRepository, mode === "files" ? { treeFilter: value } : { filter: value });
 	const scopedClient = withWorkspaceRepository(client, activeRepository || undefined);
 	const siblingSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true });
 	const siblingSummaryQuery = useQuery({ ...siblingSummaryOptions });
@@ -134,7 +144,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 		if (mainSummaryQuery.data && repository !== activeRepository) setRepository(session.id, activeRepository);
 	}, [mainSummaryQuery.data, repository, activeRepository, session.id, setRepository]);
 	// The tree shows the worktree, so another branch or a PR is only reviewed.
-	const showChanges = storedShowChanges || viewing;
+	// In its own tab the tree stays the worktree's while the Changes tab reviews the pick.
+	const showChanges = mode ? storedShowChanges : storedShowChanges || viewing;
 	const changedFiles = useMemo(() => {
 		const data = summaryQuery.data;
 		if (!data) return [];
@@ -163,8 +174,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 				{/* The tree shows the worktree; its branch picker stays at hand, as in a
 				    local review, so a worktree without changes can still review
 				    another branch or a PR. */}
-				{!showChanges && review.branchMenu ? <ReviewBranchMenu {...review.branchMenu} /> : null}
-				{changedFiles.length > 0 && !viewing ? <div aria-label={t("files.viewMode")} className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="tablist">
+				{!showChanges && !mode && review.branchMenu ? <ReviewBranchMenu {...review.branchMenu} /> : null}
+				{changedFiles.length > 0 && !viewing && !mode ? <div aria-label={t("files.viewMode")} className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="tablist">
 					<Button aria-selected={showChanges} data-active={showChanges} role="tab" className="text-caption" onClick={() => setShowChanges(true)} size="xs" variant="ghost">{t("files.reviewChanges")}</Button>
 					<Button aria-selected={!showChanges} data-active={!showChanges} role="tab" className="text-caption" onClick={() => setShowChanges(false)} size="xs" variant="ghost">{t("files.allFiles")}</Button>
 				</div> : null}
@@ -177,7 +188,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 					// The main checkout's folder is the provider's fixed name; label it with the repository's own.
 					const label = entry.label || entry.name;
 					const selected = value === activeRepository;
-					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-caption" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
+					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-caption" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "", treeFilter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
 				})}
 			</div> : null}
 			{!enabled || (summaryQuery.isPending && !workerGone) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (

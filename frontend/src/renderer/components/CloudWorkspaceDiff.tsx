@@ -8,6 +8,7 @@ import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { snapshotAnnotationSource } from "../lib/files-review-selection";
 import { splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
+import type { FilesPanelMode } from "../lib/modular-sidebar";
 import type { WorkspaceSession } from "../types/workspace";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { CloudFileContentPane as CloudFileContent } from "./cloud-workspace/CloudFileContentPane";
@@ -15,16 +16,18 @@ import type { CloudFileViewMode } from "./cloud-workspace/CloudFileContentPane";
 import { CloudWorkspaceExplorer, type CloudFileOpenOptions } from "./cloud-workspace/CloudWorkspaceExplorer";
 import { repositoryAnnotationModel } from "./cloud-workspace/repositoryAnnotation";
 
-export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split }: {
+export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, mode, onModeChange, onOpenFile, onSplitChange, onToggleMaximized, split }: {
 	annotation?: FileAnnotationModel;
 	session: WorkspaceSession;
 	isMaximized?: boolean;
+	mode?: FilesPanelMode;
+	onModeChange?: (mode: FilesPanelMode) => void;
 	onOpenFile?: (path: string, options?: CloudFileOpenOptions) => void;
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
 	split?: boolean;
 }) {
-	return <CloudWorkspaceExplorer annotation={annotation} isMaximized={isMaximized} onOpenFile={onOpenFile} onSplitChange={onSplitChange} onToggleMaximized={onToggleMaximized} session={session} split={split} />;
+	return <CloudWorkspaceExplorer annotation={annotation} isMaximized={isMaximized} mode={mode} onModeChange={onModeChange} onOpenFile={onOpenFile} onSplitChange={onSplitChange} onToggleMaximized={onToggleMaximized} session={session} split={split} />;
 }
 
 export function CloudFileContentPane({ active, annotation, annotationRange, commitSha, fileKey, initialEditing, initialLine, initialMode, initialRequestKey, onDirtyChange, onSaveReady, path, scope, session, source, split = false }: {

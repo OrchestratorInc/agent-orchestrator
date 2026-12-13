@@ -338,6 +338,34 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(await screen.findByRole("treeitem", { name: /README\.md/ })).toBeInTheDocument();
 	});
 
+	it("pinned to a tab, shows the review or the tree alone with a filter each, and no toggle", async () => {
+		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [{ patch: "", truncated: false, includedPaths: [], deferred: [], errors: [] }] });
+		getWorkspaceReview.mockResolvedValue({
+			workspaceVersion: "v1", files: [{ path: "README.md", status: "unmodified", additions: 0, deletions: 0, size: 5, binary: false, editable: true, fileFingerprint: "fp" }],
+			truncated: false, sections: { staged: [], unstaged: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: "fp2" }], untracked: [], committed: [] }, commits: [],
+			summary: { files: 1, additions: 1, deletions: 0 },
+		});
+		getWorkspaceReviewTree.mockResolvedValue({ path: "", truncated: false, entries: [{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 }] });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const explorer = (mode: "changes" | "files") => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider><CloudWorkspaceExplorer mode={mode} session={session} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer("changes"));
+		expect(await screen.findByText("src/App.tsx")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist", { name: "File view" })).not.toBeInTheDocument();
+		await userEvent.type(screen.getByRole("textbox", { name: "Filter files" }), "App");
+
+		view.rerender(explorer("files"));
+		expect(await screen.findByRole("treeitem", { name: /README\.md/ })).toBeInTheDocument();
+		expect(screen.queryByRole("tablist", { name: "File view" })).not.toBeInTheDocument();
+		// The review's filter would have hidden README.md from the tree.
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("");
+		// The classic toggle's memory is untouched.
+		expect(useUiStore.getState().inspectorSessions[session.id]?.cloudReviewUi?.[""]?.showChanges).toBeUndefined();
+	});
+
 	it("keeps the combined review and its viewed records through maximize and minimize remounts", async () => {
 		getWorkspaceReview.mockResolvedValue(mixedReview());
 		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [{ patch: "", truncated: false, includedPaths: [], deferred: [], errors: [] }] });

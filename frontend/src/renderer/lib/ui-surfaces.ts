@@ -20,6 +20,7 @@ export const UI_SURFACES = [
 	"inspector_device",
 	"inspector_computer_use",
 	"inspector_files",
+	"inspector_changes",
 	"inspector_artifacts",
 	"inspector_canvas",
 	"inspector_side_chat",

@@ -105,7 +105,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "changes" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -153,6 +153,8 @@ function pruneTaskTabs(tabs: BackgroundTaskTab[], active: string | undefined, se
 export type CloudReviewUiState = {
 	showChanges?: boolean;
 	filter?: string;
+	/** The tree's filter where it has a tab of its own (the modular sidebar's Files tab). */
+	treeFilter?: string;
 	selectedPath?: string | null;
 	commitBrowserOpen?: boolean;
 	/** The branch (or PR) and changes under review; unset follows the checked-out branch. */

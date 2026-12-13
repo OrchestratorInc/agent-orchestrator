@@ -121,7 +121,7 @@ import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTa
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
 import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
 import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
-import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { changesInspectorView, modularSidebarEnabled, useModularSidebarEnabled, type FilesPanelMode } from "../lib/modular-sidebar";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
@@ -2898,9 +2898,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setBrowserPopOutState({ sessionId, phase: "docked" });
 		setFilesPoppedOut(false);
 		setFilesChangedOnly(uiSessionId, true);
-		transitionInspectorView("files");
+		transitionInspectorView(changesInspectorView(modularSidebarOn));
 		setInspectorOpenForSession(uiSessionId, true);
-	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
+	}, [browserOnly, modularSidebarOn, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
 
 	const fetchWorkspaceFiles = useCallback(async () => {
 		const options = sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId);
@@ -2967,7 +2967,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
 		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
-			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (inspector.view === "browser" && hasBrowserContent)));
+			|| Boolean(inspector?.isOpen && (inspector.view === "files" || inspector.view === "changes" || (inspector.view === "browser" && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
@@ -3230,7 +3230,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (source === "artifact") {
 			handleOpenArtifact({ path });
 		} else if (session.cloud) {
-			prepareFilesInspector();
+			// The file is what was asked for: with a tab of its own, the tree comes
+			// forward instead of the review.
+			if (modularSidebarOn && !browserOnly) {
+				setFilesPoppedOut(false);
+				transitionInspectorView("files");
+				setInspectorOpenForSession(uiSessionId, true);
+			} else prepareFilesInspector();
 			openCenterFile(path, { mode: "file" });
 		} else {
 			handleOpenFile(path, line);
@@ -3240,22 +3246,42 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		clearWorkspaceFileOpenRequest,
 		handleOpenArtifact,
 		handleOpenFile,
+		browserOnly,
+		modularSidebarOn,
 		openCenterFile,
 		prepareFilesInspector,
 		session,
+		setInspectorOpenForSession,
+		transitionInspectorView,
 		uiSessionId,
 		workspaceFileOpenRequest,
 	]);
 
+	// Maximized from the modular sidebar, the overlay shows the tab it came from
+	// and hands back to that tab. The classic one holds both views itself.
+	const [filesPopOutMode, setFilesPopOutMode] = useState<FilesPanelMode>("files");
 	const handleToggleFilesPopOut = useCallback(
 		(next: boolean) => {
 			if (next) setBrowserPopOutState({ sessionId, phase: "docked" });
+			const mode: FilesPanelMode = next ? (inspectorViewRef.current === "changes" ? "changes" : "files") : filesPopOutMode;
+			if (next) setFilesPopOutMode(mode);
 			setFilesPoppedOut(next);
-			transitionInspectorView("files");
+			transitionInspectorView(modularSidebarOn ? mode : "files");
 			setInspectorOpenForSession(uiSessionId, true);
 		},
-		[sessionId, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
+		[filesPopOutMode, modularSidebarOn, sessionId, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
 	);
+	// The review's "browse all files", or a maximized diff's edit and preview,
+	// asks for the tree; its tab comes forward, and the overlay follows.
+	const handleFilesModeChange = useCallback((mode: FilesPanelMode) => {
+		setFilesPopOutMode(mode);
+		transitionInspectorView(mode);
+	}, [transitionInspectorView]);
+	// Switched back to the classic sidebar on the Changes tab, the session lands
+	// on Files, which opens on its review.
+	const filesPanelShown = inspectorView === "files" || inspectorView === "changes";
+	const dockedFilesMode: FilesPanelMode | undefined = modularSidebarOn ? (inspectorView === "changes" ? "changes" : "files") : undefined;
+	const poppedOutFilesMode = modularSidebarOn ? filesPopOutMode : undefined;
 
 	const handleToggleBrowserPopOut = useCallback(
 		(next: boolean) => {
@@ -3620,8 +3646,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (browserOnly) return;
 			const showingDiff =
 				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
-				inspectorView === "files" &&
-				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
+				(modularSidebarOn
+					? inspectorView === "changes"
+					: filesPanelShown && (useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true));
 			if (showingDiff) {
 				setInspectorOpenForSession(uiSessionId, false);
 				return;
@@ -4214,12 +4241,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							browserAnnotationQueue={inspectorView === "browser" ? browserAnnotationQueue : undefined}
 							browserPoppedOut={browserPoppedOut}
 							filesView={
-								inspectorView === "files" && session ? (
+								filesPanelShown && session ? (
 									session.cloud ? (
-										<CloudWorkspaceDiff annotation={fileAnnotation} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
+										<CloudWorkspaceDiff annotation={fileAnnotation} mode={dockedFilesMode} onModeChange={handleFilesModeChange} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
 									) : (
 										<SessionFileExplorer
 											hostId={hostId}
+											mode={dockedFilesMode}
+											onModeChange={handleFilesModeChange}
 											onOpenFile={openCenterFile}
 											onSplitChange={setFilesSplit}
 											onToggleMaximized={handleToggleFilesPopOut}
@@ -4229,7 +4258,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											sessionId={session.id}
 											split={filesSplit}
 											workspacePending={!sessionWorkspaceReady(session)}
-											threadRequest={shownThreadRequest}
+											threadRequest={dockedFilesMode === "files" ? undefined : shownThreadRequest}
 											onThreadRequestHandled={handleThreadRequestHandled}
 											onThreadRequestMissed={handleThreadRequestMissed}
 										/>
@@ -4362,12 +4391,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<SessionFilesPopOut onClose={() => handleToggleFilesPopOut(false)}>{(topbarHost) =>
 							<FilesTopbarHostContext.Provider value={topbarHost}>
 								{session.cloud ? (
-									<CloudWorkspaceDiff annotation={fileAnnotation} isMaximized onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
+									<CloudWorkspaceDiff annotation={fileAnnotation} isMaximized mode={poppedOutFilesMode} onModeChange={handleFilesModeChange} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
 								) : (
 									<SessionFileExplorer
  onOpenFile={openCenterFile}
 										hostId={hostId}
 										isMaximized
+										mode={poppedOutFilesMode}
+										onModeChange={handleFilesModeChange}
 										onSplitChange={setFilesSplit}
 										onToggleMaximized={handleToggleFilesPopOut}
 										checkedOutBranch={session.branch}
@@ -4376,7 +4407,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										sessionId={session.id}
 										split={filesSplit}
 										workspacePending={!sessionWorkspaceReady(session)}
-										threadRequest={shownThreadRequest}
+										threadRequest={poppedOutFilesMode === "files" ? undefined : shownThreadRequest}
 										onThreadRequestHandled={handleThreadRequestHandled}
 										onThreadRequestMissed={handleThreadRequestMissed}
 									/>

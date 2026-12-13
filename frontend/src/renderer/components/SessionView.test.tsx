@@ -5974,6 +5974,24 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(false);
 	});
 
+	it("with the modular sidebar, the diff shortcut opens the Changes tab, also from the Files tab, and closes it on the next press", () => {
+		act(() => {
+			useUiStore.setState({ developerMode: true, modularSidebar: true });
+			useUiStore.getState().setInspectorOpen("sess-1", true);
+			useUiStore.getState().setInspectorView("sess-1", "files");
+		});
+		render(<SessionView sessionId="sess-1" />);
+
+		act(() => appShortcutBus.emit({ id: "toggle-diff" }));
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("changes");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(expect.arrayContaining(["files", "changes"]));
+
+		act(() => appShortcutBus.emit({ id: "toggle-diff" }));
+		expect(inspectorOpen("sess-1")).toBe(false);
+		act(() => useUiStore.setState({ developerMode: false, modularSidebar: false }));
+	});
+
 	it("shows the changed-files diff, not the full tree, when the diff shortcut finds the Files view in full-tree mode", () => {
 		act(() => {
 			useUiStore.getState().setInspectorOpen("sess-1", true);
