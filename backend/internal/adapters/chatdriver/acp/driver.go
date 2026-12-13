@@ -39,6 +39,9 @@ type Launch struct {
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
+	// ResolvedBinary is the executable selected by the native binding. Its
+	// setup commands must use the same installation as the ACP process.
+	ResolvedBinary  string
 	ReconnectOnly   bool
 	SessionID       domain.SessionID
 	DataDir         string

@@ -23,7 +23,7 @@ var plans = []Plan{
 	loginMenuPlan("codex", "codex-login", []string{"--use-default-credential-store"}, "Log in to Codex", []string{"codex", "login"}, "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex"),
 	plan("cursor", ActionLogin, "Log in to Cursor", []string{"cursor-agent", "login"}, "Native browser flow", "https://docs.cursor.com/en/cli/installation"),
 	plan("opencode", ActionLogin, "Log in to OpenCode", []string{"opencode", "auth", "login"}, "Native provider chooser", "https://github.com/anomalyco/opencode"),
-	plan("opencode-v2", ActionLogin, "Log in to OpenCode 2", []string{"opencode", "auth", "login"}, "Native provider chooser", "https://opencode.ai/v2/docs"),
+	plan("opencode-v2", ActionLogin, "Log in to OpenCode 2", []string{"opencode", "auth", "login", "--standalone"}, "Native provider chooser", "https://opencode.ai/v2/docs"),
 	plan("mimo-code", ActionLogin, "Log in to MiMo Code", []string{"mimo", "auth", "login"}, "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code"),
 	// MiniMax's TUI /login offers both China and Global accounts; the bare
 	// `mcode login` subcommand defaults to the China region.
@@ -329,8 +329,10 @@ func logoutCommand(agentID string) []string {
 		return []string{"codex", "logout"}
 	case "cursor":
 		return []string{"cursor-agent", "logout"}
-	case "opencode", "opencode-v2":
+	case "opencode":
 		return []string{"opencode", "auth", "logout"}
+	case "opencode-v2":
+		return []string{"opencode", "auth", "logout", "--standalone"}
 	case "amp":
 		return []string{"amp", "logout"}
 	case "auggie":

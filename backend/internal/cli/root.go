@@ -19,6 +19,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemon"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
@@ -161,6 +162,7 @@ type Deps struct {
 	CommandOutput         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 	RunInteractiveCommand func(ctx context.Context, name, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
+	WithOpenCodeV2Auth    func(context.Context, string, string, string, func() error) error
 	ReadSecret            func(io.Reader) ([]byte, error)
 	// DoctorGitHubRESTBase lets tests point the doctor GitHub token probe at
 	// httptest without mutating package-global state.
@@ -201,6 +203,7 @@ func DefaultDeps() Deps {
 		CommandOutput:            commandOutput,
 		CommandOutputInDir:       commandOutputInDir,
 		RunInteractiveCommand:    runInteractiveCommand,
+		WithOpenCodeV2Auth:       opencode.WithV2NativeAuth,
 		ReadSecret:               readSecret,
 		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
 		DoctorGitLabRESTBase:     defaultDoctorGitLabRESTBase,
@@ -276,6 +279,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.RunInteractiveCommand == nil {
 		d.RunInteractiveCommand = def.RunInteractiveCommand
+	}
+	if d.WithOpenCodeV2Auth == nil {
+		d.WithOpenCodeV2Auth = def.WithOpenCodeV2Auth
 	}
 	if d.ReadSecret == nil {
 		d.ReadSecret = def.ReadSecret
@@ -411,6 +417,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))
 	root.AddCommand(newClaudeLoginCommand(ctx))
+	root.AddCommand(newOpenCodeV2AuthCommand(ctx))
 	root.AddCommand(newImportCommand(ctx))
 	root.AddCommand(newDevCommand(ctx))
 	root.AddCommand(newProjectCommand(ctx))
@@ -469,7 +476,7 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true
