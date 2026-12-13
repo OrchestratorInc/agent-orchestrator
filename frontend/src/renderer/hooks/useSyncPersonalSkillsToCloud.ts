@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import { CloudSkillUploadError, uploadCloudPersonalSkill } from "../lib/cloud-personal-skills";
@@ -39,7 +40,7 @@ export async function syncPersonalSkillsToCloud(deps: SkillSyncDeps, signal?: Ab
 	const library = await deps.cloud.listPersonalSkills({ signal });
 	if (!library.enabled) return { enabled: false, device: "", skipped: [] };
 	const { data, error } = await apiClient.GET("/api/v1/settings/cloud-skills/local", { signal });
-	if (error || !data) throw new Error("This computer's skills could not be read.");
+	if (error || !data) throw new AoError("CLOUD_SKILLS_LOCAL_UNREADABLE", "This computer's skills could not be read.");
 	const { device } = data;
 	const stored = new Map(library.skills.map((skill) => [skill.folder, skill]));
 	const here = new Set([...data.skills.map((skill) => skill.folder), ...data.unreadable.map((skill) => skill.folder)]);
