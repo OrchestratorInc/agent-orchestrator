@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { StickyNote } from "@/components/app-icons";
 import { useMemo } from "react";
 import { useUiStore } from "../stores/ui-store";
@@ -38,63 +38,61 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 	const selectedProjectName = selectedProject?.name ?? t("standalone.workspaceName");
 	const projectOptions = projects.map((project) => ({ value: project.id, label: project.name }));
 	return (
-		<Dialog.Root open={open && !settingsOpen} onOpenChange={onOpenChange}>
-			<Dialog.Portal>
-				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out" />
-				<Dialog.Content className="fixed left-1/2 top-1/2 z-overlay w-dialog-xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-(--color-border-overlay) overlay-glass p-0 text-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none">
-					{/* The selected project is the dialog title; the composer remains the main surface. */}
-					<Dialog.Title className="settings-dialog-title flex flex-wrap items-center gap-x-1.5 px-3 pt-3">
-						<SettingsOptionMenu
-							triggerVariant="ghost"
-							aria-label={t("newTask.project")}
-							value={selectedProjectId}
-							options={projectOptions}
-							onChange={(value) => onProjectChange?.(value)}
-							menuAlign="start"
-							menuClassName="w-48 max-h-72"
-							triggerClassName="w-fit max-w-[45vw] min-w-0 gap-1 rounded-md px-1! py-0! text-[length:inherit]! font-semibold leading-[inherit]! text-foreground"
-							menuItemClassName="gap-1!"
-							renderTrigger={() => (
-								<span className="inline-flex min-w-0 items-center gap-1.5">
-									{selectedProject ? (
-										<span aria-hidden="true" className="inline-flex shrink-0 -translate-y-px">
-											<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(selectedProject))} expanded={false} name={selectedProject.name} seed={selectedProject.path || selectedProject.id} />
-										</span>
-									) : <StickyNote aria-hidden="true" className="size-[0.85em] shrink-0 -translate-y-px text-muted-foreground" />}
-									<span className="min-w-0 -translate-y-px truncate">{selectedProjectName}</span>
-								</span>
-							)}
-							renderMenuItem={(option) => {
-								const project = projects.find((candidate) => candidate.id === option.value);
-								return (
-									<>
-										<span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center">
-											{project ? (
-												<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} expanded={false} name={project.name} seed={project.path || project.id} />
-											) : <StickyNote aria-hidden="true" className="size-icon-md! text-muted-foreground" />}
-										</span>
-										<span className="min-w-0 truncate text-settings-label">{option.label}</span>
-									</>
-								);
-							}}
-						/>
-						{hostId ? <span className="text-settings-muted">· {labelForHost(hostId) ?? hostId}</span> : null}
-					</Dialog.Title>
-					<Dialog.Description className="sr-only">
-						{t(selectedProjectId === STANDALONE_WORKSPACE_ID ? "newTask.standaloneDescription" : "newTask.description")}
-					</Dialog.Description>
-					<TaskComposer
-						projectId={selectedProjectId}
-						hostId={hostId}
-						createLabel={t("newTask.create")}
-						autoFocusTitle
-						onCreated={(sessionId) => {
-							onCreated(sessionId);
-							onOpenChange(false);
+		<Dialog open={open && !settingsOpen} onOpenChange={onOpenChange}>
+			<DialogContent surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0">
+				{/* The selected project is the dialog title; the composer remains the main surface. The ✕ is the
+				    dialog's visible way out (the composer has no Cancel), so the title stops short of it. */}
+				<DialogTitle className="settings-dialog-title flex flex-wrap items-center gap-x-1.5 ps-3 pe-12 pt-3">
+					<SettingsOptionMenu
+						triggerVariant="ghost"
+						aria-label={t("newTask.project")}
+						value={selectedProjectId}
+						options={projectOptions}
+						onChange={(value) => onProjectChange?.(value)}
+						menuAlign="start"
+						menuClassName="w-48 max-h-72"
+						triggerClassName="w-fit max-w-[45vw] min-w-0 gap-1 rounded-md px-1! py-0! text-[length:inherit]! font-semibold leading-[inherit]! text-foreground"
+						menuItemClassName="gap-1!"
+						renderTrigger={() => (
+							<span className="inline-flex min-w-0 items-center gap-1.5">
+								{selectedProject ? (
+									<span aria-hidden="true" className="inline-flex shrink-0 -translate-y-px">
+										<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(selectedProject))} expanded={false} name={selectedProject.name} seed={selectedProject.path || selectedProject.id} />
+									</span>
+								) : <StickyNote aria-hidden="true" className="size-[0.85em] shrink-0 -translate-y-px text-muted-foreground" />}
+								<span className="min-w-0 -translate-y-px truncate">{selectedProjectName}</span>
+							</span>
+						)}
+						renderMenuItem={(option) => {
+							const project = projects.find((candidate) => candidate.id === option.value);
+							return (
+								<>
+									<span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center">
+										{project ? (
+											<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} expanded={false} name={project.name} seed={project.path || project.id} />
+										) : <StickyNote aria-hidden="true" className="size-icon-md! text-muted-foreground" />}
+									</span>
+									<span className="min-w-0 truncate text-settings-label">{option.label}</span>
+								</>
+							);
 						}}
 					/>
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+					{hostId ? <span className="text-settings-muted">· {labelForHost(hostId) ?? hostId}</span> : null}
+				</DialogTitle>
+				<DialogDescription className="sr-only">
+					{t(selectedProjectId === STANDALONE_WORKSPACE_ID ? "newTask.standaloneDescription" : "newTask.description")}
+				</DialogDescription>
+				<TaskComposer
+					projectId={selectedProjectId}
+					hostId={hostId}
+					createLabel={t("newTask.create")}
+					autoFocusTitle
+					onCreated={(sessionId) => {
+						onCreated(sessionId);
+						onOpenChange(false);
+					}}
+				/>
+			</DialogContent>
+		</Dialog>
 	);
 }

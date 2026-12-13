@@ -85,7 +85,7 @@ function ThreadsPage() {
 						</div>
 						{/* A switch with its label, so its on and off states read as such (a pressed button looked like a label). */}
 						<div className="ms-auto flex items-center gap-2">
-							<label className="cursor-pointer text-control text-muted-foreground" htmlFor={unreadOnlyId}>
+							<label className="text-control text-muted-foreground" htmlFor={unreadOnlyId}>
 								{t("threads.unreadOnly")}
 								{unreadCount > 0 ? <>{" · "}<span className="tabular-nums" data-threads-unread-count="">{unreadCount}</span></> : null}
 							</label>

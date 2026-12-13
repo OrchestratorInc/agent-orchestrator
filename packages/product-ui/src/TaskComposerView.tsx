@@ -193,7 +193,7 @@ const TaskPrompt = memo(function TaskPrompt({
 			<textarea
 				ref={textareaRef}
 				id={id}
-				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:cursor-not-allowed disabled:opacity-50"
+				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:opacity-50"
 				disabled={disabled}
 				placeholder={placeholder}
 				value={value}
@@ -398,7 +398,7 @@ export function TaskComposerView({
 										onChange={(event) => submission.errorAction?.input?.onChange(event.target.value)}
 										className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 									/> : null}
-									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline underline-offset-2">
+									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline decoration-destructive/50 underline-offset-2 enabled:hover:decoration-destructive">
 										{submission.errorAction.label}
 									</button>
 								</div>

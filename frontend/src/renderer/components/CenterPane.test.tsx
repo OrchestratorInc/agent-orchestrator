@@ -460,7 +460,7 @@ describe("CenterPane toolbar session label", () => {
 
 		const reviewerTab = screen.getByRole("tab", { name: "Reviewer" });
 		expect(reviewerTab.closest("[data-terminal-tab-frame]")).toHaveClass("self-stretch", "max-w-shell-tab-max");
-		expect(reviewerTab).toHaveClass("h-full", "px-2", "cursor-pointer");
+		expect(reviewerTab).toHaveClass("h-full", "px-2");
 
 		fireEvent.click(reviewerTab);
 		expect(onSelectReviewerTerminal).toHaveBeenCalledWith({ handleId: "review-sess-1", harness: "codex" });

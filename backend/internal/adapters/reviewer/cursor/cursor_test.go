@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -605,4 +607,8 @@ func slicesContain(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	errorstest.RequireOriginStack(t, validateMCPServerIDs([]string{""}), "adapters/reviewer/cursor")
 }

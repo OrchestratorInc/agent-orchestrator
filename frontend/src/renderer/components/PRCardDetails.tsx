@@ -11,7 +11,7 @@ import { Pressable } from "./ui/pressable";
 type Check = SessionPRSummary["ci"]["checks"][number];
 
 /** Checks listed in one group; the rest are a link to the provider's checks page. */
-const PR_CHECKS_SHOWN = 8;
+export const PR_CHECKS_SHOWN = 8;
 
 // Failures first, then what is still running, then the settled rest.
 const checkOrder: Record<Check["status"], number> = {

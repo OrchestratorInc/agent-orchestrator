@@ -164,6 +164,26 @@ describe("MCP tool call", () => {
 		expect(screen.getByText(/2\.0 MB/)).toBeInTheDocument();
 	});
 
+	// An object past the cap keeps its short fields: they are shown, under a note
+	// that its long text was left out, without the stand-in's own fields.
+	it("shows the fields a payload past the cap kept", async () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					detail: {
+						toolName: "canvas_put_frames",
+						result: { frames: [{ id: "home-screen", width: 390 }], truncated: true, bytes: 40_960, note: "long text fields were not stored" },
+					},
+				})}
+			/>,
+		);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(/its long text was left out/i)).toBeInTheDocument();
+		expect(screen.getByText(/home-screen/)).toBeInTheDocument();
+		expect(screen.queryByText(/long text fields were not stored/)).not.toBeInTheDocument();
+	});
+
 	it("shows the latest progress line while a long call runs", () => {
 		render(
 			<ActivityRow

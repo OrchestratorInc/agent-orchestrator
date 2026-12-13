@@ -107,7 +107,7 @@ export function SearchablePicker({
 					aria-controls={open ? `${ariaLabel.replace(/\W+/g, "-").toLowerCase()}-options` : undefined}
 					disabled={disabled}
 					className={cn(
-						"flex h-control-form w-full items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] px-3 text-control text-foreground transition-colors hover:border-foreground/30 disabled:cursor-not-allowed disabled:opacity-50",
+						"flex h-control-form w-full items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] px-3 text-control text-foreground transition-colors hover:border-foreground/30 disabled:opacity-50",
 						className,
 					)}
 				>
