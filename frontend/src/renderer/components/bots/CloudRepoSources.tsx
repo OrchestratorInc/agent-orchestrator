@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpGitHubAppRepository } from "../../lib/cloud-cp/types";
 import {
 	committedUploadHint,
@@ -22,7 +23,7 @@ import {
 } from "../../lib/cloud-folder-upload";
 import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
 import { cn } from "../../lib/utils";
-import { useCloudGitHubAppConnection } from "../CloudProjectSetup";
+import { CloudGitHubConnectCard, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -90,6 +91,9 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const account = cloudRepoAccount(existing);
 	const [step, setStep] = useState<FolderStep>();
 	const [error, setError] = useState<{ message: string; detail?: string }>();
+	// The App can't create the folder's repository on that account (no installation, or one
+	// for selected repositories only): its access is changed on GitHub, as V1 Cloud offers.
+	const [installationNeeded, setInstallationNeeded] = useState(false);
 
 	const finish = async (url: string) => {
 		await onRepo(url);
@@ -136,6 +140,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 
 	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
 		setError(undefined);
+		setInstallationNeeded(false);
 		if (!cloudOrgId) return;
 		if (info.refusal) {
 			setError(folderPushErrorText(t, info.refusal, path));
@@ -151,6 +156,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		} catch (err) {
 			// Back on the review with the name and owner as they were typed, to fix and try again.
 			setStep({ kind: "review", path, info, name, owner });
+			setInstallationNeeded(isInstallationRefusal(err));
 			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
 		}
 	};
@@ -227,6 +233,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				</div>
 				{/* A failed upload says why under the fields it asks to change. */}
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
+				{/* The App can't create it on that account: its access is changed on GitHub, as V1 Cloud offers. */}
+				{error && installationNeeded ? <CloudGitHubConnectCard connection={github} disabled={false} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
 					<Button
 						size="sm"
@@ -438,3 +446,8 @@ export function CloudRepoAddRow({ bot, saveRepos, cloudOrgId, disabled, trigger,
 }
 
 export type CloudRepoSources = ReturnType<typeof useCloudRepoSources>;
+
+/** The control plane refused to create a repository because of the App's installation on that account. */
+export function isInstallationRefusal(err: unknown): boolean {
+	return err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible");
+}
