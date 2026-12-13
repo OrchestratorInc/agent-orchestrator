@@ -138,7 +138,7 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		try {
 			downloaded = await File.downloadFileAsync(source.uri, new File(directory, saveFileName(artifact.name)), { headers: source.headers ?? {}, idempotent: true });
 		} catch (cause) {
-			throw new AoError("ARTIFACT_SAVE_DOWNLOAD_FAILED", downloadFailure(backend, cause));
+			throw new AoError("ARTIFACT_SAVE_DOWNLOAD_FAILED", downloadFailure(backend, cause), { cause });
 		} finally {
 			clearTimeout(slow);
 		}
