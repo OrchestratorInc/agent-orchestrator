@@ -1256,10 +1256,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		projectPermission = rolePermission
 	}
 	if cfg.ParentSessionID != "" {
-		parentHarness, parentPermission, isOrchestrator, sameProject, parentFound, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
+		parent, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
+		parentHarness, parentPermission, isOrchestrator, sameProject, parentFound := parent.harness, parent.permission, parent.isOrchestrator, parent.sameProject, parent.found
 		if !parentFound || isOrchestrator {
 			// An AO_SESSION_ID this daemon does not know (another data dir) is
 			// ignored, and an orchestrator stands for its project, so the
@@ -2511,42 +2512,52 @@ func containsString(values []string, value string) bool {
 	return false
 }
 
+// spawnParent is what a spawn learns about the session that asked for it. found
+// reports whether that session exists at all, and isOrchestrator whether it is
+// one, in any project; the rest describe an in-project parent.
+type spawnParent struct {
+	harness        domain.AgentHarness
+	permission     domain.PermissionMode
+	isOrchestrator bool
+	sameProject    bool
+	found          bool
+}
+
 // inheritedSpawnPermissions identifies an in-project parent and derives a
 // worker override only from an orchestrator. Saved Chat settings take precedence
-// over the orchestrator's starting permission mode. found reports whether the
-// parent exists at all, and isOrchestrator whether it is one, in any project.
-func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (harness domain.AgentHarness, permission domain.PermissionMode, isOrchestrator, sameProject, found bool, err error) {
+// over the orchestrator's starting permission mode.
+func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (spawnParent, error) {
 	parent, ok, err := m.store.GetSession(ctx, parentID)
 	if err != nil {
-		return "", "", false, false, false, errors.Errorf("load parent session %s: %w", parentID, err)
+		return spawnParent{}, errors.Errorf("load parent session %s: %w", parentID, err)
 	}
 	if !ok {
-		return "", "", false, false, false, nil
+		return spawnParent{}, nil
 	}
 	if parent.ProjectID != projectID {
-		return "", "", parent.Kind == domain.KindOrchestrator, false, true, nil
+		return spawnParent{isOrchestrator: parent.Kind == domain.KindOrchestrator, found: true}, nil
 	}
 	if parent.Kind != domain.KindOrchestrator {
 		// AO_SESSION_ID is available in every session, not only orchestrators.
 		// Workers do not provide an inherited mode, but the project's ceiling
 		// still applies to a worker-initiated spawn.
-		return "", "", false, true, true, nil
+		return spawnParent{sameProject: true, found: true}, nil
 	}
 	conversations, ok := m.store.(conversationSettingsStore)
 	if !ok {
-		return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
+		return spawnParent{harness: parent.Harness, permission: parent.Metadata.Permissions, isOrchestrator: true, sameProject: true, found: true}, nil
 	}
 	conversation, err := conversations.ConversationForSession(ctx, parentID)
 	if errors.Is(err, domain.ErrNoConversation) {
-		return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
+		return spawnParent{harness: parent.Harness, permission: parent.Metadata.Permissions, isOrchestrator: true, sameProject: true, found: true}, nil
 	}
 	if err != nil {
-		return "", "", false, false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
+		return spawnParent{}, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
 	if conversation.Settings.ApprovalMode != "" {
-		return parent.Harness, conversation.Settings.ApprovalMode, true, true, true, nil
+		return spawnParent{harness: parent.Harness, permission: conversation.Settings.ApprovalMode, isOrchestrator: true, sameProject: true, found: true}, nil
 	}
-	return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
+	return spawnParent{harness: parent.Harness, permission: parent.Metadata.Permissions, isOrchestrator: true, sameProject: true, found: true}, nil
 }
 
 // loadProject loads the project record so spawn can resolve its per-project
