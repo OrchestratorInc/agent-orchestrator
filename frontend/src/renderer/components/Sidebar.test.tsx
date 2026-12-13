@@ -4119,6 +4119,22 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 
+	it("closes the row's archive confirm when its backdrop is pressed", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
+
+		const row = screen.getByLabelText("Open fix login").closest<HTMLElement>("[data-session-row]")!;
+		await user.click(within(row).getByLabelText("Archive session"));
+		await screen.findByRole("dialog");
+		// Radix starts listening for presses outside the dialog a tick after it opens.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		// The portalled backdrop's press bubbles through the row's actions in the
+		// React tree; it has to reach `document`, where Radix closes the dialog.
+		fireEvent.pointerDown(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
 	it("keeps the preview closed through the archive confirm opened from the context menu", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });

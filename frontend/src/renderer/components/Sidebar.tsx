@@ -190,6 +190,7 @@ import { hostsWithRepo } from "../lib/repo-hosts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
+import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -2420,7 +2421,7 @@ const ProjectItem = memo(function ProjectItem({
 									data-project-actions=""
 									draggable={false}
 									onClick={(event) => event.stopPropagation()}
-									onPointerDown={(event) => event.stopPropagation()}
+									onPointerDown={stopOwnPointerDown}
 								>
 									{showPinAction ? (
 										<Tooltip>
@@ -3630,7 +3631,7 @@ const SessionActions = memo(function SessionActions({
 		<div
 			className="pointer-events-none absolute inset-y-0 right-0 z-chrome"
 			data-session-actions=""
-			onPointerDown={(event) => event.stopPropagation()}
+			onPointerDown={stopOwnPointerDown}
 		>
 			<div
 				className={cn(
