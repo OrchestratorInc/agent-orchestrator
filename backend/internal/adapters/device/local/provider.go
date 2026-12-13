@@ -889,9 +889,9 @@ func (p *Provider) adbPhones(ctx context.Context, listed []ports.DeviceInfo) ([]
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("adb devices did not answer within %s", p.adbListTimeout)
+			return nil, errors.Errorf("adb devices did not answer within %s", p.adbListTimeout)
 		}
-		return nil, fmt.Errorf("adb devices: %w", err)
+		return nil, errors.Errorf("adb devices: %w", err)
 	}
 	known := make(map[string]bool, len(listed))
 	for _, d := range listed {

@@ -147,6 +147,7 @@ type ReportRecord struct {
 	LastError          string
 	DeliveryBatchID    string
 	TargetSessionID    SessionID
+	DeliveredTurnID    string
 	// FromSubagent is resolved at delivery time and not persisted.
 	FromSubagent bool
 }
