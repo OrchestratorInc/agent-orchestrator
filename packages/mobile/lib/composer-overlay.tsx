@@ -150,8 +150,9 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	windowUpRef.current = windowUp;
 	const visibleRef = useRef(visible);
 	visibleRef.current = visible;
-	// A fade's end can land after a reopen; the window stays up for that.
-	const takeWindowDown = useCallback(() => { if (!visibleRef.current) setWindowUp(false); }, []);
+	// A fade's end can land after a reopen or a later close: only the latest close's takes the window down.
+	const closes = useRef(0);
+	const takeWindowDown = useCallback((close: number) => { if (!visibleRef.current && close === closes.current) setWindowUp(false); }, []);
 	const awaitingLayout = useRef(false);
 	const reveal = useCallback(() => {
 		if (!awaitingLayout.current) return;
@@ -174,7 +175,8 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		}
 		if (!visible) {
 			awaitingLayout.current = false;
-			shown.value = withTiming(0, REVEAL_OUT, (finished) => { if (finished) runOnJS(takeWindowDown)(); });
+			const close = ++closes.current;
+			shown.value = withTiming(0, REVEAL_OUT, (finished) => { if (finished) runOnJS(takeWindowDown)(close); });
 			return;
 		}
 		// Reopened while still fading out: its window is up and laid out.

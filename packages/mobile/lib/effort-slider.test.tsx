@@ -521,6 +521,12 @@ describe("effort slider", () => {
 		expect(window().props.visible).toBe(true);
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
 		expect(window().props.visible).toBe(true);
+		const secondFade = fixtures.finishes.at(-1)!;
+		// Reopened and closed again before that end reaches JS: it leaves the newer fade's window up.
+		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		await act(async () => secondFade(true));
+		expect(window().props.visible).toBe(true);
 		await act(async () => fixtures.finishes.at(-1)!(true));
 		expect(window().props.visible).toBe(false);
 	});
