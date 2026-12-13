@@ -2629,6 +2629,32 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		}
 	})
 
+	t.Run("session off at observation settles feedback without retro-injecting on re-enable", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		observation := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+		if err := m.ApplyPRObservation(ctx, rec.ID, observation); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want none while review feedback is disabled", msg.msgs)
+		}
+
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		if err := m.ApplyPRObservation(ctx, rec.ID, observation); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want no retro-injection after re-enabling", msg.msgs)
+		}
+	})
+
 	t.Run("session toggle off before sendOnce settles key without retro-injecting on re-enable", func(t *testing.T) {
 		m, st, msg := newManager()
 		rec := working("mer-1")

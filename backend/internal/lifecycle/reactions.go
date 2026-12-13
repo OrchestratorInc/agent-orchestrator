@@ -251,7 +251,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if rec.AutoInjectReview && hasUnresolvedComments(o.Comments) {
+		if hasUnresolvedComments(o.Comments) {
 			comments := unresolvedReviewComments(o.Comments)
 			for _, comment := range comments {
 				if !comment.AutoInjectReview {
@@ -275,7 +275,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if rec.AutoInjectReview && o.Review == domain.ReviewChangesRequest {
+		if o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
 				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
 					continue
