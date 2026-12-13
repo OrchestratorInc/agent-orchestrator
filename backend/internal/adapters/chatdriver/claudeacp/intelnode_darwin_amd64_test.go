@@ -28,9 +28,7 @@ func TestJITCapableNodeRepairsRealIntelNode(t *testing.T) {
 		t.Fatalf("smoke test broken Node: %v", err)
 	}
 	if !crashed {
-		// Not every Intel Mac enforces it (a macOS 26 runner did not; a physical
-		// Intel Mac on macOS 26.6.2 does). Without the crash there is nothing
-		// to repair, and jitCapableNode keeps the Node.
+		// A macOS 26 CI runner did not enforce it; a physical Intel Mac on 26.6.2 does.
 		if os.Getenv("AO_REQUIRE_NODE_JIT_REPRO") == "1" {
 			t.Fatal("Node signed without allow-unsigned-executable-memory did not crash, but AO_REQUIRE_NODE_JIT_REPRO=1 requires the #6621 crash")
 		}

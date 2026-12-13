@@ -69,8 +69,9 @@ var (
 // Only settled choices are kept: an inconclusive smoke test (a timeout, a
 // Node that could not start) or a failed repair is retried on the next start.
 var (
-	jitNodesMu sync.Mutex
-	jitNodes   = map[string]string{}
+	jitNodesMu   sync.Mutex
+	jitNodes     = map[string]string{}
+	jitCheckDone chan struct{}
 )
 
 // jitCapableNode returns the Node executable the adapter should run in place
@@ -79,20 +80,45 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
 		return node, nil
 	}
-	jitNodesMu.Lock()
-	defer jitNodesMu.Unlock()
-	if cached, ok := jitNodes[node]; ok {
-		return cached, nil
+	for {
+		jitNodesMu.Lock()
+		if cached, ok := jitNodes[node]; ok {
+			jitNodesMu.Unlock()
+			return cached, nil
+		}
+		running := jitCheckDone
+		if running == nil {
+			done := make(chan struct{})
+			jitCheckDone = done
+			jitNodesMu.Unlock()
+			return runJITCheck(ctx, node, done)
+		}
+		jitNodesMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-running:
+		}
 	}
+}
+
+func runJITCheck(ctx context.Context, node string, done chan struct{}) (string, error) {
+	defer func() {
+		jitNodesMu.Lock()
+		jitCheckDone = nil
+		jitNodesMu.Unlock()
+		close(done)
+	}()
 	resolved, settled, err := resolveJITCapableNode(ctx, node)
 	if err == nil && settled {
+		jitNodesMu.Lock()
 		jitNodes[node] = resolved
+		jitNodesMu.Unlock()
 	}
 	return resolved, err
 }
 
-// WarmIntelNode settles the Intel Mac Node check at daemon start, so the first
-// Chat start does not wait for the smoke test or the re-signed copy.
+// WarmIntelNode runs the Intel Mac Node check before the first Chat start needs it.
 func WarmIntelNode(ctx context.Context, log *slog.Logger) {
 	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
 		return

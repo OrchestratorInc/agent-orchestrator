@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const crashingNodeScript = "#!/bin/sh\necho '# Fatal error in , line 0' >&2\necho '# Check failed: 12 == (*__error()).' >&2\nexit 133\n"
@@ -262,5 +264,50 @@ func TestWarmIntelNodeSettlesTheCheckBeforeChatStarts(t *testing.T) {
 	}
 	if !strings.HasPrefix(launch.command, root+string(filepath.Separator)) || smokes != 0 || *calls != 1 {
 		t.Fatalf("first Chat start = %q after %d smoke tests and %d codesign calls; want the warmed copy under %q with no new work", launch.command, smokes, *calls, root)
+	}
+}
+
+func TestJITCapableNodeCanceledWaiterLeavesTheRunningCheck(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	started, release := make(chan struct{}), make(chan struct{})
+	var hold, releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	runNodeSmoke = func(ctx context.Context, node string) (int, string, error) {
+		hold.Do(func() { close(started); <-release })
+		return oldSmoke(ctx, node)
+	}
+	node := writeFakeNode(t, crashingNodeScript)
+	warm := make(chan error, 1)
+	go func() {
+		_, err := jitCapableNode(context.Background(), node)
+		warm <- err
+	}()
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := jitCapableNode(ctx, node)
+		waiter <- err
+	}()
+	cancel()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled Chat start = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled Chat start still waits for the running check")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	if err := <-warm; err != nil {
+		t.Fatalf("running check: %v", err)
+	}
+	got, err := jitCapableNode(context.Background(), node)
+	if err != nil || got == node || *calls != 1 {
+		t.Fatalf("after the check = %q, %v with %d codesign calls; want the cached copy", got, err, *calls)
 	}
 }
