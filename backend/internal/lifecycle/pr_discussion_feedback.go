@@ -28,7 +28,8 @@ const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply o
 
 // discussionFeedbackNudges queues the PR feedback that is neither a review
 // thread nor a changes-requested review: comment-only reviews with a body and
-// top-level conversation comments. Each is sent once per body, so an edit that
+// top-level conversation comments. Both use "comment:" keys, so a Chat worker
+// gets the delivery-aware relay. Each is sent once per body, so an edit that
 // changes the text is sent again. Bots, feedback from before the session
 // started, AO's reviewer's reviews and the session's own writing are skipped. Locally the worker posts
 // as the PR author with no mark of its own, so the author's conversation
@@ -52,7 +53,7 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 				continue
 			}
 			out = append(out, pendingNudge{
-				key: "review:" + prURL + ":" + review.ID, sig: "commented:" + feedbackBodySignature(review.Body),
+				key: "comment:" + prURL + ":review:" + review.ID, sig: "commented:" + feedbackBodySignature(review.Body),
 				msg: formatCommentedReviewMessage(review), maxAttempts: reviewMaxNudge,
 				fb: feedbackFacts{eventAt: review.SubmittedAt},
 			})
