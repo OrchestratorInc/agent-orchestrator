@@ -139,7 +139,7 @@ func TestReleaseDuringShutdownKeepsTheParkedMessages(t *testing.T) {
 	var wakes atomic.Int32
 	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
 		wakes.Add(1)
-		return fmt.Errorf("wake: %w", context.Canceled) // the daemon is shutting down
+		return fmt.Errorf("wake: %w", context.Canceled)
 	})
 	relayParked(t, h, "CI is failing", domain.SCMFeedbackClientIDPrefix+"ci")
 	if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {

@@ -37,16 +37,12 @@ func (s *Service) SetComposerDraft(id domain.SessionID, hasDraft bool) {
 	}
 }
 
-// composerDraft is one standing draft report; gen tells its expiry apart from a
-// later report's.
 type composerDraft struct {
 	gen   uint64
 	timer *time.Timer
 }
 
-// expireComposerDraft clears id's draft when report gen is still the one
-// standing: a report that replaced it while this callback was starting keeps
-// the hold.
+// A newer report (gen) may have replaced this one while its timer fired.
 func (s *Service) expireComposerDraft(id domain.SessionID, gen uint64) {
 	s.draftMu.Lock()
 	if draft, ok := s.drafts[id]; !ok || draft.gen != gen {

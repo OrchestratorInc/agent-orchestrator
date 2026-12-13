@@ -9,7 +9,6 @@ export const COMPOSER_DRAFT_REPEAT_MS = 30_000;
 // failed report does not hold up the next.
 const reports = new Map<string, Promise<unknown>>();
 
-/** A report that has not settled by then is dropped, so it cannot hold up the next. */
 export const COMPOSER_DRAFT_REPORT_TIMEOUT_MS = 10_000;
 
 // A hint only: a report that cannot be made must never disturb the composer.
