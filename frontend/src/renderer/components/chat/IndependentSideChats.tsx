@@ -657,7 +657,7 @@ export function useIndependentSideChats(
 			if (!load.ready && draftLoads.current.get(sideId) === load) draftLoads.current.delete(sideId);
 		});
 		return load.promise;
-	}, [sessionId, operationCurrent, setDrafts, clearSideError]);
+	}, [sessionId, operationCurrent, setDrafts, clearSideError, backend]);
 	// Capture local choices at Send, then fill in saved context when hydration ends.
 	// Changes made during the wait belong to the next draft, not this submission.
 	const loadSubmissionDraft = useCallback(async (sideId: string) => {
@@ -701,7 +701,7 @@ export function useIndependentSideChats(
 			// The daemon already owns this message. A failed local save must never resend it.
 			if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "draft-save" });
 		}
-	}, [sessionId, operationCurrent, setDrafts, clearSideError, setSideError, acceptedDeliveries]);
+	}, [sessionId, operationCurrent, setDrafts, clearSideError, setSideError, acceptedDeliveries, backend]);
 	useEffect(() => {
 		creationScope.active = true;
 		closeInvocations.current.clear();
@@ -1108,7 +1108,7 @@ export function useIndependentSideChats(
 				if (owned()) setPending(creationScope.pending.size > 0);
 			}
 		},
-		[sessionId, enabled, canCreate, creationScope, loadDraft],
+		[sessionId, enabled, canCreate, creationScope, loadDraft, backend],
 	);
 
 	const updateDraft = useCallback((sideId: string, text: string) => {
@@ -1148,7 +1148,7 @@ export function useIndependentSideChats(
 				await backend.capture();
 			} catch (cause) { if (available()) throw cause; }
 		},
-		[sessionId, operationCurrent, loadDraft],
+		[sessionId, operationCurrent, loadDraft, backend],
 	);
 
 	const addReference = useCallback(async (sideId: string, excerpt: ChatDraftExcerptReference) => {
@@ -1168,7 +1168,7 @@ export function useIndependentSideChats(
 			if (requestError) throw requestError;
 			setFocusKey(key => key + 1);
 		} catch (cause) { if (available()) throw cause; }
-	}, [sessionId, operationCurrent, loadDraft]);
+	}, [sessionId, operationCurrent, loadDraft, backend]);
 
 	// Uploads still staging per side; a send waits for them so pasted files join the question.
 	const stagingRef = useRef(new Map<string, Set<Promise<boolean>>>());
@@ -1261,7 +1261,7 @@ export function useIndependentSideChats(
 			)
 				save();
 		};
-	}, [sessionId, activeId, drafts, sendingRevision, closeRevision, operationCurrent, clearSideError]);
+	}, [sessionId, activeId, drafts, sendingRevision, closeRevision, operationCurrent, clearSideError, backend]);
 
 	const cancelHandoff = useCallback(async (sideId: string) => {
 		const pending = draftsRef.current[sideId]?.pendingCommand;
@@ -1300,7 +1300,7 @@ export function useIndependentSideChats(
 			if (sendingRef.current.get(sideId) === token) sendingRef.current.delete(sideId);
 			setSendingRevision(version => version + 1);
 		}
-	}, [sessionId]);
+	}, [sessionId, backend]);
 
 	const send = useCallback(
 		async (
