@@ -2660,9 +2660,9 @@ describe("SessionsBoard graph view", () => {
 		const chart = within(graph).getByRole("list", { name: "Graph" });
 		await userEvent.click(within(graph).getByRole("button", { name: "Zoom in" }));
 		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
-		expect(chart.style.zoom).toBe("1.1");
+		expect(chart.style.getPropertyValue("--graph-zoom")).toBe("1.1");
 		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
-		expect(chart.style.zoom).toBe("1");
+		expect(chart.style.getPropertyValue("--graph-zoom")).toBe("1");
 		fireEvent.wheel(chart.parentElement!, { deltaY: -100, metaKey: true });
 		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
 		fireEvent.wheel(chart.parentElement!, { deltaY: -100 });
@@ -2702,9 +2702,9 @@ describe("SessionsBoard graph view", () => {
 		expect(within(gantt).getByText("+120")).toBeInTheDocument();
 		expect(within(gantt).getByText("−30")).toBeInTheDocument();
 		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
-		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.width);
+		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.getPropertyValue("--gantt-card-width"));
 		// The child sits a level in, and its 150 changed lines make it the widest card.
-		expect(row("s-child").style.paddingInlineStart).toBe("24px");
+		expect(row("s-child").style.getPropertyValue("--gantt-indent")).toBe("24px");
 		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
 		// Sizes come from the cached PR facts: nothing is diffed per card.
 		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
