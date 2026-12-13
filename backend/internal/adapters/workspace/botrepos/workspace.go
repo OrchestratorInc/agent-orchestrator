@@ -454,7 +454,7 @@ func (w *Workspace) DestroyBot(ctx context.Context, bot string) ([]Kept, error) 
 // removeWorktree unregisters a worktree from its repo and deletes it. A
 // worktree whose repo is gone is deleted from disk all the same.
 func (w *Workspace) removeWorktree(ctx context.Context, dir string, force bool) error {
-	repo, err := w.repoOf(ctx, dir)
+	common, err := w.commonDir(ctx, dir)
 	if err != nil {
 		// The repo it came from is gone; there is nothing to unregister.
 		if !force {
@@ -471,29 +471,20 @@ func (w *Workspace) removeWorktree(ctx context.Context, dir string, force bool) 
 			return errors.Errorf("%s: %w", dir, ErrDirty)
 		}
 	}
-	args := []string{"worktree", "remove", dir}
+	args := []string{"--git-dir=.", "worktree", "remove"}
 	if force {
-		args = []string{"worktree", "remove", "--force", "--force", dir}
+		args = append(args, "--force", "--force")
 	}
-	if _, err := w.run(ctx, repo, args...); err != nil {
+	if _, err := w.run(ctx, common, append(args, dir)...); err != nil {
 		if !force {
 			return err
 		}
 		if rmErr := os.RemoveAll(dir); rmErr != nil {
 			return errors.Join(err, rmErr)
 		}
-		_, _ = w.run(ctx, repo, "worktree", "prune")
+		_, _ = w.run(ctx, common, "--git-dir=.", "worktree", "prune")
 	}
 	return nil
-}
-
-// repoOf is the main checkout a worktree belongs to.
-func (w *Workspace) repoOf(ctx context.Context, dir string) (string, error) {
-	common, err := w.commonDir(ctx, dir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Dir(common), nil
 }
 
 // commonDir is the git directory a checkout shares with every worktree of the

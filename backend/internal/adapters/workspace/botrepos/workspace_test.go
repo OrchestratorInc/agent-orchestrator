@@ -192,8 +192,19 @@ func TestDestroyKeepsUncommittedWorkUnlessForced(t *testing.T) {
 }
 
 func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
+	t.Run("standard", func(t *testing.T) {
+		testDestroyBot(t, newRepo(t, "web"))
+	})
+	t.Run("separate git directory", func(t *testing.T) {
+		web := newRepo(t, "web")
+		git(t, web, "init", "--separate-git-dir", filepath.Join(t.TempDir(), "metadata"))
+		testDestroyBot(t, web)
+	})
+}
+
+func testDestroyBot(t *testing.T, web string) {
+	t.Helper()
 	ctx := context.Background()
-	web := newRepo(t, "web")
 	w := New(filepath.Join(t.TempDir(), "bots"))
 	home, _ := w.SessionDir("bot-1", "home")
 	worker, _ := w.SessionDir("bot-1", "s-1")
