@@ -136,12 +136,12 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	}, [mainSummaryQuery.data, repository, activeRepository, session.id, setRepository]);
 	// The tree shows the worktree, so another branch or a PR is only reviewed.
 	const showChanges = storedShowChanges || viewing;
-	// Files read before stay on screen while paused; a shown summary, folder or search with none wakes the session.
-	const [treeWaitingFor, setTreeWaitingFor] = useState("");
-	const onTreeNeedsData = useCallback(() => setTreeWaitingFor(session.id), [session.id]);
+	// Files read before stay on screen while paused; a shown summary, diff, folder or search with none wakes the session.
+	const [viewWaitingFor, setViewWaitingFor] = useState("");
+	const onViewNeedsData = useCallback(() => setViewWaitingFor(session.id), [session.id]);
 	const paused = cloudLifecycleStage(session) === "paused";
-	if (!paused && treeWaitingFor) setTreeWaitingFor("");
-	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || (!showChanges && treeWaitingFor === session.id));
+	if (!paused && viewWaitingFor) setViewWaitingFor("");
+	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || viewWaitingFor === session.id);
 	const wokeForFilesRef = useRef("");
 	const shownSessionRef = useRef(session.id);
 	shownSessionRef.current = session.id;
@@ -208,8 +208,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 					{summaryPollingStopped ? <span className="mt-1 block" data-testid="cloud-review-polling-stopped">{t("files.reviewPollingStopped")}</span> : null}
 				</PanelMessage>
 			) : showChanges ? (
-				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
-			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onNeedsData={onTreeNeedsData} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
+				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onNeedsData={onViewNeedsData} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
+			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onNeedsData={onViewNeedsData} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
 		</section>
 	);
 }

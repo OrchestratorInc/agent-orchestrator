@@ -308,12 +308,28 @@ describe("CloudWorkspaceExplorer", () => {
 		view.unmount();
 
 		resumeSession.mockClear();
-		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], mixedReview());
+		const clean = mixedReview();
+		clean.files = [];
+		clean.sections = { unstaged: [], staged: [], untracked: [], committed: [] };
+		clean.commits = [];
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], clean);
 		const cached = render(explorer(true));
 		await act(async () => { await Promise.resolve(); });
 		expect(resumeSession).not.toHaveBeenCalled();
 		act(() => useUiStore.getState().setCloudReviewUi(session.id, "", { showChanges: false }));
 		cached.rerender(explorer(true));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
+	it("wakes a paused session for changed files whose diffs it has not read", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], mixedReview());
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
 		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
 	});
 
