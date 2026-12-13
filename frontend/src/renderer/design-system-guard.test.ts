@@ -28,7 +28,12 @@ interface Rule {
 	name: string;
 	pattern: RegExp;
 	fix: string;
+	/** Files the rule does not apply to. */
+	skip?: RegExp;
 }
+
+/** Hash-picked identity palettes: a project's tile, a commenter's dot, a build channel's dot. Their hues are the data, not a state. */
+const CATEGORICAL_PALETTES = /[\\/](?:ProjectIcon|ArtifactCommentsPanel|BuildInfoTooltip)\.tsx$/;
 
 const RULES: Rule[] = [
 	{
@@ -61,6 +66,12 @@ const RULES: Rule[] = [
 		pattern: /(?<![\w-])cursor-(?:pointer|not-allowed)(?![\w-])/g,
 		fix: "Desktop controls keep the default arrow cursor (including disabled controls). Real a[href] links get pointer from styles.css.",
 	},
+	{
+		name: "raw palette colour",
+		pattern: /(?<![\w-])(?:text|bg|border(?:-[xytblrse])?|ring|fill|stroke|from|via|to|outline|decoration|shadow|divide|placeholder|caret|accent)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d{2,3}(?![\w-])/g,
+		fix: "Colour is semantic: text-success, text-warning, text-caution, text-destructive, a text-status-* tone, or another declared theme colour. A hash-picked identity palette is listed in CATEGORICAL_PALETTES.",
+		skip: CATEGORICAL_PALETTES,
+	},
 ];
 
 /** Modules whose named exports are icons. */
@@ -90,8 +101,8 @@ function lineOf(source: string, index: number): number {
 	return line;
 }
 
-function classViolations(source: string): { rule: Rule; match: string; index: number }[] {
-	return RULES.flatMap((rule) => [...source.matchAll(rule.pattern)].map((match) => ({ rule, match: match[0], index: match.index ?? 0 })));
+function classViolations(source: string, file = ""): { rule: Rule; match: string; index: number }[] {
+	return RULES.filter((rule) => !rule.skip?.test(file)).flatMap((rule) => [...source.matchAll(rule.pattern)].map((match) => ({ rule, match: match[0], index: match.index ?? 0 })));
 }
 
 /** The names this file imports from an icon module. */
@@ -269,7 +280,7 @@ function scan(): string[] {
 		const source = readFileSync(file, "utf8");
 		const where = (index: number) => `${path.relative(root, file)}:${lineOf(source, index)}`;
 		return [
-			...classViolations(source).map(({ rule, match, index }) => `${where(index)}  ${match}  (${rule.name}) ${rule.fix}`),
+			...classViolations(source, file).map(({ rule, match, index }) => `${where(index)}  ${match}  (${rule.name}) ${rule.fix}`),
 			...iconViolations(source).map(({ match, index }) => `${where(index)}  ${match}  (icon size) ${ICON_FIX}`),
 			...(ROOTS.some((scanRoot) => SHARED_UI.test(path.relative(scanRoot, file))) ? [] : modalViolations(source, file)).map(({ name, match, index, fix }) => `${where(index)}  ${match}  (${name}) ${fix}`),
 		];
@@ -332,6 +343,10 @@ describe("design system guard", () => {
 		expect(flagged(`[&_svg]:size-${"4"}`)).toEqual(["icon size literal"]);
 		expect(flagged(`[&>svg]:size-${"[13px]"}`)).toEqual(["icon size literal"]);
 		expect(flagged(`cursor-${"pointer"} disabled:cursor-${"not-allowed"}`)).toEqual(["web cursor on control", "web cursor on control"]);
+		// Raw palette colours are caught in a class string or in a constant that holds one.
+		expect(flagged(`text-orange-${"300"} hover:bg-emerald-${"500"}/25`)).toEqual(["raw palette colour", "raw palette colour"]);
+		expect(flagged(`const DOT = { done: "bg-zinc-${"800"}" };`)).toEqual(["raw palette colour"]);
+		expect(flagged(`border-l-amber-${"500"}/60`)).toEqual(["raw palette colour"]);
 	});
 
 	it("leaves the allowed forms alone", () => {
@@ -343,6 +358,9 @@ describe("design system guard", () => {
 		// A plain box (a switch thumb, a dot) may be any size; only icons are held to the scale.
 		expect(flagged("size-3.5 size-3 size-4")).toEqual([]);
 		expect(flagged("cursor-default cursor-text cursor-grab cursor-grabbing cursor-col-resize cursor-crosshair")).toEqual([]);
+		expect(flagged("text-success bg-warning/15 border-caution/60 text-status-ready text-markdown-code")).toEqual([]);
+		// A categorical palette file keeps its hues.
+		expect(classViolations(`"bg-sky-${"400"}/20"`, "/a/components/ProjectIcon.tsx")).toEqual([]);
 	});
 
 	it("checks the size on an icon component, however its tag is written", () => {

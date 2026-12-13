@@ -6,6 +6,7 @@ import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
+import { markCloudTried } from "../lib/cloud-tried";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
@@ -438,6 +439,9 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Opens the sidebar's clone flow for another computer with the repository filled in. */
+	cloneElsewhereRequest: { hostId: string; remoteUrl: string; nonce: number } | null;
+	requestCloneElsewhere: (hostId: string, remoteUrl: string) => void;
 	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
 	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
@@ -878,6 +882,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	cloneElsewhereRequest: null,
+	requestCloneElsewhere: (hostId, remoteUrl) =>
+		set((state) => ({ cloneElsewhereRequest: { hostId, remoteUrl, nonce: Math.max(state.cloneElsewhereRequest?.nonce ?? 0, state.createCloudProjectNonce) + 1 } })),
 	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	folderDropHandledNonce: 0,
@@ -1090,7 +1097,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
-	openMoveSession: (session) => set({ moveSessionTarget: session }),
+	openMoveSession: (session) => {
+		// Any move, from any surface, counts as trying Cloud on this project.
+		markCloudTried(session.workspaceId);
+		set({ moveSessionTarget: session });
+	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
@@ -1693,7 +1704,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
-	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: Math.max(state.createCloudProjectNonce, state.cloneElsewhereRequest?.nonce ?? 0) + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({
 			folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 },
