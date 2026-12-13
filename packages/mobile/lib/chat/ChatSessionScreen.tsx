@@ -104,6 +104,7 @@ import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { failedSendBanner } from "./pendingSend";
+import { ULTRACODE_HARNESS } from "./ultracode";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -415,6 +416,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						// The mode picked for it; none keeps the chat's (desktop's switchRequest).
 						permissionMode: pendingSwitch.approvalMode,
 						...(resume ? { resumeTurnId: resume.turnId } : {}),
+						...(pendingSwitch.harness === ULTRACODE_HARNESS && pendingSwitch.ultracode ? { ultracode: true } : {}),
 					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
 					typed,

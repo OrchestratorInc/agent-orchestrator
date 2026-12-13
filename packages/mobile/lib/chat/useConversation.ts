@@ -1036,12 +1036,19 @@ export function useMobileConversation(
 		async (id: string) => {
 			const pending = pendingSends.find((item) => item.id === id);
 			if (pending) {
+				const key = pendingKey;
+				const stillHere = sameVisit();
 				await deliver(pending);
-				// A switch's Ultracode, as its send asked for it (the prefix the composer added).
-				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: pending.typedDraft !== undefined } : {}) });
+				try {
+					stillHere();
+				} catch {
+					if (key) await clearPendingSend(key, id);
+					return;
+				}
+				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		},
-		[pendingSends, deliver],
+		[pendingSends, deliver, pendingKey, sameVisit],
 	);
 
 	const discardSend = useCallback(async (id: string) => {
