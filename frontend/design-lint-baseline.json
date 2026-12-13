@@ -101,7 +101,7 @@
 		"src/renderer/components/SharedArtifactFrame.tsx": 2,
 		"src/renderer/components/SharedArtifactThumbnail.tsx": 1,
 		"src/renderer/components/SharedProjectPanel.tsx": 2,
-		"src/renderer/components/Sidebar.tsx": 47,
+		"src/renderer/components/Sidebar.tsx": 46,
 		"src/renderer/components/SidebarHarnessUpdate.tsx": 4,
 		"src/renderer/components/SidebarUpdate.tsx": 9,
 		"src/renderer/components/SidebarV2.tsx": 42,
