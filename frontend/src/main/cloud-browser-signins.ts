@@ -303,11 +303,13 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		clear(input: unknown): Promise<CloudSigninsSaved> {
 			return inOrder(() => save(input));
 		},
-		async status(input: unknown): Promise<CloudSigninsStatus> {
+		status(input: unknown): Promise<CloudSigninsStatus> {
 			const { orgId, projectId } = target(input);
-			const { response, answer } = await write(orgId, projectId, undefined, "GET");
-			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
-			return { keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null };
+			return inOrder(async () => {
+				const { response, answer } = await write(orgId, projectId, undefined, "GET");
+				if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+				return { keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null };
+			});
 		},
 		async keep(input: unknown): Promise<CloudSigninsKept> {
 			const { orgId, projectId } = target(input);

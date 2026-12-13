@@ -132,7 +132,7 @@ describe("browser sign-ins for Cloud", () => {
 		expect(sent.at(-1)).toEqual({ keep: true });
 	});
 
-	it("sends a Clear only after a pending keep change has been answered", async () => {
+	it("sends a Clear, and reads keeping, only after a pending keep change has been answered", async () => {
 		const order: string[] = [];
 		let answerKeep: () => void = () => undefined;
 		const ordered = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -143,18 +143,20 @@ describe("browser sign-ins for Cloud", () => {
 				order.push("keep answered");
 				return Response.json({ keepFromSessions: true, sessions: [] });
 			}
-			return Response.json({ sites: 0, cookies: 0, sessions: [] });
+			return Response.json({ sites: 0, cookies: 0, keepFromSessions: order.includes("keep answered"), sessions: [] });
 		}) as unknown as typeof fetch;
 		const signins = createCloudSignins(deps({ fetch: ordered }).value);
 
 		const kept = signins.keep({ orgId: "o", projectId: "p", keep: true });
+		const read = signins.status({ orgId: "o", projectId: "p" });
 		const cleared = signins.clear({ orgId: "o", projectId: "p" });
 		await vi.waitFor(() => expect(order).toContain("PUT /browser-signins/keep"));
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(order).toEqual(["PUT /browser-signins/keep"]);
 		answerKeep();
 		await Promise.all([kept, cleared]);
-		expect(order).toEqual(["PUT /browser-signins/keep", "keep answered", "DELETE /browser-signins"]);
+		await expect(read).resolves.toEqual({ keepFromSessions: true });
+		expect(order).toEqual(["PUT /browser-signins/keep", "keep answered", "GET /browser-signins", "DELETE /browser-signins"]);
 	});
 
 	it("falls back to plain cookies when an older Cloud refuses site data or partitioned cookies, and says which", async () => {
