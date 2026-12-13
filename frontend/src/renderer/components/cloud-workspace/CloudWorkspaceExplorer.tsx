@@ -69,8 +69,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const [restartFailure, setRestartFailure] = useState<{ sessionId: string; message: string }>();
 	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
 	const paused = cloudLifecycleStage(session) === "paused";
-	const restartError = restartFailure?.sessionId === session.id ? restartFailure.message
-		: paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
+	const wakeError = paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
+	const restartError = restartFailure?.sessionId === session.id ? restartFailure.message : wakeError;
 	// One start at a time: Retry waits while this session's resume or retry is in flight.
 	const restarting = useCloudSessionStartRequestInFlight(orgId, session.id);
 	// A failed startup is retried, as the session's own failure card does: a
@@ -211,6 +211,10 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 					const selected = value === activeRepository;
 					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-caption" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
 				})}
+			</div> : null}
+			{wakeError && summaryQuery.data ? <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground" role="alert">
+				<p className="min-w-0 flex-1">{wakeError}</p>
+				<RetryButton disabled={restarting} onClick={restart} />
 			</div> : null}
 			{!enabled || (summaryQuery.isPending && !workerGone && !restartError) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
 				<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>{restartError ?? startupProblem?.message ?? t("inspector.filesUnavailable")}</PanelMessage>
