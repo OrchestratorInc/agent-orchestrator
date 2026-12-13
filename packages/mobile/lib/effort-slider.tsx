@@ -114,8 +114,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const shown = useRef(Math.max(index, 0));
 	const midDrag = useRef(false);
 
-	// Levels changed under the finger (a model change mid-drag): the level it was on
-	// stays shown and saved where it moved to; gone, the drag ends without saving.
+	// Levels changed mid-drag: keep the level under the finger, or end the drag unsaved if it is gone.
 	const abandoned = useRef(false);
 	const lastKeys = useRef(keys);
 	useEffect(() => {
