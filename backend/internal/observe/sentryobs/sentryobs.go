@@ -298,6 +298,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PANE_COMMAND_TIMEOUT":                {},
 	"PANE_LAYOUT_INVALID":                 {},
 	"PR_OPERATION_FAILED":                 {},
+	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},

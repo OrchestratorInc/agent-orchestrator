@@ -539,6 +539,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error(`No fake remote for ${url}`);
 					},
 					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
 					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
@@ -1626,6 +1627,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error(`No fake remote for ${url}`);
 					},
 					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
 					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
