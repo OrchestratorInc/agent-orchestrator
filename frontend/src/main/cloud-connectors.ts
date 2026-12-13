@@ -146,12 +146,23 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		const body = await exported();
 		const hash = hashOf(body);
 		let changed = false;
+		const failed: unknown[] = [];
 		for (const target of targets) {
 			if (sent.get(target.id) === hash) continue;
-			if (started !== generation) return changed;
-			await call(target, "PUT", body);
-			sent.set(target.id, hash);
-			changed = true;
+			if (started !== generation) break;
+			try {
+				await call(target, "PUT", body);
+				sent.set(target.id, hash);
+				changed = true;
+			} catch (error) {
+				// Another account's token must not reach the remaining orgs; any other org's failure is its own.
+				if (error instanceof AoError && error.code === "CLOUD_ACCOUNT_CHANGED") throw error;
+				failed.push(error);
+			}
+		}
+		if (failed.length === 1) throw failed[0];
+		if (failed.length > 1) {
+			throw new AoError("CLOUD_CONNECTORS_PARTIAL", `Connectors could not be sent to ${failed.length} Orchestrator Cloud workspaces; they are retried on the next change or in 10 minutes.`);
 		}
 		return changed;
 	};

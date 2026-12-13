@@ -10,7 +10,7 @@ import { createCloudConnectors, registerCloudConnectorsIpc } from "./cloud-conne
 const ORG = "11111111-1111-4111-8111-111111111111";
 const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 
-function setup(options: { stateFile?: string; exported?: unknown[] } = {}) {
+function setup(options: { stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean } = {}) {
 	const calls: Array<{ method: string; url: string; body?: string; token?: string }> = [];
 	let current = options.exported ?? [{ key: "docs", name: "Docs", transport: "http", url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer s" } }];
 	let user = "user-a";
@@ -23,6 +23,7 @@ function setup(options: { stateFile?: string; exported?: unknown[] } = {}) {
 			return Response.json({ connectors: snapshot });
 		}
 		calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined, token: (init?.headers as Record<string, string>).authorization });
+		if (init?.method === "PUT" && options.refuse?.(url)) return Response.json({ message: "refused" }, { status: 500 });
 		return Response.json({ saved: init?.method === "PUT", connectors: [] });
 	});
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
@@ -121,6 +122,21 @@ describe("cloud connectors", () => {
 		expect(await first).toBe(true);
 		expect(await second).toBe(true);
 		expect(JSON.parse(calls.at(-1)?.body ?? "{}").connectors[0].key).toBe("late");
+	});
+
+	it("sends to the other orgs when one org refuses, and retries only that one", async () => {
+		let refuseA = false;
+		const { connectors, calls, change } = setup({ refuse: (url) => refuseA && url.includes(ORG) });
+		await connectors.sync(ORG);
+		await connectors.sync(OTHER_ORG);
+		refuseA = true;
+		change([]);
+		await expect(connectors.resync()).rejects.toThrow(/refused/);
+		const puts = () => calls.filter((call) => call.method === "PUT").map((call) => (call.url.includes(ORG) ? "A" : "B"));
+		expect(puts()).toEqual(["A", "B", "A", "B"]);
+		refuseA = false;
+		expect(await connectors.resync()).toBe(true);
+		expect(puts()).toEqual(["A", "B", "A", "B", "A"]);
 	});
 
 	it("refuses a sender outside the app window", async () => {
