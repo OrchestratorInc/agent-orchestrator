@@ -2309,6 +2309,10 @@ const ProjectItem = memo(function ProjectItem({
 	// A shared project shows its ⋯ menu (the same rows as its right-click
 	// menu) only when it can be left.
 	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
+	// The Detailed Sessions density keeps a project's orchestrator and ⋯ menu
+	// shown at rest; Compact keeps them for hover.
+	const detailedDensity = useSidebarViewStore((state) => state.density === "detailed");
+	const projectActionsVisible = detailedDensity && (showOrchestratorAction || showMenuAction);
 
 
 	return (
@@ -2458,12 +2462,16 @@ const ProjectItem = memo(function ProjectItem({
 									)}
 								</SidebarMenuButton>
 								<SidebarGroupHeader
-									// Reserved only while the actions show: at rest the name has the whole row.
-									actionsReserveClassName={isPinned
+									// Detailed keeps the actions shown, so the name always stops short of them;
+									// otherwise the room is reserved only while they show.
+									actionsReserveClassName={projectActionsVisible
+										? isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions"
+										: isPinned
 										? "group-hover/group-header:pr-sidebar-project-header-actions-pinned group-focus-within/group-header:pr-sidebar-project-header-actions-pinned [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions-pinned"
 										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
+									actionsVisible={projectActionsVisible}
 									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
 									count={sessions.length}
@@ -2940,6 +2948,7 @@ function SidebarGroupHeader({
 	children,
 	actionsReserveClassName = "pr-1",
 	actionsDisabled = false,
+	actionsVisible = false,
 	buttonClassName,
 	className,
 	...rest
@@ -2960,6 +2969,8 @@ function SidebarGroupHeader({
 	/** Room the name stops short of while the actions show (hover, focus, open menu). */
 	actionsReserveClassName?: string;
 	actionsDisabled?: boolean;
+	/** Keep the actions shown at rest, not only on hover, focus or an open menu. */
+	actionsVisible?: boolean;
 	buttonClassName?: string;
 	className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "children">) {
@@ -2995,11 +3006,12 @@ function SidebarGroupHeader({
 						ROW_ACTIONS_CLASS,
 						// Label-sized buttons: 20px, 14px icons.
 						"[&_button]:size-5! [&_svg]:size-icon-sm!",
-						// Shown only while the row is hovered, focused or has its menu open.
-						"opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
+						// Unless kept visible, shown only while the row is hovered, focused or has its menu open.
+						!actionsVisible && "opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
 						actionsDisabled && "pointer-events-none",
 					)}
 					data-project-actions=""
+					data-project-actions-visible={actionsVisible ? "" : undefined}
 					draggable={false}
 					onClick={(event) => event.stopPropagation()}
 					onPointerDown={(event) => event.stopPropagation()}
