@@ -197,6 +197,23 @@ describe("AO Cloud updates on the Cloud view", () => {
 		expect(within(card).getByRole("button", { name: "Retry update" })).toBeInTheDocument();
 	});
 
+	it("keeps a failed return to the AO-tested version apart from an update", async () => {
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.167.0", tested: "0.165.0", latest: "0.168.0", editable: true })] }, {
+			resetVersion: vi.fn(async () => ({ error: "Couldn't switch Cloud back to the AO-tested version." })),
+		});
+		await renderCloudView();
+		const card = cloudInstallation(await openHarness("codex"));
+		await userEvent.click(within(card).getByRole("button", { name: "Details" }));
+		await userEvent.click(within(card).getByRole("button", { name: "Use AO-tested version" }));
+		expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn't switch Cloud back to the AO-tested version.");
+		expect(within(card).getByRole("button", { name: "Update" })).toBeInTheDocument();
+		expect(within(card).queryByRole("button", { name: "Retry update" })).toBeNull();
+		expect(card).not.toHaveTextContent("Update failed");
+		await userEvent.click(within(card).getByRole("button", { name: "Use AO-tested version" }));
+		await waitFor(() => expect(cloud.value!.resetVersion).toHaveBeenCalledTimes(2));
+		expect(cloud.value!.startUpdate).not.toHaveBeenCalled();
+	});
+
 	it("shows a member Cloud's version read-only, with no update to make", async () => {
 		cloud.value = cloudHarnessVersions({ editable: false, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: false })] });
 		await renderCloudView();

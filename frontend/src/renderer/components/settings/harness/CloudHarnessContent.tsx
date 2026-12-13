@@ -21,7 +21,7 @@ import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginP
 import { SettingsRow } from "../SettingsRow";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 import { CloudEndpointModels, CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
-import { CloudHarnessInstallation, cloudNeedsAttention, type HarnessCloudState } from "./CloudHarnessInstallation";
+import { CloudHarnessInstallation, cloudNeedsAttention, type CloudHarnessAction, type HarnessCloudState } from "./CloudHarnessInstallation";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, useWideLayout } from "./harness-ui";
 
@@ -55,7 +55,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const versions = useCloudHarnessVersions();
 	const [cloudPending, setCloudPending] = useState<ReadonlySet<AgentId>>(new Set());
 	const cloudPendingRef = useRef(new Set<AgentId>());
-	const [cloudErrors, setCloudErrors] = useState<Partial<Record<AgentId, string>>>({});
+	const [cloudErrors, setCloudErrors] = useState<Partial<Record<AgentId, { message: string; action: CloudHarnessAction }>>>({});
 	const mountedRef = useRef(true);
 	useEffect(() => {
 		mountedRef.current = true;
@@ -65,16 +65,19 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		details: describeCloudHarness(versions.data, agentId),
 		loading: versions.isPending,
 		pending: cloudPending.has(agentId),
-		error: cloudErrors[agentId],
+		error: cloudErrors[agentId]?.message,
+		failedAction: cloudErrors[agentId]?.action,
 	};
-	const runCloudChange = async (agentId: AgentId, change: (agentId: AgentId) => Promise<{ error?: string }>) => {
+	const runCloudChange = async (agentId: AgentId, action: CloudHarnessAction) => {
+		const change = action === "update" ? versions.startUpdate : versions.resetVersion;
 		if (cloudPendingRef.current.has(agentId)) return;
 		cloudPendingRef.current.add(agentId);
 		setCloudPending(new Set(cloudPendingRef.current));
 		setCloudErrors((current) => ({ ...current, [agentId]: undefined }));
 		try {
 			const result = await change(agentId);
-			if (mountedRef.current && result.error) setCloudErrors((current) => ({ ...current, [agentId]: result.error }));
+			const message = result.error;
+			if (mountedRef.current && message) setCloudErrors((current) => ({ ...current, [agentId]: { message, action } }));
 		} finally {
 			cloudPendingRef.current.delete(agentId);
 			if (mountedRef.current) setCloudPending(new Set(cloudPendingRef.current));
@@ -173,8 +176,8 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const selectedCloud = selected && selectedVersioned ? cloudState(selected) ?? { loading: versions.isPending, pending: false } : undefined;
 	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
 		{selectedCloud ? <CloudHarnessInstallation state={selectedCloud}
-			onUpdate={() => void runCloudChange(agentId, versions.startUpdate)}
-			onReset={() => void runCloudChange(agentId, versions.resetVersion)} /> : null}
+			onUpdate={() => void runCloudChange(agentId, "update")}
+			onReset={() => void runCloudChange(agentId, "reset")} /> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
 		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst endpoint={takesEndpoint(agentId)}
 			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />

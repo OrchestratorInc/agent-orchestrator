@@ -10,11 +10,14 @@ import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot } from "./harness-ui";
 
+export type CloudHarnessAction = "update" | "reset";
+
 export interface HarnessCloudState {
 	details?: CloudHarnessDetails;
 	loading: boolean;
 	pending: boolean;
 	error?: string;
+	failedAction?: CloudHarnessAction;
 }
 
 export function cloudNeedsAttention(cloud?: HarnessCloudState): boolean {
@@ -29,17 +32,18 @@ export function CloudHarnessInstallation({ state, onUpdate, onReset }: {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const detailsId = useId();
-	const { details, pending, error } = state;
+	const { details, pending, error, failedAction } = state;
+	const updateFailed = failedAction === "update";
 	const job = details?.entry.job;
 	const jobOutput = job?.output ? stripAnsi(job.output).trim() : "";
-	const failed = !pending && Boolean(details?.editable && (details.failed || error));
+	const failed = !pending && Boolean(details?.editable && (details.failed || (error && updateFailed)));
 	const upToDate = Boolean(details && !details.updateExists && !failed && !pending);
 	const open = expanded;
 	const action = pending ? <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled>
 			<LoaderCircle className="animate-spin" aria-hidden="true" />{t("settings.harness.updating")}
 		</Button></span>
 		: details?.actionable ? <Button type="button" data-harness-primary-action="" size="default" className="min-w-20" onClick={onUpdate}>
-			{t(error ? "settings.harness.retryUpdate" : "settings.harness.update")}
+			{t(error && updateFailed ? "settings.harness.retryUpdate" : "settings.harness.update")}
 		</Button>
 		: null;
 	return <HarnessDetailGroup title={t("settings.harness.installation")}>
