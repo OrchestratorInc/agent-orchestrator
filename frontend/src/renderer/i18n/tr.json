@@ -5095,6 +5095,7 @@
 	"sideChat.retryDelivery": "İletimi yeniden dene",
 	"sideChat.sideChatIsUnavailable": "Yan sohbet kullanılamıyor",
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
+	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "Yan sohbet başlatılıyor…",
 	"sideChat.openingSideChat": "Yan sohbet açılıyor…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Taslağınız bu konuşmada kalır. Yeniden yüklemeyi deneyin veya bağlantı otomatik olarak yeniden denenirken ana sohbete dönün.",

@@ -300,11 +300,18 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 			}
 			return { data: { contentJson } };
 		},
-		saveDraft: async (sessionId, sideId, contentJson, isCurrent = () => true) => {
+		saveDraft: async (sessionId, sideId, contentJson, isCurrent = () => true, durable = false) => {
 			if (!isCurrent()) return {};
 			const key = draftKey(sessionId, sideId);
 			drafts.set(key, contentJson);
-			try { storage?.setItem(key, contentJson); } catch { /* A full store keeps the draft for this launch only. */ }
+			const notSaved = (cause?: unknown) => ({ error: new AoError("CLOUD_SIDE_CHAT_DRAFT_NOT_SAVED", appI18n.t("sideChat.receiptNotSaved"), { cause }) });
+			if (!storage) return durable ? notSaved() : {};
+			try {
+				storage.setItem(key, contentJson);
+			} catch (cause) {
+				// A full store keeps an ordinary draft for this launch only; a receipt must survive a relaunch.
+				if (durable) return notSaved(cause);
+			}
 			return {};
 		},
 		capture: async () => undefined,

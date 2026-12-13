@@ -42,7 +42,11 @@ export interface SideChatBackend {
 	editTurn(sessionId: string, sideId: string, turnId: string, text: string): Promise<SideChatResult<unknown>>;
 	rename(sessionId: string, sideId: string, label: string): Promise<SideChatResult<unknown>>;
 	readDraft(sessionId: string, sideId: string): Promise<SideChatResult<{ contentJson: string }>>;
-	saveDraft(sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean): Promise<SideChatResult<unknown>>;
+	/**
+	 * Saves a side chat draft. With `durable`, the save fails unless the draft
+	 * outlives a relaunch; a send passes it for the receipt it is about to dispatch.
+	 */
+	saveDraft(sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean, durable?: boolean): Promise<SideChatResult<unknown>>;
 	/** Records the launch's side state where it outlives a daemon restart. */
 	capture(): Promise<unknown>;
 	closeState(sessionId: string): Promise<SideCloseState>;

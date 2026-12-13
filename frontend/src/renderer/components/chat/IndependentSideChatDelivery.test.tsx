@@ -370,6 +370,27 @@ describe("side delivery draft ownership", () => {
 		});
 	});
 
+	it("does not dispatch a question whose receipt could not be saved durably", async () => {
+		let storageFull = true;
+		const unsaved = {
+			...daemonSideChatBackend,
+			saveDraft: (sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean, durable?: boolean) =>
+				durable && storageFull ? Promise.resolve({ error: new Error("not saved") }) : daemonSideChatBackend.saveDraft(sessionId, sideId, contentJson, isCurrent),
+		};
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false, true, undefined, undefined, true, undefined, unsaved));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "keep me"));
+		await act(async () => { await hook.result.current.send("side", "keep me"); });
+		expect(post).not.toHaveBeenCalled();
+		expect(hook.result.current.error).toBeDefined();
+		storageFull = false;
+		let retry!: Promise<void>;
+		act(() => { retry = hook.result.current.send("side", ""); });
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.text).toBe("keep me");
+		await act(async () => { accept({}); await retry; });
+	});
+
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));

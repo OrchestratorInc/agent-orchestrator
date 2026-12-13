@@ -106,6 +106,19 @@ describe("cloudSideChatBackend", () => {
 		expect(cp.sendSideChatMessage).not.toHaveBeenCalled();
 	});
 
+	it("fails a durable draft save that only reached memory, and keeps ordinary saves for this launch", async () => {
+		const full = { getItem: vi.fn(() => null), setItem: vi.fn(() => { throw new DOMException("full", "QuotaExceededError"); }), removeItem: vi.fn() };
+		const backend = cloudSideChatBackend({ client: client(), orgId: "org", toMessage, storage: full });
+		expect((await backend.saveDraft("session-1", "side-1", "draft")).error).toBeUndefined();
+		expect((await backend.readDraft("session-1", "side-1")).data?.contentJson).toBe("draft");
+		const receipt = await backend.saveDraft("session-1", "side-1", "receipt", undefined, true);
+		expect((receipt.error as Error).message).toBe("Could not save this question on this device, so it was not sent. Try again.");
+		const memoryOnly = cloudSideChatBackend({ client: client(), orgId: "org", toMessage });
+		expect((await memoryOnly.saveDraft("session-1", "side-1", "receipt", undefined, true)).error).toBeDefined();
+		const kept = cloudSideChatBackend({ client: client(), orgId: "org", toMessage, storage: { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() } });
+		expect((await kept.saveDraft("session-1", "side-1", "receipt", undefined, true)).error).toBeUndefined();
+	});
+
 	it("reads only the events after the last one it holds", async () => {
 		sequence = 0;
 		const first = [event("side_chat.user_message", { sideTurnId: "t1", text: "one" })];

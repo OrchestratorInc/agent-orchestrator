@@ -1358,7 +1358,7 @@ export function useIndependentSideChats(
 					const next = { ...(draftsRef.current[sideId] ?? emptySideChatDraft()), pendingCommand: command };
 					draftsRef.current = { ...draftsRef.current, [sideId]: next };
 					setDrafts((current) => ({ ...current, [sideId]: next }));
-					const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
+					const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available, true);
 					if (saved.error) throw saved.error;
 					await backend.capture();
 				};
@@ -1563,7 +1563,7 @@ export function useIndependentSideChats(
 					[sideId]: { ...(current[sideId] ?? draft), pendingDelivery: frozen },
 				}));
 				// Persist the receipt before dispatch so reconnect can retry the exact request.
-				const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(pending), available);
+				const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(pending), available, true);
 				if (saved.error) throw saved.error;
 				await backend.capture();
 				const settings = await submittedSettings;
