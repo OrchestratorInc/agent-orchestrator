@@ -413,15 +413,16 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 			break
 		}
 	}
-	if trackAuth && (entry.authConfig != config || (!entry.preparingAuth && store != "" && entry.authStore != store)) {
-		entry.authConfig, entry.authStore = config, store
+	storeChanged := trackAuth && !entry.preparingAuth && entry.recordAuthStore(store)
+	if trackAuth && (entry.authConfig != config || storeChanged) {
+		entry.authConfig = config
 		if entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil {
 			entry.invalidate(readinessInvalidateAuthentication)
 		}
 	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
 	auth := entry.snapshot.Authentication
-	if passive && config != "" && store != "" && entry.invalidated == 0 && auth.CheckedAt != nil &&
+	if passive && config != "" && store != "" && entry.storeVerified && entry.invalidated == 0 && auth.CheckedAt != nil &&
 		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
 		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
 		needed &^= readinessInvalidateAuthentication
@@ -781,13 +782,13 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		entry.preparingAuth = true
 		version := entry.authVersion
 		c.mu.Unlock()
-		status, err = plugin.AuthStatusWithStore(ctx, func(store string) {
+		status, err = plugin.AuthStatusWithStore(ctx, func() {
+			store := c.storeFingerprint(ctx)
 			c.mu.Lock()
 			if entry.authVersion == version {
 				entry.storeVerified = store != ""
-				if entry.authStore != store {
+				if entry.recordAuthStore(store) {
 					entry.snapshot.Authentication = uncheckedAuthentication()
-					entry.authStore = store
 				}
 			}
 			entry.preparingAuth = false
@@ -845,6 +846,15 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 		return
 	}
 	entry.invalidate(invalidation)
+}
+
+func (entry *readinessEntry) recordAuthStore(store string) bool {
+	if store == "" {
+		return false
+	}
+	changed := entry.authStore != "" && entry.authStore != store
+	entry.authStore = store
+	return changed
 }
 
 func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {

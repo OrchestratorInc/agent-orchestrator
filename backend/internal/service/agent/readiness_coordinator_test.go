@@ -1707,17 +1707,45 @@ esac
 	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	ensure(ids, domain.AgentReadinessPurposeLaunch)
 	check(13, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
-	write(response, "invalid")
-	svc.readiness.storeFingerprint = func(context.Context) string { return "" }
-	verified, err := svc.Probe(t.Context(), ids[0])
-	if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusUnknown {
-		t.Fatalf("failed verification = %+v, %v", verified, err)
+	probe := func(first, second bool, want ports.AgentAuthStatus) {
+		t.Helper()
+		reads := 0
+		svc.readiness.storeFingerprint = func(ctx context.Context) string {
+			reads++
+			if (reads == 1 && !first) || (reads == 2 && !second) {
+				return ""
+			}
+			return opencodev2.AuthStoreFingerprint(ctx)
+		}
+		verified, err := svc.Probe(t.Context(), ids[0])
+		svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
+		if err != nil || verified.Agent.AuthStatus != want || reads != 2 {
+			t.Fatalf("verification = %+v, %v, reads = %d", verified, err, reads)
+		}
 	}
-	svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
+	write(response, "invalid")
+	probe(false, true, ports.AgentAuthStatusUnknown)
+	ensure(ids, domain.AgentReadinessPurposeDisplay)
 	check(14, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	probe(true, false, ports.AgentAuthStatusUnknown)
+	ensure(ids, domain.AgentReadinessPurposeDisplay)
+	check(15, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	probe(false, false, ports.AgentAuthStatusUnknown)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(16, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	if _, err := db.Exec("INSERT INTO credential VALUES ('new', 1, 2)"); err != nil {
+		t.Fatal(err)
+	}
+	write(response, connected)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(17, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	probe(true, false, ports.AgentAuthStatusAuthorized)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(18, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
 	write(response, "[]")
-	ensure(ids, domain.AgentReadinessPurposeLaunch)
-	check(15, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	now = now.Add(5 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(19, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
 }
 
 func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
