@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	sendSessionMessage: vi.fn(),
 	steerTurn: vi.fn(),
 	listChatModels: vi.fn(),
+	listUserAgentModels: vi.fn(),
 	resumeSession: vi.fn(),
 	acquireComposer: vi.fn(),
 	renewComposer: vi.fn(),
@@ -190,6 +191,26 @@ describe("shared session chat", () => {
 		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void };
 		props.onChooseSettings({ model: "opus", fastMode: true }, "model");
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+	});
+
+	// A share resolved the model as the catalog's default while the turn ran the
+	// session's own (its last message's): Fast reached the owner's turns only.
+	it("shares Fast mode on the model a turn runs when none is picked", async () => {
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "hi", model: "opus" }, createdAt: "2026-10-22T00:00:00Z" },
+		], hasMore: false, nextAfter: 1 });
+		mocks.listUserAgentModels.mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true },
+			{ id: "opus", displayName: "Opus", supportsFast: true },
+		] });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.listUserAgentModels).toHaveBeenCalled());
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { configOptions?: { id: string }[] }).configOptions?.some((option) => option.id === "fast")).toBe(true));
+		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseConfigOption: (id: string, choice: { enabled: boolean }) => void };
+		act(() => props.onChooseConfigOption("fast", { enabled: true }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
 	});
 
 	it("shares the worker's model with the session when it replaces the owner's choice", async () => {

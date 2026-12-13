@@ -1931,12 +1931,13 @@ export function CloudSessionChatSurface({
 	// The models listed now (set below, once read), so a share carries Fast mode
 	// only where the model lists it, as a turn does: a control plane without
 	// Fast mode refuses the field and lists no model with it.
-	const listedModelsRef = useRef<readonly { id: string; default?: boolean; supportsFast?: boolean }[]>([]);
+	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			const listed = listedModelsRef.current;
-			const model = listed.find((item) => item.id === next.model) ?? (next.model ? undefined : listed.find((item) => item.default));
+			// The model a turn on these settings runs, resolved as the send does.
+			const { models: listed, pendingModel: pending } = listedModelsRef.current;
+			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
 		},
 	});
@@ -2114,7 +2115,7 @@ export function CloudSessionChatSurface({
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
-	listedModelsRef.current = listedModels;
+	listedModelsRef.current = { models: listedModels, pendingModel };
 	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
