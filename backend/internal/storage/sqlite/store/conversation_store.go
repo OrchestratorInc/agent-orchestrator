@@ -2701,6 +2701,16 @@ func (s *Store) RecordThreadState(
 	return nil
 }
 
+// NoteConfigOptionsChanged bumps the revision the settings trigger announces.
+func (s *Store) NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.BumpConversationConfigOptionsRevision(ctx, gen.BumpConversationConfigOptionsRevisionParams{UpdatedAt: now, ID: conversationID}); err != nil {
+		return errors.Errorf("note config options changed for %s: %w", conversationID, err)
+	}
+	return nil
+}
+
 // RecordMCPServers stores the tool servers' startup state.
 //
 // The whole list is written, not one server: the provider reports servers one at a

@@ -270,6 +270,11 @@ func TestSetupFallsBackToFirstReadyAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
+	var request ensureAgentReadinessRequest
+	body := d.bodies["POST /api/v1/agents/readiness/ensure"]
+	if err := json.Unmarshal([]byte(body), &request); err != nil || request.Purpose != "display" || !slices.Equal(request.AgentIDs, []string{"codex", "claude-code", "gemini"}) {
+		t.Fatalf("setup readiness request = %s", body)
+	}
 	if res := decodeSetup(t, out); res.Agent.ID != "codex" || res.Agent.Source != "ready" {
 		t.Fatalf("agent = %+v, want the first ready agent", res.Agent)
 	}
