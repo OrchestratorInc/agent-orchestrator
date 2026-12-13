@@ -16,10 +16,10 @@ const ROUTE_WORDS = new Set([
 	"history", "identity", "imports", "initialize", "inputs", "interface-transition", "interrupt", "kept-artifacts", "kill",
 	"live", "manifest", "mcp", "merge", "messages", "models", "notice-acknowledgement", "notifications", "open",
 	"orchestrators", "pairings", "part-hashes", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm", "projects",
-	"provider-switch", "prs", "push", "quality", "read-all", "refresh", "released", "reload", "remote-host",
+	"provider-switch", "prs", "push", "quality", "read-all", "refresh", "released", "reload", "remote-host", "report",
 	"renders", "rerequest", "resolve", "restore", "resume-agent", "retry", "reviews", "revision", "rollback",
 	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "steer",
-	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "validate",
+	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "usage", "validate",
 	"workspace",
 ]);
 

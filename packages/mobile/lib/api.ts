@@ -2054,6 +2054,34 @@ export function shortLabel(value: string, max = MAX_LABEL): string {
 	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
 }
 
+/** One period's usage for one agent and model, as the daemon's usage report lists it. */
+export type UsageReportRow = { period: string; harness: string; model: string; inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; costNanos: number };
+/** What the agents on a machine spent over a window, by period. */
+export type UsageReport = { days: number; resolution: "day" | "hour"; periods: string[]; rows: UsageReportRow[] };
+
+/** The machine's usage over the last `days` (1 reads the last 24 hours by hour), bucketed in `timeZone`. */
+export async function getUsageReport(cfg: ServerConfig, days: number, timeZone: string, init?: Pick<RequestInit, "signal">): Promise<UsageReport> {
+	const qs = new URLSearchParams({ days: String(days), tz: timeZone });
+	const res = await req(cfg, `${API}/usage/report?${qs}`, init);
+	const data = await res.json();
+	const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+	return {
+		days: num(data?.days) || days,
+		resolution: data?.resolution === "hour" ? "hour" : "day",
+		periods: Array.isArray(data?.periods) ? data.periods.filter((period: unknown): period is string => typeof period === "string") : [],
+		rows: Array.isArray(data?.rows) ? data.rows.map((row: Record<string, unknown>) => ({
+			period: String(row?.period ?? ""),
+			harness: String(row?.harness ?? ""),
+			model: String(row?.model ?? ""),
+			inputTokens: num(row?.inputTokens),
+			cacheReadTokens: num(row?.cacheReadTokens),
+			cacheWriteTokens: num(row?.cacheWriteTokens),
+			outputTokens: num(row?.outputTokens),
+			costNanos: num(row?.costNanos),
+		})) : [],
+	};
+}
+
 /** The files kept after their session was deleted, or its project removed: view only, until deleted one by one. */
 export type KeptArtifactSet = {
 	sessionId: string;
