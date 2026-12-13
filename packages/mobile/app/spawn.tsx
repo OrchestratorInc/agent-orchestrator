@@ -1126,7 +1126,7 @@ function SpawnPage() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
-	const onSpawn = async () => {
+	const onSpawn = async (prompt: string) => {
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1355,7 +1355,7 @@ function SpawnPage() {
 							setAttachments(attachmentsRef.current);
 						})}
 					/>}
-					onSpawn={() => { void onSpawn(); }}
+					onSpawn={(text) => { void onSpawn(text); }}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>

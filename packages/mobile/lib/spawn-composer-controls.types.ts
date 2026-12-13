@@ -114,7 +114,7 @@ export type SpawnComposerControlsProps = {
 	placeholder: string;
 	/** The picked files, shown above the composer as the chat shows its own. */
 	attachments: ReactNode;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };

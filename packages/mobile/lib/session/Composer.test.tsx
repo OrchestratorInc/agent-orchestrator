@@ -5,12 +5,14 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	haptics: { tap: vi.fn(), select: vi.fn() },
 	dismissKeyboard: vi.fn(),
+	platform: { OS: "android" },
 }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: host("TextInput"), View: host("View") };
+	const input = React.forwardRef((props: object, ref) => React.createElement("TextInput", { ...props, ref }));
+	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Platform: fixtures.platform, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: input, View: host("View") };
 });
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
@@ -96,6 +98,22 @@ describe("the terminal composer", () => {
 		act(() => renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.onPress());
 		expect(props.onSend).toHaveBeenCalledOnce();
 		expect(fixtures.haptics.tap).not.toHaveBeenCalled();
+	});
+
+	it("sends what was typed, not the iOS inline prediction, and keeps the keyboard up", async () => {
+		fixtures.platform.OS = "ios";
+		const onSend = vi.fn();
+		const field = () => renderer!.root.findByProps({ accessibilityLabel: "Message the agent" }).props;
+		const main = { isFocused: () => true, blur: vi.fn(), focus: vi.fn() };
+		const holder = { focus: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+		const props = { value: "Is there a way for it to", onChangeText: vi.fn(), onSend, sending: false, target: "agent" as const, onTargetChange: vi.fn(), voice, keyboardVisible: true, onDismissKeyboard: vi.fn() };
+		await act(async () => { renderer = create(<Composer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? (element.props as { accessibilityLabel?: string }).accessibilityLabel ? main : holder : null }); });
+		await act(async () => renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.onPress());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+		fixtures.platform.OS = "android";
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("Is there a way for it ");
+		expect(main.blur).not.toHaveBeenCalled();
+		expect(main.focus).toHaveBeenCalledOnce();
 	});
 
 	it("cannot send an empty field or while a send is running", async () => {

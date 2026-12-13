@@ -477,8 +477,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// The reroute is announced in a notice rather than done silently, and the
 	// text stays in the field on any failure we did NOT handle, so nothing typed
 	// is ever lost.
-	const sendPrompt = useCallback(async () => {
-		const text = msg.trim();
+	const sendPrompt = useCallback(async (draft: string) => {
+		const text = draft.trim();
 		if (!text) return;
 		if (routeForSend(sendTarget) === "terminal") {
 			if (muxRef.current && status === "open") {
@@ -516,7 +516,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} finally {
 			setSending(false);
 		}
-	}, [msg, sendTarget, activeConfig, id, terminalHandleId, projectId, status, showNotice]);
+	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, status, showNotice]);
 
 	// Push-to-talk dictation, captured on the PHONE rather than by the harness.
 	//

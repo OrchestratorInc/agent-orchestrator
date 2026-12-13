@@ -1,7 +1,9 @@
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useRef } from "react";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { ComposerGlass } from "../chat/composer-glass";
 import { COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "../chat/composerStyles";
+import { useSettledField } from "../chat/useSettledField";
 import { DictationField } from "../voice/DictationField";
 import type { VoiceState } from "../voice/types";
 import { usePressFeedback } from "../pressFeedback";
@@ -42,7 +44,7 @@ export function Composer({
 }: {
 	value: string;
 	onChangeText: (v: string) => void;
-	onSend: () => void;
+	onSend: (text: string) => void;
 	sending: boolean;
 	target: SendTarget;
 	onTargetChange: (target: SendTarget) => void;
@@ -58,6 +60,11 @@ export function Composer({
 	const fieldSize = useComposerFieldSize();
 	const iconFeedback = usePressFeedback("icon");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
+	const field = useRef<TextInputInstance>(null);
+	const keyboardHolder = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field, keyboardHolder);
+	const latest = useRef({ value, onSend });
+	latest.current = { value, onSend };
 	const hasDraft = !!value.trim();
 	const canSend = hasDraft && !sending;
 	const toTerminal = target === "terminal";
@@ -78,7 +85,7 @@ export function Composer({
 			accessibilityLabel="Send"
 			accessibilityState={{ disabled: !canSend }}
 			disabled={!canSend}
-			onPress={onSend}
+			onPress={() => settle(() => latest.current.onSend(latest.current.value))}
 			android_ripple={sendFeedback.android_ripple}
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, !canSend && styles.disabled]}
 		>
@@ -108,11 +115,26 @@ export function Composer({
 					{/* While the mic is open the dictation takes the field's place, as in
 					    the chat's composer, rather than a strip over the terminal. */}
 					{dictating ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}
+					{Platform.OS === "ios" ? <TextInput
+						ref={keyboardHolder}
+						style={styles.keyboardHolder}
+						value=""
+						autoCapitalize="none"
+						autoCorrect={!toTerminal}
+						spellCheck={!toTerminal}
+						multiline
+						keyboardAppearance={scheme}
+						{...textSelectionColors(t)}
+						pointerEvents="none"
+						accessibilityElementsHidden
+					/> : null}
 					<TextInput
+						ref={field}
 						style={[styles.input, fieldSize.field, styles.inputLeading, dictating && styles.hiddenField]}
 						accessibilityLabel={toTerminal ? "Text for the terminal" : "Message the agent"}
 						value={value}
-						onChangeText={onChangeText}
+						onChangeText={(text) => { latest.current.value = text; onChangeText(text); }}
+						onBlur={blurred}
 						placeholder={toTerminal ? "Send to terminal…" : "Message the agent…"}
 						placeholderTextColor={t.textFaint}
 						maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
@@ -180,5 +202,6 @@ const makeStyles = (t: Theme) =>
 		dictation: { flex: 1, minHeight: touchTarget, paddingHorizontal: space.xs },
 		// Out of the layout while dictating, but still mounted with its draft.
 		hiddenField: { display: "none" },
+		keyboardHolder: { position: "absolute", width: 1, height: 1, opacity: 0 },
 		disabled: { opacity: stateOpacity.disabled },
 	});

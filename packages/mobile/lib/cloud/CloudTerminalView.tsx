@@ -319,8 +319,8 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 
 	// The composer's text goes to the PTY as one submitted line (terminalPayload),
 	// as the local terminal's terminal route does.
-	const sendDraft = useCallback(() => {
-		const text = draft.trim();
+	const sendDraft = useCallback((typed: string) => {
+		const text = typed.trim();
 		if (!text) return;
 		if (!connectionRef.current || status !== "open") {
 			haptics.error();
@@ -330,7 +330,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 		connectionRef.current.send(terminalPayload(text));
 		haptics.success();
 		setDraft("");
-	}, [draft, showNotice, status]);
+	}, [showNotice, status]);
 
 	// Dictation on the phone, landing in the composer as an editable draft.
 	const voice = useVoiceInput({
