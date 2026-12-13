@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -320,6 +320,32 @@ describe("useRemoveProject", () => {
 		serverLocal = [first, last];
 		await act(async () => answer.resolve({ data: { projectId: "proj-2", removedStorageDir: false } }));
 		await waitFor(() => expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(true));
+	});
+
+	it("reads what is kept again after the removal when its first read began before it", async () => {
+		const answer = deferred<unknown>();
+		deleteMock.mockImplementationOnce(() => answer.promise);
+		const { queryClient, remove } = setup();
+		const firstRead = deferred<string[]>();
+		const keptReads = vi.fn<() => Promise<string[]>>()
+			.mockImplementationOnce(() => firstRead.promise)
+			.mockResolvedValue(["sess-2"]);
+		// The sidebar's query, still on its first read.
+		const observer = new QueryObserver(queryClient, { queryKey: ["kept-artifacts"], queryFn: keptReads });
+		const unsubscribe = observer.subscribe(() => undefined);
+		await waitFor(() => expect(keptReads).toHaveBeenCalledTimes(1));
+
+		act(() => remove("proj-2"));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		serverLocal = [first, last];
+		await act(async () => answer.resolve({ data: { projectId: "proj-2", removedStorageDir: false } }));
+		await waitFor(() => expect(isOptimisticallyRemovedProject("proj-2")).toBe(false));
+		// The read that began before the removal answers last, without its sessions.
+		await act(async () => firstRead.resolve([]));
+
+		await waitFor(() => expect(queryClient.getQueryData(["kept-artifacts"])).toEqual(["sess-2"]));
+		expect(keptReads).toHaveBeenCalledTimes(2);
+		unsubscribe();
 	});
 
 	it("reads what is kept again when the request failed but the teardown finished anyway", async () => {

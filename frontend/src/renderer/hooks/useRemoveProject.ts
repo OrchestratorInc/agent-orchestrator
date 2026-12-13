@@ -221,8 +221,12 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		// A removed local project's session artifacts become kept ones. The
 		// optimistic removal above took it out of the workspace list before the
 		// daemon removed it, so the event transport's list watch fired too early.
+		// A first read still running began before the removal, and invalidating
+		// would join it and take its answer; cancel it so the read starts now.
 		const refreshKept = () => {
-			if (!isCloud && !hostId) void queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey });
+			if (isCloud || hostId) return;
+			void queryClient.cancelQueries({ queryKey: keptArtifactsQueryKey })
+				.then(() => queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey }));
 		};
 
 		try {
