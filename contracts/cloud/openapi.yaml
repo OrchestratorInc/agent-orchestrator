@@ -3107,8 +3107,10 @@ paths:
         The fork's chat holds that turn and the one before it at once; the
         older messages follow within moments, and a page read before they do
         (listSessionChatEvents with before) waits for them. An older turn can
-        be forked only when no later turn changed files (Cloud keeps the
-        session's latest files only). The session's latest files and
+        be forked only when every later turn finished without changing files,
+        and only for an agent whose turns report the files they change (Cloud
+        keeps the session's latest files only); a later turn that failed or
+        was stopped makes no earlier turn forkable. The session's latest files and
         conversation are saved first; FORK_SOURCE_SAVING while they cannot
         be yet. 409 with a FORK_* code when the session
         cannot be forked; getSessionForkOptions says why first. Reusing the
@@ -15523,8 +15525,9 @@ components:
           type: array
           description: >-
             The finished turns a fork can start after, newest first; empty
-            when the session cannot be forked. An older turn is listed only
-            when no later turn changed files.
+            when the session cannot be forked. The latest finished turn is
+            listed only when no later turn failed or was stopped, and an older
+            one only when every later turn finished without changing files.
           items:
             type: string
         forkedFrom:

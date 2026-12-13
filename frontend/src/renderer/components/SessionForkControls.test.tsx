@@ -199,6 +199,24 @@ describe("session fork controls", () => {
 		expect(within(screen.getByTestId("t-2")).queryByRole("button", { name: "Fork" })).toBeNull();
 	});
 
+	it("offers no Fork on a Cloud session's latest turn its control plane does not list, unless to say why", async () => {
+		// The latest turn failed after the last one that finished: nothing is listed.
+		cloud.client.getSessionForkOptions.mockResolvedValue({ allowed: true, anyTurn: false, turnIds: [], forks: [], sourcePRs: [] });
+		const { unmount } = renderControls(latestTurnFork(cloudSession));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Fork" })).toBeNull());
+		unmount();
+
+		cloud.client.getSessionForkOptions.mockResolvedValue({
+			allowed: false, anyTurn: false, turnIds: [], forks: [], sourcePRs: [],
+			refusal: { code: "FORK_SOURCE_BUSY", message: "Wait for the agent to go idle to fork this session." },
+		});
+		renderControls(latestTurnFork(cloudSession));
+		const button = await screen.findByRole("button", { name: "Fork" });
+		await waitFor(() => expect(button).toHaveAttribute("title", "Wait for the agent to go idle to fork this session."));
+		expect(button).toHaveAttribute("aria-disabled", "true");
+	});
+
 	it("offers no Fork on a teammate's Cloud session", async () => {
 		cloud.client.getSessionForkOptions.mockResolvedValue({
 			allowed: false, anyTurn: false, turnIds: [], forks: [], sourcePRs: [],
