@@ -18,6 +18,13 @@ import type {
   CreateGitHubProjectInput,
   CreateGitHubScratchProjectInput,
   CreateGitHubScratchProjectResponse,
+  AddProjectRepositoryInput,
+  CreateOrchestratorInput,
+  EnsureChatOrchestratorInput,
+  EnsureChatOrchestratorResult,
+  ProjectRepositoryChange,
+  ProjectRepositoryList,
+  SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
   CurrentAccount,
@@ -227,6 +234,46 @@ export class CloudClient {
   updateProjectSettings(orgId: string, projectId: string, input: ProjectSettingsInput, options: RequestOptions = {}): Promise<{ project: Project }> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/settings`), {
       method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  /** Creates an Orchestrator V2 orchestrator: a project with no repository yet, the caller's own. */
+  createOrchestrator(orgId: string, input: CreateOrchestratorInput, options: IdempotentRequestOptions): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, "/orchestrators"), {
+      method: "POST",
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+    });
+  }
+
+  /** Changes the name, look, objective or setup state of the project's orchestrator. */
+  setOrchestratorIdentity(orgId: string, projectId: string, input: SetOrchestratorIdentityInput, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/identity`), {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  listProjectRepositories(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRepositoryList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos`), options);
+  }
+
+  addProjectRepository(orgId: string, projectId: string, input: AddProjectRepositoryInput, options: RequestOptions = {}): Promise<ProjectRepositoryChange> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos`), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  removeProjectRepository(orgId: string, projectId: string, name: string, options: RequestOptions = {}): Promise<ProjectRepositoryChange> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** Brings the project's orchestrator to Chat: starts one, switches a terminal one, or answers the one in Chat. */
+  ensureChatOrchestrator(orgId: string, projectId: string, input: EnsureChatOrchestratorInput = {}, options: RequestOptions = {}): Promise<EnsureChatOrchestratorResult> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`), {
+      method: "POST", body: input, signal: options.signal,
     });
   }
 

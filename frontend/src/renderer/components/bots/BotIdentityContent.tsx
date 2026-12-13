@@ -28,6 +28,7 @@ export function BotIdentityContent({
 	onSubmit,
 	onClose,
 	leading,
+	footer,
 }: {
 	title: string;
 	name: string;
@@ -44,6 +45,8 @@ export function BotIdentityContent({
 	onClose: () => void;
 	/** Before the title, such as a back button to the step before. */
 	leading?: ReactNode;
+	/** Under the name, such as where the new orchestrator runs. */
+	footer?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const look = botLookToken(color, character);
@@ -81,6 +84,7 @@ export function BotIdentityContent({
 				/>
 				<Button type="submit" variant="primary" disabled={busy || submitDisabled || !name.trim()}>{submitLabel}</Button>
 			</form>
+			{footer}
 			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
 		</DialogContent>
 	);

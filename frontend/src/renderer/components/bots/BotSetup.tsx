@@ -1,4 +1,4 @@
-import { Check, ExternalLink, FolderOpen, GitFork, TriangleAlert } from "@/components/app-icons";
+import { Check, ExternalLink, FolderOpen, GitFork, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
@@ -30,6 +30,10 @@ import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
+import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
+import { GitHubIcon } from "../GitHubIcon";
+import { SearchablePicker } from "../SearchablePicker";
+import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
@@ -152,6 +156,8 @@ type Choice = {
 	checked?: boolean;
 	/** Why a picked choice can't be used (a folder that can never be a bot's repo): shown on a warning icon. */
 	warning?: string;
+	/** Still on its way in (a folder being uploaded): a spinner stands where the letter will, and it can't be chosen yet. */
+	pending?: boolean;
 	/** Opens a field for the user's own words. */
 	field?: { placeholder: string; onSubmit: (text: string) => void };
 	onChoose?: () => void;
@@ -160,10 +166,14 @@ type Choice = {
 function ChoiceBody({ letter, choice, color }: { letter: string; choice: Choice; color: string }) {
 	return (
 		<>
-			<LetterBadge letter={letter} color={color} picked={choice.checked} />
+			{choice.pending ? (
+				<LetterBadge color={color}><LoaderCircle className="size-icon-xs animate-spin motion-reduce:animate-none" /></LetterBadge>
+			) : (
+				<LetterBadge letter={letter} color={color} picked={choice.checked} />
+			)}
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="truncate text-sm text-foreground">{choice.label}</span>
-				{choice.hint ? <span className="truncate text-xs text-muted-foreground">{choice.hint}</span> : null}
+				{choice.hint ? <span className={cn("truncate text-xs text-muted-foreground", choice.pending && "chat-working-shimmer")} role={choice.pending ? "status" : undefined}>{choice.hint}</span> : null}
 			</span>
 			{choice.badge && !choice.warning ? <span className="shrink-0 text-xs text-muted-foreground">{choice.badge}</span> : null}
 		</>
@@ -183,10 +193,12 @@ const choiceClass = (active: boolean) =>
  * row. Answer by click, by the letter key, or with the arrows and Enter. A
  * choice with a field opens it in place; Enter there saves it and Escape closes
  * it. A choice that toggles (a repo) fills its letter in the bot's colour.
+ * `picker` sits above the choices: a dropdown that adds to them.
  */
-function QuestionCard({ question, hint, color, choices, busy, error, footerStart, footerEnd }: {
+function QuestionCard({ question, hint, color, choices, busy, error, picker, footerStart, footerEnd }: {
 	question: string;
 	hint?: string;
+	picker?: ReactNode;
 	/** The bot's look, which fills a picked choice's letter. */
 	color: string;
 	choices: Choice[];
@@ -210,7 +222,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 
 	const choose = (index: number) => {
 		const choice = choices[index];
-		if (!choice || busy) return;
+		if (!choice || busy || choice.pending) return;
 		setActive(index);
 		if (choice.field) {
 			setFieldOpen(choice.id);
@@ -257,6 +269,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 		>
 			<p className={cn("px-3 pt-0.5 text-sm font-medium text-foreground", hint ? "pb-0.5" : "pb-2")}>{question}</p>
 			{hint ? <p className="px-3 pb-2 text-xs text-muted-foreground">{hint}</p> : null}
+			{picker ? <div className="px-2.5 pb-1.5">{picker}</div> : null}
 			<ul className="flex flex-col">
 				{choices.map((choice, index) => {
 					const letter = LETTERS[index] ?? "";
@@ -301,7 +314,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 								type="button"
 								variant="ghost"
 								size="none"
-								disabled={busy}
+								disabled={busy || choice.pending}
 								title={choice.title}
 								aria-pressed={choice.checked}
 								className={choiceClass(active === index)}
@@ -403,10 +416,41 @@ export function BotSetupReady({ bot }: { bot: BotView }) {
  * save to the bot through the API and are never sent to it as messages. The
  * last answer marks the setup done; the chat stays as it is.
  */
-export function BotSetup({ bot, record, onRecord }: {
+export function BotSetup(props: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
+}) {
+	const ops = useBotOps();
+	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
+}
+
+/**
+ * A cloud orchestrator's setup: the same question, its repos the GitHub
+ * repositories its organization grants, or folders that join as one.
+ */
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
+	const ops = useBotOps();
+	// The question's own picker takes each repo a folder becomes.
+	const addRepoRef = useRef<(url: string) => void>(() => undefined);
+	const sources = useCloudRepoSources({
+		cloudOrgId: ops.cloudOrgId,
+		enabled: true,
+		existing: props.bot.repos.map((repo) => repo.path),
+		onRepo: (url) => addRepoRef.current(url),
+		// A folder on its way in shows on its own row of the question, not in a card under it.
+		progressInRow: true,
+	});
+	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
+}
+
+function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
+	bot: BotView;
+	record: BotSetupRecord;
+	onRecord: (record: BotSetupRecord) => void;
+	/** A cloud orchestrator's repo sources; absent for a local one. */
+	sources?: CloudRepoSources;
+	addRepoRef?: { current: (url: string) => void };
 }) {
 	const { t } = useTranslation();
 	const bubble = useContext(BubbleReplies);
@@ -431,9 +475,16 @@ export function BotSetup({ bot, record, onRecord }: {
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
 		[workspaces],
 	);
-	const candidates = useMemo(() => botRepoCandidates(ops.recentRepos, projects), [ops.recentRepos, projects]);
+	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
+	// ones the organization's GitHub App grants, or folders that join as one.
+	const cloud = Boolean(sources);
 	// Repos picked before Continue; it starts from the bot's own.
 	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
+	const localCandidates = useMemo(() => botRepoCandidates(ops.recentRepos, projects), [ops.recentRepos, projects]);
+	const candidates = useMemo(
+		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : localCandidates),
+		[localCandidates, sources],
+	);
 	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
 	useEffect(() => setError(undefined), [step]);
 
@@ -470,7 +521,8 @@ export function BotSetup({ bot, record, onRecord }: {
 	};
 	// Checks a folder as it is picked, so one that can't join says so on its row at once.
 	const checkPicked = (path: string) => {
-		if (bot.repos.some((repo) => repo.path === path)) return;
+		// A GitHub repository needs no folder check; the control plane checks it as it joins.
+		if (cloud || bot.repos.some((repo) => repo.path === path)) return;
 		const id = (checkIds.current[path] ?? 0) + 1;
 		checkIds.current[path] = id;
 		const current = () => checkIds.current[path] === id;
@@ -492,6 +544,10 @@ export function BotSetup({ bot, record, onRecord }: {
 	};
 	// A folder joins only once it's a Git repo on a remote: check the new ones first.
 	const continueRepos = async (paths: string[]) => {
+		if (cloud) {
+			await setRepos(paths);
+			return;
+		}
 		setError(undefined);
 		setChecking(true);
 		let pending: BotRepoToSetUp[];
@@ -519,18 +575,29 @@ export function BotSetup({ bot, record, onRecord }: {
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
 		checkPicked(path);
 	};
+	if (addRepoRef) addRepoRef.current = addRepo;
 	const togglePicked = (path: string) => {
 		const on = !picked.includes(path);
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
 	};
-	const pickedBlocked = picked.some((path) => blocked[path]);
+	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
+	const cloudAccount = cloud ? cloudRepoAccount(picked) : undefined;
+	const otherAccount = (path: string) => {
+		const fullName = gitHubFullNameFromRemote(path);
+		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount);
+	};
+	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
+	const pickedBlocked = picked.some((path) => blockedOf(path));
 	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
+	let picker: ReactNode;
 	let footerStart: ReactNode;
 	let footerEnd: ReactNode;
+	// Until GitHub is connected there is nothing to pick from: the question shows only its ways forward.
+	const nothingToPick = Boolean(sources) && !sources?.connected && picked.length === 0 && !sources?.progress;
 	// A real choice next to Continue, so a filled secondary button rather than a muted one that reads as disabled.
 	const later = (onClick: () => void) => (
 		<Button variant="secondary" size="sm" disabled={busy} onClick={onClick}>
@@ -538,17 +605,49 @@ export function BotSetup({ bot, record, onRecord }: {
 		</Button>
 	);
 	if (step === "repos") {
-		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
+		const all = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
+		// A cloud orchestrator picks from a dropdown, so only the picked repos are rows, under it.
+		const shown = sources ? picked.map((path) => all.find((repo) => repo.path === path) ?? { path, name: nameOf(path), lastUsed: false }) : all;
+		if (sources?.connected) {
+			picker = (
+				<SearchablePicker
+					ariaLabel={t("cloudRepos.selectAdditional")}
+					placeholder={t("cloudRepos.selectAdditional")}
+					searchPlaceholder={t("createProject.searchRepositories")}
+					value=""
+					disabled={busy}
+					className="w-full"
+					options={sources.granted.filter((repo) => !picked.includes(repo.url)).map((repo) => ({ value: repo.url, label: repo.fullName, private: repo.isPrivate }))}
+					onChange={(url) => {
+						if (url) togglePicked(url);
+					}}
+				/>
+			);
+		}
 		choices = shown.map((repo): Choice => ({
 			id: repo.path,
 			label: repo.name,
 			title: repo.path,
 			badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
 			checked: picked.includes(repo.path),
-			warning: picked.includes(repo.path) ? blocked[repo.path] : undefined,
+			warning: picked.includes(repo.path) ? blockedOf(repo.path) : undefined,
 			onChoose: () => togglePicked(repo.path),
 		}));
-		footerStart = (
+		if (sources?.progress) {
+			choices.push({ id: `pending:${sources.progress.path}`, label: sources.progress.folder, hint: sources.progress.text, pending: true });
+		}
+		footerStart = sources ? (
+			<>
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy || sources.busy} onClick={sources.openFolder}>
+					<FolderOpen aria-hidden="true" />
+					{t("bots.repos.openFolder")}
+				</Button>
+				<Button variant={sources.connected ? "quiet" : "secondary"} size="sm" className={sources.connected ? "text-muted-foreground" : undefined} disabled={busy || sources.connecting} onClick={sources.connect}>
+					<GitHubIcon className="size-icon-sm" />
+					{sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub")}
+				</Button>
+			</>
+		) : (
 			<>
 				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openFolder()}>
 					<FolderOpen aria-hidden="true" />
@@ -563,9 +662,12 @@ export function BotSetup({ bot, record, onRecord }: {
 		footerEnd = (
 			<>
 				{later(() => void reposLater())}
-				<Button variant="primary" size="sm" disabled={busy || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
-					{t("bots.setup.continue")}
-				</Button>
+				{nothingToPick ? null : (
+					// A folder still uploading is not picked yet, so Continue waits for it.
+					<Button variant="primary" size="sm" disabled={busy || Boolean(sources?.busy) || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
+						{t("bots.setup.continue")}
+					</Button>
+				)}
 			</>
 		);
 	}
@@ -596,9 +698,10 @@ export function BotSetup({ bot, record, onRecord }: {
 			) : step ? (
 				<QuestionCard
 					question={t(SETUP_QUESTION_KEYS[step])}
-					hint={t("bots.setup.pickMore")}
+					hint={nothingToPick ? undefined : t("bots.setup.pickMore")}
 					color={bot.color}
 					choices={choices}
+					picker={picker}
 					busy={busy}
 					error={error}
 					footerStart={footerStart}
@@ -607,7 +710,7 @@ export function BotSetup({ bot, record, onRecord }: {
 			) : null}
 			</div>
 			{cloning.status}
-			{adding.elements}
+			{sources ? sources.element : adding.elements}
 		</div>
 	);
 }
