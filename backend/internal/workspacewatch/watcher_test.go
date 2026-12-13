@@ -496,3 +496,199 @@ func TestReleaseIgnoresPathsTheLimiterNeverWatched(t *testing.T) {
 		t.Fatalf("limiter budget after releasing unwatched paths = %d, want 0", limiter.used)
 	}
 }
+
+func TestWatchPicksUpEditsAfterUnignoringExistingDirectory(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	dir := filepath.Join(root, "sample files", "nested")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(root, ".gitignore")
+	file := filepath.Join(dir, "note.txt")
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ignore, "/sample files/\n")
+	write(file, "before\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes, err := Watch(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The existing directory is ignored at startup. Updating the rule
+	// alone invalidates Files; then let those events settle before editing
+	// the nested file, so a rule event cannot satisfy the final assertion.
+	write(ignore, "# no longer ignored\n")
+	waitForChange(t, changes)
+	quiet := time.NewTimer(200 * time.Millisecond)
+	defer quiet.Stop()
+settle:
+	for {
+		select {
+		case _, ok := <-changes:
+			if !ok {
+				t.Fatal("watch closed while settling ignore changes")
+			}
+			quiet.Reset(200 * time.Millisecond)
+		case <-quiet.C:
+			break settle
+		}
+	}
+
+	write(file, "after\n")
+	select {
+	case _, ok := <-changes:
+		if !ok {
+			t.Fatal("watch closed after editing a newly unignored file")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("watch missed edit in an existing directory unignored after startup")
+	}
+}
+
+func TestRefreshGitDirectoriesReusesBudgetAndKeepsExistingCoverageOnError(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	old := filepath.Join(root, "old files")
+	next := filepath.Join(root, "next ü")
+	empty := filepath.Join(root, "empty")
+	skipped := filepath.Join(root, "a-skipped")
+	for _, dir := range []string{old, next, empty, skipped} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if dir != empty {
+			if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("file\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ignore := filepath.Join(root, ".gitignore")
+	if err := os.WriteFile(ignore, []byte("/next ü/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Close() }()
+	limiter := newDirWatchLimiter(watcher, 3)
+	for _, dir := range []string{root, old, empty} {
+		if err := limiter.add(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := gitWorkspace{available: true, skip: func(rel string) bool { return rel == "a-skipped" || strings.HasPrefix(rel, "a-skipped/") }}
+	if err := os.WriteFile(ignore, []byte("/old files/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		if limiter.used != 3 || len(limiter.watched) != 3 {
+			t.Fatalf("watch budget = %d; watched = %v", limiter.used, limiter.watched)
+		}
+		for _, dir := range []string{root, empty, want} {
+			if _, ok := limiter.watched[dir]; !ok {
+				t.Fatalf("not watching %q; watched = %v", dir, limiter.watched)
+			}
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	refreshGitDirectories(cancelled, limiter, root, git)
+	check(old)
+
+	refreshGitDirectories(ctx, limiter, root, git)
+	check(next)
+	if len(limiter.parked) != 1 || limiter.parked[old] == nil {
+		t.Fatalf("want only the old directory parked, got %v", limiter.parked)
+	}
+
+	// A parked directory can lose its last file while unwatched. Returning
+	// its slot must work even though it no longer appears in the Git list.
+	if err := os.Remove(filepath.Join(old, "file.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ignore, []byte("/next ü/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refreshGitDirectories(ctx, limiter, root, git)
+	check(old)
+	if len(limiter.parked) != 1 || limiter.parked[next] == nil {
+		t.Fatalf("want only the next directory parked, got %v", limiter.parked)
+	}
+}
+
+func TestWatchRestoresDirectoryUnignoredWhileEmpty(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	ignore := filepath.Join(root, ".gitignore")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ignore, "# no ignored paths\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	changes, err := Watch(ctx, root)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		for range changes {
+		}
+	})
+	next := func(stage string) {
+		t.Helper()
+		select {
+		case _, ok := <-changes:
+			if !ok {
+				t.Fatalf("watch closed: %s", stage)
+			}
+			t.Logf("same watch saw %s", stage)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("watch missed %s", stage)
+		}
+	}
+	settle := func() {
+		t.Helper()
+		idle := time.NewTimer(200 * time.Millisecond)
+		defer idle.Stop()
+		for {
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					t.Fatal("watch closed while settling")
+				}
+				idle.Reset(200 * time.Millisecond)
+			case <-idle.C:
+				return
+			}
+		}
+	}
+	dir := filepath.Join(root, "scratch folder")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next("empty directory creation")
+	settle()
+	write(ignore, "/scratch folder/\n")
+	next("ignore rule added")
+	settle()
+	write(ignore, "# directory is visible again\n")
+	next("ignore rule removed")
+	settle()
+	write(filepath.Join(dir, "first.txt"), "first child\n")
+	next("first file creation after the directory was unignored")
+}
