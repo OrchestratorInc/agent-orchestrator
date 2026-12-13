@@ -26,7 +26,7 @@ import {
 } from "../types/workspace";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
-import { useSessionReadStore } from "../stores/session-read-store";
+import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
@@ -827,6 +827,19 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
 		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
 		expect(row).toHaveAttribute("data-preview-open");
+	});
+
+	it("clears the orchestrator row's unread dot once that orchestrator is open", () => {
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release", status: "idle" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = "proj-1-orchestrator";
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator] }] });
+		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+		// The fixture changed after the read baseline, but the open orchestrator has read it: no dot after its age.
+		expect(row.querySelector("[data-unread-dot]")).toBeNull();
+		expect(useSessionReadStore.getState().readAt[sessionReadKey(orchestrator)]).toBe(Date.parse(orchestrator.updatedAt));
 	});
 
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {

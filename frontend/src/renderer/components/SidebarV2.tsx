@@ -3116,6 +3116,13 @@ function OrchestratorListRow({
 		hostId: project.hostId,
 	});
 	const active = Boolean(orchestrator && orchestrator.id === activeSessionId);
+	// Having the orchestrator open reads it, including anything that lands while it is open.
+	const markRead = useSessionReadStore((state) => state.markRead);
+	useEffect(() => {
+		if (!active || !orchestrator) return;
+		const updated = Date.parse(orchestrator.updatedAt);
+		if (Number.isFinite(updated)) markRead(sessionReadKey(orchestrator), updated);
+	}, [active, markRead, orchestrator]);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	// Added from "+": open (or start) it once, right away.
