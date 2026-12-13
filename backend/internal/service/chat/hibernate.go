@@ -831,6 +831,12 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		}()
 		ctx := context.Background()
 		if err := s.wakeHibernated(ctx, id); err != nil {
+			// Only daemon shutdown cancels a background wake: the queue waits
+			// for the next start, as it does for an update.
+			if errors.Is(err, context.Canceled) {
+				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
 			if s.stoppedForUpdate(id) {
 				s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
 				return

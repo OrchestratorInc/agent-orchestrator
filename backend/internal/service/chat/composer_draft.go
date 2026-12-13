@@ -17,18 +17,18 @@ const composerDraftTTL = 60 * time.Second
 // hook set by SetDraftClearedHook so that feedback can go on its own.
 func (s *Service) SetComposerDraft(id domain.SessionID, hasDraft bool) {
 	s.draftMu.Lock()
-	timer, had := s.drafts[id]
+	draft, had := s.drafts[id]
 	if had {
-		timer.Stop()
+		draft.timer.Stop()
 		delete(s.drafts, id)
 	}
 	if hasDraft {
 		if s.drafts == nil {
-			s.drafts = map[domain.SessionID]*time.Timer{}
+			s.drafts = map[domain.SessionID]composerDraft{}
 		}
-		var expiry *time.Timer
-		expiry = time.AfterFunc(composerDraftTTL, func() { s.expireComposerDraft(id, expiry) })
-		s.drafts[id] = expiry
+		s.draftGen++
+		gen := s.draftGen
+		s.drafts[id] = composerDraft{gen: gen, timer: time.AfterFunc(composerDraftTTL, func() { s.expireComposerDraft(id, gen) })}
 	}
 	cleared := s.draftCleared
 	s.draftMu.Unlock()
@@ -37,11 +37,19 @@ func (s *Service) SetComposerDraft(id domain.SessionID, hasDraft bool) {
 	}
 }
 
-// expireComposerDraft clears id's draft when timer is still the one standing:
-// a report that replaced it while this callback was starting keeps the hold.
-func (s *Service) expireComposerDraft(id domain.SessionID, timer *time.Timer) {
+// composerDraft is one standing draft report; gen tells its expiry apart from a
+// later report's.
+type composerDraft struct {
+	gen   uint64
+	timer *time.Timer
+}
+
+// expireComposerDraft clears id's draft when report gen is still the one
+// standing: a report that replaced it while this callback was starting keeps
+// the hold.
+func (s *Service) expireComposerDraft(id domain.SessionID, gen uint64) {
 	s.draftMu.Lock()
-	if s.drafts[id] != timer {
+	if draft, ok := s.drafts[id]; !ok || draft.gen != gen {
 		s.draftMu.Unlock()
 		return
 	}

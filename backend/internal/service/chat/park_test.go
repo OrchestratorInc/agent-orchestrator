@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,5 +127,31 @@ func TestComposerDraftClearCallsTheHookOnce(t *testing.T) {
 	h.svc.SetComposerDraft(testSession, false) // nothing left to clear
 	if h.svc.HasComposerDraft(testSession) || len(cleared) != 1 || cleared[0] != testSession {
 		t.Fatalf("draft = %v, cleared = %v; want one clear", h.svc.HasComposerDraft(testSession), cleared)
+	}
+}
+
+func TestReleaseDuringShutdownKeepsTheParkedMessages(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+	var wakes atomic.Int32
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		wakes.Add(1)
+		return fmt.Errorf("wake: %w", context.Canceled) // the daemon is shutting down
+	})
+	relayParked(t, h, "CI is failing", domain.SCMFeedbackClientIDPrefix+"ci")
+	if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for wakes.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	settleBriefly()
+	snapshot := h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true })
+	if state := turnStateByText(t, snapshot)["CI is failing"]; state != domain.TurnStateQueued {
+		t.Fatalf("parked message = %s after a wake stopped by shutdown, want it kept queued", state)
 	}
 }

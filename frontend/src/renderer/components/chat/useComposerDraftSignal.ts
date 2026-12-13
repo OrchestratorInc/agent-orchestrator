@@ -9,16 +9,24 @@ export const COMPOSER_DRAFT_REPEAT_MS = 30_000;
 // failed report does not hold up the next.
 const reports = new Map<string, Promise<unknown>>();
 
+/** A report that has not settled by then is dropped, so it cannot hold up the next. */
+export const COMPOSER_DRAFT_REPORT_TIMEOUT_MS = 10_000;
+
 // A hint only: a report that cannot be made must never disturb the composer.
 function reportComposerDraft(sessionId: string, hasDraft: boolean) {
 	const send = async () => {
+		const abort = new AbortController();
+		const timer = setTimeout(() => abort.abort(), COMPOSER_DRAFT_REPORT_TIMEOUT_MS);
 		try {
 			await apiClient.PUT("/api/v1/sessions/{sessionId}/conversation/composer-draft", {
 				params: { path: { sessionId } },
 				body: { hasDraft },
+				signal: abort.signal,
 			});
 		} catch {
 			// No report this time; the daemon's 60 s expiry covers a lost one.
+		} finally {
+			clearTimeout(timer);
 		}
 	};
 	const next = (reports.get(sessionId) ?? Promise.resolve()).then(send);

@@ -24,12 +24,13 @@ func OverflowName(text string) string {
 	return "attachment-pr-updates-" + hex.EncodeToString(sum[:8]) + ".md"
 }
 
-// FitAgentText returns text unchanged when it fits AgentTextLimit. Otherwise it
+// FitAgentText returns text unchanged when it fits limit (AgentTextLimit less
+// anything the caller adds around it). Otherwise it
 // writes text to the session's OverflowName attachment and returns a short message
 // pointing the agent at that file, with the first line of each item so the
 // agent knows what is there before opening it.
-func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspacePath, text string, items []string) (string, error) {
-	if len(text) <= AgentTextLimit {
+func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspacePath, text string, items []string, limit int) (string, error) {
+	if len(text) <= limit {
 		return text, nil
 	}
 	// The name is the text's digest, so an existing file already holds this
@@ -42,18 +43,18 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 			return "", err
 		}
 	}
-	return overflowPointer(path.Join(WorkspaceDir, name), items), nil
+	return overflowPointer(path.Join(WorkspaceDir, name), items, limit), nil
 }
 
 // overflowPointer lists each item's first line, stopping before the limit with
 // a count of the rest.
-func overflowPointer(file string, items []string) string {
+func overflowPointer(file string, items []string, limit int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d updates are too long to send inline. Read %s for the full text:", len(items), file)
 	for i, item := range items {
 		first, _, _ := strings.Cut(strings.TrimSpace(item), "\n")
 		line := "\n- " + first
-		if b.Len()+len(line) > AgentTextLimit-64 {
+		if b.Len()+len(line) > limit-64 {
 			fmt.Fprintf(&b, "\n- and %d more in the file", len(items)-i)
 			break
 		}

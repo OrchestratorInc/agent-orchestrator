@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPOSER_DRAFT_REPEAT_MS, useComposerDraftSignal } from "./useComposerDraftSignal";
+import { COMPOSER_DRAFT_REPEAT_MS, COMPOSER_DRAFT_REPORT_TIMEOUT_MS, useComposerDraftSignal } from "./useComposerDraftSignal";
 
 const { put } = vi.hoisted(() => ({ put: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { PUT: put } }));
@@ -61,6 +61,18 @@ describe("useComposerDraftSignal", () => {
 		finishFirst();
 		await settle();
 		expect(reports()).toEqual([true, false, true]);
+	});
+
+	it("drops a report that never settles, so the next one still goes", async () => {
+		put.mockImplementationOnce((_path: string, init: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+			init.signal.addEventListener("abort", () => reject(init.signal.reason));
+		}));
+		const { rerender } = renderHook(({ hasDraft }) => useComposerDraftSignal("s1", hasDraft), { initialProps: { hasDraft: true } });
+		rerender({ hasDraft: false });
+		await settle();
+		expect(reports()).toEqual([true]);
+		await act(async () => { await vi.advanceTimersByTimeAsync(COMPOSER_DRAFT_REPORT_TIMEOUT_MS); });
+		expect(reports()).toEqual([true, false]);
 	});
 
 	it("does not let a failed report hold up the next", async () => {

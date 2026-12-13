@@ -315,3 +315,21 @@ func (q *failingOnceChatQueue) ReleaseQueued(ctx context.Context, id domain.Sess
 }
 
 func (q *failingOnceChatQueue) HasComposerDraft(domain.SessionID) bool { return false }
+
+func TestConflictLineCountsAgainstTheLimit(t *testing.T) {
+	m, st, msg := newManager()
+	m.dataDir = t.TempDir()
+	rec := working("mer-1")
+	rec.Metadata.WorkspacePath = t.TempDir()
+	st.sessions["mer-1"] = rec
+	// Large enough that the paste only fits once the conflict line is counted.
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", strings.Repeat("x", attachmentstore.AgentTextLimit-500))}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 || !strings.HasPrefix(got[0], conflictFirst) || len(got[0]) > attachmentstore.AgentTextLimit {
+		t.Fatalf("want one paste opening with the conflict line within the limit, got %d sends, %d chars", len(got), len(got[0]))
+	}
+}

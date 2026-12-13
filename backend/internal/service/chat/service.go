@@ -111,7 +111,8 @@ type Service struct {
 	// drafts holds, per session, the expiry of the app's report that its
 	// composer has unsent text (see SetComposerDraft).
 	draftMu            sync.Mutex
-	drafts             map[domain.SessionID]*time.Timer
+	drafts             map[domain.SessionID]composerDraft
+	draftGen           uint64
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int

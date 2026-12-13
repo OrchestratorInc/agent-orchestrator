@@ -158,6 +158,9 @@ func (m *Manager) KickFeedback(id domain.SessionID) {
 // flushFeedback sends what id's batch still owes. Items that went out leave the
 // batch; the rest wait for the next flush.
 func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error {
+	// One flush per session at a time, from snapshot to release, so an older
+	// flush cannot overwrite what a newer one parked.
+	defer m.react.lockKey("flush:" + string(id))()
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	var prs []prBatch
@@ -257,10 +260,11 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	sent := map[string]string{}
 	for _, pr := range prs {
 		for _, n := range conflictsFirst(pr.nudges) {
-			msg := m.fitText(ctx, rec, n.msg, []string{n.msg})
+			prefix := ""
 			if n.urgent && (len(pr.nudges) > 1 || len(prs) > 1) {
-				msg = conflictFirst + "\n\n" + msg
+				prefix = conflictFirst
 			}
+			msg := m.fitText(ctx, rec, prefix, n.msg, []string{n.msg})
 			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
 				m.forget(id, prs, sent, true, conflict)
@@ -289,16 +293,23 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 // fitText moves text over attachmentstore.AgentTextLimit to a file in rec's
 // worktree and returns the pointer the agent reads instead; without a worktree,
 // or when the write fails, text stays inline.
-func (m *Manager) fitText(ctx context.Context, rec domain.SessionRecord, text string, items []string) string {
-	if len(text) <= attachmentstore.AgentTextLimit || m.dataDir == "" || rec.Metadata.WorkspacePath == "" {
-		return text
+//
+// A non-empty prefix (the conflict instruction) opens the result and counts
+// against the limit.
+func (m *Manager) fitText(ctx context.Context, rec domain.SessionRecord, prefix, text string, items []string) string {
+	if prefix != "" {
+		prefix += "\n\n"
 	}
-	fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, rec.ID, rec.Metadata.WorkspacePath, text, items)
+	limit := attachmentstore.AgentTextLimit - len(prefix)
+	if len(text) <= limit || m.dataDir == "" || rec.Metadata.WorkspacePath == "" {
+		return prefix + text
+	}
+	fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, rec.ID, rec.Metadata.WorkspacePath, text, items, limit)
 	if err != nil {
 		slog.Default().WarnContext(ctx, "lifecycle: PR feedback stays inline; overflow file write failed", "session", rec.ID, "err", err)
-		return text
+		return prefix + text
 	}
-	return fitted
+	return prefix + fitted
 }
 
 // flushTerminal sends everything due as one paste. One item goes exactly as
@@ -351,7 +362,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	case len(due) == 1 && len(notices) == 0:
 		unlockNotices()
 		d := due[0]
-		msg := m.fitText(ctx, rec, d.n.msg, []string{d.n.msg})
+		msg := m.fitText(ctx, rec, "", d.n.msg, []string{d.n.msg})
 		outcome, err := m.sendOnce(ctx, id, d.pr.url, d.n.key, d.n.sig, msg, d.n.maxAttempts, d.n.urgent, d.n.fb)
 		if err == nil && outcome == sendOnceAccounted {
 			sent[d.n.key] = d.n.sig
@@ -416,10 +427,11 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	} else {
 		header += " on " + due[0].pr.ident + ":"
 	}
-	text := m.fitText(ctx, rec, header+"\n\n"+strings.TrimLeft(body.String(), "\n"), texts)
+	prefix := ""
 	if conflict {
-		text = conflictFirst + "\n\n" + text
+		prefix = conflictFirst
 	}
+	text := m.fitText(ctx, rec, prefix, header+"\n\n"+strings.TrimLeft(body.String(), "\n"), texts)
 
 	nudge := m.guard.Nudge
 	if conflict {
