@@ -17,14 +17,15 @@ const SWEEP_MS = 3200;
 
 const AnimatedRect = Animated.createAnimatedComponent(Rect);
 
-export function GradientText({ children, style, testID }: { children: string; style: TextStyle; testID?: string }) {
+/** `paused` (in a hidden overlay kept mounted) stops the sweep until it shows again. */
+export function GradientText({ children, style, testID, paused = false }: { children: string; style: TextStyle; testID?: string; paused?: boolean }) {
 	const reduceMotion = useReducedMotion();
 	const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 	// The band's left edge, from -width (its second half over the text) to 0.
 	const sweep = useSharedValue(0);
 	const width = size?.width ?? 0;
 	useEffect(() => {
-		if (!width) return;
+		if (!width || paused) return;
 		if (reduceMotion) {
 			cancelAnimation(sweep);
 			sweep.value = -width / 2;
@@ -33,7 +34,7 @@ export function GradientText({ children, style, testID }: { children: string; st
 		sweep.value = -width;
 		sweep.value = withRepeat(withTiming(0, { duration: SWEEP_MS, easing: Easing.linear }), -1, false);
 		return () => cancelAnimation(sweep);
-	}, [width, reduceMotion, sweep]);
+	}, [width, reduceMotion, sweep, paused]);
 	const band = useAnimatedProps(() => ({ x: sweep.value }));
 	const flat = StyleSheet.flatten(style);
 	const fontSize = flat.fontSize ?? 14;

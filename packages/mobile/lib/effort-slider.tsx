@@ -259,7 +259,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		return (
 			<View style={styles.stack}>
 				<View style={[styles.header, styles.togglesOnly, headerWidth]}>
-					{ultracode ? <UltracodeSwitch {...ultracode} /> : null}
+					{ultracode ? <UltracodeSwitch {...ultracode} hidden={!open} /> : null}
 					{fast ? <FastBolt {...fast} /> : null}
 				</View>
 			</View>
@@ -270,7 +270,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// leaves the level's name plain: the Ultra pill beside the bolt says it is
 	// on, and once is enough.
 	const ultraLevel = index >= 0 && isUltraEffort(choices[index]?.value);
-	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} />;
+	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} hidden={!open} />;
 	const togglesWidth = (ultracode ? ULTRA_SLOT : 0) + (fast ? BOLT : 0) + (ultracode && fast ? TOGGLE_GAP : 0);
 	return (
 		<View style={styles.stack}>
@@ -284,7 +284,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 					<View style={[styles.side, { width: togglesWidth }]} />
 					<View style={styles.headingSlot}>{heading}</View>
 					<View style={[styles.side, styles.sideEnd, { width: togglesWidth }]}>
-						{ultracode ? <UltracodeSwitch {...ultracode} /> : null}
+						{ultracode ? <UltracodeSwitch {...ultracode} hidden={!open} /> : null}
 						{fast ? <FastBolt {...fast} /> : null}
 					</View>
 				</View>
@@ -381,7 +381,7 @@ function useStableCallback<A extends unknown[]>(fn: (...args: A) => void): (...a
  * gradient while on, as desktop marks it. Text rather than a filled pill, so
  * it sits as quietly in the heading's line as the bolt opposite it.
  */
-function UltracodeSwitch({ on, toggle }: FastToggle) {
+function UltracodeSwitch({ on, toggle, hidden }: FastToggle & { hidden: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<Pressable
@@ -398,7 +398,7 @@ function UltracodeSwitch({ on, toggle }: FastToggle) {
 			style={({ pressed }) => [styles.ultraPill, on && styles.ultraPillOn, pressed && styles.ultraPillPressed]}
 		>
 			<View pointerEvents="none">
-				{on ? <GradientText style={styles.ultraLabel}>Ultra</GradientText> : <Text style={[styles.ultraLabel, styles.ultraOff]} numberOfLines={1}>Ultra</Text>}
+				{on ? <GradientText style={styles.ultraLabel} paused={hidden}>Ultra</GradientText> : <Text style={[styles.ultraLabel, styles.ultraOff]} numberOfLines={1}>Ultra</Text>}
 			</View>
 		</Pressable>
 	);

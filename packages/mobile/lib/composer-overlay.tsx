@@ -341,12 +341,14 @@ function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill
  * above the card rather than inside it. Hidden from screen readers: the card's
  * own control names both.
  */
-export function OverlayHeading({ title, value, valueTestID, ultra = false }: {
+export function OverlayHeading({ title, value, valueTestID, ultra = false, hidden = false }: {
 	title: string;
 	value: string;
 	valueTestID?: string;
 	/** The value in desktop's Ultracode gradient, as desktop marks that level. */
 	ultra?: boolean;
+	/** The overlay is hidden, kept mounted: the gradient's sweep waits. */
+	hidden?: boolean;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -354,7 +356,7 @@ export function OverlayHeading({ title, value, valueTestID, ultra = false }: {
 		<View style={styles.heading} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 			<Text style={styles.title} numberOfLines={1}>{title}</Text>
 			<AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} weight="semibold" />
-			{ultra ? <GradientText style={styles.value} testID={valueTestID}>{value}</GradientText> : <Text style={styles.value} numberOfLines={1} testID={valueTestID}>{value}</Text>}
+			{ultra ? <GradientText style={styles.value} testID={valueTestID} paused={hidden}>{value}</GradientText> : <Text style={styles.value} numberOfLines={1} testID={valueTestID}>{value}</Text>}
 		</View>
 	);
 }
