@@ -1171,24 +1171,73 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	return attachSession(ctx, d, reconnected, nil)
 }
 
-func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+func newShutdownTestPool(t *testing.T, protocol Protocol, stdin io.WriteCloser) *providerPool {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
-	owner := &host{ctx: ctx, listener: listener, shutdown: make(chan struct{})}
-	dir := t.TempDir()
-	owner.pool = newProviderPool(owner, dir, Descriptor{Address: listener.Addr().String(), PID: os.Getpid()})
-	defer owner.pool.close()
+	t.Cleanup(func() { _ = listener.Close() })
+	owner := &host{ctx: t.Context(), listener: listener, stdin: stdin, shutdown: make(chan struct{})}
+	owner.pool = newProviderPool(owner, t.TempDir(), Descriptor{Address: listener.Addr().String(), PID: os.Getpid(), Protocol: protocol})
+	t.Cleanup(owner.pool.close)
 	go func() { _ = owner.accept() }()
 	for _, id := range []string{"other", "blocked"} {
-		if _, err := owner.pool.session(hello{Action: "attach", NewSession: &poolRequest{ID: id}}); err != nil {
+		if _, err := owner.pool.session(hello{Action: "attach", NewSession: &poolRequest{ID: id, Fingerprint: id}}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return owner.pool
+}
+
+func TestClaudeShutdownRetainsOwnershipUntilCloseConfirmed(t *testing.T) {
+	writer, reader := net.Pipe()
+	defer func() { _ = writer.Close(); _ = reader.Close() }()
+	pool := newShutdownTestPool(t, protocolClaudePool, writer)
+	d := awaitDescriptor(t, pool.dir, "blocked")
+	channel := pool.sessions[d.Token].channel
+
+	pool.writeMu.Lock()
+	ctx, cancel := context.WithTimeout(t.Context(), 3500*time.Millisecond)
+	err := Shutdown(ctx, pool.dir, "blocked")
+	cancel()
+	pool.writeMu.Unlock()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown with a blocked writer returned %v", err)
+	}
+	_ = reader.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var msg claudeMessage
+	if err := json.NewDecoder(reader).Decode(&msg); err != nil || msg.Channel != channel || len(msg.Frame) != 0 {
+		t.Fatalf("expected close for channel %d, got %v, %v", channel, msg, err)
+	}
+	if current, err := readDescriptor(pool.dir, "blocked"); err != nil || current.Token != d.Token {
+		t.Fatal("ownership changed before close confirmation")
+	}
+	if release, err := acquireHostLock(pool.dir, "blocked"); !errors.Is(err, ErrHostExists) {
+		if err == nil {
+			release()
+		}
+		t.Fatalf("expected lock to remain held, got %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := Shutdown(ctx, pool.dir, "blocked"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown before confirmation returned %v", err)
+	}
+	pool.dispatch([]byte(fmt.Sprintf(`{"channel":%d,"closed":true}`, channel)))
+	if err := waitForHostRelease(t.Context(), pool.dir, "blocked", d.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDescriptor(pool.dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	pool := newShutdownTestPool(t, protocolCodexPool, nil)
+	owner, dir := pool.owner, pool.dir
 	server, client := net.Pipe()
 	defer func() { _ = client.Close() }()
 	go owner.handle(server)

@@ -131,7 +131,9 @@ func (p *providerPool) session(req hello) (*host, error) {
 		if s := p.sessions[req.Token]; s != nil {
 			select {
 			case <-s.host.shutdown:
-				return nil, ErrNotRunning
+				if req.Action != "shutdown" {
+					return nil, ErrNotRunning
+				}
 			default:
 			}
 			return s.host, nil
@@ -254,7 +256,7 @@ func (s *pooledSession) send(frame []byte) {
 
 func (p *providerPool) close() {
 	p.mu.Lock()
-	p.closing = true
+	p.stop()
 	sessions := p.sessions
 	p.sessions = nil
 	p.mu.Unlock()
@@ -285,13 +287,24 @@ func (p *providerPool) stop() {
 	p.owner.shutdownOnce.Do(func() { close(p.owner.shutdown) })
 }
 
+func (p *providerPool) hasLiveClaudeSession() bool {
+	for _, s := range p.claude {
+		select {
+		case <-s.host.shutdown:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func (p *providerPool) remove(s *pooledSession) {
 	p.mu.Lock()
 	if p.sessions[s.host.token] != s {
 		p.mu.Unlock()
 		return
 	}
-	if len(p.sessions) == 1 {
+	if len(p.sessions) == 1 || (s.channel != 0 && !p.hasLiveClaudeSession()) {
 		p.owner.quickStop.Store(s.host.quickStop.Load())
 		p.stop()
 		p.mu.Unlock()
@@ -302,9 +315,20 @@ func (p *providerPool) remove(s *pooledSession) {
 		frames = p.releaseThreads(s)
 	}
 	p.mu.Unlock()
-	if s.channel != 0 || len(frames) > 0 {
+	if s.channel != 0 {
+		select {
+		case <-s.drained:
+		default:
+			_ = s.writeClaude(p.owner.ctx, nil)
+			select {
+			case <-s.drained:
+			case <-p.owner.shutdown:
+				return
+			}
+		}
+	} else if len(frames) > 0 {
 		ctx, cancel := context.WithTimeout(p.owner.ctx, 3*time.Second)
-		s.drain(ctx, frames)
+		s.drainCodex(ctx, frames)
 		cancel()
 	}
 	p.mu.Lock()
@@ -328,15 +352,9 @@ func (p *providerPool) remove(s *pooledSession) {
 	p.cleanup.Done()
 }
 
-func (s *pooledSession) drain(ctx context.Context, frames []byte) {
+func (s *pooledSession) drainCodex(ctx context.Context, frames []byte) {
 	go func() {
-		var err error
-		if s.channel != 0 {
-			err = s.writeClaude(ctx, nil)
-		} else {
-			_, err = s.pool.owner.stdin.Write(frames)
-		}
-		if err != nil {
+		if _, err := s.pool.owner.stdin.Write(frames); err != nil {
 			select {
 			case s.drained <- struct{}{}:
 			default:

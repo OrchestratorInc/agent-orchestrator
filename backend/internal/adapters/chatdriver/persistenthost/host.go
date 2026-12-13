@@ -682,6 +682,10 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	if !response.OK {
 		return errors.New(response.Error)
 	}
+	return waitForHostRelease(ctx, dataDir, sessionID, d.Token)
+}
+
+func waitForHostRelease(ctx context.Context, dataDir, sessionID, token string) error {
 	// The host's own shutdown can take about 6 s: 3 s for the provider to exit
 	// once stdin closes, a 1 s reap, and 2 s for its process group to exit on
 	// SIGTERM before SIGKILL. Wait past that, with room for a loaded machine.
@@ -691,7 +695,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	defer ticker.Stop()
 	for {
 		current, readErr := readShutdownDescriptor(waitCtx, dataDir, sessionID)
-		if readErr == nil && current.Token != d.Token {
+		if readErr == nil && current.Token != token {
 			return nil // A new owner could only publish after the old lock released.
 		}
 		if errors.Is(readErr, os.ErrNotExist) {
@@ -708,7 +712,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 		}
 		select {
 		case <-waitCtx.Done():
-			return errors.Errorf("wait for chat host shutdown: %w", waitCtx.Err())
+			return errors.Errorf("chat host cleanup pending: %w", waitCtx.Err())
 		case <-ticker.C:
 		}
 	}
