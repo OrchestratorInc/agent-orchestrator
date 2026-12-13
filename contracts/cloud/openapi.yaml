@@ -7742,8 +7742,11 @@ paths:
         renew is renewed, at no charge). Otherwise one more seat is bought on the
         organization's seat subscription: charged at once for the rest of the
         billing period, and the seat is given only once that charge succeeds.
-        A client shows the price and asks the caller to confirm before a call
-        that buys (when purchased - assigned is 0).
+        A seat is bought only when the call carries confirmPurchase: true,
+        which a client sends after showing the price and asking the caller
+        (when purchased - assigned is 0). Without it, a call that would buy
+        answers 409 SEAT_PURCHASE_UNCONFIRMED and charges nothing, so a stale
+        count never buys unasked.
         Without a seat subscription yet, the answer carries checkoutUrl, a
         Stripe Checkout page for the first seat, and the seat is
         pending_payment until it is paid. 402 PLAN_REQUIRED when the
@@ -9161,7 +9164,9 @@ components:
           items:
             $ref: "#/components/schemas/SeatAssignment"
     SeatAssignInput:
-      description: Who gets the seat; exactly one of userId and email.
+      description: >-
+        Who gets the seat (exactly one of userId and email), and whether the
+        caller agreed to buy one.
       oneOf:
         - type: object
           additionalProperties: false
@@ -9170,12 +9175,23 @@ components:
             userId:
               type: string
               format: uuid
+            confirmPurchase:
+              $ref: "#/components/schemas/SeatConfirmPurchase"
         - type: object
           additionalProperties: false
           required: [email]
           properties:
             email:
               type: string
+            confirmPurchase:
+              $ref: "#/components/schemas/SeatConfirmPurchase"
+    SeatConfirmPurchase:
+      type: boolean
+      description: >-
+        The caller was shown the seat's price and agreed to buy one. Without
+        it, a call that would buy a seat (no paid seat is free when the
+        server gives it) answers 409 SEAT_PURCHASE_UNCONFIRMED and charges
+        nothing.
     SeatAssignResult:
       type: object
       additionalProperties: false

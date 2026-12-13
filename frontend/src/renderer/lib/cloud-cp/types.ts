@@ -2718,6 +2718,8 @@ export interface CloudCpSeatList {
 
 /** Who a seat is for: an AO account, or an email without one yet. */
 export type CloudCpSeatTarget = { userId: string } | { email: string };
+/** A seat to give; confirmPurchase once the caller agreed to the price of buying one. */
+export type CloudCpSeatAssignInput = CloudCpSeatTarget & { confirmPurchase?: boolean };
 
 /** POST /orgs/{orgId}/billing/seats: the seat, and for the first one a Stripe Checkout to pay for it. */
 export interface CloudCpSeatAssignResult {

@@ -3906,7 +3906,7 @@ export interface paths {
         /** @description The organization's collaborator seats: how many it pays for, and who holds or asked for one. A seat lets someone a session or project was shared with (a guest, not a member of the organization) do what an editor share allows (send messages, take the composer, approve tool calls, wake the session, write in its terminal) without a plan of their own. A seat carries no usage credits: their work runs on this organization's plan, as it always did. The organization's owners and admins; 404 SEATS_DISABLED where the server does not sell seats and the organization has no seat subscription still billing (one that does stays listed so it can be reduced or cancelled). */
         get: operations["listBillingSeats"];
         put?: never;
-        /** @description Gives a guest of the organization a seat, by userId or by email (for someone added to a team by email who has no AO account yet). An unused paid seat is used first (one paid for this period that would not renew is renewed, at no charge). Otherwise one more seat is bought on the organization's seat subscription: charged at once for the rest of the billing period, and the seat is given only once that charge succeeds. A client shows the price and asks the caller to confirm before a call that buys (when purchased - assigned is 0). Without a seat subscription yet, the answer carries checkoutUrl, a Stripe Checkout page for the first seat, and the seat is pending_payment until it is paid. 402 PLAN_REQUIRED when the organization has no active plan (seats extend a plan), 409 SEAT_NOT_NEEDED for a member of the organization, 409 SEAT_ALREADY_ASSIGNED, 409 SEAT_CHECKOUT_OPEN while the first seat's Checkout is still open, 402 SEAT_PAYMENT_FAILED when the card was refused, 404 SEATS_DISABLED while seats are not sold to the organization. The organization's owners and admins. */
+        /** @description Gives a guest of the organization a seat, by userId or by email (for someone added to a team by email who has no AO account yet). An unused paid seat is used first (one paid for this period that would not renew is renewed, at no charge). Otherwise one more seat is bought on the organization's seat subscription: charged at once for the rest of the billing period, and the seat is given only once that charge succeeds. A seat is bought only when the call carries confirmPurchase: true, which a client sends after showing the price and asking the caller (when purchased - assigned is 0). Without it, a call that would buy answers 409 SEAT_PURCHASE_UNCONFIRMED and charges nothing, so a stale count never buys unasked. Without a seat subscription yet, the answer carries checkoutUrl, a Stripe Checkout page for the first seat, and the seat is pending_payment until it is paid. 402 PLAN_REQUIRED when the organization has no active plan (seats extend a plan), 409 SEAT_NOT_NEEDED for a member of the organization, 409 SEAT_ALREADY_ASSIGNED, 409 SEAT_CHECKOUT_OPEN while the first seat's Checkout is still open, 402 SEAT_PAYMENT_FAILED when the card was refused, 404 SEATS_DISABLED while seats are not sold to the organization. The organization's owners and admins. */
         post: operations["assignBillingSeat"];
         delete?: never;
         options?: never;
@@ -4495,13 +4495,17 @@ export interface components {
             seats: components["schemas"]["SeatSummary"];
             items: components["schemas"]["SeatAssignment"][];
         };
-        /** @description Who gets the seat; exactly one of userId and email. */
+        /** @description Who gets the seat (exactly one of userId and email), and whether the caller agreed to buy one. */
         SeatAssignInput: {
             /** Format: uuid */
             userId: string;
+            confirmPurchase?: components["schemas"]["SeatConfirmPurchase"];
         } | {
             email: string;
+            confirmPurchase?: components["schemas"]["SeatConfirmPurchase"];
         };
+        /** @description The caller was shown the seat's price and agreed to buy one. Without it, a call that would buy a seat (no paid seat is free when the server gives it) answers 409 SEAT_PURCHASE_UNCONFIRMED and charges nothing. */
+        SeatConfirmPurchase: boolean;
         SeatAssignResult: {
             seat: components["schemas"]["SeatAssignment"];
             /** @description The Stripe Checkout page that pays for the first seat; the seat is pending_payment until it is paid. */

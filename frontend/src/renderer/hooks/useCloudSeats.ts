@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CloudCpSeatAssignResult, CloudCpSeatList, CloudCpSeatTarget } from "../lib/cloud-cp/types";
+import type { CloudCpSeatAssignInput, CloudCpSeatAssignResult, CloudCpSeatList } from "../lib/cloud-cp/types";
 import { aoBridge } from "../lib/bridge";
 import { cloudBillingQueryKey } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
@@ -42,9 +42,9 @@ export function useCloudSeats(orgId: string | undefined, options: { onCheckoutOp
 		if (!enabled) throw new Error("Collaborator seats are not available to manage here.");
 	};
 	const assign = useMutation({
-		mutationFn: (target: CloudCpSeatTarget) => {
+		mutationFn: (input: CloudCpSeatAssignInput) => {
 			managed();
-			return client.assignBillingSeat(orgId!, target);
+			return client.assignBillingSeat(orgId!, input);
 		},
 		onSuccess: async (result: CloudCpSeatAssignResult) => {
 			if (result.checkoutUrl) {

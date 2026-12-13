@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useCloudSeats, type CloudSeats } from "../../hooks/useCloudSeats";
+import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { formatMoney } from "../../lib/cloud-billing-format";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingSummary, CloudCpSeatAssignment, CloudCpSeatSummary, CloudCpSeatTarget } from "../../lib/cloud-cp/types";
@@ -106,8 +107,8 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 				onOpenChange={setGiving}
 				summary={summarySeats}
 				price={price}
-				give={async (email) => {
-					if (await seatGiving.give({ email })) setGiving(false);
+				give={async (email, confirmPurchase) => {
+					if (await seatGiving.give({ email }, confirmPurchase)) setGiving(false);
 				}}
 				pending={seats.assign.isPending}
 				error={error}
@@ -208,23 +209,38 @@ export function useSeatGiving(seats: CloudSeats, summary: CloudCpSeatSummary | u
 	const { t } = useTranslation();
 	const [buying, setBuying] = useState<{ target: CloudCpSeatTarget; name: string } | null>(null);
 	const [buyError, setBuyError] = useState<string | null>(null);
-	const give = async (target: CloudCpSeatTarget) => {
+	/**
+	 * Gives target a seat. confirmPurchase only after the price was shown and
+	 * agreed to: without it the server buys nothing (a count read earlier may
+	 * be stale) and answers SEAT_PURCHASE_UNCONFIRMED.
+	 */
+	const give = async (target: CloudCpSeatTarget, confirmPurchase: boolean) => {
 		onError(null);
 		try {
-			await seats.assign.mutateAsync(target);
+			await seats.assign.mutateAsync({ ...target, ...(confirmPurchase ? { confirmPurchase } : {}) });
 			return true;
 		} catch (cause) {
 			onError(seatErrorText(cause, t));
 			return false;
 		}
 	};
+	const confirmBuy = (target: CloudCpSeatTarget, name: string) => {
+		setBuyError(null);
+		setBuying({ target, name });
+	};
 	const request = (target: CloudCpSeatTarget, name: string) => {
 		if (summary && seatPurchaseNeeded(summary)) {
-			setBuyError(null);
-			setBuying({ target, name });
+			confirmBuy(target, name);
 			return;
 		}
-		void give(target);
+		onError(null);
+		seats.assign.mutate(target, {
+			onError: (cause) => {
+				// The last free seat was given meanwhile: ask before buying one.
+				if (seatPurchaseUnconfirmed(cause)) confirmBuy(target, name);
+				else onError(seatErrorText(cause, t));
+			},
+		});
 	};
 	const price = summary ? seatPrice(summary, t) : undefined;
 	const first = summary?.purchased === 0;
@@ -246,7 +262,7 @@ export function useSeatGiving(seats: CloudSeats, summary: CloudCpSeatSummary | u
 				const target = buying?.target;
 				if (!target) return;
 				setBuyError(null);
-				seats.assign.mutate(target, {
+				seats.assign.mutate({ ...target, confirmPurchase: true }, {
 					onSuccess: () => setBuying(null),
 					onError: (cause) => setBuyError(seatErrorText(cause, t)),
 				});
@@ -268,11 +284,12 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 	onOpenChange: (open: boolean) => void;
 	summary: CloudCpSeatSummary;
 	price: string | undefined;
-	give: (email: string) => Promise<void>;
+	give: (email: string, confirmPurchase: boolean) => Promise<void>;
 	pending: boolean;
 	error: string | null;
 }) {
 	const { t } = useTranslation();
+	const restoreFocus = useRestoreFocusOnClose(open);
 	const inputId = useId();
 	const [email, setEmail] = useState("");
 	const valid = /^[^\s@]+@[^\s@]+$/.test(email.trim());
@@ -287,12 +304,12 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 				: t("settings.seats.giveBodyMore", { price });
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
-			<DialogContent showCloseButton={false}>
+			<DialogContent showCloseButton={false} onCloseAutoFocus={restoreFocus}>
 				<DialogHeader>
 					<DialogTitle>{t("settings.seats.giveTitle")}</DialogTitle>
 					<DialogDescription>{body}</DialogDescription>
 				</DialogHeader>
-				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (valid && !pending && !(buys && price === undefined)) void give(email.trim()); }}>
+				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (valid && !pending && !(buys && price === undefined)) void give(email.trim(), buys); }}>
 					<label htmlFor={inputId} className="text-xs text-settings-muted">{t("settings.seats.emailLabel")}</label>
 					<Input
 						id={inputId}
@@ -328,6 +345,7 @@ function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 	save: (quantity: number) => Promise<void>;
 }) {
 	const { t } = useTranslation();
+	const restoreFocus = useRestoreFocusOnClose(open);
 	const inputId = useId();
 	const current = summary.renewing ?? summary.purchased;
 	const [draft, setDraft] = useState(String(current));
@@ -368,7 +386,7 @@ function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 					: t("settings.seats.countMin", { min: summary.assigned });
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
-			<DialogContent showCloseButton={false}>
+			<DialogContent showCloseButton={false} onCloseAutoFocus={restoreFocus}>
 				<DialogHeader>
 					<DialogTitle>{t("settings.seats.countTitle")}</DialogTitle>
 					<DialogDescription>{t("settings.seats.countBody")}</DialogDescription>
@@ -402,7 +420,13 @@ function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 const WORDED_SEAT_REFUSALS = new Set([
 	"SEATS_DISABLED", "SEAT_NOT_NEEDED", "SEAT_ALREADY_ASSIGNED", "SEAT_PAYMENT_FAILED", "SEATS_IN_USE",
 	"SEAT_CHECKOUT_OPEN", "SEAT_SUBSCRIPTION_MISSING", "SEATS_UNAVAILABLE", "PLAN_REQUIRED", "ORG_ADMIN_REQUIRED",
+	"SEAT_PURCHASE_UNCONFIRMED",
 ]);
+
+/** The server would have bought a seat the caller did not agree to buy: no paid seat was free after all. */
+export function seatPurchaseUnconfirmed(cause: unknown): boolean {
+	return cause instanceof CloudCpError && cause.code === "SEAT_PURCHASE_UNCONFIRMED";
+}
 
 export function seatErrorText(cause: unknown, t: TFunction): string {
 	if (cause instanceof CloudCpError && cause.code && WORDED_SEAT_REFUSALS.has(cause.code) && cause.message) {

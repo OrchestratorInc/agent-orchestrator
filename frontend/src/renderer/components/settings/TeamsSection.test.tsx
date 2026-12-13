@@ -424,7 +424,7 @@ describe("TeamsSection", () => {
 		expect(within(dialog).getByText(/One more is \$10 a month, charged to your card now/)).toBeInTheDocument();
 		expect(mocks.calls.some((call) => call[0] === "assignBillingSeat")).toBe(false);
 		await userEvent.click(within(dialog).getByRole("button", { name: "Buy seat" }));
-		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "assignBillingSeat")).toEqual(["assignBillingSeat", "org-north", { userId: "u-ben" }]));
+		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "assignBillingSeat")).toEqual(["assignBillingSeat", "org-north", { userId: "u-ben", confirmPurchase: true }]));
 	});
 
 	it("says what removing someone takes away and what they keep", async () => {

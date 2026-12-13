@@ -131,7 +131,7 @@ describe("SeatsSection", () => {
 		expect(within(dialog).getByText(/Your first seat is \$10 a month/)).toBeInTheDocument();
 		fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "alice@example.test" } });
 		fireEvent.click(within(dialog).getByRole("button", { name: "Buy and give seat" }));
-		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { email: "alice@example.test" }));
+		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { email: "alice@example.test", confirmPurchase: true }));
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://checkout.stripe.test/cs_seat"));
 	});
 
@@ -169,7 +169,27 @@ describe("SeatsSection", () => {
 
 		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
 		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Buy seat" }));
+		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { userId: "user-bob", confirmPurchase: true }));
+	});
+
+	it("asks at the seat's price when a free seat it showed was given meanwhile, and buys only once confirmed", async () => {
+		const seats = seatSummary({ purchased: 2, assigned: 1 });
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockResolvedValue(seatList(seats, [bob, alice]));
+		mocks.client.assignBillingSeat
+			.mockRejectedValueOnce(new CloudCpError("No paid seat is free.", { status: 409, code: "SEAT_PURCHASE_UNCONFIRMED" }))
+			.mockResolvedValueOnce({ seat: { ...bob, status: "active" } });
+		renderSection();
+
+		const bobRow = (await screen.findByText("Bob")).closest("[data-seat]") as HTMLElement;
+		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
 		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { userId: "user-bob" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("Buy a seat for Bob?")).toBeInTheDocument();
+		expect(within(dialog).getByText(/\$10 a month/)).toBeInTheDocument();
+		expect(mocks.client.assignBillingSeat).toHaveBeenCalledTimes(1);
+		fireEvent.click(within(dialog).getByRole("button", { name: "Buy seat" }));
+		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenLastCalledWith("org-1", { userId: "user-bob", confirmPurchase: true }));
 	});
 
 	it("buys nothing while the seat price is unknown", async () => {

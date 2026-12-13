@@ -12,7 +12,7 @@ import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
 	CloudCpSeatAssignResult,
-	CloudCpSeatTarget,
+	CloudCpSeatAssignInput,
 	CloudCpSeatList,
 	CloudCpSeatSummary,
 	CloudCpArtifactShareView,
@@ -500,7 +500,7 @@ export interface CloudCpClient {
 	/** The workspace's collaborator seats and requests (owners and admins; 404 SEATS_DISABLED without seats). */
 	listBillingSeats(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSeatList>;
 	/** Gives a guest a seat: an unused one, one more charged now, or for the first a Checkout to pay. */
-	assignBillingSeat(orgId: string, target: CloudCpSeatTarget, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
+	assignBillingSeat(orgId: string, input: CloudCpSeatAssignInput, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
 	/** Takes a seat back, or declines a request; the paid seat stays for someone else. */
 	releaseBillingSeat(orgId: string, seatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** Sets how many seats the workspace pays for (0 ends them at the period's end). */
@@ -1476,8 +1476,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		// Seat refusals (ORG_ADMIN_REQUIRED and the like) are the role's, not a stale org.
 		listBillingSeats: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/billing/seats`, { signal: o?.signal, resourceForbidden: true }),
-		assignBillingSeat: (orgId, target, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/seats`, { body: target, signal: o?.signal, resourceForbidden: true }),
+		assignBillingSeat: (orgId, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/seats`, { body: input, signal: o?.signal, resourceForbidden: true }),
 		releaseBillingSeat: (orgId, seatId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/billing/seats/${seg(seatId)}`, { signal: o?.signal, resourceForbidden: true }),
 		setBillingSeatQuantity: (orgId, quantity, o) =>
