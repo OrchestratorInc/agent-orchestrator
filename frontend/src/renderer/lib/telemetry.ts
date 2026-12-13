@@ -1800,7 +1800,6 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// Off in the client too, not only in the PostHog project setting.
 		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,

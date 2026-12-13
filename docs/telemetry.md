@@ -71,29 +71,12 @@ active installs carry `official_build = true`, then apply that property only to
 dates after the cutover. Historical dates retain the earlier filters.
 PostHog-side filter changes and ingestion drops are separate rollout actions.
 
-## Desktop autocapture (on with usage analytics)
+## Desktop autocapture (off)
 
-While Share usage analytics is on, the desktop app sends a PostHog
-`$autocapture` event for each click, form submit and field change, and a
-`$rageclick` event for repeated rapid clicks on one spot. This is on for every
-install that shares usage analytics; it is not part of the replay rollout below.
-
-Each event describes the element and its ancestors as a DOM path
-(`$elements_chain` or `$elements`): tag names, CSS class names, and each
-element's position among its siblings. Class names are styling classes from
-the app's own code, such as layout and colour utilities or the language label
-of a code block. The event never carries element
-text, attribute values (including `title`, `aria-label`, `id` and `value`),
-typed input, copied text or a clicked link's address.
-
-When the clicked element is a registered control, the event carries that
-control's fixed `data-telemetry-id` as `control_id`, from the same closed list
-as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
-from the closed list of surfaces; a click outside any listed area carries
-none. There is no separate `ao_action` identifier system.
-
-`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
-can be stopped without a release.
+The desktop app does not send PostHog `$autocapture` or `$rageclick` events.
+Click autocapture and rage-click capture are turned off in the renderer's
+PostHog configuration. Named events such as `ao.ui.usage_summary` still record
+use of registered controls by their fixed `data-telemetry-id`.
 
 ## Masked desktop replay (default off)
 
