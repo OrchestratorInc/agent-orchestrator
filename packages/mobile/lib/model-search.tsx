@@ -4,7 +4,7 @@ import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, V
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
-import type { WheelAgent } from "./chat/useChatModelWheel";
+import { agentHeld, type WheelAgent } from "./chat/useChatModelWheel";
 import { haptics } from "./haptics";
 import type { WheelItem } from "./model-list";
 import { textSelectionColors } from "./textSelection";
@@ -28,12 +28,12 @@ export type ModelSearchSection = { agent: WheelAgent; locked: boolean; data: Whe
  * word typed must appear in the model's name or id, or its agent's. While the
  * agent works (`locked`), the other agents' models show but cannot be picked.
  */
-export function matchModels(agents: readonly WheelAgent[], query: string, chosenAgent: string, locked: boolean): ModelSearchSection[] {
+export function matchModels(agents: readonly WheelAgent[], query: string, chosenAgent: string, locked: boolean, runningAgent?: string): ModelSearchSection[] {
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 	return agents
 		.map((agent) => ({
 			agent,
-			locked: locked && agent.id !== chosenAgent,
+			locked: agentHeld(agent.id, locked, chosenAgent, runningAgent),
 			data: agent.models.filter((model) => {
 				const text = `${model.label} ${model.key} ${agent.label} ${agent.id}`.toLowerCase();
 				return words.every((word) => text.includes(word));
@@ -54,11 +54,12 @@ const STAR = 13;
 const MARK = 18;
 const FIELD = 40;
 
-export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, agentsLocked, onPick, onClose, onDismissed }: {
+export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, runningAgent, agentsLocked, onPick, onClose, onDismissed }: {
 	visible: boolean;
 	agents: readonly WheelAgent[];
 	chosenAgent: string;
 	chosenModel?: string;
+	runningAgent?: string;
 	agentsLocked: boolean;
 	onPick: (agentId: string, modelKey: string) => void;
 	onClose: () => void;
@@ -72,7 +73,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ag
 	const [query, setQuery] = useState("");
 	// Each search starts empty.
 	useEffect(() => { if (visible) setQuery(""); }, [visible]);
-	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked), [agents, query, chosenAgent, agentsLocked]);
+	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked, runningAgent), [agents, query, chosenAgent, agentsLocked, runningAgent]);
 	const pick = (agent: string, model: string) => { haptics.select(); onPick(agent, model); };
 	// On Android the page is a dialog window of its own: autoFocus gives its
 	// field the caret before that window has the focus, so the keys stay down.

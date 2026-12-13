@@ -3,7 +3,7 @@ import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } fro
 import { Pressable } from "react-native-gesture-handler";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
-import type { WheelAgent, WheelSetting } from "./chat/useChatModelWheel";
+import { agentHeld, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
 import { COMPOSER_CONTROL_RISE, ComposerOverlay } from "./composer-overlay";
 import { useWarmAfterIdle } from "./effort-slider-host";
 import { haptics } from "./haptics";
@@ -84,13 +84,18 @@ export type WheelPosition = { agent: string; model: string };
  */
 export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean }) {
 	const moved = useRef<WheelPosition | undefined>(undefined);
-	const chooseRef = useRef(wheel.choose);
-	chooseRef.current = wheel.choose;
+	const latest = useRef(wheel);
+	latest.current = wheel;
 	const commit = useCallback(() => {
 		const at = moved.current;
 		moved.current = undefined;
-		if (at) chooseRef.current(at.agent, at.model);
+		const { choose, agentsLocked, chosenAgent, runningAgent } = latest.current;
+		if (at && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent)) choose(at.agent, at.model);
 	}, []);
+	const { agentsLocked, chosenAgent, runningAgent } = wheel;
+	useEffect(() => {
+		if (moved.current && agentHeld(moved.current.agent, agentsLocked, chosenAgent, runningAgent)) moved.current = undefined;
+	}, [agentsLocked, chosenAgent, runningAgent]);
 	const { open } = useEffortSliderOpen(wheel.agents.length ? [{ selected: true }] : [], busy, commit, slider, null);
 	// As the effort slider's host: a request card replacing the composer must
 	// not leave the wheels to reopen by themselves when the card goes.
@@ -144,8 +149,9 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 				agents={wheel.agents}
 				chosenAgent={wheel.chosenAgent}
 				chosenModel={wheel.chosenModel}
+				runningAgent={wheel.runningAgent}
 				agentsLocked={wheel.agentsLocked}
-				onPick={(agent, model) => { chooseRef.current(agent, model); closeSearch(); }}
+				onPick={(agent, model) => { latest.current.choose(agent, model); closeSearch(); }}
 				onClose={closeSearch}
 				onDismissed={refocus}
 			/>
@@ -182,6 +188,14 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 		turned.current = false;
 		setAt({ agent: chosenAgent, model: chosenModel ?? "" });
 	}, [chosenAgent, chosenModel, visible]);
+	const held = (id: string) => agentHeld(id, agentsLocked, chosenAgent, runningAgent);
+	// An agent looked at as the agent starts working goes back to the pair in force.
+	const heldNow = held(at.agent);
+	useEffect(() => {
+		if (!heldNow) return;
+		turned.current = false;
+		setAt({ agent: chosenAgent, model: chosenModel ?? "" });
+	}, [heldNow, chosenAgent, chosenModel]);
 	// A wheel still coasting as the wheels close settles after they are hidden;
 	// that is no choice, and kept would be chosen on the next close.
 	const shown = useRef(visible);
@@ -199,6 +213,8 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const agent = agents[Math.min(agentIndex, agents.length - 1)];
 	const found = agent.models.findIndex((model) => model.key === at.model);
 	const modelIndex = found >= 0 ? found : Math.max(0, agent.models.findIndex((model) => model.key === defaultModel(agent)));
+	// The provider's settings are the running agent's: not shown under another's models.
+	const shownSettings = runningAgent === undefined || agent.id === runningAgent ? settings : [];
 
 	return (
 		<View style={styles.panel} testID="model-wheel">
@@ -218,7 +234,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 				<AgentRail
 					agents={agents}
 					chosen={agent.id}
-					locked={agentsLocked}
+					held={held}
 					visible={visible}
 					onPick={(next) => {
 						if (next.id === agent.id) return;
@@ -247,9 +263,9 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					onEmptyTap?.();
 				}}
 			/>
-			{settings.length ? (
+			{shownSettings.length ? (
 				<View style={styles.settings}>
-					{settings.map((setting) => (
+					{shownSettings.map((setting) => (
 						<Pressable
 							key={setting.id}
 							onPress={() => { haptics.select(); toggleSetting(setting.id); }}
@@ -277,9 +293,10 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 
 /**
  * The agents as buttons, the one the wheel lists filled: a tap picks it. Held
- * still while the agent is working (a switch waits until it is idle).
+ * still while the agent is working (a switch waits until it is idle), all but
+ * the running one, which drops a switch picked.
  */
-function AgentRail({ agents, chosen, locked, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; locked: boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
+function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
 	const styles = useThemedStyles(makeStyles);
 	const rail = useRef<ScrollView>(null);
 	// The chosen agent in view each time the picker opens, however far along
@@ -306,10 +323,11 @@ function AgentRail({ agents, chosen, locked, visible, onPick }: { agents: readon
 		>
 			{agents.map((item) => {
 				const on = item.id === chosen;
+				const locked = !on && held(item.id);
 				return (
 					<Pressable
 						key={item.id}
-						disabled={locked && !on}
+						disabled={locked}
 						onLayout={(event) => {
 							const first = placed.current[item.id] === undefined;
 							placed.current[item.id] = event.nativeEvent.layout.x;
@@ -317,10 +335,10 @@ function AgentRail({ agents, chosen, locked, visible, onPick }: { agents: readon
 						}}
 						onPress={() => { if (!on) { haptics.select(); onPick(item); } }}
 						accessibilityRole="tab"
-						accessibilityState={{ selected: on, disabled: locked && !on }}
+						accessibilityState={{ selected: on, disabled: locked }}
 						accessibilityLabel={item.label}
 						testID={`model-wheel-agent-${item.id}`}
-						style={({ pressed }) => [styles.agent, on && styles.agentOn, pressed && !on && styles.agentPressed, locked && !on && styles.agentLocked]}
+						style={({ pressed }) => [styles.agent, on && styles.agentOn, pressed && !on && styles.agentPressed, locked && styles.agentLocked]}
 					>
 						<AgentLogo harness={item.id} size={AGENT_MARK} />
 						<Text style={[styles.agentLabel, on && styles.agentLabelOn]} numberOfLines={1}>{item.label}</Text>

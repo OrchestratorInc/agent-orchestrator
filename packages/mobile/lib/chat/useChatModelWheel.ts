@@ -32,6 +32,11 @@ function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"]
 /** An agent's column entry: its id, its name, and the models the model wheel lists for it. */
 export type WheelAgent = { id: string; label: string; models: WheelItem[] };
 
+/** While the agent works (`locked`), only the agent in force and the running one can be picked. */
+export function agentHeld(agentId: string, locked: boolean, chosenAgent: string, runningAgent?: string): boolean {
+	return locked && agentId !== chosenAgent && agentId !== runningAgent;
+}
+
 /** A provider setting shown under the wheels: an on/off, or a choice stepped through. */
 export type WheelSetting = { id: string; label: string; kind: "boolean"; on: boolean } | { id: string; label: string; kind: "select"; value: string };
 

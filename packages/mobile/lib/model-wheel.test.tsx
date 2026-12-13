@@ -76,7 +76,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
 		pick: (index: number) => act(() => wheel("model-wheel-models").props.onPick(index)),
-		rerender: (props: { chosenAgent?: string; chosenModel?: string }) => act(() => renderer!.update(element(props))),
+		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean }) => act(() => renderer!.update(element(props))),
 		openSearch: () => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === "model-wheel-search")[0].props.onPress()),
 		search: () => renderer!.root.findAll((node) => hostType(node) === "ModelSearchSheet")[0],
 	};
@@ -168,6 +168,21 @@ describe("model wheel", () => {
 		const { agentButton } = render({ agentsLocked: true });
 		expect(agentButton("codex").props.disabled).toBe(true);
 		expect(agentButton("claude-code").props.disabled).toBe(false);
+	});
+
+	// The running agent stays a tap away, so a switch picked can still be dropped.
+	it("keeps the running agent's button while a switch is picked and the agent works", () => {
+		const { agentButton } = render({ chosenAgent: "codex", chosenModel: "gpt", agentsLocked: true });
+		expect(agentButton("claude-code").props.disabled).toBe(false);
+	});
+
+	it("chooses no agent looked at once the agent starts working, and goes back to the pair in force", () => {
+		const { slider, choose, pickAgent, rerender, modelsWheel } = render();
+		pickAgent("codex");
+		rerender({ agentsLocked: true });
+		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("opus");
+		act(() => slider.setOpen(false));
+		expect(choose).not.toHaveBeenCalled();
 	});
 
 	// The search row opens a page of its own, typing at once: the panel goes.
