@@ -701,7 +701,7 @@ describe("each agent's settings", () => {
 			{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [{ value: "default", name: "Manual", permissionMode: "default" }, { value: "plan", name: "Plan Mode" }, { value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" }] },
 		];
 		const rows = rowsFor("claude-code", options);
-		expect(topics(rows)).toEqual([["Fast mode", "fast"], ["Model", "model"], ["Effort", "effort"], ["Mode", "permissions"]]);
+		expect(topics(rows)).toEqual([["Fast mode", "fast"], ["Model", "model"], ["Effort", "effort"], ["Mode", "permissions"], ["Plan Mode", "setting"]]);
 		expect(rows.find((row) => row.id === "option:model")?.choices.map((choice) => choice.label)).toEqual(["Opus 5.5", "Haiku 4.5"]);
 		expect(rows.find((row) => row.id === "option:effort")?.choices.map((choice) => choice.label)).toEqual(["High", "Extra high"]);
 	});
@@ -735,8 +735,8 @@ describe("each agent's settings", () => {
 		];
 		const rows = rowsFor("opencode", options);
 		// A Default-only effort names no level: no effort row.
-		expect(topics(rows)).toEqual([["Model", "model"], ["Mode", "permissions"]]);
-		expect(rows.find((row) => row.id === "option:model")?.choices).toHaveLength(2);
+		expect(topics(rows)).toEqual([["Model", "model"], ["Mode", "permissions"], ["Plan Mode", "setting"]]);
+		expect(rows.find((row) => row.id === "option:model")?.choices.map((choice) => choice.label)).toEqual(["Grok Code (OpenCode)", "Grok Code (OpenCode Go)"]);
 	});
 
 	it("OpenCode v2: a mode option of only build and plan is a setting, and AO's Approvals row stays", () => {
@@ -813,6 +813,15 @@ describe("the permission picker's modes", () => {
 		expect(modes(claudeModes("plan"))).toEqual(["auto", "default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]);
 	});
 
+	// Plan stays reachable, as desktop's Plan Mode switch beside the picker.
+	it("enters Plan from Auto with a switch of its own, and leaves it for Manual", () => {
+		const plan = (currentValue: string) => turnSettingsRows(snapshot({ harness: "claude-code" }), [], claudeModes(currentValue)).find((row) => row.label === "Plan Mode")!;
+		expect(plan("auto")).toMatchObject({ kind: "boolean", enabled: false });
+		expect(turnSettingWrite({}, plan("auto"), true)).toEqual({ kind: "option", id: "mode", value: { value: "plan" } });
+		expect(plan("plan")).toMatchObject({ kind: "boolean", enabled: true });
+		expect(turnSettingWrite({}, plan("plan"), false)).toEqual({ kind: "option", id: "mode", value: { value: "default" } });
+	});
+
 	it("keeps an agent's own modes when it maps none, less the execution modes", () => {
 		const qwen: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }, { value: "yolo", name: "YOLO" }] }];
 		expect(modes(qwen, "qwen")).toEqual(["default", "yolo"]);
@@ -828,7 +837,7 @@ describe("AGY model variants", () => {
 		type: "select",
 		currentValue,
 		choices: [
-			...variants("claude-opus-5-5", "Claude Opus 5.5", ["high", "low", "medium"]),
+			...variants("claude-opus-5-5", "Claude Opus 5.5", ["low", "high", "medium"]),
 			...variants("gemini-4-carbon", "Gemini 4 Carbon", ["high", "low", "medium"]),
 			...variants("gemini-4-neon", "Gemini 4 Neon", ["high", "low", "medium", "xhigh"]),
 			{ value: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
@@ -849,6 +858,18 @@ describe("AGY model variants", () => {
 		]);
 		// Gemini 4 Carbon and Neon are two models, not two versions of one.
 		expect(splitModelChoices([...model.choices, ...model.choices.map((choice) => ({ ...choice, value: `${choice.value}-copy` }))], "agy").older).toEqual([]);
+	});
+
+	it("lists each model once on a model with no levels, offering no Effort", () => {
+		const rows = rowsFor("gemini-pro-orchestrator");
+		expect(rows.find((row) => turnSettingTopic(row) === "model")!.choices.map((choice) => [choice.label, choice.selected])).toEqual([
+			["Claude Opus 5.5", false],
+			["Gemini 4 Carbon", false],
+			["Gemini 4 Neon", false],
+			["Orchestrator (Argon)", false],
+			["Orchestrator (Carbon)", true],
+		]);
+		expect(rows.some((row) => turnSettingTopic(row) === "effort")).toBe(false);
 	});
 
 	it("offers the running model's levels as Effort, each picking its variant", () => {

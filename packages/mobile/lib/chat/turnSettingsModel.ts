@@ -2,7 +2,7 @@ import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, Conve
 import { can } from "./types";
 import { effortLabel } from "../modelEffort";
 import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
-import { AGY_MODEL_EFFORT, displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
+import { AGY_MODEL_EFFORT, displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, isPlanBinary, isPlanChoice, isPlanMode, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
 import { agentModelDisplayLabel, isDefaultPlaceholderLabel } from "../../../shared/models/agent-model-choices";
 import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
 
@@ -297,7 +297,9 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// plan) is a setting, and AO's Approvals row stays.
 	const modeOption = options.find((option) => isModeOption(option) && isPermissionModeOption(option));
 	if (modeOption) rows.push(providerRow(permissionModes(harness === "agy" ? shown.find((option) => option.id === modeOption.id) ?? modeOption : modeOption), "permissions", false));
-	if (grouped.executionMode && !modeOption) rows.push(providerRow(grouped.executionMode, "other", false));
+	// Plan, which the permission picker leaves out, is a switch of its own beside it, as desktop's Plan Mode.
+	if (grouped.executionMode && modeOption && isPlanBinary(grouped.executionMode)) rows.push(planModeRow(grouped.executionMode));
+	else if (grouped.executionMode && !modeOption) rows.push(providerRow(grouped.executionMode, "other", false));
 	// What is left: a second model or effort, and anything else the agent offers.
 	for (const option of [...otherModels, ...otherEfforts, ...grouped.extra]) rows.push(providerRow(option, "other", false));
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
@@ -409,16 +411,21 @@ function providerRow(option: ChatConfigOption, kind: ProviderTurnControlKind, fo
 	const stands = (choice: ChatConfigChoice) => choice.value === current || Boolean(current && aliasesOf(choice).includes(current));
 	const selected = option.choices.find(stands);
 	const follows = followsAgentModel && model && !selected && option.choices.some((choice) => choice.value === "default");
+	// One model from two providers (OpenCode's opencode and opencode-go): the menus have no headings, so each names its provider.
+	const named = (choice: ChatConfigChoice) => {
+		const provider = choice.groupName ?? choice.group;
+		return provider && option.choices.some((other) => other !== choice && other.name === choice.name) ? `${choice.name} (${provider})` : choice.name;
+	};
 	return {
 		id: `option:${option.id}`,
 		label: option.name,
 		description: option.description,
-		value: selected?.name ?? providerChoiceLabel(option),
+		value: selected ? named(selected) : providerChoiceLabel(option),
 		kind: option.type,
 		enabled: Boolean(option.currentBoolean),
 		choices: option.choices.map((choice) => ({
 			value: choice.value,
-			label: choice.name,
+			label: named(choice),
 			description: choice.description,
 			selected: follows ? choice.value === "default" : choice === selected,
 			permissionMode: choice.permissionMode,
@@ -479,6 +486,21 @@ function providerEffortRow(option: ChatConfigOption, sendAs = option.id): TurnSe
  * as on and off (Fast mode as On/Off, Cursor's thinking). Fast mode is told
  * apart from the rest, so the effort slider carries it as its bolt.
  */
+function planModeRow(option: ChatConfigOption): TurnSettingRow {
+	const on = isPlanMode(option);
+	return {
+		id: `plan:${option.id}`,
+		label: "Plan Mode",
+		value: on ? "On" : "Off",
+		kind: "boolean",
+		enabled: on,
+		toggle: { on: option.choices.find(isPlanChoice)?.value, off: option.choices.find((choice) => !isPlanChoice(choice))?.value },
+		choices: [],
+		target: { kind: "option", optionId: option.id },
+		providerKind: "other",
+	};
+}
+
 function providerToggleRow(option: ChatConfigOption): TurnSettingRow {
 	const on = optionIsEnabled(option);
 	const sends = (enabled: boolean) => {

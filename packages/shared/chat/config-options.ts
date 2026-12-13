@@ -71,15 +71,16 @@ export function isFastOption(option: ConfigOption): boolean {
 
 /** Cursor reports thinking as an on/off choice among its effort settings. */
 export function isThinkingToggle(option: ConfigOption): boolean {
-	return option.id === "thinking" && option.choices.length === 2 && option.choices.some(choiceIsEnabled);
+	return option.id === "thinking" && isOnOffSelect(option);
 }
 
 /**
- * A select that reads as an on/off: some choice is on and some is off
- * (Claude Code's Fast mode as On/Off, Cursor's as true/false).
+ * A select that reads as an on/off: one choice is on and the other off
+ * (Claude Code's Fast mode as On/Off, Cursor's as true/false). A third choice
+ * (Auto) keeps it a select, or the switch could never pick it again.
  */
 export function isOnOffSelect(option: ConfigOption): boolean {
-	return option.type === "select" && option.choices.some(choiceIsEnabled) && option.choices.some((choice) => !choiceIsEnabled(choice));
+	return option.type === "select" && option.choices.length === 2 && option.choices.some(choiceIsEnabled) && option.choices.some((choice) => !choiceIsEnabled(choice));
 }
 
 /**
@@ -227,7 +228,6 @@ export function resolveImplicitChoice<O extends ConfigOption>(option: O): O {
 	};
 }
 
-/** Ask is an execution mode only when the same option advertises Agent; otherwise it is an approval policy. */
 /**
  * Claude's Don't Ask: it refuses whatever is not already allowed and never
  * asks. AO has no mode for it, so it carries no permission mode, yet it is the
@@ -238,6 +238,7 @@ export function isDontAskChoice(choice: Pick<ConfigChoice, "name" | "value">): b
 	return /^dont[\s_-]?ask$/i.test(choice.value.trim()) || /^don['’]?t ask$/i.test(choice.name.trim());
 }
 
+/** Ask is an execution mode only when the same option advertises Agent; otherwise it is an approval policy. */
 export function executionChoiceValues(choices: ConfigChoice[]): Set<string> {
 	const values = new Set<string>();
 	const hasAgent = choices.some((choice) => executionChoiceMatches(choice, "agent"));
@@ -378,11 +379,16 @@ export function agyComposerOptions<O extends ConfigOption>(options: O[], approva
 		return { choice, base: match?.[1] ?? choice.value, effort: match?.[2]?.toLowerCase() };
 	});
 	const selected = variants.find(({ choice }) => choice.value === model.currentValue);
-	if (!selected?.effort) return filtered;
+	if (!variants.some(({ effort }) => effort)) return filtered;
 	const families = [...new Set(variants.map(({ base }) => base))];
 	const models = families.map((base) => {
 		const family = variants.filter((variant) => variant.base === base);
-		const representative = family.find((variant) => variant.effort === selected.effort) ?? family[0];
+		// The running model, else its level, else the family's own default (collapseModelVariants).
+		const representative = family.find((variant) => variant === selected)
+			?? family.find((variant) => selected?.effort && variant.effort === selected.effort)
+			?? family.find((variant) => variant.effort === "high")
+			?? family.find((variant) => variant.effort === "medium")
+			?? family[0];
 		return {
 			...representative.choice,
 			name: representative.effort
@@ -390,8 +396,10 @@ export function agyComposerOptions<O extends ConfigOption>(options: O[], approva
 				: representative.choice.name,
 		};
 	});
+	const folded = filtered.map((option) => option === model ? { ...option, choices: models } : option);
+	if (!selected?.effort) return folded;
 	return [
-		...filtered.map((option) => option === model ? { ...option, choices: models } : option),
+		...folded,
 		{
 			id: AGY_MODEL_EFFORT,
 			name: "Reasoning effort",
