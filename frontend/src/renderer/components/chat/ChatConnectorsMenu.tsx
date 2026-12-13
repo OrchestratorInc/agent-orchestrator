@@ -79,7 +79,7 @@ type ConnectorRow = { connector: SessionConnector; report?: McpServer; state: Ro
 /**
  * A chat's connectors, read once for the composer's + menu: its Connectors row
  * (ConnectorsMenuEntry), the list it opens in place (ConnectorsMenuPanel), and
- * what needs the user, if anything (the + button takes the warning colour and
+ * what needs the user, if anything (the + button gets a warning dot on its corner and
  * names it in its tooltip).
  */
 export type ChatConnectors = {

@@ -457,7 +457,7 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
-	/** The chat's connectors, listed in the add menu; the plus button takes the warning colour, and names why, when one needs the user. */
+	/** The chat's connectors, listed in the add menu; the plus button gets a warning dot on its corner, and its tooltip names why, when one needs the user. */
 	connectors?: ChatConnectors;
 	/**
 	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
