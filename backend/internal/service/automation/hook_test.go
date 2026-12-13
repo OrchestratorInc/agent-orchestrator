@@ -30,7 +30,7 @@ func (p *promptSpawner) RequestAutomationKill(context.Context, domain.SessionID,
 	return sessionmanager.KillResult{}, nil
 }
 
-func (p *promptSpawner) ResumeAgent(context.Context, domain.SessionID) error {
+func (p *promptSpawner) ResumeAutomationAgent(context.Context, domain.SessionID, string) error {
 	return nil
 }
 

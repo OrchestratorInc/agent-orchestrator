@@ -30,7 +30,7 @@ type SessionSpawner interface {
 	// hold the session's operation guard, so Tick and Reconcile never wait on them.
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error)
-	ResumeAgent(context.Context, domain.SessionID) error
+	ResumeAutomationAgent(context.Context, domain.SessionID, string) error
 	SendAutomationPrompt(context.Context, domain.SessionID, string, string, string) error
 }
 
@@ -236,7 +236,7 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 		return "", false
 	}
 	if session.Activity.State == domain.ActivityExited {
-		if err := s.spawner.ResumeAgent(ctx, id); err != nil {
+		if err := s.spawner.ResumeAutomationAgent(ctx, id, definition.OwnerID); err != nil {
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
 			return "", false
 		}
@@ -368,9 +368,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 		}
 		if !session.IsTerminated && (session.Kind == domain.KindWorker || run.Manual) && session.Activity.State == domain.ActivityIdle {
-			definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
+			definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
 			if err != nil {
 				problems = append(problems, err)
+				continue
+			}
+			if !found {
 				continue
 			}
 			keep, err := s.continuable(ctx, definition, session)
@@ -479,8 +482,8 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 
 func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
 	if session.Kind == domain.KindOrchestrator && s.spawner != nil {
-		definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
-		if err != nil {
+		definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
+		if err != nil || !found {
 			return err
 		}
 		keep, err := s.continuable(ctx, definition, session)
@@ -501,8 +504,8 @@ func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore,
 }
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
-	definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
-	if err != nil {
+	definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
+	if err != nil || !found {
 		return err
 	}
 	if ownerChanged(definition, session) {

@@ -1790,18 +1790,43 @@ func (s *Service) lockOwner(ctx context.Context, id domain.SessionID) (func(), e
 	}
 }
 
+func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string) (func(), error) {
+	unlock, err := s.lockOwner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	session, found, err := s.store.GetSession(ctx, id)
+	if err != nil || !found || session.OwnerID != ownerID {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
+func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	if ownerID != "" {
+		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
+		if err != nil {
+			return err
+		}
+		if unlock == nil {
+			return errors.Errorf("automation no longer owns session %s", id)
+		}
+		defer unlock()
+	}
+	_, err := s.ResumeAgent(ctx, id)
+	return err
+}
+
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
 func (s *Service) RequestAutomationKill(ctx context.Context, id domain.SessionID, ownerID string) (sessionmanager.KillResult, error) {
 	if ownerID != "" {
-		unlock, err := s.lockOwner(ctx, id)
-		if err != nil {
+		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
+		if err != nil || unlock == nil {
 			return sessionmanager.KillResult{}, err
 		}
 		defer unlock()
-		session, found, err := s.store.GetSession(ctx, id)
-		if err != nil || !found || session.OwnerID != ownerID {
-			return sessionmanager.KillResult{}, err
-		}
 	}
 	return s.RequestKill(ctx, id)
 }

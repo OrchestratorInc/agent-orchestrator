@@ -215,7 +215,7 @@ func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.Se
 	return sessionmanager.KillResult{Freed: s.killFreed}, nil
 }
 
-func (s *recordingSpawner) ResumeAgent(_ context.Context, id domain.SessionID) error {
+func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.SessionID, _ string) error {
 	s.resumed = append(s.resumed, id)
 	return nil
 }
@@ -355,6 +355,10 @@ func TestReconcileRollsBackIncompleteAutomationSession(t *testing.T) {
 	spawner := &recordingSpawner{store: store}
 	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
 
+	if err := svc.Reconcile(t.Context()); err != nil || len(spawner.kills) != 0 {
+		t.Fatalf("cleanup without schedule: kills=%v err=%v", spawner.kills, err)
+	}
+	store.automations["automation-1"] = domain.Automation{ID: "automation-1"}
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}

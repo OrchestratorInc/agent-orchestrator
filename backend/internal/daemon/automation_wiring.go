@@ -51,11 +51,6 @@ type automationSessions struct {
 	manager sessionLifecycle
 }
 
-func (s automationSessions) ResumeAgent(ctx context.Context, id domain.SessionID) error {
-	_, err := s.Service.ResumeAgent(ctx, id)
-	return err
-}
-
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
 	if ownerID == "" {
 		return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID)
