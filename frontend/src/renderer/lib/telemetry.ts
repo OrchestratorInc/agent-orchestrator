@@ -1800,15 +1800,11 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. before_send adds the clicked control's existing
-		// data-telemetry-id as control_id; there is no second label system.
-		autocapture: {
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		},
+		// Off in the client too, not only in the PostHog project setting.
+		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,
-		rageclick: true,
+		rageclick: false,
 		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
