@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { markdownCodeRanges } from "../lib/markdown-code";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 
 /** Largest file the daemon takes for a comment attachment. */
 export const PR_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -290,10 +291,10 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 							{submitLabel}
 						</Button>
 						{attachments ? (
-							<button className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" aria-disabled={attachments.blockedReason ? true : undefined} disabled={posting} onClick={() => (attachments.blockedReason ? setUploadError(attachments.blockedReason) : fileRef.current?.click())} onMouseDown={(event) => event.preventDefault()} title={attachments.blockedReason ?? t("pr.comments.simpleHint")} type="button">
+							<Pressable className="text-center inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" aria-disabled={attachments.blockedReason ? true : undefined} disabled={posting} onClick={() => (attachments.blockedReason ? setUploadError(attachments.blockedReason) : fileRef.current?.click())} onMouseDown={(event) => event.preventDefault()} title={attachments.blockedReason ?? t("pr.comments.simpleHint")} type="button">
 								<Paperclip aria-hidden="true" className="size-icon-xs" />
 								{t("pr.comments.attach.short")}
-							</button>
+							</Pressable>
 						) : null}
 						{onCancel || value ? <Button className="h-7 rounded-full px-2.5 text-xs" disabled={posting} onClick={clear} onMouseDown={(event) => event.preventDefault()} size="sm" type="button" variant="ghost">{t("pr.comments.cancel")}</Button> : null}
 					</div>
