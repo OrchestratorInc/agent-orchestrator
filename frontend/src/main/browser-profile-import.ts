@@ -1986,12 +1986,12 @@ export async function readMacChromiumPassword(
 			// Denial, cancellation and timeout must not trigger another prompt.
 			if ((error as { code?: unknown }).code === 44) continue;
 			if ((error as { killed?: boolean }).killed) {
-				throw new Error("Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
+				throw new AoError("BROWSER_SAFE_STORAGE_TIMEOUT", "Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
 			}
-			throw new Error("macOS did not grant access to the browser's Safe Storage key. Retry and allow access, or turn off cookies to import history only.");
+			throw new AoError("BROWSER_SAFE_STORAGE_DENIED", "macOS did not grant access to the browser's Safe Storage key. Retry and allow access, or turn off cookies to import history only.");
 		}
 	}
-	throw new Error("The browser's Safe Storage key was not found. Turn off cookies to import history only.");
+	throw new AoError("BROWSER_SAFE_STORAGE_MISSING", "The browser's Safe Storage key was not found. Turn off cookies to import history only.");
 }
 
 export function decryptWindowsChromiumCookie(encrypted: Buffer, key: Buffer, host: string): string | null {

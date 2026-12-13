@@ -65,7 +65,7 @@ export function CloudSigninsDialog({
 	const [busy, setBusy] = useState<"" | "discover" | "read" | "send">("");
 	const [error, setError] = useState("");
 	const [read, setRead] = useState<Prepared | null>(null);
-	const [unticked, setUnticked] = useState<Set<string>>(new Set());
+	const [picked, setPicked] = useState<Set<string>>(new Set());
 	const [query, setQuery] = useState("");
 	const generation = useRef(0);
 
@@ -74,7 +74,7 @@ export function CloudSigninsDialog({
 		const opened = ++generation.current;
 		const live = () => generation.current === opened;
 		setRead(null);
-		setUnticked(new Set());
+		setPicked(new Set());
 		setQuery("");
 		setError("");
 		setBusy("discover");
@@ -95,7 +95,7 @@ export function CloudSigninsDialog({
 		const needle = query.trim().toLowerCase();
 		return (read?.sites ?? []).filter((site) => !needle || site.site.includes(needle));
 	}, [query, read]);
-	const ticked = (read?.sites ?? []).filter((site) => !unticked.has(site.site));
+	const ticked = (read?.sites ?? []).filter((site) => picked.has(site.site));
 
 	async function choose(key: string): Promise<void> {
 		setChoice(key);
@@ -136,7 +136,7 @@ export function CloudSigninsDialog({
 			const prepared = await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] });
 			if (generation.current !== mine) return;
 			setRead(prepared);
-			setUnticked(new Set());
+			setPicked(new Set());
 		} catch (reason) {
 			if (generation.current === mine) setError(bridgeErrorMessage(reason));
 		} finally {
@@ -169,10 +169,10 @@ export function CloudSigninsDialog({
 	}
 
 	function toggle(site: string, on: boolean): void {
-		setUnticked((current) => {
+		setPicked((current) => {
 			const next = new Set(current);
-			if (on) next.delete(site);
-			else next.add(site);
+			if (on) next.add(site);
+			else next.delete(site);
 			return next;
 		});
 	}
@@ -205,7 +205,7 @@ export function CloudSigninsDialog({
 						<div className="flex min-h-0 flex-col gap-2">
 							<div className="flex items-center gap-2">
 								<Input aria-label={t("browser.signins.search", { count: read.sites.length })} className="flex-1" onChange={(event) => setQuery(event.target.value)} placeholder={t("browser.signins.search", { count: read.sites.length })} value={query} />
-								<Button onClick={() => setUnticked(ticked.length === 0 ? new Set() : new Set(read.sites.map((site) => site.site)))} type="button" variant="ghost">
+								<Button onClick={() => setPicked(ticked.length === 0 ? new Set(read.sites.map((site) => site.site)) : new Set())} type="button" variant="ghost">
 									{t(ticked.length === 0 ? "browser.signins.tickAll" : "browser.signins.untickAll")}
 								</Button>
 							</div>
@@ -213,7 +213,7 @@ export function CloudSigninsDialog({
 								{shown.map((site) => (
 									<li key={site.site}>
 										<label className="flex items-center gap-2 px-3 py-1.5 text-sm">
-											<Checkbox checked={!unticked.has(site.site)} onCheckedChange={(on) => toggle(site.site, on === true)} />
+											<Checkbox checked={picked.has(site.site)} onCheckedChange={(on) => toggle(site.site, on === true)} />
 											<span className="flex-1 truncate">{site.site}</span>
 											<span className="text-caption text-passive">{contents(site)}</span>
 										</label>

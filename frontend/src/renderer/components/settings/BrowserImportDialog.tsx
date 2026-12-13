@@ -9,7 +9,7 @@ import type {
 	BrowserImportWarning,
 } from "../../../shared/browser-profile-import";
 import { aoBridge } from "../../lib/bridge";
-import { appI18n, type MessageKey } from "../../i18n";
+import { appI18n, type MessageKey, type PluralMessageKey } from "../../i18n";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import {
@@ -633,7 +633,7 @@ function capabilityKey(reason: BrowserImportSource["cookieSupportReason"]): Mess
 	return "settings.browserImport.cookiesDescription";
 }
 
-function warningKey(code: BrowserImportWarning["code"]): MessageKey {
+function warningKey(code: BrowserImportWarning["code"]): MessageKey | PluralMessageKey {
 	switch (code) {
 		case "cookie-database-missing": return "settings.browserImport.warning.cookie-database-missing";
 		case "history-database-missing": return "settings.browserImport.warning.history-database-missing";

@@ -730,6 +730,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
 	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
+	const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 	const keepGeneration = useRef(0);
 	const readKeepSignins = useCallback((target: { orgId: string; projectId: string }) => {
 		const generation = ++keepGeneration.current;
@@ -764,6 +765,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	useEffect(() => {
 		setKeepSignins(null);
 		setKeepConfirmOpen(false);
+		setClearConfirmOpen(false);
 		if (!signinsTarget) return;
 		readKeepSignins(signinsTarget);
 		return () => {
@@ -1824,7 +1826,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 											<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
 											<span className="flex-1">{t("browser.signins.menuSend")}</span>
 										</DropdownMenuItem>
-										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+										<DropdownMenuItem className="gap-2" onSelect={() => setClearConfirmOpen(true)}>
 											<CircleMinus aria-hidden="true" className="size-icon-md shrink-0" />
 											<span className="flex-1">{t("browser.signins.menuClear")}</span>
 										</DropdownMenuItem>
@@ -2017,6 +2019,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					void changeKeepSignins(true);
 				}}
 				onOpenChange={setKeepConfirmOpen}
+			/>
+			<ConfirmDialog
+				open={clearConfirmOpen}
+				title={t("browser.signins.clearTitle", { project: session?.workspaceName })}
+				description={t("browser.signins.clearBody", { project: session?.workspaceName })}
+				confirmLabel={t("browser.signins.clearConfirm")}
+				destructive
+				initialFocus="cancel"
+				onConfirm={() => {
+					setClearConfirmOpen(false);
+					void clearSignins();
+				}}
+				onOpenChange={setClearConfirmOpen}
 			/>
 			<ConfirmDialog
 				open={pendingProfileSwitch !== null}

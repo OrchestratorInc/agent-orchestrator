@@ -18,6 +18,9 @@ const HOLD_MS = 10 * 60 * 1_000;
 const ID = /^[\w-]{1,128}$/;
 const MAX_STORAGE_ORIGINS = 1_000;
 const MAX_STORAGE_BYTES = 16 * 1024 * 1024;
+// Orchestrator Cloud reads at most 32 MB of request body. Escaping can make
+// site data much larger as JSON than as text, so the body is measured as sent.
+const MAX_BODY_BYTES = 31 * 1024 * 1024;
 
 export type CloudSigninSite = { site: string; cookies: number; origins: number };
 export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[]; warnings: BrowserImportWarning[] };
@@ -113,18 +116,21 @@ function signinsBody(picked: SiteSignins[]): { body: SigninsBody; skippedOrigins
 	const storage: LocalStorageOrigin[] = [];
 	let bytes = 0;
 	let skippedOrigins = 0;
+	for (const site of picked) cookies.push(...site.cookies);
+	let encoded = Buffer.byteLength(JSON.stringify({ sites: picked.length, cookies, storage: [] }));
 	let sites = 0;
 	for (const site of picked) {
 		let sent = site.cookies.length > 0;
-		cookies.push(...site.cookies);
 		for (const origin of site.storage) {
 			const size = storageBytes(origin.items);
-			if (storage.length >= MAX_STORAGE_ORIGINS || bytes + size > MAX_STORAGE_BYTES) {
+			const json = Buffer.byteLength(JSON.stringify(origin)) + 1;
+			if (storage.length >= MAX_STORAGE_ORIGINS || bytes + size > MAX_STORAGE_BYTES || encoded + json > MAX_BODY_BYTES) {
 				skippedOrigins += 1;
 				continue;
 			}
 			storage.push(origin);
 			bytes += size;
+			encoded += json;
 			sent = true;
 		}
 		if (sent) sites += 1;
@@ -144,6 +150,12 @@ function target(input: unknown): { orgId: string; projectId: string } {
 	}
 	return { orgId, projectId };
 }
+
+const SAFE_STORAGE_MESSAGES: Record<string, string> = {
+	BROWSER_SAFE_STORAGE_TIMEOUT: "Timed out waiting for macOS Safe Storage access. Read again and respond to the macOS prompt.",
+	BROWSER_SAFE_STORAGE_DENIED: "macOS did not grant access to the browser's Safe Storage key. Read again and allow access.",
+	BROWSER_SAFE_STORAGE_MISSING: "The browser's Safe Storage key was not found, so its cookies cannot be read.",
+};
 
 export function createCloudSignins(deps: CloudSigninsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
@@ -274,7 +286,11 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			drop();
 			const controller = new AbortController();
 			reading = controller;
-			const { cookies, storage, warnings } = await deps.readSignins(sourceId, profileIds, controller.signal);
+			const { cookies, storage, warnings } = await deps.readSignins(sourceId, profileIds, controller.signal).catch((error: unknown) => {
+				const code = error instanceof AoError ? error.code : "";
+				const message = SAFE_STORAGE_MESSAGES[code];
+				throw message ? new AoError(code, message, { cause: error }) : error;
+			});
 			if (controller.signal.aborted) throw new AoError("CLOUD_SIGNINS_CANCELLED", "Reading the sign-ins was cancelled.");
 			reading = undefined;
 			const sites = groupBySite(cookies, storage);

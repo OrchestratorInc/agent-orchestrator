@@ -955,6 +955,22 @@ describe("BrowserPanel", () => {
 		expect(screen.queryByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" })).not.toBeInTheDocument();
 	});
 
+	it("clears sign-ins only once the person confirms", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		const clear = vi.spyOn(aoBridge.cloud, "clearBrowserSignins");
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Cancel" }));
+		expect(clear).not.toHaveBeenCalled();
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(clear).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1" }));
+	});
+
 	it("does not let a status read from before Clear turn keeping back on", async () => {
 		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
 		let answerFirst: (status: { keepFromSessions: boolean }) => void = () => undefined;
@@ -967,6 +983,7 @@ describe("BrowserPanel", () => {
 
 		await openBrowserControls();
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
 		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
 		await act(async () => answerFirst({ keepFromSessions: true }));
 
@@ -985,6 +1002,7 @@ describe("BrowserPanel", () => {
 
 		await openBrowserControls();
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
 		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
 
 		await openBrowserControls();

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
 import type { SigninCookie } from "./browser-local-storage";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
@@ -99,6 +100,19 @@ describe("browser sign-ins for Cloud", () => {
 		expect(body.cookies).toEqual([expect.objectContaining({ name: "chip", partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } })]);
 		expect(body.storage.map((origin) => origin.origin)).toEqual(["https://app.embed.example", "https://s1.big.example", "https://s2.big.example", "https://s3.big.example"]);
 		expect(saved).toMatchObject({ skippedOrigins: 2, siteDataRefused: false });
+	});
+
+	it("leaves out the site data that would take the request past what Orchestrator Cloud reads", async () => {
+		const escaped = "\u0001".repeat(1024 * 1024);
+		const storage = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ origin: `https://s${n}.escaped.example`, items: [{ key: "k", value: escaped }] }));
+		const { value, calls } = deps({ readSignins: async () => ({ cookies: COOKIES, storage, warnings: [] }) });
+		const signins = createCloudSignins(value);
+		const prepared = await signins.prepare({});
+		const saved = await signins.send({ token: prepared.token, sites: ["escaped.example"], orgId: "o", projectId: "p" });
+		const body = calls[0]!.body as { storage: Array<{ origin: string }> };
+		expect(body.storage).toHaveLength(5);
+		expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(31 * 1024 * 1024);
+		expect(saved).toMatchObject({ skippedOrigins: 3, siteDataRefused: false });
 	});
 
 	it("turns keeping on only from the version it last saw, so a clear cannot be undone", async () => {
@@ -294,6 +308,17 @@ describe("browser sign-ins for Cloud", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("words a Safe Storage refusal for reading sign-ins, not for an import of history", async () => {
+		const refused = new AoError("BROWSER_SAFE_STORAGE_TIMEOUT", "Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
+		const signins = createCloudSignins(deps({ readSignins: async () => { throw refused; } }).value);
+		const reading = signins.prepare({});
+		await expect(reading).rejects.toMatchObject({ code: "BROWSER_SAFE_STORAGE_TIMEOUT", message: expect.stringContaining("Read again") });
+		await expect(reading).rejects.not.toThrow(/history/);
+
+		const other = new AoError("BROWSER_SITE_DATA_UNREADABLE", "unreadable");
+		await expect(createCloudSignins(deps({ readSignins: async () => { throw other; } }).value).prepare({})).rejects.toBe(other);
 	});
 
 	it("answers only the app window's main frame", async () => {
