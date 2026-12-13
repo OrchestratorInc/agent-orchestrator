@@ -210,8 +210,10 @@ export function noPRDetails(): Pick<SessionPRSummary, "labels" | "requestedRevie
  */
 export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
 
-export function prDetailsStatus(pr: SessionPRSummary, options: { failed?: boolean } = {}): PRDetailsStatus | undefined {
+export function prDetailsStatus(pr: SessionPRSummary, options: { failed?: boolean; unsupported?: boolean } = {}): PRDetailsStatus | undefined {
 	if (pr.detailsObservedAt) return undefined;
+	// An AO Cloud control plane that does not offer pull-request-actions reads no details.
+	if (options.unsupported) return "unsupported";
 	if (options.failed) return "unavailable";
 	return pr.provider === "github" ? "pending" : "unsupported";
 }

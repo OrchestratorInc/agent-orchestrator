@@ -2,11 +2,28 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
+import { PULL_REQUEST_ACTIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudOffering } from "./useCloudOffering";
 import type { SessionPRSummary } from "./useSessionScmSummary";
 
 export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: string | undefined, url?: string) =>
 	url === undefined ? (["cloud-pr-details", orgId, sessionId] as const) : (["cloud-pr-details", orgId, sessionId, url] as const);
+
+/**
+ * What the PR tab may do with an AO Cloud session's PR: read its details only
+ * where the control plane serves them (pull-request-actions), and write to it
+ * only then and not as a guest, as the inspector card's actions are gated (a
+ * guest asks the owner to merge from the card). Local sessions are unchanged.
+ */
+export function useCloudPRAccess(session: WorkspaceSession | undefined): { details: boolean; writes: boolean; unsupported: boolean } {
+	const cloud = session?.cloud;
+	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
+	if (!cloud) return { details: true, writes: true, unsupported: false };
+	const offered = offering.features.includes(PULL_REQUEST_ACTIONS_FEATURE);
+	// Until the offering is read, details are still coming, not unsupported.
+	return { details: offered, writes: offered && cloud.shared !== true, unsupported: offering.source !== undefined && !offered };
+}
 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
 export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails): SessionPRSummary {

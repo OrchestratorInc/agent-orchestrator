@@ -67,6 +67,13 @@ export const MENTIONS_FEATURE = "mentions";
  * compute badge. Without it none of them show.
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
+/**
+ * Offering feature of a control plane that reads a session's pull request
+ * details and writes comments, thread resolves, state changes and a chosen
+ * merge method as the person. Without it the Cloud PR tab shows the PR's
+ * status only, reads no details and offers none of those writes.
+ */
+export const PULL_REQUEST_ACTIONS_FEATURE = "pull-request-actions";
 /** The largest Cloud attachment when the control plane takes files but names no limit. */
 export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 

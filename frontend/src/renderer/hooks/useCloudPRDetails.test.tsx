@@ -5,13 +5,15 @@ import { describe, expect, it, vi } from "vitest";
 import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import { noPRDetails } from "../lib/pr-display";
 import type { WorkspaceSession } from "../types/workspace";
-import { mergeCloudPRDetails, useCloudPRDetails } from "./useCloudPRDetails";
+import { mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "./useCloudPRDetails";
 import { usePRCommentWrites } from "./usePRCommentWrites";
 import type { SessionPRSummary } from "./useSessionScmSummary";
 
 const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn(), postPullRequestComment: vi.fn(), resolvePullRequestThread: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
 vi.mock("./useSendToSessionWorker", () => ({ useSendToSessionWorker: () => vi.fn() }));
+const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[] }));
+vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: "server" }) }));
 
 const pr = {
 	...noPRDetails(), url: "https://github.com/o/r/pull/7", number: 7, title: "Menus", state: "open", provider: "github", repo: "o/r",
@@ -62,8 +64,35 @@ describe("usePRCommentWrites in AO Cloud", () => {
 		expect(cloudCp.postPullRequestComment).toHaveBeenCalledWith("org-1", "s-1", 7, { prUrl: pr.url, body: "Thanks" });
 		await result.current.postComment({ body: "Fixed", threadId: "T_1" });
 		expect(cloudCp.postPullRequestComment).toHaveBeenLastCalledWith("org-1", "s-1", 7, { prUrl: pr.url, body: "Fixed", threadId: "T_1" });
-		await result.current.resolveThread("https://github.com/o/r/pull/7#r1");
+		await result.current.resolveThread("https://github.com/o/r/pull/7#r1", "T_1");
 		expect(cloudCp.resolvePullRequestThread).toHaveBeenCalledWith("org-1", "s-1", 7, "T_1", pr.url);
 		await expect(result.current.postComment({ body: "x", files: [new File(["a"], "a.png")] })).rejects.toThrow();
+	});
+
+	// The control plane resolves by the thread's id, so a comment without a URL still resolves,
+	// and the summary is read again: the last open thread can be what held a merge back.
+	it("resolves a thread by its id and reads the Cloud summary again", async () => {
+		cloudCp.resolvePullRequestThread.mockReset().mockResolvedValue({ ok: true });
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(() => usePRCommentWrites(pr, cloudSession), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await result.current.resolveThread("", "T_2");
+		expect(cloudCp.resolvePullRequestThread).toHaveBeenCalledWith("org-1", "s-1", 7, "T_2", pr.url);
+		await result.current.refresh();
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session-scm-summary", "https://cloud.test", "org-1", "s-1"] });
+	});
+
+	// As the inspector card: no writes against a control plane that does not
+	// serve them, nor for a guest, who asks the owner from the card.
+	it("offers no writes without pull-request-actions or to a guest", () => {
+		offering.features = [];
+		expect(renderHook(() => useCloudPRAccess(cloudSession), { wrapper }).result.current).toEqual({ details: false, writes: false, unsupported: true });
+		expect(renderHook(() => usePRCommentWrites(pr, cloudSession), { wrapper }).result.current.canWrite).toBe(false);
+		offering.features = ["pull-request-actions"];
+		const guest = { ...cloudSession, cloud: { orgId: "org-1", shared: true } } as WorkspaceSession;
+		expect(renderHook(() => useCloudPRAccess(guest), { wrapper }).result.current).toEqual({ details: true, writes: false, unsupported: false });
+		expect(renderHook(() => useCloudPRAccess({ id: "local-1" } as WorkspaceSession), { wrapper }).result.current).toEqual({ details: true, writes: true, unsupported: false });
 	});
 });

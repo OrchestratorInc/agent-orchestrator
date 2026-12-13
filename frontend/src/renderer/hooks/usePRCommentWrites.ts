@@ -10,7 +10,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "./useSessionScmSummary";
 import { useSendToSessionWorker } from "./useSendToSessionWorker";
 import { useCloudCp } from "./useCloudCp";
-import { cloudPRDetailsQueryKey } from "./useCloudPRDetails";
+import { cloudPRDetailsQueryKey, useCloudPRAccess } from "./useCloudPRDetails";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 /** What AO can do with a PR's comments, for the PR tab's cards and the diff's inline threads. */
@@ -19,14 +19,19 @@ export function usePRCommentWrites(pr: SessionPRSummary, session: WorkspaceSessi
 	const queryClient = useQueryClient();
 	const sendToWorker = useSendToSessionWorker(session, hostId);
 	const cloud = session.cloud;
-	const { client } = useCloudCp(Boolean(cloud));
+	const { client, baseUrl } = useCloudCp(Boolean(cloud));
+	const access = useCloudPRAccess(session);
+	// A resolved thread can change whether the PR may merge, so the Cloud summary is read again too.
 	const refresh = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
 		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
-		...(cloud ? [queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(cloud.orgId, session.id) })] : []),
+		...(cloud ? [
+			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(cloud.orgId, session.id) }),
+			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", baseUrl, cloud.orgId, session.id] }),
+		] : []),
 	]);
 	return {
-		canWrite: !usePreviewData && pr.provider === "github" && Boolean(pr.url),
+		canWrite: !usePreviewData && access.writes && pr.provider === "github" && Boolean(pr.url),
 		refresh,
 		postComment: async ({ body, threadId, files = [] }: { body: string; threadId?: string; files?: File[] }) => {
 			if (cloud) {
@@ -52,12 +57,12 @@ export function usePRCommentWrites(pr: SessionPRSummary, session: WorkspaceSessi
 			});
 			if (error) throw apiErrorException(error, t("pr.comments.postFailed"));
 		},
-		resolveThread: async (commentUrl: string) => {
+		// The local daemon resolves a thread by its first comment's URL; the control plane by the thread's id.
+		resolveThread: async (commentUrl: string, threadId?: string) => {
 			if (cloud) {
-				const thread = pr.threads?.find((candidate) => candidate.comments.some((comment) => comment.url === commentUrl));
-				if (!thread) throw new AoError("CLOUD_PR_THREAD_NOT_FOUND", t("pr.comments.resolveFailed"));
+				if (!threadId) throw new AoError("CLOUD_PR_THREAD_NOT_FOUND", t("pr.comments.resolveFailed"));
 				try {
-					await client.resolvePullRequestThread(cloud.orgId, session.id, pr.number, thread.id, pr.url);
+					await client.resolvePullRequestThread(cloud.orgId, session.id, pr.number, threadId, pr.url);
 				} catch (error) {
 					throw new AoError("CLOUD_PR_THREAD_RESOLVE_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.resolveFailed"));
 				}

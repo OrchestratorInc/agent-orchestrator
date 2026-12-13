@@ -46,7 +46,6 @@ import type {
 } from "../types/workspace";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
-import { cloudPRDetailsQueryKey } from "../hooks/useCloudPRDetails";
 
 const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
@@ -1071,7 +1070,8 @@ describe("SessionInspector PR section", () => {
   // A Cloud session's PRs come from the control plane, which sends no details:
   // its tab shows that PR, and says the details aren't there instead of a
   // loading shape that never resolves.
-  it("shows a Cloud session's PR and its details from the control plane", async () => {
+  // The details and their gating are covered with a signed-in control plane in PRTabPane.cloud.test.tsx.
+  it("shows a Cloud session's PR from the control plane, never reading details from the local daemon", async () => {
     const cloudPR = prSummary(7, "open", { title: "Cloud-side title" });
     const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
     renderWithQuery(
@@ -1083,24 +1083,12 @@ describe("SessionInspector PR section", () => {
           cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
         });
         client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
-        client.setQueryData(
-          [...cloudPRDetailsQueryKey("cloud-org-1", "sess-1", cloudPR.url), "https://cloud.example.test", cloudPR.headSha, cloudPR.updatedAt, cloudPR.state],
-          {
-            description: "Cloud-side description", descriptionTruncated: false, labels: [{ name: "cloud-label" }],
-            requestedReviewers: [{ login: "grace" }], commits: [], commitCount: 0, conversation: [],
-            checks: [], threads: [], detailsObservedAt: "2026-06-15T12:00:00Z",
-          },
-        );
       },
     );
 
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     // The control plane's summary, not the session's bare PR facts.
     expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
-    const side = within(pane.getByTestId("pr-tab-side"));
-    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
-    expect(await pane.findByText("Cloud-side description")).toBeInTheDocument();
-    expect(side.getByText("grace")).toBeInTheDocument();
     // A Cloud session's files are read elsewhere, so its PR has no Files tab.
     expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.

@@ -16,20 +16,46 @@ const pr = (state: SessionPRSummary["state"]) => ({
 	mergeability: { state: "mergeable", blockers: [] },
 }) as unknown as SessionPRSummary;
 
-function renderButton(state: SessionPRSummary["state"]) {
+function renderButton(state: SessionPRSummary["state"], queryClient = new QueryClient()) {
 	render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={queryClient}>
 			<PRActionButton canMerge cloud={{ orgId: "org-1" } as never} pr={pr(state)} sessionId="s-1" />
 		</QueryClientProvider>,
 	);
+	return queryClient;
 }
 
 describe("PRActionButton in AO Cloud", () => {
+	// Squash is the control plane's default, so a merge with it sends no method,
+	// as before the method was offered.
 	it("merges with local AO's default method through the control plane", async () => {
-		cloudCp.mergeSessionPullRequest.mockResolvedValue({ status: "merge_accepted" });
+		cloudCp.mergeSessionPullRequest.mockReset().mockResolvedValue({ status: "merge_accepted" });
 		renderButton("open");
 		fireEvent.click(screen.getByRole("button", { name: "Squash and merge: PR #7" }));
-		await waitFor(() => expect(cloudCp.mergeSessionPullRequest).toHaveBeenCalledWith("org-1", "s-1", 7, { prUrl: "https://github.com/o/r/pull/7", expectedHeadSha: "abc", method: "squash" }));
+		await waitFor(() => expect(cloudCp.mergeSessionPullRequest).toHaveBeenCalledWith("org-1", "s-1", 7, { prUrl: "https://github.com/o/r/pull/7", expectedHeadSha: "abc" }));
+	});
+
+	// A local session may have read the same PR's stack: a Cloud merge never takes that path.
+	it("merges a Cloud PR on its own even when a local stack is cached for it", async () => {
+		cloudCp.mergeSessionPullRequest.mockReset().mockResolvedValue({ status: "merge_accepted" });
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(["pr-stack", "local", "https://github.com/o/r/pull/7"], { stack: { number: 1, baseBranch: "main", layers: [
+			{ number: 6, state: "open", headSha: "a6" }, { number: 7, state: "open", headSha: "abc" },
+		] } });
+		renderButton("open", queryClient);
+		fireEvent.click(screen.getByRole("button", { name: "Squash and merge: PR #7" }));
+		await waitFor(() => expect(cloudCp.mergeSessionPullRequest).toHaveBeenCalledTimes(1));
+	});
+
+	// The tab reads the control plane's summary: a confirmed change shows there at once.
+	it("shows a confirmed state change in the Cloud summary before it is read again", async () => {
+		cloudCp.changePullRequestState.mockReset().mockResolvedValue({ ok: true });
+		const queryClient = new QueryClient();
+		const key = ["cloud-session-scm-summary", "https://cloud.test", "org-1", "s-1"];
+		queryClient.setQueryData(key, { prs: [pr("draft")], linkedPrs: [] });
+		renderButton("draft", queryClient);
+		fireEvent.click(screen.getByRole("button", { name: "Ready for review" }));
+		await waitFor(() => expect(queryClient.getQueryData<{ prs: SessionPRSummary[] }>(key)?.prs[0]?.state).toBe("open"));
 	});
 
 	it("marks a draft ready for review as the person", async () => {

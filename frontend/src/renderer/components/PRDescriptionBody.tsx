@@ -61,9 +61,11 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
  * A PR's whole description, in its tab: the body at a readable width, images
  * full size (each opens the gallery). Says why when there is no body to show.
  */
-export function PRDescriptionBody({ detailsFailed, narrow = false, pr }: {
+export function PRDescriptionBody({ detailsFailed, detailsUnsupported, narrow = false, pr }: {
 	/** The one read of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
+	detailsUnsupported?: boolean;
 	/** Set in a narrow column, such as the drawer beside the inspector. */
 	narrow?: boolean;
 	pr: SessionPRSummary;
@@ -84,7 +86,7 @@ export function PRDescriptionBody({ detailsFailed, narrow = false, pr }: {
 	}), [images]);
 
 	let empty: string | undefined;
-	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	if (detailsStatus) {
 		// Only GitHub details are read; elsewhere they never arrive.
 		empty = t(prDetailsStatusMessage[detailsStatus]);

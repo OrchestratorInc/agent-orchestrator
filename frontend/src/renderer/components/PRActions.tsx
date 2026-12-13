@@ -141,13 +141,17 @@ export function PRMaintainerMergeNotice({ pr }: { pr: SessionPRSummary }) {
 }
 
 /** Refreshes what the inspector shows of the PR after a write to the provider. */
+/** An AO Cloud session's PR summary, as useSessionScmSummary reads it. */
+const cloudScmSummaryQueryKey = (baseUrl: string, orgId: string, sessionId: string) => ["cloud-session-scm-summary", baseUrl, orgId, sessionId];
+
 function useRefreshPR(sessionId: string, hostId?: string, cloud?: WorkspaceSession["cloud"]) {
 	const queryClient = useQueryClient();
+	const { baseUrl } = useCloudCp(Boolean(cloud));
 	return () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(sessionId, hostId) }),
 		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 		...(cloud ? [
-			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary"] }),
+			queryClient.invalidateQueries({ queryKey: cloudScmSummaryQueryKey(baseUrl, cloud.orgId, sessionId) }),
 			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(cloud.orgId, sessionId) }),
 		] : []),
 	]);
@@ -159,7 +163,8 @@ function useCloudPRWrites(cloud: WorkspaceSession["cloud"] | undefined, sessionI
 	if (!cloud) return undefined;
 	return {
 		changeState: (action: PRStateAction) => client.changePullRequestState(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, action }),
-		merge: (method: PRMergeMethod) => client.mergeSessionPullRequest(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, expectedHeadSha: pr.headSha, method }),
+		// Squash is the control plane's default: it is left out, so the merge reads as before.
+		merge: (method: PRMergeMethod) => client.mergeSessionPullRequest(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, expectedHeadSha: pr.headSha, ...(method === "squash" ? {} : { method }) }),
 	};
 }
 
@@ -173,11 +178,13 @@ const stateAfter: Record<PRStateAction, SessionPRSummary["state"]> = { ready: "o
 function usePRSummaryCache(pr: SessionPRSummary, sessionId: string, hostId?: string, cloud?: WorkspaceSession["cloud"]) {
 	const queryClient = useQueryClient();
 	const refresh = useRefreshPR(sessionId, hostId, cloud);
+	const { baseUrl } = useCloudCp(Boolean(cloud));
+	// A Cloud session's PR tab reads the control plane's summary, so it is written too.
 	const update = (change: Partial<SessionPRSummary>) => {
-		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
-			sessionScmSummaryQueryKey(sessionId, hostId),
-			(current) => current ? { ...current, prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, ...change } : cached) } : current,
-		);
+		const apply = (current: { prs: SessionPRSummary[]; linkedPrs: unknown[] } | undefined) =>
+			current ? { ...current, prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, ...change } : cached) } : current;
+		queryClient.setQueryData(sessionScmSummaryQueryKey(sessionId, hostId), apply);
+		if (cloud) queryClient.setQueryData(cloudScmSummaryQueryKey(baseUrl, cloud.orgId, sessionId), apply);
 	};
 	const showState = (state: SessionPRSummary["state"], changedAt: string) => update({ state, stateChangedAt: changedAt, updatedAt: changedAt });
 	/** Shows the PR's confirmed place in its merge queue, or that it left, before the next sync. */
@@ -348,7 +355,9 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	// The base branch merges through a queue: merging means joining it.
 	const viaQueue = pr.mergeQueueRequired === true;
 	const stackQuery = usePRStack(pr, hostId, !cloud && (pr.state === "open" || pr.state === "draft"));
-	const stack = stackQuery.data?.stack;
+	// A disabled query still returns what a local session cached for the same
+	// PR: a Cloud merge must never route through the local daemon's stack.
+	const stack = cloud ? undefined : stackQuery.data?.stack;
 	const landing = stackLayersToLand(stack, pr.number);
 
 	const merge = usePRMerge(pr, sessionId, hostId, undefined, cloud);
@@ -577,14 +586,14 @@ const stateLabel = {
  * marked ready for review or close, and a closed one can reopen. Closing asks
  * first, as it does on the card. A merged PR is done, so its pill is only a label.
  */
-export function PRStateMenu({ cloud, hostId, pr, sessionId }: { cloud?: WorkspaceSession["cloud"]; hostId?: string; pr: SessionPRSummary; sessionId: string }) {
+export function PRStateMenu({ cloud, hostId, pr, readOnly = false, sessionId }: { cloud?: WorkspaceSession["cloud"]; hostId?: string; pr: SessionPRSummary; readOnly?: boolean; sessionId: string }) {
 	const { t } = useTranslation();
 	const [confirmClose, setConfirmClose] = useState(false);
 	const { change } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false), cloud);
 	const { icon: Icon, className } = prStateIcon[pr.state];
 	const pill = cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-control font-medium", stateTint[pr.state], className);
 	const label = t(stateLabel[pr.state]);
-	if (pr.state === "merged" || !pr.url) {
+	if (pr.state === "merged" || !pr.url || readOnly) {
 		return <span className={pill} data-testid="pr-state"><Icon aria-hidden="true" className="size-icon-sm" />{label}</span>;
 	}
 	const actions: { key: PRStateAction; label: string; icon: LucideIcon; destructive?: boolean }[] = pr.state === "closed"

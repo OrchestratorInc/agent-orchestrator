@@ -325,9 +325,11 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
+	detailsUnsupported?: boolean;
 	hostId?: string;
 	/** Opens a review thread's file in the diff at its line. */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
@@ -335,7 +337,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
@@ -373,7 +375,9 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
 	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
-	const login = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
+	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
+	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? undefined : localLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({
@@ -412,7 +416,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 		return post.mutateAsync(input);
 	};
 	const resolve = useMutation({
-		mutationFn: (thread: Thread) => resolveThread(thread.comments[0]?.url ?? ""),
+		mutationFn: (thread: Thread) => resolveThread(thread.comments[0]?.url ?? "", thread.id),
 		onSuccess: async (_data, thread) => {
 			setResolvedHere((previous) => new Set(previous).add(thread.id));
 			await refresh();
