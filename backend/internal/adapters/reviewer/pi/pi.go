@@ -225,6 +225,9 @@ func seedHostConfig(ctx context.Context, configRoot string) error {
 	for _, name := range []string{"auth.json", "models.json"} {
 		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
 		if errors.Is(err, os.ErrNotExist) {
+			if rmErr := os.Remove(filepath.Join(dstDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return rmErr
+			}
 			continue
 		}
 		if err != nil {

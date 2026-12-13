@@ -333,3 +333,26 @@ func TestReviewCommandDropsDefaultsRemovedFromHostSettings(t *testing.T) {
 		t.Fatalf("stale default not removed: %s", raw)
 	}
 }
+
+func TestReviewCommandRemovesCopiesWhenHostFilesDisappear(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	auth := filepath.Join(host, "auth.json")
+	if err := os.WriteFile(auth, []byte(`{"a":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("stale auth.json copy remains: %v", err)
+	}
+}
