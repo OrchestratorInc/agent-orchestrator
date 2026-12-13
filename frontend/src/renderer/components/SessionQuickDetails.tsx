@@ -38,6 +38,7 @@ import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
+import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -543,8 +544,10 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
+	// Only with the modular sidebar on: off, the top bar's Continue buttons are the move's one home.
+	const modularSidebar = useModularSidebarEnabled();
 	const available = session.cloud ? toHere.available : toCloud.available;
-	if (!available) return null;
+	if (!available || !modularSidebar) return null;
 	const place = session.cloud ? "cloud" : "local";
 	const Icon = session.cloud ? Cloud : Laptop;
 	const invite = !session.cloud && !cloudTried;
