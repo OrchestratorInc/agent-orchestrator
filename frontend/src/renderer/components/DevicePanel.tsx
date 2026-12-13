@@ -16,6 +16,7 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
+import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -144,6 +145,18 @@ function useSessionDevicesQuery<T>(sessionId: string, enabled: boolean, watching
  * with `ao device open`; the lease poll picks it up.
  */
 export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessionId: string }) {
+	// Above the views: a device opened mid-scan (by an agent) swaps the picker
+	// for the live device, and the pairing must not end with it.
+	const [pairing, setPairing] = useState(false);
+	return (
+		<>
+			<DevicePanelViews isActive={isActive} onPair={() => setPairing(true)} sessionId={sessionId} />
+			{pairing ? <DevicePairDialog onClose={() => setPairing(false)} /> : null}
+		</>
+	);
+}
+
+function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; onPair: () => void; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	// On screen, not just the selected tab: a minimized or covered window, or
@@ -273,6 +286,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 					setAddingGuide(false);
 				}}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
 				onSetup={platform?.available === false ? () => setAddingGuide(true) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={adding}
@@ -334,6 +348,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				error={open.error?.message}
 				onBack={() => setView({ kind: "choose" })}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
 				onSetup={platformOf(view.platform)?.available === false ? () => setView({ kind: "guide", platform: view.platform }) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={view.platform}
@@ -558,6 +573,7 @@ function DevicePicker({
 	error,
 	onBack,
 	onOpen,
+	onPair,
 	onSetup,
 	opening,
 	platform,
@@ -567,6 +583,7 @@ function DevicePicker({
 	error?: string;
 	onBack: () => void;
 	onOpen: (device: DeviceSummary) => void;
+	onPair: () => void;
 	/** Set when only connected phones can open here: the emulator setup guide. */
 	onSetup?: () => void;
 	opening?: string;
@@ -594,7 +611,7 @@ function DevicePicker({
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm text-foreground">{device.name}</p>
 							<p aria-live="polite" className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
-								{[device.version, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted ? t(device.physical ? "device.statusReady" : "device.running") : undefined]
+								{[device.version, device.wireless ? t("device.wifi") : undefined, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted ? t(device.physical ? "device.statusReady" : "device.running") : undefined]
 									.filter(Boolean)
 									.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
 							</p>
@@ -630,6 +647,13 @@ function DevicePicker({
 						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
 					</>
 				)}
+				{platform === "android" ? (
+					<div>
+						<Button onClick={onPair} size="sm" type="button" variant="ghost">
+							{t("device.pairWifi")}
+						</Button>
+					</div>
+				) : null}
 				{onSetup ? (
 					<Button className="self-start" onClick={onSetup} size="sm" type="button" variant="secondary">
 						{t("device.setupEmulators")}
