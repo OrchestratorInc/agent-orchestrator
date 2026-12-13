@@ -368,6 +368,18 @@ func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
 	}
 }
 
+func TestSplitModelVariantTranslatesEffortSuffix(t *testing.T) {
+	base, variant, ok := splitModelVariant("provider/model#high")
+	if !ok || base != "provider/model" || variant != (acpdriver.SessionOption{ID: "effort", Value: "high"}) {
+		t.Fatalf("split = %q, %#v, %v", base, variant, ok)
+	}
+	for _, model := range []string{"provider/model", "provider/model#", "#high", "provider/model#a#b"} {
+		if _, _, ok := splitModelVariant(model); ok {
+			t.Errorf("splitModelVariant(%q) split, want unchanged", model)
+		}
+	}
+}
+
 func TestApprovalModesSelectV2AgentsAndPermissionReplies(t *testing.T) {
 	for _, test := range []struct {
 		mode ports.PermissionMode

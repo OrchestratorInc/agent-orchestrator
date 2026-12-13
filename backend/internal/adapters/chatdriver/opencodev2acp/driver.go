@@ -28,6 +28,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
+		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
@@ -102,6 +103,16 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		return nil
 	}
 	return options
+}
+
+// splitModelVariant turns provider/model#high into the provider/model base and
+// its effort option, for when the catalog offers the base but not the suffixed id.
+func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
+	base, variant, found := strings.Cut(model, "#")
+	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {
+		return "", acpdriver.SessionOption{}, false
+	}
+	return base, acpdriver.SessionOption{ID: "effort", Value: variant}, true
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

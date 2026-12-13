@@ -894,7 +894,10 @@ func (c *conversation) expandModelVariant(options []SessionOption) []SessionOpti
 			if offered, _ := c.configOptionOffers("model", base); offered {
 				options[i].Value = base
 				options[i].Name = ""
-				options = append(options, c.variantOptionFor(variant))
+				// An explicit option for the same control outranks the suffix.
+				if variant = c.variantOptionFor(variant); !slices.ContainsFunc(options, func(o SessionOption) bool { return o.ID == variant.ID && o.Value != "" }) {
+					options = append(options, variant)
+				}
 			}
 		}
 		break

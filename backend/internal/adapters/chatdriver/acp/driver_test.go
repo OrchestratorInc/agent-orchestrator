@@ -4988,6 +4988,57 @@ func TestACPDriverSplitsAVariantOnTheModernModelSelector(t *testing.T) {
 	}
 }
 
+func TestACPDriverExplicitEffortOutranksModelSuffix(t *testing.T) {
+	for _, test := range []struct {
+		name, effort, want string
+	}{
+		{"suffix only", "", "high"},
+		{"explicit effort wins", "low", "low"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+				selectConfigOption("model", "Model", "model", "p/m", "p/m"),
+				selectConfigOption("effort", "Effort", "thought_level", "default", "default", "low", "high"),
+			}}
+			driver := New(Config{
+				Harness:      domain.HarnessOpenCodeV2,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+					options := []SessionOption{{ID: "model", Value: settings.Model}}
+					if settings.Effort != "" {
+						options = append(options, SessionOption{ID: "effort", Value: settings.Effort})
+					}
+					return options
+				},
+				SplitModelVariant: func(model string) (string, SessionOption, bool) {
+					base, variant, ok := strings.Cut(model, "#")
+					return base, SessionOption{ID: "effort", Value: variant}, ok
+				},
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+
+			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+				WorkspacePath: t.TempDir(), Model: "p/m#high", Effort: test.effort,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer conv.Close()
+
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if got := agent.options["effort"]; got != test.want {
+				t.Fatalf("effort applied = %q, want %q (options %#v)", got, test.want, agent.options)
+			}
+			if got := agent.options["model"]; got == "p/m#high" {
+				t.Fatalf("raw suffixed model sent: %#v", agent.options)
+			}
+		})
+	}
+}
+
 func TestACPDriverRejectsNonFastAliasWhenOnlyFastParameterizedChoiceIsAdvertised(t *testing.T) {
 	agent := &legacyKimiAgent{
 		currentModel: "auto",
