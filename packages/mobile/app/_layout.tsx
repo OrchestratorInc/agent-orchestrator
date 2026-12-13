@@ -123,25 +123,24 @@ export default function RootLayout() {
 	// expo-sqlite/kv-store when available, avoiding an async splash hold on
 	// warm/repeat launches; first launch after upgrade falls back to AsyncStorage
 	// and backfills sync storage.
-	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(() => {
-		hydrateBoardSectionsSync();
-		return readThemeSettingsSync();
-	});
+	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(() => readThemeSettingsSync());
+	const [sectionsReady, setSectionsReady] = useState<boolean>(() => hydrateBoardSectionsSync());
 	useEffect(() => {
-		const sectionsHydrated = hydrateBoardSectionsSync();
-		if (themeSettings !== null && sectionsHydrated) return;
+		if (themeSettings !== null && sectionsReady) return;
 		let active = true;
 		void Promise.all([
 			themeSettings !== null ? Promise.resolve(themeSettings) : loadThemeSettings(),
-			sectionsHydrated ? Promise.resolve() : loadBoardSections(),
+			sectionsReady ? Promise.resolve() : loadBoardSections(),
 		]).then(([settings]) => {
-			if (active) setThemeSettings(settings);
+			if (!active) return;
+			setThemeSettings(settings);
+			setSectionsReady(true);
 		});
 		return () => {
 			active = false;
 		};
-	}, [themeSettings]);
-	const ready = fontsSettled && themeSettings !== null;
+	}, [themeSettings, sectionsReady]);
+	const ready = fontsSettled && themeSettings !== null && sectionsReady;
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);

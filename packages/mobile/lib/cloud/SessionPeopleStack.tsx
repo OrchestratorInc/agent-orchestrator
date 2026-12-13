@@ -80,7 +80,7 @@ function PersonFace({ person, size }: { person: SessionPerson; size: number }) {
 	return (
 		<View style={[shape, styles.face]}>
 			<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>{personInitials(person.name)}</Text>
-			{person.avatarUrl && !broken ? <Image source={{ uri: person.avatarUrl }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={person.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} /> : null}
+			{person.avatarUrl && !broken ? <Image source={{ uri: person.avatarUrl }} contentFit="cover" cachePolicy="memory" recyclingKey={person.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} /> : null}
 		</View>
 	);
 }

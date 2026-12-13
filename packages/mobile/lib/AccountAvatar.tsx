@@ -32,7 +32,7 @@ export function AccountAvatar({ account, size }: { account: { name?: string; ema
 				{accountInitials(account)}
 			</Text>
 			{account.avatarUrl && !broken ? (
-				<Image source={{ uri: account.avatarUrl }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={account.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} />
+				<Image source={{ uri: account.avatarUrl }} contentFit="cover" cachePolicy="memory" recyclingKey={account.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} />
 			) : null}
 		</View>
 	);

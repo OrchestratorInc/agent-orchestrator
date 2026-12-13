@@ -26,7 +26,8 @@ vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "Keyboard
 vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
-vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => null }));
+const themeStore = vi.hoisted(() => ({ sync: null as { preference: "system"; style: "orchestrate" } | null }));
+vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => themeStore.sync }));
 const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
 vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve(), hydrateBoardSectionsSync: () => false }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
@@ -74,6 +75,22 @@ describe("root splash", () => {
 			await act(async () => { release(); await boardSections.gate; });
 			expect(renderer.toJSON()).not.toBeNull();
 		} finally {
+			boardSections.gate = undefined;
+			act(() => renderer.unmount());
+		}
+	});
+
+	it("keeps the splash up when theme hydrates synchronously but saved folds do not", async () => {
+		let release = () => {};
+		themeStore.sync = { preference: "system", style: "orchestrate" };
+		boardSections.gate = new Promise((resolve) => { release = resolve; });
+		const renderer = await renderRoot("ios");
+		try {
+			expect(renderer.toJSON()).toBeNull();
+			await act(async () => { release(); await boardSections.gate; });
+			expect(renderer.toJSON()).not.toBeNull();
+		} finally {
+			themeStore.sync = null;
 			boardSections.gate = undefined;
 			act(() => renderer.unmount());
 		}
