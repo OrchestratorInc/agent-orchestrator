@@ -36,10 +36,23 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
-func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Store {
+func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
 	t.Helper()
-	dir := t.TempDir()
-	st := sqlitetest.MustOpenAt(t, dir)
+	st := openStoreAt(t, t.TempDir(), imports...)
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close SQLite test store: %v", err)
+		}
+	})
+	return st
+}
+
+func openStoreAt(t testing.TB, dir string, imports ...*domain.SessionImportSource) *sqlite.Store {
+	t.Helper()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatalf("open SQLite test store: %v", err)
+	}
 
 	ctx := context.Background()
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{
@@ -47,6 +60,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		Path:         dir,
 		RegisteredAt: time.Now().UTC().Truncate(time.Second),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed project: %v", err)
 	}
 	var source *domain.SessionImportSource
@@ -63,6 +77,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed session: %v", err)
 	}
 	return st
@@ -6037,7 +6052,7 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	cfg := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale"},
+		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale", "AO_COMPUTER_USE_TARGET": "host-mac"},
 		PrepareControllerEnv: prepare,
 	}
 	type startResult struct {
@@ -6074,6 +6089,9 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	}
 	if got := providerStarts.Load(); got != 1 {
 		t.Fatalf("provider starts = %d, want 1", got)
+	}
+	if got := launchedEnv["AO_COMPUTER_USE_TARGET"]; got != "host-mac" {
+		t.Fatalf("CLI computer target = %q, want the same host-mac as MCP", got)
 	}
 	if got := launchedEnv["AO_BROWSER_CAPABILITY"]; got != "token-1" {
 		t.Fatalf("provider capability = %q, want token-1", got)

@@ -197,6 +197,7 @@ type AppSetting struct {
 	SkillSharing         bool
 	BotsExperience       bool
 	Canvas               bool
+	ClaudeInChrome       string
 }
 
 type Automation struct {

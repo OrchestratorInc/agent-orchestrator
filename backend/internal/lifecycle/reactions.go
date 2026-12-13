@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 const reviewMaxNudge = 3
@@ -290,7 +291,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 
 		if o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
-				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
+				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
 					continue
 				}
 				msg := formatReviewChangesRequestedMessage(review)
@@ -732,7 +733,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 		return false, errors.Errorf("list persisted comments for %s: %w", prURL, err)
 	}
 	for _, comment := range comments {
-		if domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
 			return false, nil
 		}
 	}
@@ -742,7 +743,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 func hasUnresolvedSCMComments(threads []ports.SCMReviewThreadObservation) bool {
 	for _, th := range threads {
 		for _, c := range th.Comments {
-			if domain.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path, th.Line) {
+			if contract.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path, th.Line) {
 				return true
 			}
 		}
@@ -833,7 +834,7 @@ func normalizeCommentAuthor(login string) string {
 func prCommentObservations(comments []domain.PullRequestComment) []ports.PRCommentObservation {
 	out := make([]ports.PRCommentObservation, 0, len(comments))
 	for _, comment := range comments {
-		if !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if !contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
 			continue
 		}
 		out = append(out, ports.PRCommentObservation{

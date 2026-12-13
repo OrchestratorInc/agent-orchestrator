@@ -292,6 +292,13 @@ func (c *commandContext) accessVerdict(ctx context.Context, method, path string,
 }
 
 func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	if c.json {
+		if err := writeJSON(c.deps.Out, verdict); err != nil {
+			return err
+		}
+		return *c.dry
+	}
 	what := cmp.Or(verdict.Action, method+" "+path)
 	if verdict.Target.Session != "" {
 		what += " on " + verdict.Target.Session
@@ -312,7 +319,6 @@ func (c *commandContext) reportVerdict(method, path string, verdict accessCheckR
 		nothing = "Nothing was sent."
 	}
 	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
-	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
 	return *c.dry
 }
 

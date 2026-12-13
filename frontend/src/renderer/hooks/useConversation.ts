@@ -23,7 +23,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
@@ -1003,7 +1003,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// The tail holds only rows above the live page's floor. A turn long enough to
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
-	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	if (!tailCoversHistory(loaded, prior, floor)) return false;
 	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
@@ -1136,7 +1136,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const tailCovered = Boolean(
 					before &&
 					floor >= 1 &&
-					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+					tailCoversHistory(loaded, before, floor),
 				);
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
@@ -1234,10 +1234,6 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	});
 }
 
-function selectConversationPages(data: InfiniteData<ConversationSnapshot>) {
-	return mergeConversationPages(data.pages);
-}
-
 export function useConversation(sessionId: string | undefined, hostId?: string): ConversationQueryResult {
 	const queryClient = useQueryClient();
 	const refreshError = useQuery({
@@ -1254,8 +1250,11 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
-		select: selectConversationPages,
 	});
+	// The query already shares unchanged rows across updates. Flatten after
+	// that pass so the observer does not deep-compare all historical rows again.
+	const pages = query.data?.pages;
+	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
@@ -1272,7 +1271,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 
 	// An older page that failed leaves the pages already loaded usable: the chat
 	// stays, and the button above its first turn asks for that page again.
-	if (query.error && (!query.data || (!hostId && !query.isFetchNextPageError))) {
+	if (query.error && (!snapshot || (!hostId && !query.isFetchNextPageError))) {
 		const code = apiErrorCode(query.error);
 		// The session is currently owned by Terminal UI (or its Chat controller is
 		// absent). A deliberate interface switch can change that later, but this
@@ -1296,7 +1295,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	}
 
 	return {
-		snapshot: query.data,
+		snapshot,
 		savedSnapshot: !hostId && query.isLoading && saved ? saved : undefined,
 		refreshError: hostId && (refreshError || query.error) ? "Could not load this remote conversation." : undefined,
 		isLoading: query.isLoading,
@@ -3178,6 +3177,62 @@ function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): Conversatio
 	return merged;
 }
 
+// Older pages retain identity across live updates. Index them once so each
+// streaming refresh need not concatenate and rescan the entire transcript.
+const settledHistory = new WeakMap<ConversationSnapshot, Set<string> | null>();
+
+function tailCoversHistory(pages: ConversationSnapshot[], live: ConversationSnapshot, floor: number): boolean {
+	if (pages.length === 1) return true;
+	const older = getOlderPagesAggregate(pages.slice(1));
+	let ids = settledHistory.get(older);
+	if (ids === undefined) {
+		ids = older.turns.some((turn) => turn.state === "running" || turn.state === "queued") ? null : new Set<string>();
+		if (ids) {
+			for (const item of older.items) {
+				if (item.kind === "activity" && (item.status === "running" || item.status === "pending")) {
+					ids = null;
+					break;
+				}
+				if (item.turnId) ids.add(item.turnId);
+			}
+		}
+		settledHistory.set(older, ids);
+	}
+	const newest = live.items.findLast((item) => item.turnId)?.turnId;
+	if (ids && newest && !ids.has(newest) && (older.items.at(-1)?.sequence ?? -Infinity) < live.oldestSequence &&
+		!live.turns.some((turn) => (turn.state === "queued" || turn.state === "running") && ids.has(turn.id))) {
+		return floor >= live.oldestSequence - 1;
+	}
+	// Overlapping pages, cross-page turns and corrections need the merged view.
+	return remoteConversationFloor(mergeConversationPages(pages) ?? live) >= live.oldestSequence - 1;
+}
+
+// A text delta leaves the turn arrays intact. Keep just the latest merge
+// per older array so the selector can reuse both the order and the reference.
+type PageTurns = ConversationSnapshot["turns"];
+const turnMerges = new WeakMap<PageTurns, { live: PageTurns; merged: PageTurns }>();
+
+function mergePageTurns(older: PageTurns, live: PageTurns): PageTurns {
+	const cached = turnMerges.get(older);
+	if (cached?.live === live) return cached.merged;
+	const liveTurnIds = new Set(live.map((t) => t.id));
+	const mergedTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of older) {
+		if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+	}
+	for (const turn of live) mergedTurns.push(turn);
+	let turnsSorted = true;
+	for (let i = 1; i < mergedTurns.length; i++) {
+		if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+			turnsSorted = false;
+			break;
+		}
+	}
+	if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+	turnMerges.set(older, { live, merged: mergedTurns });
+	return mergedTurns;
+}
+
 /** Merge the newest live page with any older pages loaded on demand. */
 export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
 	const live = pages[0];
@@ -3189,26 +3244,12 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
 	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
 	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
-		const liveTurnIds = new Set(live.turns.map((t) => t.id));
-		const mergedTurns: ConversationSnapshot["turns"] = [];
-		for (const turn of older.turns) {
-			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
-		}
-		for (const turn of live.turns) mergedTurns.push(turn);
-		let turnsSorted = true;
-		for (let i = 1; i < mergedTurns.length; i++) {
-			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
-				turnsSorted = false;
-				break;
-			}
-		}
-		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		return {
 			...live,
 			oldestSequence: older.oldestSequence,
 			hasMoreBefore: older.hasMoreBefore,
 			items: [...older.items, ...live.items],
-			turns: mergedTurns,
+			turns: mergePageTurns(older.turns, live.turns),
 			batchedDeliveries: undefined,
 		};
 	}
