@@ -374,10 +374,7 @@ func sameKimiConfigPath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// mergeValidKimiHooksConfig merges AO's hook block and refuses to return TOML
-// that does not parse. A profile that declares `hooks = [...]` inline cannot
-// also carry `[[hooks]]` tables, so the user's part is rewritten with its hooks
-// as an array of tables first. Only the AO-managed copy is ever rewritten.
+// Inline `hooks = [...]` cannot coexist with `[[hooks]]`, so it is rewritten as tables.
 func mergeValidKimiHooksConfig(existing string) (string, error) {
 	body := mergeKimiHooksConfig(existing)
 	if toml.Unmarshal([]byte(body), &map[string]any{}) == nil {

@@ -1262,7 +1262,6 @@ func TestGetAgentHooksMergesIntoSourceProfileWithInlineHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
-	// Run twice: the second run sees a managed file with an AO block already.
 	for range 2 {
 		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
 			t.Fatalf("GetAgentHooks err = %v", err)
