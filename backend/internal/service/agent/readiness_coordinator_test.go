@@ -1901,3 +1901,26 @@ func TestOpenCodeV2DisplayJoinsLaunch(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeV2VerifyAfterMigration(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{
+			resolve: func(context.Context) (string, error) { return "/bin/opencode", nil },
+			auth: func(context.Context) (ports.AgentAuthStatus, error) {
+				time.Sleep(35 * time.Second)
+				return ports.AgentAuthStatusAuthorized, nil
+			},
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		svc.readiness.ctx = t.Context()
+		start := time.Now()
+		verified, err := svc.Probe(t.Context(), "opencode-v2")
+		auth := svc.readiness.Snapshot()[0].Authentication
+		if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized ||
+			auth.AttemptedAt == nil || !auth.AttemptedAt.Equal(start) || auth.CheckedAt == nil || !auth.CheckedAt.Equal(time.Now()) {
+			t.Fatalf("verification after migration = %+v, %+v, %v", verified, auth, err)
+		}
+	})
+}

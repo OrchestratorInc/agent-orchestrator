@@ -105,9 +105,6 @@ func PreferredProjectAgentNeedsChecks(agents []AgentReadinessSnapshot) bool {
 		if !agentLaunchable(*agent) {
 			continue
 		}
-		if agent.ID == string(HarnessOpenCodeV2) && agent.Installation.State == AgentInstallationInstalled && agent.Authentication.Freshness != AgentReadinessFresh {
-			return true
-		}
 		if first == nil || priorityLess(*agent, *first) {
 			first = agent
 		}

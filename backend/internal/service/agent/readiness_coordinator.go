@@ -698,6 +698,9 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		evidenceCtx = ports.WithAuthEnvironment(evidenceCtx, providerkeys.Withheld(c.dataDir, string(item.Harness)))
 	}
 	defer func() {
+		if item.Harness == domain.HarnessOpenCodeV2 && !failed && observation.CheckedAt != nil {
+			observation.CheckedAt = timePtr(c.now())
+		}
 		observation.Diagnostics = append(observation.Diagnostics, diagnostics...)
 		observation.Diagnostics = append(observation.Diagnostics, evidence.Diagnostics()...)
 		if source := evidence.Identity().Sanitized(); source != nil && source.Source != "" {

@@ -135,6 +135,15 @@ describe("project agent defaults", () => {
 		});
 	});
 
+	it("skips OpenCode checks when Codex wins and no saved role needs OpenCode", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" });
+		getMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("codex"), openCode] } });
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+			workerAgent: "codex", orchestratorAgent: "codex",
+		});
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		["authorized", "unknown", "codex"],
 		["unknown", "authorized", "opencode-v2"],
