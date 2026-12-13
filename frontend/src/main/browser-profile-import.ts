@@ -1499,11 +1499,12 @@ function readChromiumCookies(
 			let value = stringValue(row.value);
 			if (!value) {
 				const encrypted = Buffer.isBuffer(row.encrypted_value) ? row.encrypted_value : Buffer.alloc(0);
-				value = decryptor?.decrypt(encrypted, domain) ?? "";
-				if (!value && encrypted.length > 0) {
+				const decrypted = decryptor?.decrypt(encrypted, domain) ?? null;
+				if (decrypted === null && encrypted.length > 0) {
 					encryptedSkipped += 1;
 					continue;
 				}
+				value = decrypted ?? "";
 			}
 			raw.push({
 				domain,

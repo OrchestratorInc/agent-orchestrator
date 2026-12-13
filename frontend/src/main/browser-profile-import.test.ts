@@ -49,6 +49,39 @@ describe("Linux Chromium cookies", () => {
 		expect(decryptLinuxChromiumCookie(encrypt("v11", "other", Buffer.from("nope")), keys, host)).toBeNull();
 	});
 
+	it("keeps an encrypted cookie whose value is empty and skips one that does not decrypt", async () => {
+		const root = await fixtureRoot();
+		const profileRoot = path.join(root, ".config", "google-chrome", "Default");
+		await mkdir(path.join(profileRoot, "Network"), { recursive: true });
+		const host = ".example.com";
+		const digest = createHash("sha256").update(host).digest();
+		const future = chromiumMicros("2030-01-01T00:00:00.000Z");
+		const cookies = new Database(path.join(profileRoot, "Network", "Cookies"));
+		cookies.exec("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER, last_access_utc INTEGER, creation_utc INTEGER)");
+		const insert = cookies.prepare("INSERT INTO cookies VALUES (?, ?, '', ?, '/', ?, 1, 1, 1, ?, ?)");
+		insert.run(host, "blank", encrypt("v10", "peanuts", digest), future, future, future);
+		insert.run(host, "filled", encrypt("v10", "peanuts", Buffer.concat([digest, Buffer.from("x")])), future, future - 1, future - 1);
+		insert.run(host, "foreign", encrypt("v10", "other", Buffer.from("nope-nope-nope")), future, future - 2, future - 2);
+		cookies.close();
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "linux",
+			homeDir: root,
+			env: {},
+			fromPartition: () => ({ cookies: { set: vi.fn() }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources.find((candidate) => candidate.name === "Google Chrome")!;
+
+		const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+		expect(read.cookies.map((cookie) => [cookie.name, cookie.value])).toEqual([["blank", ""], ["filled", "x"]]);
+	});
+
 	it("asks the keyring for each name in turn and gives up quietly without secret-tool", async () => {
 		const signal = new AbortController().signal;
 		const run = vi.fn().mockRejectedValueOnce({ code: 1 }).mockResolvedValueOnce({ stdout: "secret\n" });
