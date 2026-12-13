@@ -243,6 +243,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			id.strict = true
 			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
@@ -285,7 +286,7 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			defer stop()
 			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout, untilDone)
 			if res.refused != nil {
-				return usageError{res.refused}
+				return res.refused
 			}
 			if untilDone && res.Status == taskStatusDone {
 				res.Reply = sanitizeText(res.reply)
@@ -309,6 +310,7 @@ type taskID struct {
 	// Used for the workers an orchestrator task started (never printed): an
 	// orchestrator can send a worker follow-up work after its first turn.
 	latest bool
+	strict bool
 }
 
 // terminalTaskTurnPrefix marks a task sent to a terminal (TUI) session, which
@@ -1102,8 +1104,7 @@ type taskObservation struct {
 	// terminal turn that stopped without a reply), so result.Fix is not the
 	// default "answer the pending request".
 	ownFix      bool
-	strict      bool
-	unsupported string
+	unsupported error
 }
 
 // isTransientReadErr reports whether a status read failed for a reason that a
@@ -1140,15 +1141,7 @@ func (c *commandContext) taskStatus(ctx context.Context, id taskID) taskResult {
 	return c.observeTask(ctx, id).result
 }
 
-func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObservation {
-	obs := c.observeTaskOnce(ctx, id)
-	if obs.strict && obs.result.Status == taskStatusDone {
-		obs = c.observeTaskOnce(ctx, id)
-	}
-	return obs
-}
-
-func (c *commandContext) observeTaskOnce(ctx context.Context, id taskID) (obs taskObservation) {
+func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskObservation) {
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
@@ -1209,10 +1202,10 @@ func (c *commandContext) observeTaskOnce(ctx context.Context, id taskID) (obs ta
 	} else {
 		eval = evaluateTaskTurn(sess, conv, id.turn, id.latest)
 	}
-	strict := !id.latest && conv != nil && !terminalTask && !c.onCloud()
-	unsupported := ""
+	strict := id.strict && conv != nil && !terminalTask && !c.onCloud()
+	var unsupported error
 	if sess.Mode == "tui" {
-		unsupported = fmt.Sprintf("--until done needs a chat session; %s is a terminal session", id.session)
+		unsupported = usageError{fmt.Errorf("--until done needs a chat session; %s is a terminal session", id.session)}
 	}
 	var reply string
 	if strict && (eval.status == taskStatusRunning || eval.status == taskStatusDone) {
@@ -1227,7 +1220,7 @@ func (c *commandContext) observeTaskOnce(ctx context.Context, id taskID) (obs ta
 			}
 		case !recorded:
 			strict = false
-			unsupported = "this Orchestrator host does not record which turn a worker report was delivered into; update it to use --until done"
+			unsupported = errors.New("this Orchestrator host does not record which turn a worker report was delivered into; update it to use --until done")
 		default:
 			eval, reply = followed, followedReply
 		}
@@ -1263,7 +1256,7 @@ func (c *commandContext) observeTaskOnce(ctx context.Context, id taskID) (obs ta
 	}
 	res.phase = eval.phase
 	res.reply = reply
-	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", strict: strict, unsupported: unsupported}
+	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", unsupported: unsupported}
 }
 
 type taskReport struct {
@@ -1295,8 +1288,15 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 		}
 		reports = got.Reports
 		for _, r := range reports {
+			if r.DeliveryState != "acknowledged" || r.DeliveredTurnID == "" {
+				continue
+			}
 			i := conv.findTurn(r.DeliveredTurnID)
-			if r.DeliveryState != "acknowledged" || r.DeliveredTurnID == "" || i < 0 || task[conv.Turns[i].ID] {
+			if i < 0 {
+				eval.status, eval.reason = taskStatusRunning, fmt.Sprintf("the orchestrator turn that received worker %s's report is not visible yet", r.SessionID)
+				continue
+			}
+			if task[conv.Turns[i].ID] {
 				continue
 			}
 			answer := evaluateLiveTurn(sess, conv, r.DeliveredTurnID, false)
@@ -2049,6 +2049,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 	if err != nil {
 		return res
 	}
+	id.strict = untilDone
 	deadline := c.deps.Now().Add(timeout)
 	last := res
 	// A reading the start already made (such as an agent back at its prompt
@@ -2105,8 +2106,8 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		}
 		last, phase = obs.result, obs.phase
 		anyRead = true
-		if untilDone && obs.unsupported != "" {
-			last.refused = errors.New(obs.unsupported)
+		if untilDone && obs.unsupported != nil {
+			last.refused = obs.unsupported
 			return last
 		}
 		now := c.deps.Now()

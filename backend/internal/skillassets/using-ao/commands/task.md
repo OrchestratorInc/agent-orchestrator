@@ -67,11 +67,12 @@ finished: they return once its turn has run for 5 seconds. To wait until it
 finished, run `ao task wait <task-id> --until done` (default `--timeout`
 `30m`). It returns `done` with the orchestrator's final reply (`reply` in
 `--json`), or `failed` or `needs_input` as soon as one appears; a timeout
-exits `4`. It needs a Chat session on this computer or a remote host, and
-exits `2` on Orchestrator Cloud, for a terminal (TUI) task, or on a host too
-old to record which turn a worker report was delivered into (update the host).
+exits `4`. It needs a Chat session on this computer or a remote host: it
+exits `2` on Orchestrator Cloud or for a terminal (TUI) task, and `1` on a host
+too old to record which turn a worker report was delivered into (update the
+host).
 
-That polling works for Chat sessions, which report turns, and for terminal
+`ao task status` works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session
 history <id>` shows them). There a task reads `done` once its turn is recorded
 with a reply, even if it finished between two polls. A terminal session whose
