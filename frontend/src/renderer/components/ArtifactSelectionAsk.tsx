@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { FileAnnotationComposer, fileAnnotationKey, type FileAnnotationModel } from "./WorkspaceDiffView";
+import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
 
 const HIGHLIGHT_NAME = "artifact-selection";
 const GAP = 4;
@@ -25,6 +25,36 @@ function renderedSelection(container: HTMLElement): { quote: string; range: Rang
 	return quote ? { quote, range: range.cloneRange() } : null;
 }
 
+/** The parts of a rendered page a click picks in comment mode: whole blocks, and table rows. */
+const PICKABLE = "h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, figure, img, tr, .mermaid, svg";
+
+/** Starts every picked element's description, so its label can be told from a media comment's place. */
+export const PICKED_ELEMENT_PREFIX = "the picked ";
+
+const ELEMENT_KINDS: Record<string, string> = { img: "image", svg: "graphic", canvas: "canvas", video: "video", picture: "image", figure: "figure" };
+
+/** A picked element with no text, in words: what it is and its name (`the picked image "Revenue chart"`). */
+export function describeElement(element: Element): string {
+	return describeElementBy(element.localName, element.getAttribute("alt") || element.getAttribute("aria-label") || element.getAttribute("title") || "");
+}
+
+/** The same words from an element's tag and name, as a framed page reports them. */
+export function describeElementBy(tag: string, rawName: string): string {
+	const kind = ELEMENT_KINDS[tag] ?? `<${tag.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}> element`;
+	const name = rawName.replace(/\s+/g, " ").trim().slice(0, 200).replaceAll("\"", "'");
+	return `${PICKED_ELEMENT_PREFIX}${name ? `${kind} "${name}"` : kind}`;
+}
+
+/** The pickable part of the rendered page under `target`, if any. */
+export function pickableBlock(container: HTMLElement, target: EventTarget | null): HTMLElement | null {
+	if (!(target instanceof Element)) return null;
+	if (target.closest("[data-artifact-comment-ui]")) return null;
+	const body = target.closest(".markdown-body, [data-selection-feedback]");
+	if (!body || !container.contains(body)) return null;
+	const block = target.closest<HTMLElement>(PICKABLE);
+	return block && body.contains(block) ? block : null;
+}
+
 /**
  * Feedback on text selected in a rendered artifact: selecting text opens the
  * same feedback composer as the rest of the app, under the selection, and the
@@ -34,20 +64,31 @@ function renderedSelection(container: HTMLElement): { quote: string; range: Rang
 export function ArtifactSelectionAsk({
 	annotation,
 	containerRef,
+	onStopPicking,
 	path,
+	picking = false,
+	selectOnlyWhilePicking = false,
 }: {
 	annotation: FileAnnotationModel;
 	containerRef: RefObject<HTMLElement | null>;
+	/** Leaves comment mode (Esc with no comment open). */
+	onStopPicking?: () => void;
 	path: string;
+	/** Comment mode: hovering outlines a block of the page, and a click on it opens a comment on it. */
+	picking?: boolean;
+	/** Selected text opens a comment only in comment mode (an unpublished file's comments); otherwise it always does. */
+	selectOnlyWhilePicking?: boolean;
 }) {
 	const [ranges] = useState(() => new Map<string, Range>());
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
-	const target = annotation.targets.findLast((open) => open.quote != null && open.path === path);
+	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
 	const range = target ? ranges.get(fileAnnotationKey(target)) : undefined;
 	const targetRef = useRef(target);
 	targetRef.current = target;
+	const selectsRef = useRef(!selectOnlyWhilePicking || picking);
+	selectsRef.current = !selectOnlyWhilePicking || picking;
 
 	useEffect(() => {
 		const container = containerRef.current;
@@ -56,7 +97,7 @@ export function ArtifactSelectionAsk({
 		// The selection is final once the pointer or the Shift+arrow key is
 		// released; a drag can end outside the artifact.
 		const capture = (event: Event) => {
-			if (popoverRef.current?.contains(event.target as Node)) return;
+			if (popoverRef.current?.contains(event.target as Node) || !selectsRef.current) return;
 			if (timer !== null) window.clearTimeout(timer);
 			timer = window.setTimeout(() => {
 				timer = null;
@@ -85,6 +126,61 @@ export function ArtifactSelectionAsk({
 			document.removeEventListener("pointerdown", onPointerDown, true);
 		};
 	}, [containerRef, path, ranges]);
+
+	// Comment mode: the block under the pointer is outlined, and a click opens a comment on all of it.
+	const [hovered, setHovered] = useState<HTMLElement | null>(null);
+	const stopPickingRef = useRef(onStopPicking);
+	stopPickingRef.current = onStopPicking;
+	useEffect(() => {
+		const container = containerRef.current;
+		if (!picking || !container) {
+			setHovered(null);
+			return;
+		}
+		const onMove = (event: PointerEvent) => setHovered(pickableBlock(container, event.target));
+		const onLeave = () => setHovered(null);
+		const onClick = (event: MouseEvent) => {
+			const block = pickableBlock(container, event.target);
+			if (!block) return;
+			// The page's own links and controls don't act in comment mode.
+			event.preventDefault();
+			event.stopPropagation();
+			// The click that ends a drag-select inside a block: the comment is on the selected
+			// text (the selection's own handler opens it), not on the whole block.
+			const selection = window.getSelection();
+			if (selection && !selection.isCollapsed && selection.rangeCount > 0 && container.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+			// Its text, as the page has it, so the comment's pin finds it again; a block with
+			// no text (an image) is told by what it is instead.
+			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim();
+			const element = quote ? undefined : describeElement(block);
+			const blockRange = document.createRange();
+			if (quote) blockRange.selectNodeContents(block);
+			else blockRange.selectNode(block);
+			const nextTarget = quote
+				? { path, side: "file" as const, surface: "focused" as const, quote }
+				: { path, side: "file" as const, surface: "focused" as const, element };
+			const key = fileAnnotationKey(nextTarget);
+			ranges.set(key, blockRange);
+			window.getSelection()?.removeAllRanges();
+			if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key)) annotationRef.current.begin(nextTarget);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			// Esc closes an open comment first (its box handles that), then leaves comment mode.
+			if (event.key !== "Escape" || event.defaultPrevented || targetRef.current) return;
+			stopPickingRef.current?.();
+		};
+		container.addEventListener("pointermove", onMove);
+		container.addEventListener("pointerleave", onLeave);
+		container.addEventListener("click", onClick, true);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			container.removeEventListener("pointermove", onMove);
+			container.removeEventListener("pointerleave", onLeave);
+			container.removeEventListener("click", onClick, true);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [containerRef, path, picking, ranges]);
+	const outline = useBlockOutline(picking ? hovered : null);
 
 	useEffect(() => {
 		if (!range) return;
@@ -119,7 +215,7 @@ export function ArtifactSelectionAsk({
 		};
 	}, [range]);
 
-	if (!target || !range) return null;
+	if (!target || !range) return outline;
 	return createPortal(
 		<div
 			className="z-overlay w-96 max-w-[calc(100vw-1rem)] [&_form]:shadow-lg"
@@ -129,6 +225,35 @@ export function ArtifactSelectionAsk({
 		>
 			<FileAnnotationComposer annotation={annotation} key={fileAnnotationKey(target)} target={target} />
 		</div>,
+		document.body,
+	);
+}
+
+/** A ring around `element` while it is set, following it as the page scrolls or resizes. */
+function useBlockOutline(element: HTMLElement | null) {
+	const [rect, setRect] = useState<DOMRect | null>(null);
+	useLayoutEffect(() => {
+		if (!element) {
+			setRect(null);
+			return;
+		}
+		const place = () => setRect(element.getBoundingClientRect());
+		place();
+		document.addEventListener("scroll", place, true);
+		window.addEventListener("resize", place);
+		return () => {
+			document.removeEventListener("scroll", place, true);
+			window.removeEventListener("resize", place);
+		};
+	}, [element]);
+	if (!rect) return null;
+	return createPortal(
+		<div
+			aria-hidden="true"
+			className="pointer-events-none fixed z-overlay rounded-sm bg-logo-accent/10 outline-2 outline-offset-2 outline-logo-accent"
+			data-testid="artifact-pick-outline"
+			style={{ height: rect.height, left: rect.left, top: rect.top, width: rect.width }}
+		/>,
 		document.body,
 	);
 }

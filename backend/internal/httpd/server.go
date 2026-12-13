@@ -2,17 +2,17 @@ package httpd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -31,6 +31,7 @@ type Server struct {
 
 	shutdownRequested chan struct{}
 	shutdownOnce      sync.Once
+	stopAgents        atomic.Bool
 }
 
 // NewWithDeps constructs a Server with API dependencies supplied by the daemon
@@ -50,12 +51,12 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		if !isAddrInUse(err) {
-			return nil, fmt.Errorf("bind %s: %w", cfg.Addr(), err)
+			return nil, errors.Errorf("bind %s: %w", cfg.Addr(), err)
 		}
 		// Configured port is taken by a non-AO process: retry on an ephemeral port.
 		fallback, ferr := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
 		if ferr != nil {
-			return nil, fmt.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
+			return nil, errors.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
 		}
 		log.Warn("configured port in use; bound an ephemeral port instead",
 			"configured", cfg.Addr(), "bound", fallback.Addr().String())
@@ -71,8 +72,9 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 	}
 	srv.http = &http.Server{
 		Handler: NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
-			RequestShutdown: srv.requestShutdown,
-			IPv6Loopback:    srv.listen6 != nil,
+			RequestShutdown:      srv.requestShutdown,
+			RequestAgentShutdown: srv.requestAgentShutdown,
+			IPv6Loopback:         srv.listen6 != nil,
 		}),
 		// ReadHeaderTimeout guards against slow-loris even on loopback;
 		// per-request body/handler timeouts are applied per-surface.
@@ -154,7 +156,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		if s.listen6 != nil {
 			_ = s.listen6.Close()
 		}
-		return fmt.Errorf("write run-file: %w", err)
+		return errors.Errorf("write run-file: %w", err)
 	}
 	defer func() {
 		if err := runfile.RemoveIfOwned(s.cfg.RunFilePath, info.PID); err != nil {
@@ -193,6 +195,9 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 	case <-s.shutdownRequested:
 		s.log.Info("shutdown requested over HTTP", "timeout", s.cfg.ShutdownTimeout)
 	case <-ctx.Done():
+		// A signal means daemon replacement. Take the shutdown once so a later
+		// supervisor drop during teardown cannot turn it into an agent stop.
+		s.requestShutdown()
 		s.log.Info("shutdown signal received, draining connections", "timeout", s.cfg.ShutdownTimeout)
 	}
 
@@ -203,7 +208,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		// The deadline elapsed with connections still open; force them closed.
 		s.log.Warn("graceful shutdown timed out, forcing close", "err", err)
 		_ = s.http.Close()
-		return fmt.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
+		return errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
 	}
 
 	s.log.Info("daemon stopped cleanly")
@@ -226,3 +231,25 @@ func (s *Server) requestShutdown() {
 // RequestShutdown triggers the same clean shutdown as POST /shutdown: it makes
 // Run return so the daemon exits without tearing down sessions. Idempotent.
 func (s *Server) RequestShutdown() { s.requestShutdown() }
+
+// RequestShutdownAfterDesktopExit handles loss of the desktop supervisor,
+// including Force Quit. A shutdown already requested for replacement wins.
+func (s *Server) RequestShutdownAfterDesktopExit() {
+	s.shutdownOnce.Do(func() {
+		if os.Getenv("AO_OWNER") == "app" && s.cfg.AppRunID != "" {
+			s.stopAgents.Store(true)
+		}
+		close(s.shutdownRequested)
+	})
+}
+
+func (s *Server) requestAgentShutdown(appRunID string) bool {
+	if appRunID == "" || appRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app" {
+		return false
+	}
+	s.stopAgents.Store(true)
+	return true
+}
+
+// StopAgentsRequested distinguishes desktop exit from daemon replacement.
+func (s *Server) StopAgentsRequested() bool { return s.stopAgents.Load() }

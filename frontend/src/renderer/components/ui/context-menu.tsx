@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/components/app-icons";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
 import { composeMenuCloseAutoFocus, useMenuReturnTarget } from "./menu-focus";
@@ -85,6 +85,11 @@ export function ContextMenuSeparator({
 	return <ContextMenuPrimitive.Separator className={cn(actionMenuSeparatorClass, className)} {...props} />;
 }
 
+/** Trailing key hint on a menu row; same look as DropdownMenuShortcut. */
+export function ContextMenuShortcut({ className, ...props }: React.ComponentProps<"span">) {
+	return <span data-slot="menu-shortcut" className={cn("ml-auto pl-4 text-caption tracking-wide-md text-passive", className)} {...props} />;
+}
+
 export const ContextMenuSub = ContextMenuPrimitive.Sub;
 
 /** A row that opens a side submenu; same row styling as ContextMenuItem. */
@@ -99,7 +104,7 @@ export function ContextMenuSubTrigger({
 			{...props}
 		>
 			{children}
-			<ChevronRight aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-passive" />
+			<ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-passive" />
 		</ContextMenuPrimitive.SubTrigger>
 	);
 }

@@ -4,8 +4,6 @@ package persistenthost
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -29,19 +28,19 @@ func configureProviderProcess(cmd *exec.Cmd) {
 
 // startProviderProcess puts the suspended bridge in a kill-on-close Job Object
 // before its first instruction can spawn descendants. The host is not in the
-// job. Closing it after Run's child.Wait requests termination of descendants
-// whose bridge already exited without interrupting host cleanup.
+// job. Closing it before Run's final child.Wait terminates descendants whose
+// bridge already exited, releasing inherited pipes so host cleanup can finish.
 func startProviderProcess(cmd *exec.Cmd) (func(), error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create provider job: %w", err)
+		return nil, errors.Errorf("create provider job: %w", err)
 	}
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		_ = windows.CloseHandle(job)
-		return nil, fmt.Errorf("set provider job limit: %w", err)
+		return nil, errors.Errorf("set provider job limit: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
 		_ = windows.CloseHandle(job)
@@ -56,15 +55,15 @@ func startProviderProcess(cmd *exec.Cmd) (func(), error) {
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE,
 		false, uint32(cmd.Process.Pid))
 	if err != nil {
-		return abort(fmt.Errorf("open provider process for job: %w", err))
+		return abort(errors.Errorf("open provider process for job: %w", err))
 	}
 	assignErr := windows.AssignProcessToJobObject(job, process)
 	_ = windows.CloseHandle(process)
 	if assignErr != nil {
-		return abort(fmt.Errorf("assign provider to job: %w", assignErr))
+		return abort(errors.Errorf("assign provider to job: %w", assignErr))
 	}
 	if err := resumeProviderProcess(cmd.Process.Pid); err != nil {
-		return abort(fmt.Errorf("resume provider process: %w", err))
+		return abort(errors.Errorf("resume provider process: %w", err))
 	}
 	return func() { _ = windows.CloseHandle(job) }, nil
 }
@@ -91,7 +90,7 @@ func resumeProviderProcess(pid int) error {
 			return resumeErr
 		}
 		if previous != 1 {
-			return fmt.Errorf("initial provider thread suspension count was %d, want 1", previous)
+			return errors.Errorf("initial provider thread suspension count was %d, want 1", previous)
 		}
 		return nil
 	}

@@ -14,3 +14,26 @@ import type { AppStateStatus } from "react-native";
 export function shouldPoll(state: AppStateStatus): boolean {
 	return state !== "background";
 }
+
+let appActive = true;
+const listeners = new Set<(active: boolean) => void>();
+
+/** Current foreground polling state, updated by AppProvider's single AppState listener. */
+export function isAppActive(): boolean {
+	return appActive;
+}
+
+/** Records AppState transitions once for all pollers without importing react-native in pure modules. */
+export function setAppStateForPolling(state: AppStateStatus): void {
+	const next = shouldPoll(state);
+	if (next === appActive) return;
+	appActive = next;
+	listeners.forEach((listener) => listener(next));
+}
+
+export function subscribeAppActive(listener: (active: boolean) => void): () => void {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}

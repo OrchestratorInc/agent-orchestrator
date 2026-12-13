@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -54,13 +55,13 @@ func (s imageStore) scope(sessionID string) (string, error) {
 	}
 	dir := filepath.Join(s.root, name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("computeruse: create image folder: %w", err)
+		return "", errors.Errorf("computeruse: create image folder: %w", err)
 	}
 	// The driver refuses an output path with a symlinked ancestor (macOS's
 	// /tmp is one), so hand it the resolved folder.
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("computeruse: resolve image folder: %w", err)
+		return "", errors.Errorf("computeruse: resolve image folder: %w", err)
 	}
 	return resolved, nil
 }
@@ -73,7 +74,8 @@ func (s imageStore) prune(dir string) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Type().IsRegular() {
+		// The folder also holds the session's timeline, which is not an image.
+		if entry.Type().IsRegular() && !strings.HasPrefix(entry.Name(), timelineFile) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -82,6 +84,51 @@ func (s imageStore) prune(dir string) {
 	for _, name := range names[:max(0, len(names)-keepImages)] {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
+}
+
+// remoteScopesFolder holds other computers' screenshot folders, apart from
+// this computer's sessions: it starts with "_", which no session ID may, so
+// expiring them can never reach a session's folder.
+const remoteScopesFolder = "_remote"
+
+// remoteScope returns the folder for another computer's calls, named by
+// remoteScope(), creating it.
+func (s imageStore) remoteScope(name string) (string, error) {
+	return imageStore{root: filepath.Join(s.root, remoteScopesFolder)}.scope(name)
+}
+
+// expireRemoteScopes removes other computers' screenshot folders whose newest
+// file is older than cutoff. Best effort.
+func (s imageStore) expireRemoteScopes(cutoff time.Time) {
+	root := filepath.Join(s.root, remoteScopesFolder)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		if newestFile(dir).Before(cutoff) {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
+// newestFile is when dir or a file in it last changed.
+func newestFile(dir string) time.Time {
+	newest := time.Time{}
+	if info, err := os.Stat(dir); err == nil {
+		newest = info.ModTime()
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	return newest
 }
 
 // dropImageFiles removes click's debug_image_out from a call, and it and

@@ -4,17 +4,18 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -108,7 +109,7 @@ var (
 	// be served now.
 	errFixedTunnelReady = errors.New("fixed address ready")
 	// errFixedTunnelChanged stops a fixed tunnel AO Cloud no longer hands out.
-	errFixedTunnelChanged = errors.New("AO Cloud no longer hands out this fixed address")
+	errFixedTunnelChanged = errors.New("this fixed address is no longer handed out by Orchestrator Cloud")
 )
 
 func (t *TunnelRunner) runOnce(ctx context.Context) error {
@@ -166,7 +167,7 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	// bind-and-release window short.
 	metricsPort, err := freeLoopbackPort()
 	if err != nil {
-		return notStarted(fmt.Errorf("reserve metrics port: %w", err))
+		return notStarted(errors.Errorf("reserve metrics port: %w", err))
 	}
 
 	// Its own context, so a connector nobody can reach any more can be stopped
@@ -184,12 +185,12 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	// cloudflared logs to stderr; the hostname is only available there.
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return notStarted(fmt.Errorf("stderr pipe: %w", err))
+		return notStarted(errors.Errorf("stderr pipe: %w", err))
 	}
 	cmd.Stdout = io.Discard
 
 	if err := cmd.Start(); err != nil {
-		return notStarted(fmt.Errorf("start cloudflared: %w", err))
+		return notStarted(errors.Errorf("start cloudflared: %w", err))
 	}
 	t.Runtime.Started()
 	started := time.Now()
@@ -351,11 +352,29 @@ func newConnectorHealth(start time.Time) *connectorHealth {
 var (
 	connIndexRe = regexp.MustCompile(`\bconnIndex=(\d+)`)
 	connDownRe  = regexp.MustCompile(`\b(?:Connection terminated|Serve tunnel error|Unregistered tunnel connection|Retrying connection)\b`)
-	// Cloudflare's edge refusing the run token: the tunnel was deleted or its
-	// token replaced. The wording has varied across releases.
-	refusedRe       = regexp.MustCompile(`\bRegister tunnel error from server side\b`)
-	refusedReasonRe = regexp.MustCompile(`error="(?:Unauthorized:[^"]*|Failed to get tunnel|Tunnel not found|Record for tunnel not found|Invalid tunnel secret)"`)
 )
+
+// edgeRefusedToken reports whether a line is Cloudflare's edge refusing the
+// run token, because the tunnel was deleted or its token replaced: a
+// server-side registration error whose reason denies the token or cannot find
+// the tunnel. The reason's wording has varied across cloudflared releases.
+func edgeRefusedToken(line string) bool {
+	_, rest, ok := strings.Cut(line, "Register tunnel error from server side")
+	if !ok {
+		return false
+	}
+	_, reason, ok := strings.Cut(rest, ` error="`)
+	if !ok {
+		return false
+	}
+	reason, _, _ = strings.Cut(strings.ToLower(reason), `"`)
+	for _, sign := range []string{"unauthorized", "not found", "failed to get tunnel", "invalid tunnel secret"} {
+		if strings.Contains(reason, sign) {
+			return true
+		}
+	}
+	return false
+}
 
 // feed records one output line and reports whether the edge has refused the
 // connector connectorRefusals times in a row. A new tunnel's token can be
@@ -363,7 +382,7 @@ var (
 func (h *connectorHealth) feed(line string, now time.Time) (refused bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if refusedRe.MatchString(line) && refusedReasonRe.MatchString(line) {
+	if edgeRefusedToken(line) {
 		h.refused++
 		return h.refused >= connectorRefusals
 	}
@@ -607,7 +626,7 @@ func freeLoopbackPort() (int, error) {
 	defer func() { _ = l.Close() }()
 	addr, ok := l.Addr().(*net.TCPAddr)
 	if !ok {
-		return 0, fmt.Errorf("unexpected listener address %T", l.Addr())
+		return 0, errors.Errorf("unexpected listener address %T", l.Addr())
 	}
 	return addr.Port, nil
 }

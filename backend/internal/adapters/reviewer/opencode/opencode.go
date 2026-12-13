@@ -4,7 +4,6 @@ package opencode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -100,7 +100,7 @@ func buildReviewerConfig(taskPromptRoot string) (string, error) {
 	}
 	data, err := json.Marshal(map[string]any{"permission": permission})
 	if err != nil {
-		return "", fmt.Errorf("encode opencode reviewer config: %w", err)
+		return "", errors.Errorf("encode opencode reviewer config: %w", err)
 	}
 	return string(data), nil
 }

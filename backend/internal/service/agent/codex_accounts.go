@@ -2,12 +2,13 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -229,7 +230,7 @@ func (m *codexAccountManager) detectCapabilities(ctx context.Context) domain.Cod
 	} else {
 		capabilities.GlobalSwitch = domain.CodexCapabilityObservation{
 			State: domain.CodexCapabilitySupported, ReasonCode: domain.CodexCapabilityReasonSupported,
-			Reason: "AO can switch file-backed Codex credentials on this device.",
+			Reason: "Orchestrator can switch file-backed Codex credentials on this device.",
 		}
 	}
 	m.mu.Lock()

@@ -28,7 +28,8 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 
 ## Testing
 
-How you validated this locally (commands, scenarios).
+- **Proof:** How you verified the change (commands, repro, temporary test, logs, or captures).
+- **Tests kept:** Permanent CI tests added/updated and why they clear the `AGENTS.md` keep bar (write `none` when verification proof is enough).
 
 ## Checklist
 
@@ -36,5 +37,5 @@ How you validated this locally (commands, scenarios).
 - [ ] One focused change; links the related issue when applicable
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
 - [ ] Before / After filled in; UI changes include screenshots or a recording
-- [ ] Tests added/updated for user-visible behavior where it makes sense
+- [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

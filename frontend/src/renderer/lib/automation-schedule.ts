@@ -1,4 +1,4 @@
-export type SchedulePreset = "daily" | "weekly" | "custom";
+export type SchedulePreset = "daily" | "weekdays" | "weekly" | "custom";
 export type CustomFrequency = "daily" | "weekly" | "weekdays" | "monthly";
 export type WeekdayCode = "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU";
 
@@ -145,7 +145,7 @@ export function scheduleFieldsFromRRule(rruleText: string): ScheduleFields {
 		Object.keys(parts).sort().join(",") === "BYDAY,BYHOUR,BYMINUTE,BYSECOND,FREQ"
 	) {
 		return {
-			preset: "custom", time, customFrequency: "weekdays", monthDay: "1",
+			preset: "weekdays", time, customFrequency: "weekdays", monthDay: "1",
 			weekday: "MO", hour, minute, legacyRaw,
 		};
 	}
@@ -179,14 +179,15 @@ export function scheduleFieldsFromRRule(rruleText: string): ScheduleFields {
 
 export function buildRRuleFromSchedule(fields: ScheduleFields): string {
 	if (fields.legacyRaw) return fields.legacyRaw;
-	if (fields.preset === "daily" || fields.preset === "weekly") {
+	if (fields.preset !== "custom") {
 		const parsed = parseTimeValue(fields.time);
 		const hour = parsed?.hour ?? 0;
 		const minute = parsed?.minute ?? 0;
 		if (fields.preset === "daily") {
 			return `FREQ=DAILY;BYHOUR=${hour};BYMINUTE=${minute};BYSECOND=0`;
 		}
-		return `FREQ=WEEKLY;BYDAY=${fields.weekday};BYHOUR=${hour};BYMINUTE=${minute};BYSECOND=0`;
+		const days = fields.preset === "weekdays" ? "MO,TU,WE,TH,FR" : fields.weekday;
+		return `FREQ=WEEKLY;BYDAY=${days};BYHOUR=${hour};BYMINUTE=${minute};BYSECOND=0`;
 	}
 	const parsed = parseHourMinute(fields.hour, fields.minute);
 	const hour = parsed?.hour ?? 0;
@@ -292,4 +293,61 @@ export function formatTimeDraft(raw: string): string {
 	const digits = out.slice(0, 4).join("");
 	if (digits.length <= 2) return digits;
 	return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
+/** A recurrence rule reduced to what a person reads in a list: cadence and clock time. */
+export type ScheduleSummary =
+	| { kind: "daily"; time: { hour: number; minute: number } | null }
+	| { kind: "weekdays"; time: { hour: number; minute: number } | null }
+	| { kind: "weekly"; days: WeekdayCode[]; time: { hour: number; minute: number } | null }
+	| { kind: "monthly"; day: number; time: { hour: number; minute: number } | null }
+	| { kind: "other"; frequency: string | null; time: { hour: number; minute: number } | null };
+
+/**
+ * Summarizes a daemon RRULE (optionally with a DTSTART line) for display.
+ * Rules with an interval, or day lists AO does not author, fall back to
+ * `other` with only their frequency so the list never claims a cadence
+ * the scheduler will not follow.
+ */
+export function describeSchedule(rruleText: string): ScheduleSummary {
+	const parts = parseRRuleParts(rruleText);
+	const frequency = parts.FREQ?.toLowerCase() || null;
+	const time = parts.BYHOUR !== undefined && parts.BYMINUTE !== undefined ? parseHourMinute(parts.BYHOUR, parts.BYMINUTE) : null;
+	const simple = !parts.INTERVAL || parts.INTERVAL === "1";
+	if (!simple) return { kind: "other", frequency, time };
+	if (frequency === "daily" && !parts.BYDAY) return { kind: "daily", time };
+	if (frequency === "weekly" || (frequency === "daily" && parts.BYDAY)) {
+		const raw = parts.BYDAY?.split(",") ?? [];
+		const days = raw.filter((day): day is WeekdayCode => WEEKDAY_CODES.includes(day as WeekdayCode));
+		if (days.length === 0 || days.length !== raw.length) return { kind: "other", frequency, time };
+		const ordered = WEEKDAY_CODES.filter((code) => days.includes(code));
+		if (ordered.join(",") === "MO,TU,WE,TH,FR") return { kind: "weekdays", time };
+		if (ordered.length === 7) return { kind: "daily", time };
+		return { kind: "weekly", days: ordered, time };
+	}
+	if (frequency === "monthly" && /^(?:[1-9]|[12]\d|3[01])$/.test(parts.BYMONTHDAY ?? "")) {
+		return { kind: "monthly", day: Number(parts.BYMONTHDAY), time };
+	}
+	return { kind: "other", frequency, time };
+}
+
+/** The next local wall-clock time a form schedule fires, or null when it cannot be read. */
+export function nextScheduledRun(fields: ScheduleFields, from: Date = new Date()): Date | null {
+	// An unfinished time would serialize as midnight, so a draft clock shows no preview.
+	const clock = fields.preset === "custom" ? parseHourMinute(fields.hour, fields.minute) : parseTimeValue(fields.time);
+	if (!clock) return null;
+	const summary = describeSchedule(buildRRuleFromSchedule(fields));
+	if (!summary.time || summary.kind === "other") return null;
+	for (let offset = 0; offset <= 366; offset += 1) {
+		const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset, summary.time.hour, summary.time.minute);
+		if (day <= from) continue;
+		const code = WEEKDAY_CODES[(day.getDay() + 6) % 7];
+		const matches =
+			summary.kind === "daily" ||
+			(summary.kind === "weekdays" && day.getDay() !== 0 && day.getDay() !== 6) ||
+			(summary.kind === "weekly" && summary.days.includes(code)) ||
+			(summary.kind === "monthly" && day.getDate() === summary.day);
+		if (matches) return day;
+	}
+	return null;
 }

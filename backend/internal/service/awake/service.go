@@ -4,11 +4,11 @@ package awake
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -97,7 +97,7 @@ func New(ctx context.Context, store Store, host Host, bindings Bindings) (*Servi
 	}
 	if raw != "{}" {
 		if err = json.Unmarshal([]byte(raw), &s.doc); err != nil {
-			return nil, fmt.Errorf("read awake intent: %w", err)
+			return nil, errors.Errorf("read awake intent: %w", err)
 		}
 		if s.doc.Version != 1 {
 			return nil, errors.New("unsupported awake settings version")
@@ -173,7 +173,7 @@ func (s *Service) Status() domain.AwakeState {
 	observation.KnownNetworks = append([]string{}, observation.KnownNetworks...)
 	return domain.AwakeState{Settings: d.Settings, Sessions: d.Sessions, Rules: d.Rules, ActiveRules: rules, Capabilities: s.capabilities(), Observation: observation, Active: s.host.Active(), LidActive: lidActive, Reason: reason, Paused: d.Paused, StartedAt: s.started, NetworkOutcome: d.Network.Outcome, AgentOutcome: d.AgentOutcome}
 }
-func invalid(message string) error { return fmt.Errorf("%w: %s", ErrValidation, message) }
+func invalid(message string) error { return errors.Errorf("%w: %s", ErrValidation, message) }
 
 // Start starts a wake request.
 func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error {
@@ -202,7 +202,7 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 		req.SessionID = ""
 	}
 	if req.Scope != "ao" && req.Scope != "session" {
-		return invalid("choose AO or this session")
+		return invalid("choose Orchestrator or this session")
 	}
 	if req.Scope == "session" && req.SessionID == "" {
 		return invalid("session is required")
@@ -217,7 +217,7 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 		}
 	}
 	now := s.now()
-	source := domain.AwakeSession{ID: uuid.NewString(), Scope: req.Scope, SessionID: req.SessionID, Mode: req.Mode, CreatedAt: now, Label: "For AO", LidClosed: req.LidClosed, BoundID: req.BoundID}
+	source := domain.AwakeSession{ID: uuid.NewString(), Scope: req.Scope, SessionID: req.SessionID, Mode: req.Mode, CreatedAt: now, Label: "For Orchestrator", LidClosed: req.LidClosed, BoundID: req.BoundID}
 	if req.Scope == "session" {
 		source.Label = "For this session"
 	}
@@ -249,7 +249,7 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 		source.BoundIdentity = identity
 	case "download":
 		if !s.downloadActive(req.BoundID, now) {
-			return invalid("choose an active AO browser download")
+			return invalid("choose an active Orchestrator browser download")
 		}
 	default:
 		return invalid("unknown awake session mode")
@@ -267,7 +267,7 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 	if req.LidClosed {
 		supported, _, reason := s.host.LidStatus()
 		if !supported {
-			return fmt.Errorf("closed-lid wake is unavailable: %s", reason)
+			return errors.Errorf("closed-lid wake is unavailable: %s", reason)
 		}
 	}
 	if req.LidClosed || nativeGuard {
@@ -279,7 +279,7 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 	// A new explicit request can rearm only after fresh observations are safe.
 	s.refresh(ctx)
 	if reason := s.safety(); reason != "" {
-		return fmt.Errorf("stay awake stopped: %s", reason)
+		return errors.Errorf("stay awake stopped: %s", reason)
 	}
 	s.doc.Sessions = append(s.doc.Sessions, source)
 	if source.Deadline != nil {
@@ -401,7 +401,7 @@ func (s *Service) Resume(ctx context.Context) error {
 	}
 	s.refresh(ctx)
 	if reason := s.safety(); reason != "" {
-		return fmt.Errorf("cannot rearm: %s", reason)
+		return errors.Errorf("cannot rearm: %s", reason)
 	}
 	if s.doc.StopReason != "" && (s.observation.Thermal == "" || s.observation.Thermal == "unknown" || s.observation.OnBattery == nil || (*s.observation.OnBattery && s.observation.BatteryPercent == nil)) {
 		return errors.New("fresh battery and thermal observations are required to rearm")

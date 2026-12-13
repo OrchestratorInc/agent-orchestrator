@@ -9,6 +9,14 @@ describe("sanitizeMobileProperties", () => {
 		).toEqual({ method: "qr", from_onboarding: true });
 	});
 
+	it("keeps a notification ID only as a 64-character hex digest", () => {
+		const hash = "70a8ef0b19bf42bbf38c366410f5effd688c1b7af484a54ea55e1d5bbf2aefad";
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.notificationOpened, {
+			target: "session", type: "needs_input", channel: "mobile_push", notification_id_hash: hash, ms_since_sent: 1200,
+		})).toEqual({ target: "session", type: "needs_input", channel: "mobile_push", notification_id_hash: hash, ms_since_sent: 1200 });
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.notificationOpened, { notification_id_hash: "ntf_1", type: "secret" })).toEqual({});
+	});
+
 	it("drops an enum value outside the closed set", () => {
 		expect(sanitizeMobileProperties(MOBILE_EVENTS.paired, { method: "nfc" })).toEqual({});
 	});

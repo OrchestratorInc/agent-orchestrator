@@ -2,6 +2,7 @@ import { requireOptionalNativeModule } from "expo";
 import * as Application from "expo-application";
 import { Linking, Platform } from "react-native";
 import { localeRegion, lookupUrl, parseLookup, playStoreUrls, type StoreCheck } from "./storeUpdate";
+import { request } from "./request";
 
 // The effect side of `storeUpdate.ts`: ask the stores, and open them. Split out
 // so the policy stays unit-testable, like `githubLink.ts`/`openGitHub.ts`.
@@ -71,23 +72,17 @@ function storefront(): string | null {
 async function lookupAppStore(): Promise<StoreCheck | null> {
 	const bundleId = Application.applicationId;
 	if (!bundleId) return null;
-	// Same reason as `api.ts`: without a timeout an unreachable host hangs for the
-	// OS TCP timeout. This runs at launch, so it must never hold anything up.
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
-	try {
-		// `no-store`: the answer changes the moment a release goes live, and a
-		// cached "no update" would outlast the release we are trying to announce.
-		const res = await fetch(lookupUrl(bundleId, storefront()), { signal: controller.signal, cache: "no-store" });
+	// This runs at launch, so it must never hold anything up: a short deadline.
+	// `no-store`: the answer changes the moment a release goes live, and a
+	// cached "no update" would outlast the release we are trying to announce.
+	return request(lookupUrl(bundleId, storefront()), { cache: "no-store", timeoutMs: LOOKUP_TIMEOUT_MS }, async (res) => {
 		if (!res.ok) return null;
 		// `nativeApplicationVersion` is CFBundleShortVersionString, read from the
 		// binary. Deliberately not `Constants.expoConfig.version`, which is the JS
 		// bundle's number and can be swapped by an OTA update independently of the
 		// binary — exactly the case this check exists to catch.
 		return parseLookup(await res.json(), Application.nativeApplicationVersion);
-	} finally {
-		clearTimeout(timer);
-	}
+	});
 }
 
 /**
@@ -100,7 +95,8 @@ async function lookupAppStore(): Promise<StoreCheck | null> {
  * We never ask for the flexible flow: `expo-in-app-updates` calls
  * `completeUpdate()` as soon as the download lands, restarting the app
  * unannounced, where Google's contract is that a flexible update restarts only
- * when the user chooses to. The dismissible sheet is our soft tier instead.
+ * when the user chooses to. The dismissible system alert (./storeUpdatePrompt)
+ * is our soft tier instead.
  */
 export async function startPlayUpdate(): Promise<boolean> {
 	if (Platform.OS !== "android" || !play) return false;

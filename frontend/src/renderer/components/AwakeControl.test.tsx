@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { awakeQueryKey, type AwakeState } from "../hooks/useAwake";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
-import { AwakeControl } from "./AwakeControl";
+import { AwakeControl, AwakeMenuIconItem, AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ConnectMobileContent } from "./settings/ConnectMobileContent";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -93,13 +94,90 @@ async function showCombinedMobile(bridgeEnabled = false) {
 	await waitFor(() => expect(screen.getByRole("switch", { name: "Keep this Mac awake" })).toBeEnabled());
 }
 
+// Settings, where the toggle was clicked, says the failure on screen; the
+// sidebar's coffee button shares it through its screen-reader alert.
+function expectFailureInSettingsAndSidebar(message: string) {
+	const shown = screen.getAllByText(message);
+	const sidebar = (el: HTMLElement) => el.matches('span.sr-only[role="alert"]');
+	expect(shown.filter((el) => !sidebar(el)).length).toBeGreaterThan(0);
+	expect(shown.filter(sidebar)).toHaveLength(1);
+}
+
 describe("combined mobile wake with the shared hook", () => {
+	it("turns the Settings switch on when the sidebar starts wake on a lid-capable Mac", async () => {
+		await showCombinedMobile();
+		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
+		expect(toggle).not.toBeChecked();
+		fireEvent.click(coffee());
+		await waitFor(() => {
+			expect(toggle).toBeChecked();
+			expect(toggle).toBeEnabled();
+		});
+		expect(coffee()).toHaveAttribute("aria-pressed", "true");
+		expect(test.post).toHaveBeenCalledWith("/api/v1/mobile/keep-awake", { body: { enabled: true, lidClosed: true } });
+		expect(mobile.keepAwake).toMatchObject({ enabled: true, active: true, lidClosed: true });
+		fireEvent.click(coffee());
+		await waitFor(() => expect(toggle).not.toBeChecked());
+		expect(mobile.keepAwake).toMatchObject({ enabled: false, lidClosed: false });
+	});
+
+	it("keeps the transient lid starting status hidden and re-reads it until the helper confirms", async () => {
+		const keepAwake = mobile.keepAwake as typeof mobile.keepAwake & { lidReason?: string };
+		await showCombinedMobile();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => {
+			if (path === "/api/v1/mobile/keep-awake") keepAwake.lidReason = "starting";
+			return post(path, options);
+		});
+		const get = test.get.getMockImplementation()!;
+		let statusReads = 0;
+		test.get.mockImplementation(async (path, options) => {
+			if (path === "/api/v1/mobile/status" && keepAwake.lidReason === "starting") statusReads++;
+			if (statusReads > 0) keepAwake.lidReason = undefined;
+			return get(path, options);
+		});
+		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
+		await userEvent.click(toggle);
+		expect(screen.queryByText(/Starting closed-lid keep awake/)).not.toBeInTheDocument();
+		await waitFor(() => expect(statusReads).toBeGreaterThan(0), { timeout: 3_000 });
+		await waitFor(() => expect(screen.getByText("Closed-lid keep awake is armed.")).toBeInTheDocument());
+		expect(toggle).toBeChecked();
+		expect(screen.queryByText(/Starting closed-lid keep awake/)).not.toBeInTheDocument();
+	});
+
+	it("falls back to idle wake from the sidebar when closed-lid setup fails", async () => {
+		await showCombinedMobile();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => {
+			if (path === "/api/v1/mobile/keep-awake" && options.body.lidClosed) return { error: "helper setup failed" };
+			return post(path, options);
+		});
+		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
+		fireEvent.click(coffee());
+		await waitFor(() => {
+			expect(coffee()).toHaveAttribute("aria-pressed", "true");
+			expect(toggle).toBeEnabled();
+		});
+		expect(state.sessions.some((s) => !s.endedAt)).toBe(true);
+		expect(toggle).not.toBeChecked();
+		expect(screen.queryByText(/helper setup failed/)).not.toBeInTheDocument();
+	});
+
+	it("shows a closed-lid lease that never armed once no request is in flight", async () => {
+		Object.assign(mobile.keepAwake, { enabled: true, lidClosed: true, active: false, lidReason: "starting" });
+		await showCombinedMobile();
+		expect(screen.getByRole("switch", { name: "Keep this Mac awake" })).toBeChecked();
+		expect(screen.getByText("Starting closed-lid keep awake…")).toBeInTheDocument();
+	});
+
 	it.each([false, true])("keeps both wake modes independent of mobile access (initially enabled=%s)", async (bridgeEnabled) => {
 		await showCombinedMobile(bridgeEnabled);
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		await waitFor(() => expect(toggle).toBeEnabled());
-		expect(toggle).toBeChecked();
+		await waitFor(() => {
+			expect(toggle).toBeChecked();
+			expect(toggle).toBeEnabled();
+		});
 		expect(mobile.keepAwake).toMatchObject({ enabled: true, active: true, lidClosed: true });
 		expect(mobileEnabled).toBe(bridgeEnabled);
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
@@ -130,7 +208,7 @@ describe("combined mobile wake with the shared hook", () => {
 			? { error: "lid registration failed" } : post(path, options));
 		await showCombinedMobile();
 		await userEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake" }));
-		await screen.findByText("lid registration failed");
+		await waitFor(() => expectFailureInSettingsAndSidebar("lid registration failed"));
 		expect(state.sessions).toEqual(before.sessions);
 		expect(state.active).toBe(before.active);
 		expect(state.paused).toBe(before.paused);
@@ -169,7 +247,7 @@ describe("combined mobile wake with the shared hook", () => {
 		await showCombinedMobile();
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		await screen.findByText("desktop start failed");
+		await waitFor(() => expectFailureInSettingsAndSidebar("desktop start failed"));
 		expect(toggle).toBeChecked();
 		expect(toggle).toBeEnabled();
 		expect(mobile.keepAwake.lidClosed).toBe(true);
@@ -314,7 +392,7 @@ describe("shared Stay Awake controls", () => {
 		state.reason = reason;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
-		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-2.5"));
+		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-icon-glyph"));
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
 		expect(coffee()).toHaveAccessibleDescription(explanation);
 		await userEvent.hover(coffee());
@@ -330,15 +408,15 @@ describe("shared Stay Awake controls", () => {
 		state.paused = true;
 		state.reason = "low_battery";
 		await show();
-		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("lucide-triangle-alert", "size-2.5", "text-error", "-right-1", "-top-1");
-		expect(coffee().querySelector(".lucide-coffee")).toHaveClass("size-icon-md");
+		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("icon-triangle-alert", "size-icon-glyph", "text-error", "-right-1", "-top-1");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee()).toHaveAccessibleDescription("Paused: battery below 10%.\nResumes after charging.");
 		state.paused = false;
 		state.reason = "";
 		state.active = true;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		await waitFor(() => expect(screen.queryByTestId("awake-inactive-indicator")).toBeNull());
-		expect(coffee().querySelector(".lucide-coffee")).toHaveClass("size-icon-md");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 		expect(test.post).not.toHaveBeenCalled();
 	});
@@ -400,7 +478,6 @@ describe("shared Stay Awake controls", () => {
 		for (let i = 1; i < clicks; i++) {
 			fireEvent.click(coffee());
 			expect(coffee()).toBeEnabled();
-			expect(coffee()).toHaveClass("cursor-pointer");
 			await waitFor(() => expect(coffee()).toHaveAttribute("aria-pressed", String((i + 1) % 2 === 1)));
 		}
 		const wanted = clicks % 2 === 1;
@@ -463,7 +540,7 @@ describe("shared Stay Awake controls", () => {
 		await waitFor(() => expect(coffee()).toBeEnabled());
 		expect(coffee()).toHaveAttribute("aria-pressed", "false");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
-		expect(coffee()).toHaveAccessibleDescription("Couldn’t update Stay Awake. Try again.");
+		expect(coffee()).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 	});
 
 	it.each(["active", "safety stop", "timeout", "status error", "hung status"])("shows optimistic feedback until native acknowledgement settles (%s)", async (outcome) => {
@@ -487,7 +564,6 @@ describe("shared Stay Awake controls", () => {
 			for (let i = 0; i < 4; i++) {
 				expect(coffee()).not.toHaveAttribute("aria-busy");
 				expect(coffee()).toHaveAttribute("aria-pressed", "true");
-				expect(coffee()).toHaveClass("cursor-pointer");
 				expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 				expect(coffee()).toHaveAccessibleDescription(/Stay Awake is on/);
 				expect(coffee()).toBeEnabled();
@@ -603,5 +679,119 @@ describe("shared Stay Awake controls", () => {
 		fireEvent.click(coffee());
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("stop failed"));
 		expect(test.post).toHaveBeenCalledWith("/api/v1/mobile/keep-awake", { body: { enabled: false, lidClosed: false } });
+	});
+});
+
+describe("footer Stay Awake menu row", () => {
+	// Mirrors the sidebar footer: the trigger holds the state, the row only renders it.
+	function FooterMenu() {
+		const stay = useFooterStayAwake();
+		return (
+			<DropdownMenu>
+				<DropdownMenuTrigger data-attention={awakeNeedsAttention(stay)}>Mobile</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					<AwakeMenuItem stay={stay} />
+				</DropdownMenuContent>
+			</DropdownMenu>
+		);
+	}
+
+	it("keeps a later success over an older failure after the success leaves the mutation cache", async () => {
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		let stay!: ReturnType<typeof useStayAwake>;
+		function Probe() {
+			stay = useStayAwake(true);
+			return <span data-testid="probe-error">{stay.error ?? ""}</span>;
+		}
+		const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+		act(() => stay.set(true));
+		await waitFor(() => expect(screen.getByTestId("probe-error")).not.toBeEmptyDOMElement());
+
+		test.post.mockImplementation(post);
+		act(() => stay.set(true));
+		await waitFor(() => expect(client.isMutating()).toBe(0), { timeout: 7_000 });
+		await waitFor(() => expect(screen.getByTestId("probe-error")).toBeEmptyDOMElement());
+
+		// The success is dropped from the mutation cache, as when its control
+		// unmounts and it is collected; the older failure must not come back.
+		const cache = client.getMutationCache();
+		const success = cache.getAll().find((m) => m.state.status === "success");
+		expect(success).toBeDefined();
+		act(() => cache.remove(success!));
+		view.rerender(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+		expect(screen.getByTestId("probe-error")).toBeEmptyDOMElement();
+	}, 15_000);
+
+	it("shows a failed toggle in every Stay Awake control, not only the one clicked", async () => {
+		const user = userEvent.setup();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		function Other() {
+			const stay = useFooterStayAwake();
+			return <span data-attention={awakeNeedsAttention(stay)} data-testid="other-control" />;
+		}
+		render(<QueryClientProvider client={client}><FooterMenu /><Other /></QueryClientProvider>);
+		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "false");
+
+		await user.click(screen.getByRole("button", { name: "Mobile" }));
+		const row = await screen.findByTestId("awake-menu-item");
+		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
+		await user.click(row);
+		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
+		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
+	});
+
+	it("says what the next click does after a failed toggle in the icon row, not to try again", async () => {
+		const user = userEvent.setup();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		function IconMenu() {
+			const stay = useFooterStayAwake();
+			return (
+				<DropdownMenu>
+					<DropdownMenuTrigger>Devices</DropdownMenuTrigger>
+					<DropdownMenuContent>
+						<AwakeMenuIconItem stay={stay} />
+					</DropdownMenuContent>
+				</DropdownMenu>
+			);
+		}
+		render(<QueryClientProvider client={client}><IconMenu /></QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Devices" }));
+		const row = await screen.findByTestId("awake-menu-item");
+		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
+		await user.click(row);
+		await waitFor(() => expect(row).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./));
+		expect(row).not.toHaveAccessibleDescription(/Try again/);
+		// Focus stays on the row, so the failure is announced, not only described.
+		expect(screen.getByRole("alert")).toHaveTextContent("helper unavailable");
+	});
+
+	it("keeps a failed toggle badged and explained after the menu closes", async () => {
+		const user = userEvent.setup();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		render(<QueryClientProvider client={client}><FooterMenu /></QueryClientProvider>);
+		const trigger = screen.getByRole("button", { name: "Mobile" });
+		expect(trigger).toHaveAttribute("data-attention", "false");
+
+		await user.click(trigger);
+		const row = await screen.findByTestId("awake-menu-item");
+		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
+		await user.click(row);
+		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
+		expect(row).toHaveAttribute("aria-checked", "false");
+
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByTestId("awake-menu-item")).toBeNull());
+		expect(trigger).toHaveAttribute("data-attention", "true");
+
+		await user.click(trigger);
+		expect(await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./)).toBeVisible();
 	});
 });

@@ -41,11 +41,13 @@ func withReviewRunVerdicts(prs []domain.PRFacts, runs []domain.CurrentHeadReview
 	approved := make(map[string]bool, len(runs))
 	changesRequested := make(map[string]bool, len(runs))
 	for _, run := range runs {
-		switch run.Verdict {
-		case domain.VerdictApproved:
-			approved[run.PRURL] = true
-		case domain.VerdictChangesRequested:
+		switch {
+		// A same-head pass with no verdict yet keeps an earlier changes
+		// request, as clearStaleChangesRequested does.
+		case run.Verdict == domain.VerdictChangesRequested || run.LastVerdictChangesRequested:
 			changesRequested[run.PRURL] = true
+		case run.Verdict == domain.VerdictApproved:
+			approved[run.PRURL] = true
 		}
 	}
 	out := make([]domain.PRFacts, len(prs))
@@ -88,4 +90,29 @@ func toContractPRFacts(prs []domain.PRFacts) []contract.PRFacts {
 		}
 	}
 	return facts
+}
+
+// GitHub retains CHANGES_REQUESTED after a push. Read the current-head review
+// facts before presenting the aggregate decision so an older request becomes
+// review_required until a reviewer evaluates the new head. No display status
+// is persisted; both single-session and board reads use this derivation.
+func clearStaleChangesRequested(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []domain.PRFacts {
+	out := append([]domain.PRFacts(nil), prs...)
+	for i := range out {
+		pr := &out[i]
+		if pr.Review != domain.ReviewChangesRequest || pr.HeadSHA == "" || !pr.StaleChangesRequested || pr.ExternalChangesRequested {
+			continue
+		}
+		currentRequest := false
+		for _, run := range runs {
+			if run.PRURL == pr.URL && (run.Verdict == domain.VerdictChangesRequested || run.LastVerdictChangesRequested) {
+				currentRequest = true
+				break
+			}
+		}
+		if !currentRequest {
+			pr.Review = domain.ReviewRequired
+		}
+	}
+	return out
 }

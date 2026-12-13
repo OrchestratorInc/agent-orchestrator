@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { MakerBase, type MakerOptions } from "@electron-forge/maker-base";
 import type { ForgePlatform } from "@electron-forge/shared-types";
-import { macDmgLayout } from "../scripts/build-mac-dmg.mjs";
+import { macDmgLayout, runDmgBuildWithRetry } from "../scripts/build-mac-dmg.mjs";
 
 const run = promisify(execFile);
 
@@ -72,51 +72,53 @@ export default class MakerDMG extends MakerBase<MakerDMGConfig> {
 		// appName is Forge's filenamify'd packagerConfig.name, the same name
 		// @electron/packager gives the bundle inside `dir`.
 		const appPath = path.join(dir, `${appName}.app`);
-		const artifacts = await buildForge(
-			{ dir: appPath },
-			{
-				mac: [`dmg:${targetArch}`],
-				config: {
-					appId: cfg.appId,
-					productName: cfg.productName ?? appName,
-					// Forge already computed <out>/make and passes it as makeDir. Use it
-					// rather than letting buildForge default to dirname(dir)/make, which
-					// now that `dir` is the .app would land inside the package directory.
-					directories: { output: makeDir },
-					// Forge owns publishing (the workflow uploads via `gh release`).
-					// `null` stops electron-builder from inferring a GitHub publish
-					// target from package.json `repository` and trying to upload.
-					publish: null,
-					mac: {
-						// The .app inside is ALREADY signed, notarized and stapled by
-						// Forge's packagerConfig.osxSign/osxNotarize, which run before any
-						// maker. `identity: null` guarantees electron-builder never
-						// re-signs it and breaks that seal; we only want its dmg target.
-						identity: null,
-					},
-					dmg: {
-						// The install window: compact branded background, large icons,
-						// app left and Applications right, volume icon. Shared with
-						// scripts/build-mac-dmg.mjs, which the release conductor uses
-						// for the published dmg, so both paths look the same.
-						...macDmgLayout(),
-						// Left unsigned on purpose. electron-builder's own docs: "Signing
-						// is not required and will lead to unwanted errors in combination
-						// with notarization requirements." The dmg container is sealed
-						// afterwards by sealDmg() in forge.config.ts's postMake hook.
-						sign: false,
-						// dmg-builder defaults writeUpdateInfo ON: DmgTarget.build does
-						// `this.options.writeUpdateInfo === false ? null : createBlockmap(...)`.
-						// Two reasons that is wrong for us. It contradicts the permanent
-						// full-download-only baseline for macOS (#3151, #3267 decision 4),
-						// and the blockmap would be computed BEFORE postMake's sealDmg
-						// rewrites the dmg bytes, so the sidecar would describe a file that
-						// no longer exists by the time anything published it.
-						writeUpdateInfo: false,
-						...cfg.dmg,
+		const artifacts = await runDmgBuildWithRetry(() =>
+			buildForge(
+				{ dir: appPath },
+				{
+					mac: [`dmg:${targetArch}`],
+					config: {
+						appId: cfg.appId,
+						productName: cfg.productName ?? appName,
+						// Forge already computed <out>/make and passes it as makeDir. Use it
+						// rather than letting buildForge default to dirname(dir)/make, which
+						// now that `dir` is the .app would land inside the package directory.
+						directories: { output: makeDir },
+						// Forge owns publishing (the workflow uploads via `gh release`).
+						// `null` stops electron-builder from inferring a GitHub publish
+						// target from package.json `repository` and trying to upload.
+						publish: null,
+						mac: {
+							// The .app inside is ALREADY signed, notarized and stapled by
+							// Forge's packagerConfig.osxSign/osxNotarize, which run before any
+							// maker. `identity: null` guarantees electron-builder never
+							// re-signs it and breaks that seal; we only want its dmg target.
+							identity: null,
+						},
+						dmg: {
+							// The install window: compact branded background, large icons,
+							// app left and Applications right, volume icon. Shared with
+							// scripts/build-mac-dmg.mjs, which the release conductor uses
+							// for the published dmg, so both paths look the same.
+							...macDmgLayout(),
+							// Left unsigned on purpose. electron-builder's own docs: "Signing
+							// is not required and will lead to unwanted errors in combination
+							// with notarization requirements." The dmg container is sealed
+							// afterwards by sealDmg() in forge.config.ts's postMake hook.
+							sign: false,
+							// dmg-builder defaults writeUpdateInfo ON: DmgTarget.build does
+							// `this.options.writeUpdateInfo === false ? null : createBlockmap(...)`.
+							// Two reasons that is wrong for us. It contradicts the permanent
+							// full-download-only baseline for macOS (#3151, #3267 decision 4),
+							// and the blockmap would be computed BEFORE postMake's sealDmg
+							// rewrites the dmg bytes, so the sidecar would describe a file that
+							// no longer exists by the time anything published it.
+							writeUpdateInfo: false,
+							...cfg.dmg,
+						},
 					},
 				},
-			},
+			),
 		);
 		// Enforcement, not just configuration: this array is what Forge hands its
 		// publisher, so a stale or policy-violating sidecar is filtered at the one
