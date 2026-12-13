@@ -1,5 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { formatArtifactSize, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { downloadStatus } from "./cloud/attachmentFiles";
@@ -105,7 +106,7 @@ let saving = false;
  * out over the limit, or the phone has no room left for the saved copy.
  */
 export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId: string, artifact: Pick<SessionArtifact, "path" | "name" | "size" | "updatedAt">, { onSlowDownload }: { onSlowDownload?: () => void } = {}): Promise<ArtifactSaveResult> {
-	if (!fileExport) throw new Error("This version of the app can't download files. Update it to download them.");
+	if (!fileExport) throw new AoError("ARTIFACT_SAVE_UNSUPPORTED", "This version of the app can't download files. Update it to download them.");
 	if (saving) throw new ArtifactSaveBusyError();
 	saving = true;
 	const directory = new Directory(Paths.cache, SAVES_DIRECTORY);
@@ -131,13 +132,13 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		const before = saveSpaceProblem(size, Paths.availableDiskSpace);
 		if (before) throw new ArtifactSaveSpaceError(before);
 		const source = backend.streamSource(sessionId, artifact.path, artifact.updatedAt);
-		if (!source) throw new Error("Its path isn't one the phone can request.");
+		if (!source) throw new AoError("ARTIFACT_SAVE_PATH_UNREQUESTABLE", "Its path isn't one the phone can request.");
 		const slow = onSlowDownload ? setTimeout(onSlowDownload, SLOW_DOWNLOAD_MS) : undefined;
 		let downloaded: File;
 		try {
 			downloaded = await File.downloadFileAsync(source.uri, new File(directory, saveFileName(artifact.name)), { headers: source.headers ?? {}, idempotent: true });
 		} catch (cause) {
-			throw new Error(downloadFailure(backend, cause));
+			throw new AoError("ARTIFACT_SAVE_DOWNLOAD_FAILED", downloadFailure(backend, cause));
 		} finally {
 			clearTimeout(slow);
 		}
