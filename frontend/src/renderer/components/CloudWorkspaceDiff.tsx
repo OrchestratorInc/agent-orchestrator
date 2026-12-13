@@ -1,5 +1,5 @@
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
@@ -67,13 +67,14 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	const wokeRef = useRef("");
 	const wakeAttemptRef = useRef(0);
 	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
-	if (!paused) {
+	useLayoutEffect(() => {
+		if (paused) return;
 		if (wokeRef.current) {
 			wokeRef.current = "";
 			wakeAttemptRef.current += 1;
 		}
-		if (wakeFailure) setWakeFailure(undefined);
-	}
+		setWakeFailure(undefined);
+	}, [paused]);
 	const wakeError = paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
 	const wakeForFile = useCallback(() => {
 		if (!orgId || !paused || wokeRef.current === session.id) return;

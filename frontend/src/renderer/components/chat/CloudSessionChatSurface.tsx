@@ -2,7 +2,7 @@ import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSn
 import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
@@ -2818,8 +2818,12 @@ export function CloudSessionChatSurface({
 	useEffect(() => setWakeError(undefined), [session.id]);
 	const preWokeRef = useRef("");
 	const shownSessionRef = useRef(session.id);
-	shownSessionRef.current = session.id;
-	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	useLayoutEffect(() => {
+		shownSessionRef.current = session.id;
+	}, [session.id]);
+	useLayoutEffect(() => {
+		if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	}, [session.id, workerConnected]);
 	// Opening a paused session only to read it does not wake it: typing does, once per pause.
 	const preWake = useCallback((text: string) => {
 		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
