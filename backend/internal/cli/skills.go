@@ -44,18 +44,27 @@ that this command did not write is never replaced.`,
 			} else if dir == "" {
 				return usageError{errors.New("usage: --dir needs a folder")}
 			}
+			installed := []string{}
 			for _, d := range dirs {
 				path, err := skillassets.InstallManaged(d)
 				if err != nil {
 					return err
 				}
+				installed = append(installed, path)
+				if jsonFlag(cmd) {
+					continue
+				}
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Installed "+path); err != nil {
 					return err
 				}
 			}
+			if jsonFlag(cmd) {
+				return writeJSON(cmd.OutOrStdout(), map[string][]string{"installed": installed})
+			}
 			return nil
 		},
 	}
+	markJSON(install)
 	install.Flags().StringVar(&dir, "dir", "", "Install into this skills folder only")
 	cmd.AddCommand(install)
 	return cmd

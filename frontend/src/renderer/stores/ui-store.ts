@@ -393,6 +393,10 @@ export type UiState = {
 	// running in the background. The board renders a progress banner and gates
 	// session actions until the spawn settles, instead of blocking navigation.
 	provisioningProjectIds: ReadonlySet<string>;
+	// This launch opened straight onto first-run onboarding, over the startup
+	// screen, until the onboarding closes.
+	firstRunLaunch: boolean;
+	endFirstRunLaunch: () => void;
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
@@ -419,6 +423,12 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
+	newChatResetNonce: number;
+	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
+	newChatPageKey: number;
+	// Sends left to start their sessions in the background, shown on the new chat page of their host.
+	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -429,6 +439,9 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Opens the sidebar's clone flow for another computer with the repository filled in. */
+	cloneElsewhereRequest: { hostId: string; remoteUrl: string; nonce: number } | null;
+	requestCloneElsewhere: (hostId: string, remoteUrl: string) => void;
 	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
 	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
@@ -845,6 +858,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
+	firstRunLaunch: aoBridge.appState?.firstRunLaunch?.() === true,
+	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
 	projectClickOrchestratorNoticeOpen: false,
@@ -861,9 +876,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newChatResetNonce: 0,
+	newChatPageKey: 0,
+	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	cloneElsewhereRequest: null,
+	requestCloneElsewhere: (hostId, remoteUrl) =>
+		set((state) => ({ cloneElsewhereRequest: { hostId, remoteUrl, nonce: Math.max(state.cloneElsewhereRequest?.nonce ?? 0, state.createCloudProjectNonce) + 1 } })),
 	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	folderDropHandledNonce: 0,
@@ -1683,7 +1704,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
-	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: Math.max(state.createCloudProjectNonce, state.cloneElsewhereRequest?.nonce ?? 0) + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({
 			folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 },

@@ -103,7 +103,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	repos := map[string][]branchTarget{}
 	live := map[domain.SessionID]bool{}
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
+		if rec.IsTerminated || rec.Kind == domain.KindSubagent || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
 			continue
 		}
 		live[rec.ID] = true
@@ -483,9 +483,11 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 }
 
 // prRemote names the remote whose URL is the PR's repository, preferring
-// origin when several are.
+// origin when several are. Only the exact repository name matches: a recorded
+// rename can be stale once another repository reuses the old name, and its
+// main would then move the branch counts.
 func prRemote(remotes map[string]string, pr domain.PullRequest) string {
-	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr) {
+	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, nil) {
 		return defaultBranchRemote
 	}
 	names := make([]string, 0, len(remotes))
@@ -494,7 +496,7 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if remoteURLMatchesPR(remotes[name], pr) {
+		if remoteURLMatchesPR(remotes[name], pr, nil) {
 			return name
 		}
 	}

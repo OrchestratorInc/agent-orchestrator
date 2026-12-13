@@ -107,7 +107,7 @@ the caller is always the session, which has no limit, and AO_TOKEN is not used.`
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -225,7 +225,7 @@ func newTokenCreateCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&level, "level", "read", "Grant level: read, operate or manage; with --host cloud the default is operate")
 	f.StringSliceVarP(&projects, "project", "p", nil, "Limit the grant to this project id; repeat for more")
 	f.StringVar(&expires, "expires", defaultTokenExpiry, "End the token after this span, such as 12h or 30d; never for no end. With --host cloud: 1d to 365d, or never")
-	f.BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -269,7 +269,7 @@ func newTokenListCommand(ctx *commandContext) *cobra.Command {
 			return writer.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -295,7 +295,7 @@ func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -341,7 +341,7 @@ exists, or with ` + "`ao call <id>`" + `.`,
 			return writer.Flush()
 		},
 	}
-	list.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(list, &asJSON)
 	show := &cobra.Command{
 		Use:   "show <action>",
 		Short: "Show one action's input: path and query parameters and the JSON body schema",
@@ -354,7 +354,7 @@ exists, or with ` + "`ao call <id>`" + `.`,
 			return writeJSON(cmd.OutOrStdout(), action)
 		},
 	}
-	cmd.AddCommand(list, show)
+	cmd.AddCommand(list, markJSON(show))
 	return cmd
 }
 
@@ -365,7 +365,7 @@ func (c *commandContext) catalogAction(ctx context.Context, id string) (accessAc
 	err := c.getJSON(ctx, "access/actions/"+url.PathEscape(id), &res)
 	var apiErr apiResponseError
 	if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "ACTION_NOT_FOUND" {
-		return accessActionDTO{}, exitError{code: 2, err: fmt.Errorf("unknown action %q: the catalog has no such action; run `ao actions ls`", id)}
+		return accessActionDTO{}, exitError{code: 2, err: hintedError{fmt.Errorf("unknown action %q: the catalog has no such action", id), "list actions with `ao actions ls`"}}
 	}
 	return res.Action, err
 }
@@ -394,6 +394,32 @@ func callTimeout(action string) time.Duration {
 	return commandTimeout
 }
 
+func commandInput(cmd *cobra.Command, input string) (map[string]any, error) {
+	raw := []byte(input)
+	if input == "-" {
+		const maxInput = 32 << 20
+		var err error
+		if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxInput+1)); err != nil {
+			return nil, err
+		}
+		if len(raw) > maxInput {
+			return nil, usageError{errors.New("--input exceeds 32 MiB")}
+		}
+	}
+	fields := map[string]any{}
+	if text := strings.TrimSpace(string(raw)); text != "" {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err := decoder.Decode(&fields); err != nil {
+			return nil, usageError{fmt.Errorf("--input must be one JSON object: %w", err)}
+		}
+		if _, err := decoder.Token(); fields == nil || !errors.Is(err, io.EOF) {
+			return nil, usageError{errors.New("--input must be one JSON object, with nothing after it")}
+		}
+	}
+	return fields, nil
+}
+
 func newCallCommand(ctx *commandContext) *cobra.Command {
 	var input string
 	cmd := &cobra.Command{
@@ -413,23 +439,9 @@ the token, 1 any other failure.`,
   echo '{"sessionId":"api-3","message":"Run the tests"}' | ao call session.send --input -`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw := []byte(input)
-			if input == "-" {
-				var err error
-				if raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 32<<20)); err != nil {
-					return err
-				}
-			}
-			fields := map[string]any{}
-			if text := strings.TrimSpace(string(raw)); text != "" {
-				decoder := json.NewDecoder(strings.NewReader(text))
-				decoder.UseNumber()
-				if err := decoder.Decode(&fields); err != nil {
-					return usageError{fmt.Errorf("--input must be one JSON object: %w", err)}
-				}
-				if _, err := decoder.Token(); fields == nil || !errors.Is(err, io.EOF) {
-					return usageError{errors.New("--input must be one JSON object, with nothing after it")}
-				}
+			fields, err := commandInput(cmd, input)
+			if err != nil {
+				return err
 			}
 			action, err := ctx.catalogAction(cmd.Context(), args[0])
 			if err != nil {
@@ -444,12 +456,16 @@ the token, 1 any other failure.`,
 				return err
 			}
 			if len(res.body) == 0 {
+				if ctx.json {
+					return writeJSON(cmd.OutOrStdout(), map[string]any{"action": args[0], "done": true})
+				}
 				return nil
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.TrimRight(string(res.body), "\n"))
 			return err
 		},
 	}
+	markJSON(cmd)
 	cmd.Flags().StringVar(&input, "input", "", "The action's input as one JSON object, or - to read it from stdin")
 	return cmd
 }

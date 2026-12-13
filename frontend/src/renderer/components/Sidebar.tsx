@@ -22,6 +22,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
+	ArrowRightLeft,
 	CalendarClock,
 	ChevronRight,
 	Copy,
@@ -42,8 +43,8 @@ import {
 	TriangleAlert,
 	User,
 	ArrowLeft,
+	Monitor,
 	MessagesSquare,
-	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -74,6 +75,7 @@ import {
 	type WorkspaceSummary,
 	sortedWorkerSessions,
 	isOrchestratorSession,
+	sessionIsActive,
 	resolveNextNavigationAfterSessionKill,
 	workerSessions,
 	CLOUD_PROJECT_KIND,
@@ -89,13 +91,15 @@ import {
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
-import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
+import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
-import { cloudSessionsQueryKey, sameActivityIgnoringClock, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, sameActivityIgnoringClock, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
+import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
@@ -181,7 +185,10 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { hostsWithRepo } from "../lib/repo-hosts";
+import { useConnectedHosts } from "../hooks/useHostConnection";
+import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
@@ -575,7 +582,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -608,7 +615,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -637,7 +643,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -648,7 +653,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -658,7 +662,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1406,15 +1410,6 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={t("pullRequests.title")}
-						/>
-					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
@@ -1809,8 +1804,12 @@ const ProjectItem = memo(function ProjectItem({
 
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [moveTo, setMoveTo] = useState<MoveTarget>();
+	const moveProject = useMoveProject();
 	const [isSpawning, setIsSpawning] = useState(false);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
+	const developerMode = useUiStore((state) => state.developerMode);
+	const canMoveProject = developerMode || workspace.intakeMovePending;
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
@@ -2182,6 +2181,18 @@ const ProjectItem = memo(function ProjectItem({
 					accelerator: "p",
 				}]
 				: []),
+			...(developerMode ? [{
+				kind: "custom" as const,
+				id: "add-to-computer",
+				label: t("shell.addToComputer"),
+				render: () => <AddToComputerMenuItems workspace={workspace} />,
+			}] : []),
+			...(canMoveProject ? [{
+				kind: "custom" as const,
+				id: "move-project",
+				label: t("moveProject.menu"),
+				render: () => <MoveProjectMenuItems workspace={workspace} onPick={setMoveTo} />,
+			}] : []),
 			...(!isStandalone && !isAgent
 				? [
 					{
@@ -2623,6 +2634,19 @@ const ProjectItem = memo(function ProjectItem({
 						destructive
 						onConfirm={handleConfirmRemove}
 					/>
+					{canMoveProject && moveTo ? (
+						<ConfirmDialog
+							open
+							onOpenChange={(open) => !open && setMoveTo(undefined)}
+							title={t("moveProject.confirmTitle", { project: workspace.name, host: moveTo.label })}
+							description={t("moveProject.confirmBody")}
+							confirmLabel={t("moveProject.confirm")}
+							onConfirm={() => {
+								setMoveTo(undefined);
+								void moveProject(workspace, moveTo);
+							}}
+						/>
+					) : null}
 				</li>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48">
@@ -4526,6 +4550,18 @@ function CreateProjectButton({
 	const consumeFolderDropRequest = useUiStore((state) => state.consumeFolderDropRequest);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const [hostId, setHostId] = useState<string>();
+	// "Add to another computer" picks the host in the same render that opens the
+	// clone source, so the flow never prepares the clone on the previous host.
+	const cloneElsewhere = useUiStore((state) => state.cloneElsewhereRequest);
+	const [cloneNonce, setCloneNonce] = useState(cloneElsewhere?.nonce);
+	if (cloneElsewhere && cloneElsewhere.nonce !== cloneNonce) {
+		setCloneNonce(cloneElsewhere.nonce);
+		setHostId(cloneElsewhere.hostId === LOCAL_HOST ? undefined : cloneElsewhere.hostId);
+	}
+	const cloneSignal = useMemo(
+		() => (cloneElsewhere && cloneElsewhere.nonce === cloneNonce ? { source: "clone" as const, nonce: cloneElsewhere.nonce, remoteUrl: cloneElsewhere.remoteUrl } : null),
+		[cloneElsewhere, cloneNonce],
+	);
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<CreateProjectFlow
@@ -4555,7 +4591,8 @@ function CreateProjectButton({
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
 			onOpenExistingProject={onOpenExistingProject}
 			openSignal={createProjectNonce}
-			sourceSignal={cloudSourceSignal}
+			// The two requests share one nonce sequence, so the newer one wins.
+			sourceSignal={(cloneSignal?.nonce ?? 0) > (cloudSourceSignal?.nonce ?? 0) ? cloneSignal : cloudSourceSignal}
 		>
 			{({ disabled, choosePath, label }) => (
 				<Tooltip>
@@ -4606,5 +4643,76 @@ function CreateProjectListItem() {
 				<TooltipContent side="right">{t("shell.newProject")}</TooltipContent>
 			</Tooltip>
 		</SidebarMenuItem>
+	);
+}
+
+/**
+ * The computers with a project for this repository that this project's live
+ * sessions can move to. One already running an orchestrator cannot take this
+ * project's orchestrator.
+ */
+function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSummary; onPick: (target: MoveTarget) => void }) {
+	const { t } = useTranslation();
+	const kit = useMenuKit();
+	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
+	const live = workspace.sessions.filter(sessionIsActive);
+	if ((!live.length && !workspace.intakeMovePending) || targets.length === 0) return null;
+	const orchestrator = live.some(isOrchestratorSession);
+	return (
+		<kit.Sub>
+			<kit.SubTrigger>
+				<ArrowRightLeft aria-hidden="true" />
+				{t("moveProject.menu")}
+			</kit.SubTrigger>
+			<kit.SubContent className="min-w-40">
+				{targets.map((target) => {
+					const blocked = orchestrator && target.orchestrator;
+					return (
+						<kit.Item key={`${target.hostId}-${target.projectId}`} disabled={blocked} onSelect={() => onPick(target)}>
+							<span className="flex min-w-0 flex-col">
+								<span>{target.label}</span>
+								<span className="max-w-64 text-xs text-muted-foreground">
+									{blocked ? t("moveProject.orchestratorThere", { host: target.label }) : target.projectName}
+								</span>
+							</span>
+						</kit.Item>
+					);
+				})}
+			</kit.SubContent>
+		</kit.Sub>
+	);
+}
+
+/** Clone this project's repository onto a connected computer that does not have it yet. */
+function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) {
+	const { t } = useTranslation();
+	const kit = useMenuKit();
+	const connected = useConnectedHosts();
+	const localQuery = useWorkspaceQuery();
+	const remoteQuery = useRemoteWorkspaces();
+	const local = localQuery.data ?? [];
+	const remote = remoteQuery.data ?? [];
+	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
+	if (!workspace.repoKey || !workspace.repo) return null;
+	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
+	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
+		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
+	));
+	if (candidates.length === 0) return null;
+	const repo = workspace.repo;
+	return (
+		<kit.Sub>
+			<kit.SubTrigger>
+				<Monitor aria-hidden="true" />
+				{t("shell.addToComputer")}
+			</kit.SubTrigger>
+			<kit.SubContent className="min-w-40">
+				{candidates.map((host) => (
+					<kit.Item key={host} onSelect={() => requestCloneElsewhere(host, repo)}>
+						{host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host}
+					</kit.Item>
+				))}
+			</kit.SubContent>
+		</kit.Sub>
 	);
 }

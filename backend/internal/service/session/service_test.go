@@ -6383,6 +6383,38 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	return sessionmanager.KillResult{Freed: freed}, err
 }
 
+func TestAutomationResumeAndKillRecheckOwnershipUnderClaimLock(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s"] = domain.SessionRecord{ID: "s", OwnerID: "a", ProjectID: "mer", Kind: domain.KindWorker}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
+	if err := svc.SetOwner(t.Context(), "s", "b", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResumeAutomationAgent(t.Context(), "s", "a"); err == nil || len(fc.resumed) != 0 {
+		t.Fatalf("previous owner resumed session: %v %v", fc.resumed, err)
+	}
+	fc.restoreResult.Session = st.sessions["s"]
+	for i, owner := range []string{"b", ""} {
+		if err := svc.ResumeAutomationAgent(t.Context(), "s", owner); err != nil || len(fc.resumed) != i+1 {
+			t.Fatalf("resume for %q: %v %v", owner, fc.resumed, err)
+		}
+	}
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "a"); err != nil || len(fc.killed) != 0 {
+		t.Fatalf("previous owner killed session: %v %v", fc.killed, err)
+	}
+	svc.SetUsageArchiveFlush(func(context.Context) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := svc.SetOwner(ctx, "s", "c", "C"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("claim during kill: %v", err)
+		}
+	})
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "b"); err != nil || len(fc.killed) != 1 {
+		t.Fatalf("current owner kill: %v %v", fc.killed, err)
+	}
+}
+
 func TestArchiveFlushesPendingUsageSummary(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
