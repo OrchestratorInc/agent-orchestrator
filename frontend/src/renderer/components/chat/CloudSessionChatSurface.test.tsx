@@ -3699,7 +3699,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 	});
 
-	it("pre-wakes once per pause, again after the session reconnected while another was shown", async () => {
+	it("pre-wakes once per pause per session, again after the session reconnected while another was shown", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset();
 		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
@@ -3715,13 +3715,15 @@ describe("CloudSessionChatSurface", () => {
 		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("a", 1, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
 		view.rerender(surface(paused("session-b", 1)));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("b", 1, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", "session-b"));
 		view.rerender(surface(paused("session-a", 1)));
 		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("ab", 2, true));
-		expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1);
+		expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(2);
 		view.rerender(surface(paused("session-b", 1)));
 		view.rerender(surface(paused("session-a", 2)));
 		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("abc", 3, true));
-		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(3));
 	});
 
 	it("pre-wakes for an edit made while the list still called a paused worker connected, if it settles soon", async () => {
