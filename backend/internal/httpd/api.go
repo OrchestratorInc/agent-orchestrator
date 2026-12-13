@@ -135,6 +135,8 @@ type APIDeps struct {
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
 	AgentMCP    controllers.AgentMCPService
+	// CodexPlugins installs Codex plugins and manages their marketplaces.
+	CodexPlugins controllers.CodexPluginsService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -241,6 +243,7 @@ type API struct {
 	approvals     *controllers.ApprovalsController
 	agentAuth     *controllers.AgentAuthController
 	agentMCP      *controllers.AgentMCPController
+	codexPlugins  *controllers.CodexPluginsController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -330,6 +333,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
+		codexPlugins:  &controllers.CodexPluginsController{Svc: deps.CodexPlugins},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -559,6 +563,7 @@ func (a *API) Register(root chi.Router) {
 			a.approvals.Register(r)
 			a.agentAuth.Register(r)
 			a.agentMCP.Register(r)
+			a.codexPlugins.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)

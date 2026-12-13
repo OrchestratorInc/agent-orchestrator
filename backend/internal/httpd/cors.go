@@ -152,6 +152,12 @@ func rendererOnlyArea(path string) string {
 		}},
 		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
 		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
+		// Installing a Codex plugin or adding a marketplace puts code from the
+		// internet into the user's Codex: the desktop app's Plugins tab only.
+		{"Codex plugin management", []string{
+			"/api/v1/agents/codex/plugins",
+			"/api/v1/agents/codex/marketplaces",
+		}},
 	} {
 		for _, prefix := range area.prefixes {
 			if path == prefix || strings.HasPrefix(path, prefix+"/") {
