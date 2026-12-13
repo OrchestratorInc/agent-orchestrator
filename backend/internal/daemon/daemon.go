@@ -475,12 +475,15 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
-	webhooks.SetOwners(func(ctx context.Context, id string) string {
+	webhooks.SetOwners(func(ctx context.Context, id string) (string, string) {
 		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
 		if err != nil || !ok {
-			return ""
+			return "", ""
 		}
-		return rec.OwnerID
+		if rec.Kind == domain.KindSubagent {
+			return rec.OwnerID, string(rec.ParentSessionID)
+		}
+		return rec.OwnerID, ""
 	})
 	hostClient := newHostClient()
 	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
