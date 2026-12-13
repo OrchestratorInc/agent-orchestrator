@@ -106,8 +106,7 @@ type Goal struct {
 	PlannerSessionID   SessionID
 	PlanSummary        string
 	PlanRevision       int
-	// PlanRequest numbers the plan requests: a replan asks again with the
-	// next number, and a plan saved for an earlier one is refused.
+	// A plan saved for an earlier PlanRequest is refused.
 	PlanRequest int
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -170,8 +169,7 @@ func GoalStepKeyFromTitle(title string) string {
 	return key
 }
 
-// ValidateGoalPlan checks a plan's steps: count, keys, sizes and that the
-// dependencies name known steps without a cycle.
+// ValidateGoalPlan refuses a plan the runner cannot run.
 func ValidateGoalPlan(steps []GoalStep) error {
 	if len(steps) == 0 {
 		return errors.Errorf("a plan needs at least one step")
@@ -276,13 +274,11 @@ type GoalWorkerFacts struct {
 	HasOpenPR    bool
 	// StartFailed is true when the worker's session never finished starting.
 	StartFailed bool
-	// Gone is true when the worker's session was deleted before the step's
-	// outcome was recorded.
+	// Gone means the worker was deleted before the step's outcome was recorded.
 	Gone bool
 }
 
-// DeriveGoalStepStatus derives one step's status. worker is nil when the step
-// has no worker or the worker could not be read.
+// DeriveGoalStepStatus takes a nil worker when the step has none or it cannot be read.
 func DeriveGoalStepStatus(step GoalStep, goalState GoalState, depsSatisfied bool, worker *GoalWorkerFacts) GoalStepStatus {
 	switch step.Resolution {
 	case GoalStepSkipped:
