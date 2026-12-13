@@ -25,6 +25,14 @@ describe("pending Chat send", () => {
 		await expect(reservePendingSend(key, { ...candidate, draftText: "different reference" })).rejects.toThrow("previous message");
 	});
 
+	it("restores a saved send with more than eight excerpts", async () => {
+		const key = pendingSendKey("host", "many-excerpts");
+		const excerpts = Array.from({ length: 12 }, (_, index) => ({ conversationId: "conversation", messageId: "response", revision: 3, text: `Selection ${index}` }));
+		const candidate = { id: "many", draftText: JSON.stringify({ text: "Compare", excerpts }), text: "Compare", excerpts, hasAttachments: false };
+		await reservePendingSend(key, candidate);
+		expect(await readPendingSend(key)).toEqual(candidate);
+	});
+
 	it("reuses a host-scoped steer ID after acceptance, response loss, and app relaunch", async () => {
 		const key = pendingSendKey("host-A", "session-1");
 		const accepted = new Set<string>();

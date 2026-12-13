@@ -57,7 +57,7 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
 		(saved.typedDraft !== undefined && typeof saved.typedDraft !== "string") ||
-		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || saved.excerpts.length > 8 || !saved.excerpts.every(isChatExcerpt))) ||
+		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || !saved.excerpts.every(isChatExcerpt))) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
 			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string") ||
 			(saved.providerSwitch.resumeTurnId !== undefined && typeof saved.providerSwitch.resumeTurnId !== "string")))) {

@@ -240,8 +240,8 @@ export function TurnSettingsBar({
 	);
 	// Named and folded as the mobile composer names them (packages/shared/chat/config-options).
 	const displayConfigOptions = useMemo(
-		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => AGY_APPROVAL_COPY[mode as ApprovalMode].label),
-		[configOptions, harness, displayModels],
+		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => AGY_APPROVAL_COPY[mode as ApprovalMode].label, settings.approvalMode),
+		[configOptions, harness, displayModels, settings.approvalMode],
 	);
 	const selected = displayModels.find((model) => model.id === settings.model);
 	const fallback = settings.model ? undefined : displayModels.find((model) => model.default);
@@ -282,6 +282,10 @@ export function TurnSettingsBar({
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
+		if (harness === "agy" && onChange && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
+			pickApprovalMode(settings.approvalMode === "bypass-permissions" ? "bypass-permissions" : "auto");
+			return;
+		}
 		if (!onChangeConfigOption) return;
 		const providerId = harness === "agy" && optionId === AGY_MODEL_EFFORT
 			? configOptions?.find(isModelOption)?.id ?? "model"
@@ -686,6 +690,10 @@ export function TurnSettingsBar({
 		</div>
 	);
 }
+
+// The daemon's Auto-approve choice for agy acp, which has no mode that never asks:
+// AO runs its auto tiers in accept-edits and approves the rest itself.
+const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
 
 /** Open state and picks of a model menu, for the model picker's usage counts. */
 function useModelPickerTelemetry() {

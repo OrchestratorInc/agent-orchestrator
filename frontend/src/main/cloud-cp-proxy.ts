@@ -45,7 +45,7 @@ const API_PREFIX = "/api/cloud/v1";
  * read without a token, so they work signed out and a token is never sent
  * where none is needed. GET only.
  */
-const PUBLIC_READ_ROUTES = [`${API_PREFIX}/public/free-cloud`];
+const PUBLIC_READ_ROUTES = [`${API_PREFIX}/public/free-cloud`, `${API_PREFIX}/public/plans`];
 
 /** The share link routes, read-only through this proxy. */
 const SHARE_LINKS_ROUTE = "/me/artifact-shares";

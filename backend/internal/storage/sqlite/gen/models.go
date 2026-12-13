@@ -197,6 +197,7 @@ type AppSetting struct {
 	SkillSharing         bool
 	BotsExperience       bool
 	Canvas               bool
+	ClaudeInChrome       string
 }
 
 type Automation struct {
@@ -1053,6 +1054,16 @@ type SessionTerminalTurn struct {
 	AgentResponse   string
 	RequestedAt     time.Time
 	RespondedAt     sql.NullTime
+}
+
+type SessionTransfer struct {
+	SessionID     string
+	TransferID    string
+	DestHostID    string
+	DestLabel     string
+	DestProjectID string
+	DestSessionID string
+	CreatedAt     time.Time
 }
 
 type SessionVersionMove struct {

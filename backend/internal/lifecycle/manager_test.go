@@ -2479,6 +2479,19 @@ func TestPRObservation_AnchoredBotReviewNudgesAgent(t *testing.T) {
 	}
 }
 
+func TestPRObservation_BotChangesRequestedReviewNudgesAgent(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "coderabbitai[bot]", IsBot: true, State: domain.ReviewChangesRequest, Body: "rename the helper", AutoInjectReview: true}}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "rename the helper") {
+		t.Fatalf("bot changes-requested review was not delivered: %v", msg.msgs)
+	}
+}
+
 func TestPRObservation_HumanReplyInBotThreadStillNudgesAgent(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
