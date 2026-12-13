@@ -587,7 +587,13 @@ export async function invalidateCloudFileReferences(queryClient: QueryClient, ba
 	if (unsupported && event.type !== "workspace.changed") unsupported.current = false;
 	await queryClient.invalidateQueries({ queryKey: cloudFileReferenceQueryKey(baseUrl, orgId, sessionId) });
 	// A rewritten image draws its new bytes; one that was missing may exist now.
-	if (event.type === "workspace.changed") await queryClient.invalidateQueries({ queryKey: cloudWorkspaceImageQueryKey(baseUrl, orgId, sessionId) });
+	// A first read still running started before the change, and an invalidation
+	// would keep its answer (it has no data to refetch over), so it is cancelled first.
+	if (event.type === "workspace.changed") {
+		const images = cloudWorkspaceImageQueryKey(baseUrl, orgId, sessionId);
+		await queryClient.cancelQueries({ queryKey: images, predicate: (query) => query.state.data === undefined && query.state.fetchStatus === "fetching" });
+		await queryClient.invalidateQueries({ queryKey: images });
+	}
 }
 
 /** Keeps a Cloud chat's chips current (invalidateCloudFileReferences). */

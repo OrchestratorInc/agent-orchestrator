@@ -246,6 +246,32 @@ describe("Cloud workspace review queries", () => {
 	});
 });
 
+// A first read of an image that started before the workspace changed is
+// replaced, not kept: without data, an invalidation alone would keep its answer.
+describe("Cloud workspace images after the workspace changes", () => {
+	it("replaces a first read still running with one made after the change", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = cloudWorkspaceImageQueryKey("b", "o", "s", "a.png");
+		let reads = 0;
+		const observer = new QueryObserver(queryClient, {
+			queryKey: key,
+			queryFn: ({ signal }) => {
+				reads += 1;
+				const answer = reads === 1 ? "old" : "new";
+				return new Promise<string>((resolve, reject) => {
+					const timer = setTimeout(() => resolve(answer), reads === 1 ? 50 : 1);
+					signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); });
+				});
+			},
+		});
+		const unsubscribe = observer.subscribe(() => {});
+		await vi.waitFor(() => expect(reads).toBe(1));
+		await invalidateCloudFileReferences(queryClient, "b", "o", "s", { type: "workspace.changed", sessionId: "s", sequence: 1, payload: {}, createdAt: "2026-12-13T00:00:00Z" });
+		await vi.waitFor(() => expect(queryClient.getQueryData(key)).toBe("new"));
+		unsubscribe();
+	});
+});
+
 describe("Cloud workspace review summary polling", () => {
 	afterEach(() => {
 		vi.useRealTimers();
