@@ -317,6 +317,24 @@ describe("CloudWorkspaceExplorer", () => {
 		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
 	});
 
+	it("keeps a cached tree paused and wakes for a folder it has not read", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1");
+		queryClient.setQueryData([...key, "summary"], mixedReview());
+		queryClient.setQueryData([...key, "tree", ""], { entries: [{ type: "dir", name: "src", path: "src" }] });
+		act(() => useUiStore.getState().setCloudReviewUi(session.id, "", { showChanges: false }));
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const folder = await screen.findByRole("treeitem", { name: /src/ });
+		expect(resumeSession).not.toHaveBeenCalled();
+		await userEvent.click(folder);
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
 	it("shows a refused Files wake with a Retry that resumes again", async () => {
 		resumeSession.mockReset().mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue({});
 		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });
