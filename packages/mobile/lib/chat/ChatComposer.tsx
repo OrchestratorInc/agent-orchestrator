@@ -900,7 +900,6 @@ function Composer({
 	// Fast mode is the effort slider's bolt wherever it is offered (the gauge
 	// shows for it with no levels too), so the wheels leave it out.
 	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
-	// Experimental (Settings > Experimental): off, the capsule keeps its menu.
 	const modelPickerOn = useExperiment("modelPicker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
 	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);

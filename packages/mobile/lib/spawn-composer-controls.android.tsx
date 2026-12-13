@@ -89,9 +89,8 @@ export function SpawnComposerControls({
 	const [openAgent, setOpenAgent] = useState<string | null>(null);
 	const [olderOpen, setOlderOpen] = useState<string | null>(null);
 	const close = () => { setOpenMenu(null); setOpenAgent(null); setOlderOpen(null); };
-	// The chat's own effort slider and permission picker, over the keyboard,
-	// and with the experimental model picker on, its model wheels; typing puts
-	// them away.
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
 	const modelPickerOn = useExperiment("modelPicker");
 	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
 	const effortSlider = pickers.effortSlider;
@@ -184,9 +183,7 @@ export function SpawnComposerControls({
 					settings={
 						<ComposerControlsRow
 							// Who runs the task: the harness's mark and the model it runs.
-							// Each agent in its menu opens one level down onto its models;
-							// with the experimental model picker on, a tap opens the chat's
-							// model wheels over the keyboard instead.
+							// Each agent in its menu opens one level down onto its models.
 							capsule={
 								<ModelCapsuleMenu
 									expanded={!modelPickerOn && openMenu === "harness"}

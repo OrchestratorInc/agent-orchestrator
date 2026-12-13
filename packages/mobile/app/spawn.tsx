@@ -608,9 +608,6 @@ function SpawnPage() {
 		: undefined), [ultracode, ultracodeOffered]);
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
-	// With the experimental model picker, every model: the wheels list an
-	// agent's whole catalog, as the chat's do. Without it, the menu's share,
-	// and "All models" opens the rest.
 	const modelPickerOn = useExperiment("modelPicker");
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,

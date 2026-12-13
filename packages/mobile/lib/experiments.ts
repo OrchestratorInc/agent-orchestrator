@@ -1,10 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useSyncExternalStore } from "react";
 
-// Experimental features: each off until switched on in Settings' Experimental
-// section, and kept on the phone across launches. Unlike the Developer
-// section's switches, these show in release builds too.
-
 export type Experiment = "modelPicker";
 
 const STORAGE_PREFIX = "ao.experiment.";
@@ -34,21 +30,18 @@ function load(name: Experiment) {
 		.catch(() => {});
 }
 
-/** Switches an experiment on or off, and keeps it so on this phone. */
 export function setExperiment(name: Experiment, on: boolean): void {
 	changed.add(name);
 	publish(name, on);
 	void (on ? AsyncStorage.setItem(STORAGE_PREFIX + name, "1") : AsyncStorage.removeItem(STORAGE_PREFIX + name)).catch(() => {});
 }
 
-/** Whether an experiment is on: false until its saved value is read. */
 export function useExperiment(name: Experiment): boolean {
 	const value = useSyncExternalStore(subscribe, () => values[name], () => false);
 	useEffect(() => { load(name); }, [name]);
 	return value;
 }
 
-/** For tests: forget every experiment's value and whether it was read. */
 export function resetExperimentsForTest(): void {
 	for (const name of Object.keys(values) as Experiment[]) values[name] = false;
 	loaded.clear();

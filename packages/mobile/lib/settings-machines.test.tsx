@@ -221,7 +221,6 @@ describe("Settings", () => {
 		expect(fixtures.setEmulated).toHaveBeenCalledWith(true);
 	});
 
-	// In release builds too: the model picker over the keyboard, off until switched on.
 	it("offers the experimental model picker, off by default", async () => {
 		const root = await renderSettings();
 		const toggle = row(section(root, "Experimental"), "Model picker");

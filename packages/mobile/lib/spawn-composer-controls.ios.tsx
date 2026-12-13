@@ -80,9 +80,8 @@ export function SpawnComposerControls({
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	// The chat's own effort slider and permission picker, over the keyboard,
-	// and with the experimental model picker on, its model wheels; typing puts
-	// them away.
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
 	const modelPickerOn = useExperiment("modelPicker");
 	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
 	const effortSlider = pickers.effortSlider;
@@ -192,8 +191,6 @@ export function SpawnComposerControls({
 								    name only when the catalog names no default). Each agent in
 								    its menu opens one level down onto its models, so this is
 								    also where the task's agent is switched. */}
-								{/* With the experimental model picker on, a tap opens the
-								    chat's model wheels, agent and model, over the keyboard. */}
 								{modelPickerOn ? (
 									<Button
 										onPress={() => {
