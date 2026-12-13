@@ -504,12 +504,14 @@ describe("effort slider", () => {
 	});
 
 	it("steps a level at a time for a screen reader, and stops at the ends", async () => {
-		const { track, onChoose } = await render("xhigh");
+		const { track, onChoose, onRelease } = await render("xhigh");
 		expect(track().props.accessibilityRole).toBe("adjustable");
 		expect(track().props.accessibilityValue).toEqual({ text: "Xhigh" });
 		await act(async () => track().props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
 		await act(async () => track().props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
 		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["max"]);
+		// Each step is saved as it is taken, the slider left up for the next.
+		expect(onRelease).toHaveBeenCalledOnce();
 	});
 
 	// Kept mounted across model changes; a model with fewer levels, or none,

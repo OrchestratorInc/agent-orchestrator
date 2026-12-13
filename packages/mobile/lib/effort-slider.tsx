@@ -286,10 +286,13 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 				accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
 				onAccessibilityAction={(event) => {
 					const next = Math.min(count - 1, Math.max(0, Math.max(index, 0) + (event.nativeEvent.actionName === "increment" ? 1 : -1)));
+					if (next === index) return;
 					shown.current = next;
 					held.value = next;
 					blobX.value = END + next * step.value;
 					pick(next);
+					// Saved at once, as a release is: the slider stays up for another step.
+					onRelease?.();
 				}}
 				testID="effort-slider"
 			>
