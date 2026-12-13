@@ -19,10 +19,7 @@ function pickedValues(picks: Picks, shownOnly = false): TurnSettings {
 	return Object.fromEntries(Object.entries(picks).filter(([, pick]) => !shownOnly || !pick.expired).map(([field, pick]) => [field, pick.value]));
 }
 
-/**
- * Picks shown at once and carried into every later save until the conversation
- * reports them. Saves go one at a time and belong to the agent and model they were made for.
- */
+// Picks shown at once and carried into later saves until reported; saves run one at a time.
 export function useHeldSettings(
 	snapshot: ConversationSnapshot,
 	options: ChatConfigOption[],
@@ -58,15 +55,15 @@ export function useHeldSettings(
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const saving = useRef(0);
 	const generation = useRef(0);
-	const ownModel = useRef<{ model: string | undefined } | undefined>(undefined);
+	const ownModels = useRef(new Map<number, string | undefined>());
 
 	const shownSnapshot = useMemo(() => {
 		const shown = pickedValues(picks, true);
 		return Object.keys(shown).length ? { ...snapshot, settings: { ...snapshot.settings, ...shown } } : snapshot;
 	}, [picks, snapshot]);
 	const modelOptionIds = useMemo(() => new Set(partitionConfigOptions(options).model.map((option) => option.id)), [options]);
-	const latest = useRef({ snapshot, shown: shownSnapshot, modelOptionIds, onSettings, onOption });
-	latest.current = { snapshot, shown: shownSnapshot, modelOptionIds, onSettings, onOption };
+	const latest = useRef({ snapshot, shown: shownSnapshot, options, modelOptionIds, onSettings, onOption });
+	latest.current = { snapshot, shown: shownSnapshot, options, modelOptionIds, onSettings, onOption };
 
 	const enqueue = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
 		const made = generation.current;
@@ -86,9 +83,15 @@ export function useHeldSettings(
 	useEffect(() => {
 		const previous = scope.current;
 		scope.current = { harness, model };
-		if (previous.harness === harness && (same(previous.model, model) || (ownModel.current && same(model, ownModel.current.model)))) return;
+		if (previous.harness === harness && same(previous.model, model)) return;
+		const owned = [...ownModels.current].filter(([, value]) => same(model, value)).map(([write]) => write);
+		if (previous.harness === harness && owned.length) {
+			const last = Math.max(...owned);
+			for (const write of [...ownModels.current.keys()]) if (write <= last) ownModels.current.delete(write);
+			return;
+		}
 		generation.current++;
-		ownModel.current = undefined;
+		ownModels.current.clear();
 		change(() => NO_PICKS);
 		setHeldOptions(NO_HELD_OPTIONS);
 	}, [harness, model, change]);
@@ -102,7 +105,7 @@ export function useHeldSettings(
 		const write = ++writes.current;
 		const fields = [...new Set([...Object.keys(settings), ...Object.keys(shown)])] as Field[];
 		const changed = fields.filter((field) => !same(settings[field], shown[field]));
-		if (changed.includes("model")) ownModel.current = { model: settings.model };
+		if (changed.includes("model")) ownModels.current.set(write, settings.model);
 		change((current) => changed.length
 			? { ...current, ...Object.fromEntries(changed.map((field) => [field, { value: settings[field], write, settled: false }])) }
 			: current);
@@ -123,6 +126,7 @@ export function useHeldSettings(
 				? Object.fromEntries(Object.entries(current).map(([field, pick]) => [field, pick.write === write ? { ...pick, settled: true } : pick]))
 				: current);
 		}, (cause: unknown) => {
+			ownModels.current.delete(write);
 			dropWhere((_field, pick) => pick.write === write);
 			throw cause;
 		});
@@ -137,14 +141,15 @@ export function useHeldSettings(
 			return rest;
 		});
 		if (held) {
-			if (latest.current.modelOptionIds.has(id)) ownModel.current = { model: held.value };
+			if (latest.current.modelOptionIds.has(id)) ownModels.current.set(write, held.value);
 			setHeldOptions((current) => ({ ...current, [id]: held }));
 			after(SETTINGS_CONFIRM_MS, () => release(false));
 		}
 		return enqueue(() => latest.current.onOption(id, value)).then((reported) => {
-			if (held) release(true);
+			if (held) release(latest.current.options.find((option) => option.id === id)?.currentValue !== held.value);
 			return reported;
 		}, (cause: unknown) => {
+			ownModels.current.delete(write);
 			if (held) release(false);
 			throw cause;
 		});

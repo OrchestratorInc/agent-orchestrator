@@ -45,13 +45,22 @@ async function readModels(machine: string, harness: string): Promise<string[] | 
 	}
 }
 
+const remembering = new Map<string, Promise<void>>();
+
 /** Remembers that `label`, on this machine's `harness`, offers Fast mode. */
-export async function rememberFastModel(machine: string, harness: string, label: string): Promise<void> {
+export function rememberFastModel(machine: string, harness: string, label: string): Promise<void> {
 	const name = fastModelName(label);
-	if (!name || !LEARNED_FAST_HARNESSES.includes(harness)) return;
-	const known = await readModels(machine, harness);
-	if (!known || known.includes(name)) return;
-	await AsyncStorage.setItem(modelsKey(machine, harness), JSON.stringify([...known, name])).catch(() => {});
+	if (!name || !LEARNED_FAST_HARNESSES.includes(harness)) return Promise.resolve();
+	const key = modelsKey(machine, harness);
+	const save = async () => {
+		const known = await readModels(machine, harness);
+		if (!known || known.includes(name)) return;
+		await AsyncStorage.setItem(key, JSON.stringify([...known, name])).catch(() => {});
+	};
+	const next = (remembering.get(key) ?? Promise.resolve()).then(save);
+	remembering.set(key, next);
+	void next.finally(() => { if (remembering.get(key) === next) remembering.delete(key); });
+	return next;
 }
 
 /** The models of this machine's `harness` seen offering Fast mode, by fastModelName. */
