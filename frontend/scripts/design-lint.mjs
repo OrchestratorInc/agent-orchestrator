@@ -9,6 +9,10 @@
 //   npm run lint:design             check
 //   npm run lint:design -- --update lower the baseline after fixing findings
 //                                   (it refuses to raise any count)
+//   npm run lint:design -- --rebaseline take the counts as they are, raises included:
+//                                   only for code that reached main before the
+//                                   lint was blocking (merging main into the
+//                                   lint's own PRs), never to admit a new finding
 //   npm run lint:design -- --warn-only report the same findings but exit 0; in
 //                                   GitHub Actions each one is a warning on its line
 import { spawnSync } from "node:child_process";
@@ -18,7 +22,8 @@ import { fileURLToPath } from "node:url";
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = path.join(frontend, "design-lint-baseline.json");
-const update = process.argv.includes("--update");
+const rebaseline = process.argv.includes("--rebaseline");
+const update = rebaseline || process.argv.includes("--update");
 const warnOnly = process.argv.includes("--warn-only");
 
 // Oxlint's JS entrypoint through Node: Windows will not spawn the .cmd shim without a shell.
@@ -89,7 +94,10 @@ for (const rule of new Set([...Object.keys(baseline), ...Object.keys(counts)])) 
 }
 
 if (update) {
-	if (grew.length > 0) {
+	if (grew.length > 0 && rebaseline) {
+		console.error("Design lint: --rebaseline raised these counts:");
+		for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
+	} else if (grew.length > 0) {
 		console.error("Design lint: --update only lowers the baseline. Fix these, or give a real exception a reasoned disable comment:\n");
 		for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
 		process.exit(1);
