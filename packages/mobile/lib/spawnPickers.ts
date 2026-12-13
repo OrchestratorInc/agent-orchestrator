@@ -12,6 +12,10 @@ import { useEffortSliderSwitch } from "./useEffortSlider";
 /** A new task has no provider settings to list under the wheels. */
 const NO_SETTINGS: WheelSetting[] = [];
 
+function omitsDefault(list: SpawnComposerControlsProps["agentModels"][string]): boolean {
+	return list.defaultId !== undefined && ![...list.models, ...(list.older ?? [])].some((model) => model.id === list.defaultId);
+}
+
 /**
  * Every agent's models as the chat's wheels list them: the agent's default
  * first, starred and named by the model it is ("Opus 5.5"), then the newest
@@ -26,7 +30,7 @@ export function spawnWheelAgents(
 		return {
 			id: agent.id,
 			label: agentName(agent.id, agent.label),
-			catalogTotal: list && (list.total > listedModels(list) || list.total > MENU_MODEL_LIMIT || list.allowCustom) ? list.total : undefined,
+			catalogTotal: list && (list.total > listedModels(list) || list.total > MENU_MODEL_LIMIT || list.allowCustom || omitsDefault(list)) ? list.total : undefined,
 			models: [
 				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true, modelId: list?.defaultId },
 				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),
