@@ -364,6 +364,8 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
 		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
 		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
+		{Name: "several", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e3"}, ProjectIDs: []string{"demo", "other"}},
+		{Name: "excluding", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e4"}, ExcludedProjectIDs: []string{"demo"}},
 		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
 		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
 	}
@@ -380,7 +382,7 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	for _, one := range got {
 		byKey[one.Key] = one
 	}
-	if len(got) != 4 || byKey["paused"].Key != "" {
+	if len(got) != 6 || byKey["paused"].Key != "" {
 		t.Fatalf("export = %+v", got)
 	}
 	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
@@ -389,8 +391,10 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	if files := byKey["files"]; files.Env["TOKEN"] != "e1" || len(files.Args) != 2 {
 		t.Fatalf("files = %+v", files)
 	}
-	if scoped := byKey["scoped"]; !scoped.ProjectScoped || scoped.Env != nil || scoped.Args != nil {
-		t.Fatalf("scoped = %+v", scoped)
+	for _, key := range []string{"scoped", "several", "excluding"} {
+		if scoped := byKey[key]; !scoped.ProjectScoped || scoped.Env != nil || scoped.Args != nil {
+			t.Fatalf("%s = %+v", key, scoped)
+		}
 	}
 	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil || strings.Contains(linear.URL, "q1") {
 		t.Fatalf("linear = %+v", linear)

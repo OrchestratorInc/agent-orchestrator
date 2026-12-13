@@ -19,6 +19,8 @@ describe("cloud connector availability", () => {
 		const base = { key: "linear", transport: "http" as const, url: "https://mcp.linear.app/mcp", command: undefined, projectId: undefined };
 		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false })).toBe("signin_missing");
 		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: true })).toBeUndefined();
+		expect(cloudUnavailableReason({ ...base, auth: "none", signedIn: false, projectIds: ["a", "b"] })).toBe("project_scoped");
+		expect(cloudUnavailableReason({ ...base, auth: "none", signedIn: false, excludedProjectIds: ["a"] })).toBe("project_scoped");
 		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false }, [{ key: "linear", name: "Linear", transport: "http", available: true }])).toBeUndefined();
 	});
 });

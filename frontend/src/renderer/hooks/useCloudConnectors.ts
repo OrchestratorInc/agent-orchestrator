@@ -56,12 +56,13 @@ export function localAddress(raw: string | undefined): boolean {
 }
 
 export function cloudUnavailableReason(
-	connector: Pick<Connector, "key" | "transport" | "url" | "command" | "projectId" | "auth" | "signedIn">,
+	connector: Pick<Connector, "key" | "transport" | "url" | "command" | "projectId" | "auth" | "signedIn"> &
+		Partial<Pick<Connector, "projectIds" | "excludedProjectIds">>,
 	cloud?: readonly CloudCpConnector[],
 ): CloudUnavailableReason | undefined {
 	const sent = cloud?.find((one) => one.key === connector.key);
 	if (sent) return sent.available ? undefined : (sent.unavailableReason ?? "local_command");
-	if (connector.projectId) return "project_scoped";
+	if (connector.projectId || connector.projectIds?.length || connector.excludedProjectIds?.length) return "project_scoped";
 	if (connector.transport === "stdio") {
 		const runner = (connector.command ?? "").split(/[\\/]/).pop() ?? "";
 		return SANDBOX_RUNNERS.has(runner) ? undefined : "local_command";

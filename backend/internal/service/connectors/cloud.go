@@ -39,7 +39,7 @@ type CloudConnector struct {
 }
 
 // CloudExport returns the enabled connectors for AO Cloud, at most cloudMaxConnectors. A sign-in close to
-// expiry is renewed first. A connector limited to one project, whose sign-in is missing or whose target
+// expiry is renewed first. A connector limited to some projects, whose sign-in is missing or whose target
 // changed while exporting, or over Cloud's limits, is sent without values and with its URL's query values
 // hidden.
 func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
@@ -57,7 +57,9 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 			continue
 		}
 		one := CloudConnector{Key: rec.Key, Name: rec.Name, Transport: rec.Transport, URL: rec.URL, Command: rec.Command}
-		if rec.ProjectID != "" {
+		// Cloud sessions have no local project to match, so any project limit (one project, several, or an
+		// exclusion list) keeps the values on this computer.
+		if rec.ProjectID != "" || len(rec.ProjectIDs) > 0 || len(rec.ExcludedProjectIDs) > 0 {
 			one.ProjectScoped = true
 			one.URL = MaskedURL(rec.URL)
 			out = append(out, one)
