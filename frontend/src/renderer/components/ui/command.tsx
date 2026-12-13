@@ -8,6 +8,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Search } from "@/components/app-icons";
 
 import { cn } from "@/lib/utils";
+import { useDocumentFlag } from "@/hooks/useElementFlag";
 import { ShortcutCaps } from "./kbd";
 
 const commandClassName = "flex w-full flex-col overflow-hidden rounded-[var(--radius-command-palette)] text-foreground outline-none";
@@ -34,6 +35,7 @@ function CommandDialog({
 	commandProps,
 	contentProps,
 	modal,
+	open,
 	plain = false,
 	telemetrySurface,
 	...props
@@ -53,6 +55,10 @@ function CommandDialog({
 }) {
 	const { className: bodyClassName, ...restCommandProps } = commandProps ?? {};
 	const nonModal = modal === false;
+	// The page behind is blurred as one surface (styles.css), not sampled through
+	// the scrim's backdrop filter: that re-blurs the whole window on every frame
+	// the palette repaints, such as each card or row the pointer lights.
+	useDocumentFlag("data-command-dialog-open", open === true);
 	// No open or close animation: the palette is a keyboard tool opened
 	// many times a day, and motion on a shortcut reads as delay.
 	const content = (
@@ -87,7 +93,7 @@ function CommandDialog({
 		</Dialog.Content>
 	);
 	return (
-		<Dialog.Root data-slot="command-dialog" modal={modal} {...props}>
+		<Dialog.Root data-slot="command-dialog" modal={modal} open={open} {...props}>
 			<Dialog.Portal>
 				{nonModal ? (
 					<>
