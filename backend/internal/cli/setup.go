@@ -1957,7 +1957,7 @@ func (c *commandContext) setupStartStep(ctx context.Context, opts setupOptions, 
 	// brief left unsubmitted in a terminal) carries its own instructions; a
 	// wait would replace them, as in `ao task start --wait`.
 	if !task.waitTimedOut && (task.Status == taskStatusStarting || task.Status == taskStatusQueued || task.Status == taskStatusRunning) {
-		task = c.waitTask(ctx, task, topts.timeout)
+		task = c.waitTask(ctx, task, topts.timeout, false)
 	}
 	if task.SessionIDs == nil {
 		task.SessionIDs = []string{}
