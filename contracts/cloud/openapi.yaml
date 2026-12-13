@@ -51,6 +51,44 @@ paths:
                 $ref: "#/components/schemas/CurrentAccount"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/default-interface:
+    put:
+      operationId: putDefaultInterface
+      tags: [Account]
+      description: >-
+        Records the caller's current default worker session interface, the
+        desktop's "Default session interface" setting. A worker an
+        orchestrator of the caller's spawns (ao spawn) starts in it, so a
+        change applies to later spawns of orchestrators created before it. A
+        harness without a Chat controller starts in tui either way. The
+        desktop sends it when the setting changes and when it connects.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutDefaultInterfaceInput"
+      responses:
+        "200":
+          description: The recorded default.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutDefaultInterfaceInput"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. interfaceMode is not tui or chat.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/data-retention:
     get:
       operationId: getDataRetention
@@ -14985,6 +15023,13 @@ components:
     SessionInterfaceMode:
       type: string
       enum: [tui, chat]
+    PutDefaultInterfaceInput:
+      type: object
+      required: [interfaceMode]
+      additionalProperties: false
+      properties:
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
     SessionInterfaceTransitionPolicy:
       type: string
       enum: [drain, interrupt]
