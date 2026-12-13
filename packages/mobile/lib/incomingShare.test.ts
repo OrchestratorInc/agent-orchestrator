@@ -4,11 +4,16 @@ import type { ResolvedSharePayload } from "expo-sharing";
 
 const sharing = vi.hoisted(() => ({
 	payloads: [] as ResolvedSharePayload[],
+	shuffleKeys: false,
+	reads: 0,
 	clear: vi.fn(),
 	resolve: vi.fn(),
 }));
 vi.mock("expo-sharing", () => ({
-	getSharedPayloads: () => sharing.payloads,
+	getSharedPayloads: () => {
+		const flip = sharing.shuffleKeys && sharing.reads++ % 2 === 1;
+		return flip ? sharing.payloads.map((payload) => Object.fromEntries(Object.entries(payload).reverse())) : sharing.payloads;
+	},
 	getResolvedSharedPayloadsAsync: sharing.resolve,
 	clearSharedPayloads: sharing.clear,
 }));
@@ -84,6 +89,19 @@ describe("takeIncomingShare", () => {
 		sharing.clear.mockClear();
 		sharing.resolve.mockReset();
 		platform.OS = "ios";
+		sharing.shuffleKeys = false;
+	});
+
+	it("takes a share once when iOS returns its fields in another order", async () => {
+		const waiting = vi.fn();
+		const stop = onShareWaiting(waiting);
+		sharing.payloads = [image("Photo.png")];
+		sharing.shuffleKeys = true;
+		const share = await takeIncomingShare();
+		stop();
+		expect(share?.files).toHaveLength(1);
+		expect(sharing.clear).toHaveBeenCalledTimes(1);
+		expect(waiting).not.toHaveBeenCalled();
 	});
 
 	it("reads nothing when nothing was shared", async () => {

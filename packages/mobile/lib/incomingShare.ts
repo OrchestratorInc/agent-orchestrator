@@ -237,6 +237,11 @@ export function onShareHanded(listener: () => void): () => void {
 	};
 }
 
+// iOS returns each payload's keys in a different order every call.
+function shareIdentity(payloads: readonly SharePayload[]): string {
+	return JSON.stringify(payloads.map(({ shareType, mimeType, value }) => [shareType, mimeType, value]));
+}
+
 /**
  * Reads what was last shared into the app, once: the files are copied out of
  * the share's own cache first, which clearing it empties.
@@ -246,7 +251,7 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	const raw = getSharedPayloads();
 	if (raw.length === 0) return null;
 	taking = true;
-	const read = JSON.stringify(raw);
+	const read = shareIdentity(raw);
 	try {
 		const allowed = raw.filter(allowedPayload);
 		// Resolving fetches links: Android only without a file, iOS always.
@@ -259,7 +264,7 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	} finally {
 		// Clearing empties whatever is shared now, so a share that arrived during
 		// this read is kept for the next one instead.
-		const newer = JSON.stringify(getSharedPayloads()) !== read;
+		const newer = shareIdentity(getSharedPayloads()) !== read;
 		if (!newer) clearSharedPayloads();
 		taking = false;
 		if (newer) shareWaiting();
