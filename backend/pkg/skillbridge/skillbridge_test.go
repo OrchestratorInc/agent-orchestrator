@@ -643,6 +643,15 @@ func TestPackSkillLeavesOutSecretsAndDescribesWhatItPacked(t *testing.T) {
 	for _, name := range []string{".env", ".env.local", "certs/server.key", "id_ed25519", "notes.md", ".env.example", "id_ed25519.pub"} {
 		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "x")
 	}
+	symlinks := runtime.GOOS != "windows"
+	if symlinks {
+		if err := os.Symlink(".env", filepath.Join(dir, "config.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("notes.md", filepath.Join(dir, "guide.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	packed, info, err := PackSkill(context.Background(), dir, BundleLimits)
 	if err != nil {
 		t.Fatal(err)
@@ -663,6 +672,14 @@ func TestPackSkillLeavesOutSecretsAndDescribesWhatItPacked(t *testing.T) {
 	for _, name := range []string{"SKILL.md", "notes.md", ".env.example", "id_ed25519.pub"} {
 		if _, err := os.Lstat(filepath.Join(dest, name)); err != nil {
 			t.Errorf("%s was left out: %v", name, err)
+		}
+	}
+	if symlinks {
+		if _, err := os.Lstat(filepath.Join(dest, "config.txt")); !os.IsNotExist(err) {
+			t.Error("a link to .env was packed")
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "guide.md")); err != nil {
+			t.Errorf("a link to notes.md was left out: %v", err)
 		}
 	}
 }

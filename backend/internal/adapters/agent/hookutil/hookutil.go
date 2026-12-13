@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
@@ -271,6 +272,23 @@ func ReadJSONLTail(path string, window int64) ([]byte, error) {
 	return data[:last+1], nil
 }
 
+var excludeLocks sync.Map
+
+// LockExclude serialises edits to one repository's info/exclude within this
+// process. It returns the unlock.
+func LockExclude(excludePath string) func() {
+	key := filepath.Clean(excludePath)
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(key)); err == nil {
+		key = filepath.Join(dir, filepath.Base(key))
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(filepath.Dir(key))); err == nil {
+		key = filepath.Join(dir, "info", filepath.Base(key))
+	}
+	lock, _ := excludeLocks.LoadOrStore(key, &sync.Mutex{})
+	mu, _ := lock.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // excludeFromGit adds dir's names to the info/exclude of the repository dir is
 // in, anchored at its worktree root. Outside a repository it does nothing.
 func excludeFromGit(dir string, names []string) error {
@@ -286,6 +304,7 @@ func excludeFromGit(dir string, names []string) error {
 		return nil
 	}
 	excludePath := filepath.Join(commonDir, "info", "exclude")
+	defer LockExclude(excludePath)()
 	existing, err := os.ReadFile(excludePath) //nolint:gosec // path derived from the workspace .git metadata
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("read %s: %w", excludePath, err)

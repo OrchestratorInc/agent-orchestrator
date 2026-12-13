@@ -116,7 +116,7 @@ func collectSkill(ctx context.Context, dir string, limits Limits, emit func(name
 		if err := ctx.Err(); err != nil {
 			return BundleInfo{}, err
 		}
-		if SecretLike(file.rel) {
+		if SecretLike(file.rel) || SecretLike(file.source) {
 			continue
 		}
 		name, ok := bundlePath(filepath.ToSlash(file.rel))

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -39,7 +40,11 @@ func (c *SettingsController) localSkills(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := LocalSkillsResponse{Device: device, Skills: []LocalSkillResponse{}, Unreadable: []UnreadableLocalSkill{}}
-	skills, unreadable := userSkills(r.Context())
+	skills, unreadable, err := userSkills(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	for folder, err := range unreadable {
 		out.Unreadable = append(out.Unreadable, UnreadableLocalSkill{Folder: folder, Reason: err.Error()})
 	}
@@ -60,7 +65,11 @@ func (c *SettingsController) localSkills(w http.ResponseWriter, r *http.Request)
 
 func (c *SettingsController) localSkillBundle(w http.ResponseWriter, r *http.Request) {
 	folder := chi.URLParam(r, "folder")
-	skills, _ := userSkills(r.Context())
+	skills, _, err := userSkills(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	for _, skill := range skills {
 		if skill.Folder != folder {
 			continue
@@ -83,6 +92,8 @@ func (c *SettingsController) localSkillBundle(w http.ResponseWriter, r *http.Req
 // cloudSkillDevice is this computer's id for the skills it uploads, made once
 // and kept in the data dir, so each computer removes only its own uploads.
 func (c *SettingsController) cloudSkillDevice() (string, error) {
+	cloudSkillDeviceMu.Lock()
+	defer cloudSkillDeviceMu.Unlock()
 	path := filepath.Join(c.DataDir, cloudSkillDeviceFile)
 	if data, err := os.ReadFile(path); err == nil {
 		if id := strings.TrimSpace(string(data)); len(id) == 32 {
@@ -100,10 +111,13 @@ func (c *SettingsController) cloudSkillDevice() (string, error) {
 	return id, os.WriteFile(path, []byte(id+"\n"), 0o600)
 }
 
-func userSkills(ctx context.Context) ([]skillbridge.Skill, map[string]error) {
+var cloudSkillDeviceMu sync.Mutex
+
+func userSkills(ctx context.Context) ([]skillbridge.Skill, map[string]error, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
-	return skillbridge.ListWithUnreadable(ctx, skillbridge.UserRoots(home))
+	skills, unreadable := skillbridge.ListWithUnreadable(ctx, skillbridge.UserRoots(home))
+	return skills, unreadable, nil
 }
