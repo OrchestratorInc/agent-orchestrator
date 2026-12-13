@@ -110,6 +110,7 @@ export function parseBoard(raw: string | null, machine: string, now = Date.now()
  */
 const forgottenEpochs = new Map<string, number>();
 const activeForgets = new Map<string, number>();
+const writeEpochs = new Map<string, number>();
 
 export async function forgetBoard(machine: string): Promise<void> {
 	activeForgets.set(machine, (activeForgets.get(machine) ?? 0) + 1);
@@ -142,10 +143,13 @@ export async function loadBoard(machine: string): Promise<SavedBoard | null> {
 	const syncRaw = getSyncItem(boardKey(machine));
 	if (syncRaw != null) return parseBoard(syncRaw, machine);
 	const epoch = forgottenEpochs.get(machine) ?? 0;
+	const writeEpoch = writeEpochs.get(machine) ?? 0;
 	try {
 		const raw = await AsyncStorage.getItem(boardKey(machine));
 		if (activeForgets.has(machine) || (forgottenEpochs.get(machine) ?? 0) !== epoch) return null;
-		if (raw != null) setSyncItem(boardKey(machine), raw);
+		if (raw != null && (writeEpochs.get(machine) ?? 0) === writeEpoch) {
+			setSyncItem(boardKey(machine), raw);
+		}
 		return parseBoard(raw, machine);
 	} catch {
 		return null;
@@ -180,7 +184,13 @@ export function createBoardSaver(
 		for (const board of boards) {
 			const text = serializeBoard(board);
 			const epoch = forgotten.get(board.machine) ?? 0;
-			if (text) chain = chain.then(() => (forgotten.get(board.machine) ?? 0) === epoch ? write(boardKey(board.machine), text) : undefined).catch(() => {});
+			if (text) {
+				chain = chain.then(() => {
+					if ((forgotten.get(board.machine) ?? 0) !== epoch) return undefined;
+					writeEpochs.set(board.machine, (writeEpochs.get(board.machine) ?? 0) + 1);
+					return write(boardKey(board.machine), text);
+				}).catch(() => {});
+			}
 		}
 		return chain;
 	};
