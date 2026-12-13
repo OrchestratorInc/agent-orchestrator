@@ -30,7 +30,7 @@ const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply o
 // thread nor a changes-requested review: comment-only reviews with a body and
 // top-level conversation comments. Each is sent once per body, so an edit that
 // changes the text is sent again. Bots, feedback from before the session
-// started and the session's own writing are skipped. Locally the worker posts
+// started, AO's reviewer's reviews and the session's own writing are skipped. Locally the worker posts
 // as the PR author with no mark of its own, so the author's conversation
 // comments are skipped; the author's comment-only reviews are kept.
 func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.SessionRecord, prURL, prAuthor string, reviews []domain.PullRequestReview) ([]pendingNudge, error) {
@@ -43,12 +43,12 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 		}
 	}
 	if len(commented) > 0 {
-		own, pending, err := m.aoReviewIDs(ctx, rec.ID, prURL)
+		own, err := m.aoReviewIDs(ctx, rec.ID, prURL)
 		if err != nil {
 			return nil, err
 		}
 		for _, review := range commented {
-			if pending || own.matches(review) {
+			if domain.HasReviewRunMarker(review.Body) || own.matches(review) {
 				continue
 			}
 			out = append(out, pendingNudge{
@@ -84,32 +84,25 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 	return out, nil
 }
 
-// aoReviewIDs returns the GitHub reviews AO's reviewer posted on prURL for
-// this worker, and whether a pass on it is still running: its review may be
-// on GitHub before the pass records its id, so comment-only reviews wait.
-func (m *Manager) aoReviewIDs(ctx context.Context, id domain.SessionID, prURL string) (aoReviews, bool, error) {
+// aoReviewIDs returns the GitHub reviews AO's reviewer recorded posting on
+// prURL for this worker. Reviews it posts now also carry its marker, which
+// covers one observed before the pass records its id.
+func (m *Manager) aoReviewIDs(ctx context.Context, id domain.SessionID, prURL string) (aoReviews, error) {
 	lister, ok := m.store.(reviewRunLister)
 	if !ok {
-		return nil, false, nil
+		return nil, nil
 	}
 	runs, err := lister.ListReviewRunsBySession(ctx, id)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var own aoReviews
-	pending := false
 	for _, run := range runs {
-		if run.PRURL != prURL {
-			continue
-		}
-		if run.Status.IsActive() {
-			pending = true
-		}
-		if run.GithubReviewID != "" {
+		if run.PRURL == prURL && run.GithubReviewID != "" {
 			own = append(own, run.GithubReviewID)
 		}
 	}
-	return own, pending, nil
+	return own, nil
 }
 
 type aoReviews []string

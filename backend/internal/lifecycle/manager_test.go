@@ -2855,13 +2855,17 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 		t.Fatalf("an edited comment was not sent once more: %v", msg.msgs)
 	}
 
+	// A review AO's reviewer posted carries its marker before the pass records
+	// its id; a person's review on the same PR is not held back by the pass.
 	m, st, msg = setup(true)
 	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	st.reviews["pr1"] = append(st.reviews["pr1"], domain.PullRequestReview{ID: "r6", Author: "owner", State: domain.ReviewNone,
+		Body: "findings\n\n" + domain.ReviewRunMarker("run-9"), SubmittedAt: after, AutoInjectReview: true})
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.msgs[0], "A comment from @bob") {
-		t.Fatalf("comment-only reviews must wait while an AO review pass runs: %v", msg.msgs)
+	if len(msg.msgs) != 2 || !strings.HasPrefix(msg.msgs[0], "A review comment from @owner") || strings.Contains(strings.Join(msg.msgs, ""), "findings") {
+		t.Fatalf("want the person's review and comment during a pass, not AO's marked review: %v", msg.msgs)
 	}
 
 	m, _, msg = setup(false)
