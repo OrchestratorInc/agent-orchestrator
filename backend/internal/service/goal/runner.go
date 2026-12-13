@@ -200,13 +200,10 @@ func findStepView(view View, id string, attempt int) (StepView, bool) {
 
 // replaceLostPlanner asks again when the planner of a planning goal is gone.
 func (s *Service) replaceLostPlanner(ctx context.Context, goal domain.Goal) (domain.Goal, error) {
-	sess, err := s.sessions.Get(ctx, goal.PlannerSessionID)
-	var missing *apierr.Error
-	gone := errors.As(err, &missing) && missing.Kind == apierr.KindNotFound
-	if !gone && (err != nil || !sess.IsTerminated) {
+	if !s.plannerLost(ctx, goal.PlannerSessionID) {
 		return goal, nil
 	}
-	_, err = s.apply(ctx, goal.ID, func(current *domain.Goal, _ []domain.GoalStep) (domain.GoalStepChanges, error) {
+	_, err := s.apply(ctx, goal.ID, func(current *domain.Goal, _ []domain.GoalStep) (domain.GoalStepChanges, error) {
 		if current.State != domain.GoalPlanning || current.PlannerSessionID != goal.PlannerSessionID || current.PlanRequest != goal.PlanRequest {
 			return domain.GoalStepChanges{}, errUnchanged
 		}
@@ -219,6 +216,17 @@ func (s *Service) replaceLostPlanner(ctx context.Context, goal domain.Goal) (dom
 		return goal, nil
 	}
 	return goal, err
+}
+
+// plannerLost reports whether a planner is deleted or terminated; a failed
+// lookup is not proof, so the goal keeps waiting on it.
+func (s *Service) plannerLost(ctx context.Context, id domain.SessionID) bool {
+	sess, err := s.sessions.Get(ctx, id)
+	var missing *apierr.Error
+	if errors.As(err, &missing) && missing.Kind == apierr.KindNotFound {
+		return true
+	}
+	return err == nil && sess.IsTerminated
 }
 
 func (s *Service) recordDoneFor(ctx context.Context, goal domain.Goal) error {
