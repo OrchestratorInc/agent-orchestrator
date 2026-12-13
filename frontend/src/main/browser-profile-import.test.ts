@@ -33,6 +33,9 @@ describe("Chromium localStorage logs", () => {
 	});
 });
 
+// chmod cannot deny reads on Windows or to root.
+const CAN_DENY_READS = process.platform !== "win32" && process.getuid?.() !== 0;
+
 describe("Linux Chromium cookies", () => {
 	const encrypt = (prefix: string, password: string, plaintext: Buffer) => {
 		const cipher = createCipheriv("aes-128-cbc", linuxChromiumKey(password), Buffer.alloc(16, 0x20));
@@ -833,7 +836,7 @@ describe("BrowserProfileImportService", () => {
 		expect(read.storage.map((origin) => origin.origin)).toEqual(["http://app.example"]);
 	});
 
-	it.skipIf(process.getuid?.() === 0)("keeps Cloud sign-in cookies when the profile's site data cannot be opened", async () => {
+	it.skipIf(!CAN_DENY_READS)("keeps Cloud sign-in cookies when the profile's site data cannot be opened", async () => {
 		const root = await fixtureRoot();
 		const { localAppData, profileRoot } = await createChromeFixture(root);
 		const leveldb = path.join(profileRoot, "Local Storage", "leveldb");
@@ -890,7 +893,7 @@ describe("BrowserProfileImportService", () => {
 			await writeStorage("moz-extension+++abc", [["x", Buffer.from("y"), 1, 0]]);
 			await writeStorage("https+++denied.example", [["x", Buffer.from("y"), 1, 0]]);
 			const deniedDirectory = path.join(profileRoot, "storage", "default", "https+++denied.example", "ls");
-			const denied = process.getuid?.() !== 0;
+			const denied = CAN_DENY_READS;
 			if (denied) await chmod(deniedDirectory, 0o000);
 			const stateDir = path.join(root, "ao-state");
 			const profileStore = new BrowserProfileStore({ stateDir });
