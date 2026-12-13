@@ -15,7 +15,7 @@ vi.mock("../hooks/useEditorHandoff", () => ({
 	useOpenSessionTarget: () => ({ mutate: vi.fn() }),
 	editorHandoffErrorMessage: () => "",
 }));
-vi.mock("./SessionForkControls", () => ({ useForkSessionFromMenu: () => vi.fn(), useSessionForkOptions: () => ({ data: undefined }) }));
+vi.mock("./SessionForkControls", () => ({ useForkSessionFromMenu: () => vi.fn(), useSessionForkOptions: () => ({ data: undefined }), useSessionForkSupported: () => true }));
 
 const worker = {
 	id: "sess-1",
