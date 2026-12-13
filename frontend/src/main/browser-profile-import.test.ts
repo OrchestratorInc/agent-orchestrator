@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createCipheriv, createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -788,6 +788,38 @@ describe("BrowserProfileImportService", () => {
 
 		expect(read.cookies).toEqual([]);
 		expect(read.storage.map((origin) => origin.origin)).toEqual(["http://app.example"]);
+	});
+
+	it.skipIf(process.getuid?.() === 0)("keeps Cloud sign-in cookies when the profile's site data cannot be opened", async () => {
+		const root = await fixtureRoot();
+		const { localAppData, profileRoot } = await createChromeFixture(root);
+		const leveldb = path.join(profileRoot, "Local Storage", "leveldb");
+		await mkdir(leveldb, { recursive: true });
+		await writeFile(path.join(leveldb, "000003.log"), Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64"));
+		await chmod(leveldb, 0o000);
+		try {
+			const stateDir = path.join(root, "ao-state");
+			const profileStore = new BrowserProfileStore({ stateDir });
+			await profileStore.load();
+			const service = new BrowserProfileImportService({
+				stateDir,
+				profileStore,
+				historyStore: new BrowserHistoryStore({ stateDir }),
+				platform: "win32",
+				homeDir: root,
+				env: { LOCALAPPDATA: localAppData },
+				fromPartition: () => ({ cookies: { set: vi.fn() }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+			});
+			const source = (await service.discover()).sources[0]!;
+
+			const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+			expect(read.cookies.map((cookie) => cookie.name)).toContain("session");
+			expect(read.storage).toEqual([]);
+			expect(read.warnings).toContainEqual({ code: "local-storage-skipped" });
+		} finally {
+			await chmod(leveldb, 0o700);
+		}
 	});
 
 	it("reads Firefox partitioned cookies and localStorage for Cloud sign-ins, but no container data", async () => {

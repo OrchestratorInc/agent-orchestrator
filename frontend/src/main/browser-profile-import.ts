@@ -1366,7 +1366,6 @@ async function readLocalStorage(
 		return { origins: read.origins, warnings: skipped > 0 ? [{ code: "local-storage-skipped", count: skipped }] : [] };
 	} catch (error) {
 		throwIfImportAborted(signal);
-		if (isAccessDenied(error)) throw error;
 		return { origins: [], warnings: [{ code: "local-storage-skipped" }] };
 	}
 }
@@ -1430,8 +1429,8 @@ async function readFirefoxLocalStorage(
 		try {
 			snapshot = await snapshotSQLite(file, profile.root, staging, budget);
 			origins.set(origin, readFirefoxStorageItems(snapshot));
-		} catch (error) {
-			if (isAccessDenied(error)) throw error;
+		} catch {
+			throwIfImportAborted(signal);
 			skipped += 1;
 		} finally {
 			if (snapshot) await rm(snapshot, { force: true }).catch(() => undefined);
