@@ -1159,6 +1159,18 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[0]?.[0]).toBe(command);
 	});
 
+	it("still steers an Orchestrator command that only runs bare, such as /compact with text after it", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} onCompact={vi.fn()} canSteer willQueue draftSessionId="composer-bare-command-steers" />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "/compact the logs first");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+		expect(onSteer.mock.calls[0]?.[0]).toBe("/compact the logs first");
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it.each<[string, string, string?]>([
 		["CHAT_CONTROLLER_NOT_READY", "Request was rejected"],
 		["validation_error", "Request was rejected"],

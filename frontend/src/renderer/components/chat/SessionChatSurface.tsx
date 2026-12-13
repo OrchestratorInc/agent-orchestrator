@@ -80,6 +80,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { ChatGoalBar } from "./ChatGoalBar";
+import { stagedAttachmentParts } from "./messageAttachments";
 import { useConversationGoal } from "../../hooks/useConversationGoal";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
@@ -1207,7 +1208,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					}
 					// /goal sets the agent's goal rather than sending a message. The agent
 					// then works toward it in turns of its own, which arrive as usual.
-					if (await runGoalCommand(text, Boolean(attachments?.length || excerpts?.length || fileReferences?.length))) {
+					if (await runGoalCommand(text, Boolean(attachments?.length || excerpts?.length || fileReferences?.length || stagedAttachmentParts(text).attachments.length))) {
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
