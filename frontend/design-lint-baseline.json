@@ -431,7 +431,7 @@
 		"src/renderer/components/ShareArtifactPopover.tsx": 2,
 		"src/renderer/components/ShareSessionDialog.tsx": 18,
 		"src/renderer/components/SharedProjectPanel.tsx": 5,
-		"src/renderer/components/Sidebar.tsx": 155,
+		"src/renderer/components/Sidebar.tsx": 154,
 		"src/renderer/components/SidebarV2.tsx": 169,
 		"src/renderer/components/TableFileView.tsx": 4,
 		"src/renderer/components/TaskComposer.tsx": 1,
