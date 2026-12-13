@@ -2483,6 +2483,8 @@ export function CloudSessionChatSurface({
 	const [wakeError, setWakeError] = useState<CloudCpError>();
 	useEffect(() => setWakeError(undefined), [session.id]);
 	const preWokeRef = useRef("");
+	const shownSessionRef = useRef(session.id);
+	shownSessionRef.current = session.id;
 	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
 	// Opening a paused session only to read it does not wake it: typing does, once per pause.
 	const preWake = useCallback((text: string) => {
@@ -2490,7 +2492,7 @@ export function CloudSessionChatSurface({
 		preWokeRef.current = session.id;
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
-			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && preWokeRef.current === wakingId) setWakeError(error);
+			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
 		});
 	}, [client, cloud, ready, session.id]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&

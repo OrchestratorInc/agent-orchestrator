@@ -141,13 +141,16 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const paused = cloudLifecycleStage(session) === "paused";
 	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || (!showChanges && !treeCached));
 	const wokeForFilesRef = useRef("");
+	const shownSessionRef = useRef(session.id);
+	shownSessionRef.current = session.id;
 	if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
 	useEffect(() => {
 		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
 		wokeForFilesRef.current = session.id;
 		setRestartError(undefined);
-		void resumeCloudSession(client, orgId, session.id).catch((error: unknown) => {
-			if (wokeForFilesRef.current === session.id) setRestartError(error instanceof Error ? error.message : String(error));
+		const wakingId = session.id;
+		void resumeCloudSession(client, orgId, wakingId).catch((error: unknown) => {
+			if (shownSessionRef.current === wakingId) setRestartError(error instanceof Error ? error.message : String(error));
 		});
 	}, [client, orgId, session.id, wakeForFiles]);
 	const changedFiles = useMemo(() => {
