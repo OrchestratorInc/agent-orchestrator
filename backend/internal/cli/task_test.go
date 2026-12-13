@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"reflect"
@@ -2733,7 +2734,20 @@ func doneTaskDaemon(t *testing.T, turns, activities, messages, reports string) *
 		d.set("GET /api/v1/sessions/repo-w"+w, 200, strings.ReplaceAll(doneWorker, "%s", w))
 		d.set("GET /api/v1/sessions/repo-w"+w+"/conversation", 200, `{"turns":[{"id":"w`+w+`t","state":"completed"}]}`)
 	}
-	d.set("GET /api/v1/reports", 200, `{"recordsDeliveredTurn":true,"reports":[`+reports+`]}`)
+	d.setFunc("GET /api/v1/reports", func() (int, string) {
+		var all, kept []map[string]any
+		if err := json.Unmarshal([]byte("["+reports+"]"), &all); err != nil {
+			t.Errorf("reports %q: %v", reports, err)
+		}
+		q, _ := url.ParseQuery(d.queries()[len(d.queries())-1])
+		for _, r := range all {
+			if slices.Contains(q["sessionId"], r["sessionId"].(string)) {
+				kept = append(kept, r)
+			}
+		}
+		out, _ := json.Marshal(map[string]any{"recordsDeliveredTurn": true, "reports": kept})
+		return 200, string(out)
+	})
 	return d
 }
 
@@ -2830,6 +2844,11 @@ func TestTaskDoneWaitsForBackgroundTasks(t *testing.T) {
 	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
 	if got := taskJSON(t, out); got.Status != taskStatusRunning || !strings.Contains(got.Reason, "npm test") {
 		t.Fatalf("status = %+v", got)
+	}
+	d.set("GET /api/v1/sessions/repo-w1/background-tasks", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"no catalog entry"}`)
+	out, _, _ = executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); got.Status != taskStatusDone {
+		t.Fatalf("status when an older host refuses the background-task read = %+v", got)
 	}
 }
 

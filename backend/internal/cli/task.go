@@ -1340,9 +1340,10 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 		return last, "", true, nil
 	}
 	if eval.status == taskStatusDone {
-		for i := len(conv.Turns) - 1; i >= 0 && reply == ""; i-- {
+		for i := len(conv.Turns) - 1; i >= 0; i-- {
 			if turn := conv.Turns[i]; task[turn.ID] && (turn.State == "completed" || turn.State == "recovered") {
 				reply = conv.finalReply(turn.ID)
+				break
 			}
 		}
 	}
@@ -1369,7 +1370,7 @@ func (c *commandContext) busyBackgroundTask(ctx context.Context, sessions []stri
 		}
 		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
 			var apiErr apiResponseError
-			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
+			if refusedByGrant(err) || errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
 				continue
 			}
 			return "", fmt.Errorf("read background tasks of %s: %w", session, err)
