@@ -105,6 +105,9 @@ export function useCloudConnectors() {
 		enabled,
 		retry: false,
 		queryFn: () => aoBridge.cloud.cloudConnectorsStatus(orgId),
+		// Main retries an owed removal in the background; re-read its local state so the switch clears once Cloud
+		// confirms. A local IPC read, no network.
+		refetchInterval: (state) => (state.state.data?.removalPending ? 30_000 : false),
 	});
 	const change = useMutation({
 		mutationFn: (on: boolean) => (on ? aoBridge.cloud.syncCloudConnectors(orgId) : aoBridge.cloud.stopCloudConnectors(orgId)),
@@ -139,7 +142,9 @@ export function useCloudConnectors() {
 				// A failure for one org can follow uploads that reached others, so refresh then too; main keeps
 				// retrying the failed org.
 				.then((changed) => (changed ? refresh() : undefined), () => refresh())
-				.catch(() => undefined);
+				.catch(() => undefined)
+				// A resync may have retried an owed removal without uploading anything: re-read the switch state.
+				.finally(() => void queryClient.invalidateQueries({ queryKey: sendingKey }));
 		},
 	};
 }
