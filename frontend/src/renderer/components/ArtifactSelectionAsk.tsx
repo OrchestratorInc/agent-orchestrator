@@ -250,7 +250,7 @@ function useBlockOutline(element: HTMLElement | null) {
 	return createPortal(
 		<div
 			aria-hidden="true"
-			className="pointer-events-none fixed z-overlay rounded-sm bg-logo-accent/10 outline-2 outline-offset-2 outline-logo-accent"
+			className="pointer-events-none fixed z-overlay rounded-sm bg-(--color-annotation-region-fill) outline-2 outline-offset-2 outline-(--color-annotation-accent)"
 			data-testid="artifact-pick-outline"
 			style={{ height: rect.height, left: rect.left, top: rect.top, width: rect.width }}
 		/>,

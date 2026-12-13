@@ -1,3 +1,4 @@
+import { annotationPin } from "../annotations/AnnotationStyles";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -34,7 +35,7 @@ const percent = (value: number) => `${value * 100}%`;
 const regionStyle = (region: ArtifactCommentRegion) => ({ left: percent(region.x), top: percent(region.y), width: percent(region.w), height: percent(region.h) });
 const pinStyle = (region: ArtifactCommentRegion) => (isPointRegion(region) ? { left: percent(region.x), top: percent(region.y) } : regionStyle(region));
 
-const PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background bg-logo-accent px-1 text-caption leading-none font-semibold text-logo-accent-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+const PIN = `${annotationPin} pointer-events-auto absolute h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 border-2 border-background px-1 leading-none shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground`;
 
 /** How long a media URL is used for seeking before a fresh one is fetched (its view token lasts 10 minutes). */
 const URL_FRESH_FOR = 8 * 60_000;
@@ -437,7 +438,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						<span
 							aria-hidden="true"
 							className={cn(
-								"pointer-events-none absolute border-2 border-logo-accent bg-logo-accent/15",
+								"pointer-events-none absolute border-2 border-(--color-annotation-accent) bg-(--color-annotation-region-fill)",
 								isPointRegion(region) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 							)}
 							data-testid="artifact-comments-frame-highlight"
@@ -452,7 +453,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				const pin = (
 					<button
 						aria-label={markerLabel(group)}
-						className={cn(PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+						className={cn(PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-(--color-annotation-accent) ring-offset-1")}
 						data-selection-target={isSelected && isPointRegion(region) ? "" : undefined}
 						key={group.path}
 						onClick={() => onSelect(group.path)}
@@ -467,7 +468,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				if (isPointRegion(region)) return pin;
 				return (
 					<span
-						className={cn("pointer-events-none absolute rounded-sm border-[1.5px] border-logo-accent", isSelected && "border-2 bg-logo-accent/15")}
+						className={cn("pointer-events-none absolute rounded-sm border-[1.5px] border-(--color-annotation-accent)", isSelected && "border-2 bg-(--color-annotation-region-fill)")}
 						data-selection-target={isSelected ? "" : undefined}
 						key={group.path}
 						style={regionStyle(region)}
@@ -480,7 +481,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				<span
 					aria-hidden="true"
 					className={cn(
-						"pointer-events-none absolute border-2 border-dashed border-logo-accent bg-logo-accent/15",
+						"pointer-events-none absolute border-2 border-dashed border-(--color-annotation-accent) bg-(--color-annotation-region-fill)",
 						isPointRegion(draftRegion) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 					)}
 					data-selection-target={drag ? undefined : ""}
@@ -567,7 +568,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			return (
 				<button
 					aria-label={t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
-					className={cn(PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+					className={cn(PIN, "top-1/2", isSelected && "ring-2 ring-(--color-annotation-accent) ring-offset-1")}
 					data-selected={isSelected ? "" : undefined}
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"

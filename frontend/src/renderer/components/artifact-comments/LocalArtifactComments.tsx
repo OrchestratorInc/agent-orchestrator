@@ -1,3 +1,4 @@
+import { annotationAnchor, annotationNumber, annotationToolbar } from "../annotations/AnnotationStyles";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -147,7 +148,7 @@ export function LocalCommentCard({ comment, number, onClose, onRemove, onSend }:
 			</div>
 			<div className="board-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto px-3 py-2.5">
 				<div className="flex min-h-6 min-w-0 items-center gap-2">
-					<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
+					<span aria-hidden="true" className={annotationAnchor}>{number}</span>
 					<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{where ?? t("artifactComments.local.notSent")}</span>
 					<CommentAction disabled={busy} label={t("artifactComments.sendToAgent")} onClick={() => void send()}>
 						{busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Send aria-hidden="true" className="size-icon-sm" />}
@@ -309,7 +310,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				<Pressable
-					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums"
+					className={cn(annotationAnchor, "pointer-events-auto absolute right-2")}
 					key={pin.id}
 					onClick={() => setShown({ key: queueKey, id: pin.id })}
 					style={{ top: pin.top }}
@@ -428,7 +429,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 			) : null}
 			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
 				<PopoverAnchor asChild>
-					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
+					<div className={cn(annotationToolbar, "pointer-events-auto flex min-w-0 items-center gap-2 py-1 pl-3 pr-1 text-sm")} role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
 						{status === "sent" && count === 0 ? (
 							<span className="flex min-w-0 items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
 								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
@@ -466,7 +467,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 					<ol className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.local.listLabel")}>
 						{comments.map((comment, index) => (
 							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
-								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+								<span aria-hidden="true" className={annotationNumber}>{index + 1}</span>
 								<Pressable className="min-w-0 flex-1 text-left" onClick={() => show(comment)}>
 									<span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
 										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place) ?? ""}</span>

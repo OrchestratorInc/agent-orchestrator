@@ -1,3 +1,4 @@
+import { annotationCard } from "../annotations/AnnotationStyles";
 import { useTranslation } from "react-i18next";
 import { X } from "@/components/app-icons";
 import { formatArtifactCommentsWithMessage } from "../../../shared/artifact-comment-batch";
@@ -72,16 +73,18 @@ export function ArtifactCommentsChip({ artifact, count }: { artifact: FocusedArt
 	const clear = useArtifactCommentsStore((state) => state.clear);
 	const label = t("artifactComments.local.count", { count });
 	return (
-		<div className="relative inline-flex w-fit max-w-64 min-w-0 shrink-0 self-start rounded-md bg-interactive-hover transition-colors has-[>button:first-child:hover]:bg-interactive-active" data-testid="artifact-comments-chip">
+		<div className={`${annotationCard} has-[>button:first-child:hover]:bg-interactive-active`} data-testid="artifact-comments-chip">
 			<Pressable
 				aria-label={t("artifactComments.local.chipLabel", { comments: label, name: artifact.name })}
-				className="inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md pr-7 pl-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground"
+				className="flex h-full w-full min-w-0 select-none items-center gap-2 rounded-[inherit] pr-7 pl-3 text-left leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 				onClick={() => setReviewOpen(artifact.key)}
 				title={t("artifactComments.local.withMessage")}
 			>
 				<ArtifactCommentIcon />
-				<span className="shrink-0 font-medium text-foreground">{label}</span>
-				<span className="min-w-0 truncate">· {artifact.name}</span>
+				<span className="flex min-w-0 flex-col gap-1">
+					<span className="truncate text-control text-foreground">{artifact.name}</span>
+					<span className="truncate text-label text-muted-foreground">{label}</span>
+				</span>
 			</Pressable>
 			<Button
 				aria-label={t("artifactComments.local.discardAll")}

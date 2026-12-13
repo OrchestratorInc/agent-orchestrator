@@ -1,3 +1,4 @@
+import { annotationComposer } from "../annotations/AnnotationStyles";
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "@/components/app-icons";
@@ -162,7 +163,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 							sendNow();
 						}}
 					>
-						<div className="rounded-lg border border-ring bg-background px-2.5 py-2">
+						<div className={annotationComposer}>
 							<textarea
 								aria-label={t("artifactComments.local.cardTitle")}
 								className="block min-h-10 w-full resize-none border-0 bg-transparent text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground"

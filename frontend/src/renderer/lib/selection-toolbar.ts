@@ -1,5 +1,6 @@
-export const selectionToolbarClass =
-	"z-overlay flex w-max flex-wrap gap-0.5 rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 font-sans shadow-(--shadow-popover)";
+import { annotationToolbar } from "../components/annotations/AnnotationStyles";
+
+export const selectionToolbarClass = `${annotationToolbar} z-overlay flex w-max flex-wrap gap-0.5 p-1 font-sans`;
 
 type Rect = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 

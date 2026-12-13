@@ -265,6 +265,18 @@ describe("drawing AO's automation messages", () => {
 		expect(feedback).not.toHaveTextContent("Apply this feedback");
 	});
 
+	it("keeps sent file annotations in order with their numbered feedback", () => {
+		const [batch] = formatFileAnnotationMessages([
+			{ target: { path: "a.ts", side: "new", line: 3, newLine: 3 }, feedback: "rename this" },
+			{ target: { path: "b.ts", side: "file" }, feedback: "split this file" },
+		]);
+		draw(batch!.message);
+		const items = within(screen.getByTestId("your-action")).getAllByRole("listitem");
+		expect(items).toHaveLength(2);
+		expect(items[0]).toHaveTextContent(/^1.*a\.ts:3.*rename this/);
+		expect(items[1]).toHaveTextContent(/^2.*b\.ts.*split this file/);
+	});
+
 	it("draws failing CI as one line with its count, opening onto each check with its log a click away", async () => {
 		draw(ciFailing);
 
