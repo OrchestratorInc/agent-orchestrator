@@ -56,6 +56,21 @@ it("lists remote projects separately so local actions cannot target a same-named
 	expect(result.current.remote.data?.[0].autoSpawnPauses?.[0]).toMatchObject({ model: "sonnet", effort: "high", kind: "worker" });
 });
 
+it("reads and polls no remote host while off, and says which hosts are still loading while on", async () => {
+	await prepareTwoHosts();
+	const fetch = vi.mocked(globalThis.fetch);
+	fetch.mockClear();
+	const off = renderHook(() => useRemoteWorkspaces({ enabled: false }), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(fetch).not.toHaveBeenCalled();
+	expect(off.result.current.pendingHostIds).toEqual([]);
+	off.unmount();
+	const on = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	expect(on.result.current.pendingHostIds).toEqual(["box-a"]);
+	await waitFor(() => expect(on.result.current.data).toHaveLength(1));
+	expect(on.result.current.pendingHostIds).toEqual([]);
+});
+
 it("reports a failed remote query instead of treating the host as empty and healthy", async () => {
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"unavailable"}', {
@@ -73,6 +88,7 @@ it.each([
 	[401, true],
 	[426, true],
 	[502, true],
+	[504, true],
 	[530, true],
 	[500, false],
 ])("rechecks a connected host after a remote HTTP %i response only when connection health is in doubt", async (status, shouldRecheck) => {
@@ -83,7 +99,17 @@ it.each([
 	const dispatched = vi.spyOn(window, "dispatchEvent");
 	const { result } = renderHook(() => useWorkspaceSession("session-1", hostId), { wrapper });
 	await waitFor(() => expect(result.current.isError).toBe(true));
-	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-hosts-changed")).toBe(shouldRecheck);
+	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-host-check" && (event as CustomEvent<string>).detail === hostId)).toBe(shouldRecheck);
+});
+
+it("rechecks a connected host when a remote read gets no answer", async () => {
+	remoteConnect.mockResolvedValue({ hostId: "box-silent", label: "Box", url: "http://box:3001", base: "http://127.0.0.1:4000" });
+	vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+	await connectHost("http://box:3001");
+	const dispatched = vi.spyOn(window, "dispatchEvent");
+	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	await waitFor(() => expect(result.current.failedHostIds).toEqual(["box-silent"]), { timeout: 3000 });
+	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-host-check" && (event as CustomEvent<string>).detail === "box-silent")).toBe(true);
 });
 
 it("coalesces simultaneous and repeated remote request failures into one host recheck", async () => {
@@ -94,13 +120,13 @@ it("coalesces simultaneous and repeated remote request failures into one host re
 	const dispatched = vi.spyOn(window, "dispatchEvent");
 	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
 	await waitFor(() => expect(result.current.failedHostIds).toEqual(["box-gate"]), { timeout: 3000 });
-	const refreshCount = () => dispatched.mock.calls.filter(([event]) => event.type === "ao:remote-hosts-changed").length;
-	expect(refreshCount()).toBe(1);
+	const checkCount = () => dispatched.mock.calls.filter(([event]) => event.type === "ao:remote-host-check").length;
+	expect(checkCount()).toBe(1);
 	await act(async () => { await result.current.refetch(); });
-	expect(refreshCount()).toBe(1);
-	now.mockReturnValue(1_015_000);
+	expect(checkCount()).toBe(1);
+	now.mockReturnValue(1_002_000);
 	await act(async () => { await result.current.refetch(); });
-	expect(refreshCount()).toBe(2);
+	expect(checkCount()).toBe(2);
 });
 
 it("keeps a host's registered projects visible when its sessions request fails", async () => {

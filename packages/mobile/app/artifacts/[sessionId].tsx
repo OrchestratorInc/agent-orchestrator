@@ -6,7 +6,8 @@ import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { haptics } from "../../lib/haptics";
-import { hostRouteMatches } from "../../lib/hostRoute";
+import { hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { relativeTime } from "../../lib/notificationView";
 import type { ArtifactsBackend } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
@@ -31,7 +32,8 @@ function SessionArtifactsContent() {
 	const sessionId = String(rawId ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const { currentHostId, connection } = useApp();
+	const app = useApp();
+	const { currentHostId } = app;
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
@@ -67,6 +69,9 @@ function SessionArtifactsContent() {
 	const openHistory = useCallback((artifact: SessionArtifact) => {
 		router.push({ pathname: "/sheets/artifact-history", params: { sessionId, path: artifact.path, name: artifact.name, hostId: routeHostId, origin: "gallery" } });
 	}, [routeHostId, router, sessionId]);
+	const openPublish = useCallback((artifact: SessionArtifact) => {
+		router.push({ pathname: "/artifact-share/[sessionId]", params: { sessionId, path: artifact.path, hostId: routeHostId } });
+	}, [routeHostId, router, sessionId]);
 
 	// Previews load only for cards on screen; FlatList wants these callbacks stable.
 	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
@@ -88,7 +93,11 @@ function SessionArtifactsContent() {
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon={{ ios: "doc.text", android: "description" }} title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifacts unavailable" message={unavailable} /></View>;
-	if (!backend && !cloud && connection === "closed") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Artifacts load once the app reconnects." /></View>;
+	// Not for a connection an app switch closed: that one reconnects. A machine
+	// that refused this phone says so rather than spinning (see machineState).
+	const machine = !backend && !cloud ? machineState(app) : "ok";
+	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
+	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Artifacts load once the app reconnects." /></View>;
 	if (!artifacts && (loading || !backend)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 	if (!artifacts) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 
@@ -110,7 +119,7 @@ function SessionArtifactsContent() {
 				ListEmptyComponent={<EmptyState icon={{ ios: "doc.text", android: "description" }} title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
 				renderItem={({ item }) => (
 					<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
-						<ArtifactCard artifact={item} backend={backend} sessionId={sessionId} visible={visiblePaths.has(item.path)} refreshes={refreshes} versionOf={versionOf} onOpen={() => open(item)} onMenu={item.bundle ? undefined : () => openMenu(item, { onOpen: () => open(item), onAsk: () => ask(item), onHistory: () => openHistory(item) })} />
+						<ArtifactCard artifact={item} backend={backend} sessionId={sessionId} visible={visiblePaths.has(item.path)} refreshes={refreshes} versionOf={versionOf} onOpen={() => open(item)} onMenu={item.bundle ? undefined : () => openMenu(item, { onOpen: () => open(item), onPublish: () => openPublish(item), onAsk: () => ask(item), onHistory: () => openHistory(item) })} />
 					</View>
 				)}
 			/>
@@ -133,7 +142,8 @@ function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versio
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const age = relativeTime(artifact.updatedAt);
-	const meta = [artifact.shareUrl ? "Public" : "", age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
+	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	return (
 		<Pressable
 			accessibilityRole="button"

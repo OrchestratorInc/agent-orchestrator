@@ -88,7 +88,7 @@ export function UsageSpend({
 										<button
 											type="button"
 											aria-label={t("usage.estimateNote")}
-											className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											className="mt-[1.5px] rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 										>
 											<Info aria-hidden="true" className="size-icon-sm" />
 										</button>

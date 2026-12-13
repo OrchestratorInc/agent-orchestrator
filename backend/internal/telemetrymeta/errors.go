@@ -125,10 +125,11 @@ func StatusFamily(status int) string {
 // be built from a request URL path, which may contain user-provided names.
 type SafeRoute struct{ pattern string }
 
-// FailureSite is a function name obtained from the running AO binary.
+// FailureSite records a function and caller stack from the running AO binary.
 // Request and error strings cannot construct one.
 type FailureSite struct {
 	function string
+	pcs      []uintptr
 	line     int
 }
 
@@ -152,7 +153,7 @@ func CurrentFailureSite() FailureSite {
 			!strings.Contains(name, "/observe/sentryobs.RecoverBackground") &&
 			!strings.Contains(name, "/httpd/envelope.") &&
 			!strings.Contains(name, "/httpd.recoverTelemetry") {
-			return FailureSite{function: name, line: frame.Line}
+			return FailureSite{function: name, line: frame.Line, pcs: append([]uintptr(nil), pcs[:n]...)}
 		}
 		if !more {
 			return FailureSite{}
@@ -196,4 +197,22 @@ func Fingerprint(parts ...string) string {
 		return sum[:16]
 	}
 	return sum
+}
+
+// Frames returns the recorded failure stack from the caller outward.
+func (site FailureSite) Frames() []runtime.Frame {
+	if len(site.pcs) == 0 {
+		return nil
+	}
+	frames := runtime.CallersFrames(site.pcs)
+	var out []runtime.Frame
+	for {
+		frame, more := frames.Next()
+		if len(out) > 0 || frame.Function == site.function {
+			out = append(out, frame)
+		}
+		if !more {
+			return out
+		}
+	}
 }

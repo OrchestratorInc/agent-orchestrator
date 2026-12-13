@@ -25,6 +25,20 @@ it("leaves the model to the agent when none was picked", async () => {
 	expect(JSON.parse(request.mock.lastCall?.[2].body)).not.toHaveProperty("model");
 });
 
+// Resume on a picked agent names the limited turn, so its request is in the handoff note.
+it("names the usage-limited turn a Resume hands over", async () => {
+	request.mockResolvedValueOnce({ json: async () => ({ status: "switched" }) });
+	const message = { text: "carry on", clientMessageId: "send-3" };
+	await switchProviderAndSend(config, "s", { targetHarness: "codex", resumeTurnId: "turn-limited" }, message);
+	expect(JSON.parse(request.mock.lastCall?.[2].body)).toEqual({ targetHarness: "codex", resumeTurnId: "turn-limited", idempotencyKey: "send-3", message });
+});
+
+it("sends no resumed turn with a plain switch", async () => {
+	request.mockResolvedValueOnce({ json: async () => ({ status: "switched" }) });
+	await switchProviderAndSend(config, "s", { targetHarness: "codex" }, { text: "hi", clientMessageId: "send-4" });
+	expect(JSON.parse(request.mock.lastCall?.[2].body)).not.toHaveProperty("resumeTurnId");
+});
+
 it("warms the picked agent's chat ahead of the send", async () => {
 	request.mockResolvedValueOnce({});
 	await prewarmChatAgent(config, "codex");

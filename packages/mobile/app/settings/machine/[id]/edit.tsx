@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
-import { activeHost, findHost, type Host } from "../../../../lib/hosts";
+import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
-import { toolbarIcon } from "../../../../lib/toolbarIcon";
+import { HeaderPillButton, PillHeaderRight } from "../../../../lib/headerPill";
 import { EmptyState } from "../../../../lib/ui";
 import { useMachineEditor } from "../../../../lib/useMachineEditor";
 
@@ -17,16 +18,24 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorB
 
 /** Edits a paired machine's name, icon, and the route the phone reaches it by. */
 export default function MachineEditScreen() {
-	const { id } = useLocalSearchParams<{ id: string }>();
+	const { id: segment, key } = useLocalSearchParams<{ id: string; key?: string }>();
+	// A machine with no id yet is addressed by a stand-in (lib/machineRoute).
+	const id = hostIdFromMachineRoute(segment);
 	const t = useTheme();
 	const [machine, setMachine] = useState<{ host: Host; isDefault: boolean } | null | undefined>(undefined);
 	useEffect(() => {
 		let current = true;
-		void Promise.all([findHost(id), activeHost()])
+		if (id === null) { setMachine(null); return; }
+		// Opened by its key, a machine with no id is found at the id it may have
+		// adopted since.
+		const found = id === "" && key
+			? loadHosts().then((saved) => saved.find((host) => host.id === followHostId({ id, unidentifiedKey: key }, saved)) ?? null)
+			: findHost(id);
+		void Promise.all([found, activeHost()])
 			.then(([host, selected]) => { if (current) setMachine(host ? { host, isDefault: selected?.id === host.id } : null); })
 			.catch(() => { if (current) setMachine(null); });
 		return () => { current = false; };
-	}, [id]);
+	}, [id, key]);
 
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
@@ -47,32 +56,42 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 	const { hostStates, configForHost, reloadConfig, reloadHostMetadata } = useApp();
 	const snapshot = hostStates.find((item) => item.hostId === host.id);
 	const editor = useMachineEditor(host, snapshot?.config ?? configForHost(host.id) ?? undefined, async (draft) => {
-		const { routeChanged } = await saveEnvironmentMachine(host, draft, Platform.OS);
+		const { routeChanged, appearanceError } = await saveEnvironmentMachine(host, draft, Platform.OS);
 		await reloadHostMetadata();
 		// The default machine reconnects over the route it was just given.
 		if (routeChanged && isDefault) void reloadConfig().catch(() => {});
+		// Only the icon failed: what did save is applied above, and the editor
+		// stays open to say so and to try again.
+		if (appearanceError) throw appearanceError;
 	});
 	const [saved, setSaved] = useState(false);
 
-	// Save is the bar's trailing item: text on iOS, a check on Android, whose bar
-	// draws icons only. Memoized on what it shows, so typing does not register
+	// Save is the bar's trailing item: text on iOS, a check on its own pill on
+	// Android. Memoized on what it shows, so typing does not register
 	// the header again on every key; the item saves the latest draft.
 	const save = async () => { if (await editor.save()) setSaved(true); };
 	const saveRef = useRef(save);
 	saveRef.current = save;
 	const { saving, canSave } = editor;
 	const headerItems = useMemo(() => (
-		<Stack.Toolbar placement="right">
-			{saving ? (
-				<Stack.Toolbar.View hidesSharedBackground>
-					<Spinner accessibilityLabel="Saving changes" />
-				</Stack.Toolbar.View>
-			) : Platform.OS === "ios" ? (
-				<Stack.Toolbar.Button accessibilityLabel="Save machine changes" disabled={!canSave} style={{ fontWeight: "600" }} onPress={() => void saveRef.current()}>Save</Stack.Toolbar.Button>
-			) : (
-				<Stack.Toolbar.Button icon={toolbarIcon("checkmark")} accessibilityLabel="Save machine changes" disabled={!canSave} onPress={() => void saveRef.current()} />
-			)}
-		</Stack.Toolbar>
+		Platform.OS === "android" ? (
+			// Over the clear pill bar, a pill of its own rather than a bare check.
+			<PillHeaderRight>
+				<HeaderPillButton icon="checkmark" label={saving ? "Saving changes" : "Save machine changes"} disabled={!canSave || saving} onPress={() => void saveRef.current()} testID="machine-save">
+					{saving ? <Spinner accessibilityLabel="Saving changes" /> : undefined}
+				</HeaderPillButton>
+			</PillHeaderRight>
+		) : (
+			<Stack.Toolbar placement="right">
+				{saving ? (
+					<Stack.Toolbar.View hidesSharedBackground>
+						<Spinner accessibilityLabel="Saving changes" />
+					</Stack.Toolbar.View>
+				) : (
+					<Stack.Toolbar.Button accessibilityLabel="Save machine changes" disabled={!canSave} style={{ fontWeight: "600" }} onPress={() => void saveRef.current()}>Save</Stack.Toolbar.Button>
+				)}
+			</Stack.Toolbar>
+		)
 	), [canSave, saving]);
 
 	// Unsaved edits hold the page: no swipe back from it, nor from Settings
@@ -100,7 +119,7 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		]);
 	});
 	// Leave once the save has landed.
-	useEffect(() => { if (saved) backOr(router, `/settings/machine/${host.id}`); }, [host.id, router, saved]);
+	useEffect(() => { if (saved) backOr(router, `/settings/machine/${machineRouteId(host.id)}`); }, [host.id, router, saved]);
 
 	return (
 		<>

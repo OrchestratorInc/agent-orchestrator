@@ -30,6 +30,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) =>
 		React.createElement(name, props, children);
 	return {
+		AppState: { addEventListener: () => ({ remove: () => {} }) },
 		InteractionManager: { runAfterInteractions: vi.fn() },
 		Keyboard: { dismiss: vi.fn() },
 		Platform: { OS: "ios", select: (options: { ios?: unknown }) => options.ios },
@@ -95,6 +96,12 @@ vi.mock("./ThemeProvider", () => ({
 	useThemedStyles: (make: (theme: unknown) => unknown) => make(fixtures.theme),
 }));
 vi.mock("./ui", () => ({ Button: "Button" }));
+// The header's glass pill and account button load native UI that can't run under node.
+vi.mock("./headerPill", () => ({ PillHeaderFrame: ({ children }: { children?: unknown }) => children }));
+vi.mock("./SpawnAccountButton", () => ({ SpawnAccountButton: () => null }));
+vi.mock("./AccountUsageAvatar", () => ({ AccountUsageAvatar: () => null }));
+// Only the suggestion overlay's context is used here; the composer's menus load native UI.
+vi.mock("./spawn-composer", async () => ({ SpawnSuggestionHost: (await import("react")).createContext(null) }));
 // The tray's image viewer pulls in react-native-gesture-handler, whose Flow
 // source vitest doesn't transform; no attachment is added here.
 vi.mock("./chat/ComposerAttachmentTray", () => ({ ComposerAttachmentTray: () => null }));
@@ -106,6 +113,11 @@ vi.mock("./lastProject", () => ({ rememberLastProject: vi.fn(), useLastProject: 
 const SIGNED_OUT = { org: null, client: {}, projects: [], projectsLoaded: false, connections: [], connectionsLoaded: false, chatHarnesses: [] };
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => fixtures.cloud ?? SIGNED_OUT }));
 vi.mock("./voice/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle", partial: "", mode: "dictate" }) }));
+// No saved New task draft: each test opens on a fresh sheet. The draft's
+// account and machine reads reach native stores that can't load under node.
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
+vi.mock("./account", () => ({ loadAccount: async () => null }));
+vi.mock("./hosts", () => ({ loadHosts: async () => [{ id: "host-a" }] }));
 
 import SpawnModal from "../app/spawn";
 import { NEW_CLOUD_PROJECT } from "./cloud/spawnSource";
@@ -125,6 +137,9 @@ function appWith(projects: { id: string; name: string }[]) {
 		switchHost: vi.fn(),
 		setActiveProject: vi.fn(),
 		spawn: fixtures.spawn,
+		configResolved: true,
+		phoneNetwork: { connected: true, internet: true },
+		refreshHost: vi.fn(),
 	};
 }
 

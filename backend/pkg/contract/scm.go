@@ -1,6 +1,9 @@
 package contract
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // PRState is the normalized lifecycle of a pull request.
 type PRState string
@@ -203,6 +206,12 @@ type PullRequestSummary struct {
 	CIObservedAt     time.Time                      `json:"ciObservedAt"`
 	ReviewObservedAt time.Time                      `json:"reviewObservedAt"`
 
+	// MergeQueueRequired says the base branch merges through a merge queue, so
+	// merging the PR adds it to the queue. MergeQueue is its place there, nil
+	// while it isn't queued.
+	MergeQueueRequired bool                        `json:"mergeQueueRequired,omitempty"`
+	MergeQueue         *PullRequestMergeQueueEntry `json:"mergeQueue,omitempty"`
+
 	// Description is the PR body as markdown. It is untrusted provider content.
 	Description          string `json:"description,omitempty"`
 	DescriptionTruncated bool   `json:"descriptionTruncated,omitempty"`
@@ -223,12 +232,24 @@ type PullRequestSummary struct {
 	Conversation []PullRequestCommentEntry `json:"conversation,omitempty"`
 }
 
+// PullRequestMergeQueueEntry is a pull request's place in its base branch's
+// merge queue. State is queued, awaiting_checks, mergeable, unmergeable or
+// locked; Position counts from 1 at the front; EstimatedSecondsToMerge is the
+// provider's estimate, 0 when it gives none.
+type PullRequestMergeQueueEntry struct {
+	State                   string    `json:"state"`
+	Position                int       `json:"position"`
+	EstimatedSecondsToMerge int       `json:"estimatedSecondsToMerge,omitempty"`
+	EnqueuedAt              time.Time `json:"enqueuedAt,omitzero"`
+}
+
 // PullRequestThread is one review thread with its stored comments, oldest
 // first.
 type PullRequestThread struct {
 	ID       string                    `json:"id"`
 	Path     string                    `json:"path,omitempty"`
 	Line     int                       `json:"line,omitempty"`
+	Side     string                    `json:"side,omitempty"`
 	Resolved bool                      `json:"resolved"`
 	Comments []PullRequestCommentEntry `json:"comments"`
 }
@@ -272,4 +293,22 @@ type AOPullRequestReviewState struct {
 	StaleTargetSHA string        `json:"staleTargetSha,omitempty"`
 	LatestRun      *AOReviewRun  `json:"latestRun,omitempty"`
 	PreviousRun    *AOReviewRun  `json:"previousRun,omitempty"`
+}
+
+// IsActionableReviewComment reports whether a review comment should block
+// ready-to-merge state and be surfaced to the agent. Human comments are always
+// actionable; bot comments need a concrete file and line anchor so status
+// chatter does not become a merge blocker. Local and Cloud both apply it.
+func IsActionableReviewComment(resolved, isBot bool, file string, line int) bool {
+	if resolved {
+		return false
+	}
+	return !isBot || (strings.TrimSpace(file) != "" && line > 0)
+}
+
+// IsActionableReview reports whether a submitted review should be surfaced to
+// the agent. A changes-requested review is actionable whoever wrote it, a
+// review bot included. Local and Cloud both apply it.
+func IsActionableReview(state ReviewDecision) bool {
+	return state == ReviewChangesRequest
 }

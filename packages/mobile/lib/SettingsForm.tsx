@@ -235,8 +235,20 @@ export function SettingsLinkRow({ icon, label, value, onPress, testID }: Setting
 	);
 }
 
-export function SettingsValueRow({ icon, label, value, tone, loading = false, testID }: SettingsValueRowProps) {
+export function SettingsValueRow({ icon, label, value, tone, loading = false, wraps = false, testID }: SettingsValueRowProps) {
 	const t = useTheme();
+	// Laid out as a meter row is, so the label lines up with the list-item rows.
+	if (wraps && value && !loading) {
+		return (
+			<HStack alignment="top" spacing={12} testID={testID} modifiers={[...rowModifiers(t), accessibilityElement("combine")]}>
+				<RowIcon icon={icon} />
+				<VStack alignment="leading" spacing={space.xs}>
+					<Text modifiers={[foregroundStyle(t.textPrimary)]}>{label}</Text>
+					<Text modifiers={[appFont("subheadline"), foregroundStyle(settingsToneColor(t, tone))]}>{value}</Text>
+				</VStack>
+			</HStack>
+		);
+	}
 	return (
 		<LabeledContent label={<RowLabel icon={icon} label={label} />} testID={testID} modifiers={rowModifiers(t)}>
 			{loading ? <ProgressView /> : value ? <ValueText value={value} color={settingsToneColor(t, tone)} /> : null}
@@ -267,16 +279,27 @@ export function SettingsButtonRow({ icon, label, value, tone, destructive = fals
 	);
 }
 
-/** The signed-in account: photo or initials, the name, and the email under it. */
-export function SettingsAccountRow({ name, email, avatar, loading = false, testID }: SettingsAccountRowProps) {
+/**
+ * The signed-in account: photo or initials, the name, and the email under it.
+ * A session that needs attention says so in place of the email, and with an
+ * action the whole row is its button (Sign in, named at the end in the tint).
+ */
+export function SettingsAccountRow({ name, email, avatar, status, action, onPress, loading = false, testID }: SettingsAccountRowProps) {
 	const t = useTheme();
+	const supporting = status
+		? <Text modifiers={[appFont("subheadline"), foregroundStyle(settingsToneColor(t, status.tone)), lineLimit(1)]}>{status.label}</Text>
+		: email ? <Text modifiers={[appFont("subheadline"), foregroundStyle(t.textSecondary), lineLimit(1)]}>{email}</Text> : undefined;
+	const trailing = loading
+		? <ProgressView />
+		: action ? <Text modifiers={[font({ textStyle: "body", weight: "semibold" }), foregroundStyle(t.accent), lineLimit(1)]}>{action}</Text> : undefined;
 	return (
 		<ListItem
 			testID={testID}
 			modifiers={rowModifiers(t)}
 			leading={<RNHostView matchContents>{avatar}</RNHostView>}
-			supportingText={email ? <Text modifiers={[appFont("subheadline"), foregroundStyle(t.textSecondary), lineLimit(1)]}>{email}</Text> : undefined}
-			trailing={loading ? <ProgressView /> : undefined}
+			supportingText={supporting}
+			trailing={trailing}
+			onPress={onPress && !loading ? onPress : undefined}
 		>
 			<Text modifiers={[foregroundStyle(t.textPrimary), lineLimit(1)]}>{name}</Text>
 		</ListItem>
@@ -367,10 +390,10 @@ export function SettingsPickerRow<T extends string>({ icon, label, options, sele
  * of our own rather than an inline Picker: its checkmark is the system accent
  * and follows neither the picker's tint nor the section's, so it stayed blue.
  */
-export function SettingsChoiceSection<T extends string>({ options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
+export function SettingsChoiceSection<T extends string>({ title, options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
 	const t = useTheme();
 	return (
-		<SettingsSection footer={footer} testID={testID}>
+		<SettingsSection title={title} footer={footer} testID={testID}>
 			{options.map((option) => {
 				const selected = option.value === selectedValue;
 				return (

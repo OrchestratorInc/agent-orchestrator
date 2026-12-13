@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { claudeModelName, cloudCatalogOffers, cloudModelVerdict } from "./cloud-model-catalog";
 
