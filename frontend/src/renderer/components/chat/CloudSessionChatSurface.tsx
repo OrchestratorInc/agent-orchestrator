@@ -580,6 +580,7 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // How long the stream gathers events before the chat redraws: one frame's
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
+const STALE_CONNECTED_EDIT_MS = 15_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -2489,14 +2490,26 @@ export function CloudSessionChatSurface({
 	}, [session.id]);
 	// Typing (not opening) wakes a paused session, once per pause: a pause is the session plus its latest worker connection.
 	const pauseKey = `${session.id}:${cloud?.workerEpoch ?? ""}`;
+	const connectedEditRef = useRef<{ sessionId: string; text: string; at: number } | undefined>(undefined);
 	const preWake = useCallback((text: string) => {
-		if (!cloud || !ready || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === pauseKey) return;
+		if (!cloud || !ready || text.trim() === "" || liveRef.current.terminated || preWokeRef.current === pauseKey) return;
+		if (liveRef.current.connected) {
+			connectedEditRef.current = { sessionId: session.id, text, at: Date.now() };
+			return;
+		}
 		preWokeRef.current = pauseKey;
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
 			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
 		});
 	}, [client, cloud, pauseKey, ready, session.id]);
+	// The list can call a worker connected for a few seconds after a pause: an edit made then still pre-wakes once it settles.
+	useEffect(() => {
+		if (workerConnected) return;
+		const edit = connectedEditRef.current;
+		connectedEditRef.current = undefined;
+		if (edit?.sessionId === session.id && Date.now() - edit.at < STALE_CONNECTED_EDIT_MS) preWake(edit.text);
+	}, [preWake, session.id, workerConnected]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
