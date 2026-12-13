@@ -71,11 +71,48 @@ var ReviewerDisallowedTools = []string{
 const reviewerSubmitJSONLiteral = `'[^']*(?:(?:'\\''|'"'"')[^']*)*'`
 
 // Both transports accept only the same two downstream commands.
-const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
+const reviewerSubmitCommand = `(?:rtk )?(?:` + ports.ReviewPostCommandPattern +
 	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + `)`
 
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
+
+// reviewerReadOperand is a plain word or a single-quoted literal.
+const reviewerReadOperand = `(?:[A-Za-z0-9_@%+=:,./~^-]+|'[^'\n]*')`
+
+// reviewerRTKReadCommand matches the read-only commands RTK (a user-level
+// PreToolUse hook that compacts output) rewrites to `rtk <command>` before the
+// permission check sees them (#10685). Claude Code's own read-only check does
+// not recognise the `rtk` prefix, so the request reaches the PermissionRequest
+// hook, which would otherwise deny the diff reads the review task requires.
+// Operands are a conservative charset or a single-quoted literal, so no shell
+// metacharacter, substitution, redirect or chaining can pass.
+var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
+	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadOperand + `)*` +
+	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./?=&%:@^~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadOperand + `))*` +
+	`)$`)
+
+// ReviewerReadCommandAllowed reports whether command is an RTK-rewritten
+// read-only git/gh command. Any word starting with -o or --o is refused: git's
+// --output (and its abbreviations) writes a file.
+func ReviewerReadCommandAllowed(command string) bool {
+	command = strings.TrimSpace(command)
+	if !reviewerRTKReadCommand.MatchString(command) {
+		return false
+	}
+	for _, tok := range strings.Fields(command) {
+		if strings.HasPrefix(tok, "--o") || strings.HasPrefix(tok, "-o") {
+			return false
+		}
+	}
+	return true
+}
+
+// ReviewerCommandAllowed admits what a headless reviewer may run when Claude
+// Code asks: the exact submit shapes and RTK-rewritten read commands.
+func ReviewerCommandAllowed(command, workerSessionID string) bool {
+	return ReviewerReadCommandAllowed(command) || ReviewerSubmitCommandAllowed(command, workerSessionID)
+}
 
 // ReviewerSubmitCommandAllowed validates the whole shell command for both a
 // reviewer pane and Chat. A missing worker id indicates a broken launch.
