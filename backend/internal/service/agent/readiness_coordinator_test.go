@@ -1982,6 +1982,24 @@ func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
 		if auth = verify(ports.AgentAuthStatusUnknown, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.Freshness != domain.AgentReadinessFresh {
 			t.Fatalf("verification retained a signed-out login: %+v", auth)
 		}
+		config := filepath.Join(t.TempDir(), "config")
+		t.Setenv("OPENCODE_CONFIG", config)
+		if err := os.Mkdir(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		if err := os.Remove(config); err != nil {
+			t.Fatal(err)
+		}
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.CheckedAt != nil || auth.State != domain.AgentAuthenticationUnknown {
+			t.Errorf("timeout retained a login without a verified config: %+v", auth)
+		}
+		c.storeFingerprint = func(context.Context) string { return "" }
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		c.storeFingerprint = opencodev2.AuthStoreFingerprint
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.CheckedAt != nil || auth.State != domain.AgentAuthenticationUnknown {
+			t.Errorf("timeout retained a login without a verified store: %+v", auth)
+		}
 	})
 }
 
@@ -2294,4 +2312,49 @@ func TestOpenCodeV2VerifyAfterBackgroundRetry(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestOpenCodeV2VerifyFollowsChangedInputs(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		const id = "opencode-v2"
+		old, current := make(chan struct{}), make(chan struct{})
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load() == 1 {
+				<-old
+				return ports.AgentAuthStatusUnknown, nil
+			}
+			<-current
+			return ports.AgentAuthStatusAuthorized, nil
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness(id, "OpenCode 2", a)})
+		svc.readiness.ctx = t.Context()
+		var wait sync.WaitGroup
+		for range 2 {
+			wait.Go(func() {
+				verified, err := svc.Probe(t.Context(), id)
+				if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized {
+					t.Errorf("verification of replacement = %+v, %v", verified, err)
+				}
+			})
+			synctest.Wait()
+		}
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+		wait.Go(func() {
+			got, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeDisplay)
+			if err != nil || got.Authentication.State != domain.AgentAuthenticationAuthorized {
+				t.Errorf("replacement display = %+v, %v", got, err)
+			}
+		})
+		synctest.Wait()
+		close(old)
+		synctest.Wait()
+		close(current)
+		wait.Wait()
+		if a.authCalls.Load() != 2 {
+			t.Fatalf("got %d probes, want one per config", a.authCalls.Load())
+		}
+	})
 }
