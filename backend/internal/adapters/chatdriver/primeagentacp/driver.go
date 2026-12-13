@@ -22,6 +22,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessPrimeAgent,
 		Configure:        launch,
+		VersionProbe:     versionProbe,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)
 }

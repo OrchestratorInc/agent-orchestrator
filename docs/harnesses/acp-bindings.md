@@ -151,6 +151,10 @@ one advertises `loadSession`.
 | Prime Agent | 0.10.8 | `prime-agent --mode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt` |
 | OpenHands | 1.14.0 | `openhands acp [--override-with-envs] [--llm-approve\|--always-approve]`, a selected model as `LLM_MODEL` | fixed at launch, mirroring the TUI | first-prompt preamble |
 
+Prime Agent needs 0.10.8 or newer: older builds (0.10.2 was checked) do not
+advertise `session/load`, so the driver checks `prime-agent --version` before
+launch instead of starting a Chat that cannot resume after a restart.
+
 fx refuses `initialize` until `fx login` (or `AI_GATEWAY_API_KEY`) is set; AO
 surfaces that as an auth failure. Stakpak's `session/load` neither reloads nor replays
 stored messages, so restoring a Stakpak Chat whose process has exited fails with
@@ -181,7 +185,7 @@ shims. Each CLI reads it from stdin, except Aider (`--message-file`) and memcode
 
 | Harness | Per-turn command (prompt on stdin) | Continuation | Output |
 | --- | --- | --- | --- |
-| Amp | `amp --stream-json -x` | `amp threads continue <thread>` | Claude-compatible stream-json |
+| Amp | `amp --stream-json --no-archive-after-execute -x` (`-x` otherwise archives the thread, which then cannot be continued) | `amp threads continue <thread>` | Claude-compatible stream-json |
 | Crush | `crush run --quiet --data-dir <private>` | `--continue` in the private data dir | text |
 | Continue | `cn -p --silent` | `--fork=<session>` | text (`--format json` would make the model answer in JSON) |
 | Aider | `aider --message-file <file> --no-gitignore` with a private chat-history file | `--restore-chat-history` | the reply this turn appended to the history file |

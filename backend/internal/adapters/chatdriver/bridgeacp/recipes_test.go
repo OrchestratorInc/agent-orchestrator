@@ -26,9 +26,9 @@ func TestRecipeArgv(t *testing.T) {
 		turn    Turn
 		want    []string
 	}{
-		{domain.HarnessAmp, Turn{Prompt: "hi"}, []string{"--no-notifications", "--no-ide", "--stream-json", "-x"}},
+		{domain.HarnessAmp, Turn{Prompt: "hi"}, []string{"--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "-x"}},
 		{domain.HarnessAmp, Turn{Prompt: "hi", NativeID: "T-1", Mode: ports.PermissionModeBypassPermissions, Model: "m"},
-			[]string{"threads", "continue", "T-1", "--no-notifications", "--no-ide", "--stream-json", "--dangerously-allow-all", "--model", "m", "-x"}},
+			[]string{"threads", "continue", "T-1", "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "--dangerously-allow-all", "--model", "m", "-x"}},
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state},
 			[]string{"run", "--quiet", "--cwd", "/w", "--data-dir", filepath.Join(state, "crush")}},
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state, NativeID: "x", Mode: ports.PermissionModeBypassPermissions},

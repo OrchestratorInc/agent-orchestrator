@@ -125,8 +125,8 @@ func TestBridgeStreamsContinuesAndRestoresAConversation(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(argv)), "\n--turn--\n")
 	if len(lines) != 2 ||
-		lines[0] != "--no-notifications --no-ide --stream-json --dangerously-allow-all -x <<first" ||
-		lines[1] != "threads continue T-thread --no-notifications --no-ide --stream-json --dangerously-allow-all -x <<second" {
+		lines[0] != "--no-notifications --no-ide --stream-json --no-archive-after-execute --dangerously-allow-all -x <<first" ||
+		lines[1] != "threads continue T-thread --no-notifications --no-ide --stream-json --no-archive-after-execute --dangerously-allow-all -x <<second" {
 		t.Fatalf("provider argv = %q", lines)
 	}
 
@@ -144,7 +144,7 @@ func TestBridgeStreamsContinuesAndRestoresAConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv, _ = os.ReadFile(argvLog)
-	if !strings.Contains(string(argv), "threads continue T-thread --no-notifications --no-ide --stream-json -x <<third") {
+	if !strings.Contains(string(argv), "threads continue T-thread --no-notifications --no-ide --stream-json --no-archive-after-execute -x <<third") {
 		t.Fatalf("restored turn did not continue the thread in the launch mode: %q", argv)
 	}
 }

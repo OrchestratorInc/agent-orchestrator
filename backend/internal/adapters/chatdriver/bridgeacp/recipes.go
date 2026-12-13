@@ -113,7 +113,9 @@ var ampRecipe = Recipe{
 		if t.NativeID != "" {
 			args = append(args, "threads", "continue", t.NativeID)
 		}
-		args = append(args, "--no-notifications", "--no-ide", "--stream-json")
+		// `-x` archives the thread it ran on, and an archived thread cannot be
+		// continued, so every turn keeps it unarchived for the next one.
+		args = append(args, "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute")
 		if autonomous(t.Mode) {
 			args = append(args, "--dangerously-allow-all")
 		}
