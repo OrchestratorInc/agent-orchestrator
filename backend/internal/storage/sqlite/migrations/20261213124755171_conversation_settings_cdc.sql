@@ -1,14 +1,4 @@
--- A chat's turn settings (model, effort, approval mode, OpenCode mode,
--- auto-compact window) and the agent's own options (its permission modes, a
--- model it picked itself) changed without a change_log row, so a phone or a
--- desktop with the chat open never heard of a change made elsewhere: the
--- desktop polled the options every few seconds and the phone not at all.
---
--- The agent's options live in the driver's memory, not in a table. The
--- controller bumps config_options_revision whenever the agent reports a new
--- set or one is set through the API, so this trigger can announce them too.
--- The payload's turnSettings flag tells a client to read the chat's settings
--- and options again rather than only its transcript.
+-- The agent's options live in driver memory; config_options_revision lets this trigger announce them.
 
 -- +goose Up
 -- +goose StatementBegin

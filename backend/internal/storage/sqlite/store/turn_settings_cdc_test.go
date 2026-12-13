@@ -8,9 +8,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// A chat's settings and the agent's own options changed with no change_log
-// row, so a phone or desktop with the chat open never heard of a change made
-// elsewhere. Each now announces itself, flagged for the turn settings.
 func TestTurnSettingsAndConfigOptionsChangesReachTheChangeLog(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
@@ -59,21 +56,18 @@ func TestTurnSettingsAndConfigOptionsChangesReachTheChangeLog(t *testing.T) {
 	if got := flagged(); len(got) != 1 || got[0]["conversationId"] != conversation.ID || got[0]["sessionId"] != string(session.ID) {
 		t.Fatalf("a settings change logged %v, want one turnSettings event for the conversation", got)
 	}
-	// The same settings saved again change nothing and announce nothing.
 	if err := s.SetConversationSettings(ctx, conversation.ID, settings, rec.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if got := flagged(); len(got) != 0 {
 		t.Fatalf("unchanged settings logged %v, want nothing", got)
 	}
-	// The agent's own options live in memory: noting a change announces it.
 	if err := s.NoteConfigOptionsChanged(ctx, conversation.ID, rec.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if got := flagged(); len(got) != 1 || got[0]["conversationId"] != conversation.ID {
 		t.Fatalf("an options change logged %v, want one turnSettings event", got)
 	}
-	// A reviewer's chat has no session of its own: it is announced for its review.
 	review := domain.Review{ID: "sync-review", SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}
 	if err := s.UpsertReview(ctx, review); err != nil {
 		t.Fatal(err)

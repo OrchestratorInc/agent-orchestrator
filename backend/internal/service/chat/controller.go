@@ -4799,8 +4799,7 @@ func (c *Controller) applyThreadState(
 	return c.store.RecordThreadState(ctx, c.conversation.ID, state)
 }
 
-// NoteConfigOptionsChanged tells clients with the chat open that the agent's
-// own options changed, so they read them again (see the store's method).
+// NoteConfigOptionsChanged tells clients with the chat open to reread the agent's options.
 func (c *Controller) NoteConfigOptionsChanged(ctx context.Context, now time.Time) error {
 	return c.store.NoteConfigOptionsChanged(ctx, c.conversation.ID, now)
 }

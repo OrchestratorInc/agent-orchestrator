@@ -76,7 +76,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
-			// Chats whose settings or agent options changed (turnSettings): their options too.
 			const pendingTurnSettingsSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
@@ -305,7 +304,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
-									// The agent's options are not in the chat's page: read them again too.
 									if (payload.turnSettings === true && readConversationConfigOptionsNow(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
@@ -411,8 +409,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						refreshLocalChat(sessionId);
 					}
 					pendingConversationSessions.clear();
-					// The agent's options are not in the chat's page: read them again too.
-					// While a pick is being saved, once the save settles.
 					for (const sessionId of pendingTurnSettingsSessions) {
 						if (readConversationConfigOptionsNow(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
 					}

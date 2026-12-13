@@ -1090,9 +1090,6 @@ describe("createEventTransport", () => {
 });
 
 
-// A daemon announces a change to a chat's settings or its agent's options
-// (turnSettings). The options are not in the chat's page, so they are read
-// again too, rather than at the next poll.
 describe("turn settings changed elsewhere", () => {
 	it("reads the open chat's agent options again, and only when flagged", async () => {
 		const client = fakeQueryClient();
