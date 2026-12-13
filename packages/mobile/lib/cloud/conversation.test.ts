@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
+import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { groupConversationByTurn } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import type { CloudClientEvent, CloudSession } from "./types";
@@ -373,5 +374,22 @@ describe("prompt authors in a shared session", () => {
 		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
 		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
 		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+	});
+});
+
+// Fast mode is the model menu's own row on Cloud, as in a local chat: one
+// switch, showing the saved choice, and none on a model without it.
+describe("a cloud chat's Fast mode row", () => {
+	const models = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const fastRows = (settings: { model?: string; fastMode?: boolean }) =>
+		turnSettingsRows(cloudConversationSnapshot(session(), [], { settings }), models, []).filter((row) => turnSettingTopic(row) === "fast");
+
+	it("shows one switch with the saved choice", () => {
+		expect(fastRows({ model: "opus", fastMode: true })).toEqual([expect.objectContaining({ kind: "boolean", enabled: true })]);
+		expect(fastRows({ model: "opus" })).toEqual([expect.objectContaining({ kind: "boolean", enabled: false })]);
+		expect(fastRows({ model: "haiku" })).toEqual([]);
 	});
 });

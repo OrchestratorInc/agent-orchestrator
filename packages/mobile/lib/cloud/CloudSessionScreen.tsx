@@ -102,7 +102,6 @@ const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
 
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
 const PLAN_OPTION_ID = "plan";
-const FAST_OPTION_ID = "fast";
 
 /**
  * An Orchestrator Cloud session, drawn with the local chat's own parts: the
@@ -480,35 +479,21 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
-	// The worker's Plan mode and the model's Fast mode (Claude Code), as switches among the composer's settings.
+	// The worker's Plan mode (Claude Code), as a switch among the composer's
+	// settings. Fast mode is the model menu's own row (turnSettingsRows).
 	const planOn = Boolean(conversation.settings.plan);
-	const fastOn = Boolean(conversation.settings.fastMode);
-	const configOptions = useMemo<ChatConfigOption[] | undefined>(() => {
-		const options: ChatConfigOption[] = [
-			...(conversation.fastAvailable ? [{
-				id: FAST_OPTION_ID,
-				name: "Fast mode",
-				description: "Faster responses on supported models",
-				type: "boolean" as const,
-				currentBoolean: fastOn,
-				choices: [],
-			}] : []),
-			...(conversation.planAvailable ? [{
-				id: PLAN_OPTION_ID,
-				name: "Plan mode",
-				description: "The agent plans first and changes nothing",
-				type: "boolean" as const,
-				currentBoolean: planOn,
-				choices: [],
-			}] : []),
-		];
-		return options.length ? options : undefined;
-	}, [conversation.fastAvailable, conversation.planAvailable, fastOn, planOn]);
+	const configOptions = useMemo<ChatConfigOption[] | undefined>(() => conversation.planAvailable ? [{
+		id: PLAN_OPTION_ID,
+		name: "Plan mode",
+		description: "The agent plans first and changes nothing",
+		type: "boolean" as const,
+		currentBoolean: planOn,
+		choices: [],
+	}] : undefined, [conversation.planAvailable, planOn]);
 	const { chooseSettings, settings } = conversation;
 	const chooseOption = useCallback(async (id: string, value: { value: string } | { enabled: boolean }) => {
 		if (!("enabled" in value)) return configOptions ?? [];
 		if (id === PLAN_OPTION_ID) await chooseSettings({ ...settings, plan: value.enabled });
-		if (id === FAST_OPTION_ID) await chooseSettings({ ...settings, fastMode: value.enabled || undefined });
 		return (configOptions ?? []).map((option) => option.id === id ? { ...option, currentBoolean: value.enabled } : option);
 	}, [chooseSettings, configOptions, settings]);
 	const chooseTurnSettings = useCallback((next: TurnSettings) => chooseSettings({ ...settings, ...next }), [chooseSettings, settings]);

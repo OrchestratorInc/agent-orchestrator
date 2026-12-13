@@ -34,11 +34,6 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 	return models.map((model) => model === target ? { ...model, defaultEffort: effort } : model);
 }
 
-/** Whether the model a turn on `settings` runs has a faster tier (Claude Code's Fast mode). */
-export function cloudTurnOffersFast(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): boolean {
-	return Boolean(listedModel(models, settings.model ?? cloudSessionModel(session))?.supportsFast);
-}
-
 /**
  * The model, effort and Fast mode a cloud chat turn carries: the ones its composer
  * shows, as the desktop's chat sends. A turn without them runs whatever the

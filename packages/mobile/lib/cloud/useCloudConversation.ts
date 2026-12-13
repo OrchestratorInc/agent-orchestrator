@@ -12,7 +12,7 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./e
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
-import { cloudTurnOffersFast, cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -200,8 +200,6 @@ export type CloudConversation = {
 	live: CloudSessionLive | undefined;
 	/** Plan mode is offered by this worker (Claude Code). */
 	planAvailable: boolean;
-	/** The model the next turn runs offers Fast mode (Claude Code). */
-	fastAvailable: boolean;
 	sending: boolean;
 	stopping: boolean;
 	/**
@@ -632,7 +630,7 @@ export function useCloudConversation(input: {
 	const conversation = useMemo(() => {
 		if (!session || !eventsLoaded) return null;
 		return cloudConversationSnapshot(session, events, {
-			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
+			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode, approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
 		});
@@ -823,7 +821,6 @@ export function useCloudConversation(input: {
 		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
-		fastAvailable: harness === "claude-code" && session !== null && cloudTurnOffersFast(models, session, settings),
 		sending,
 		stopping,
 		send,
