@@ -2977,6 +2977,18 @@ func TestTaskRouteDefaultsToTheLatestTaskTurn(t *testing.T) {
 	if err != nil || got.TaskID != "repo-orch:t1" || got.Status != taskStatusRunning || !strings.Contains(got.Reason, "answering its workers' reports") {
 		t.Fatalf("latest = %+v, %v", got, err)
 	}
+	var conv taskConversation
+	if err := json.Unmarshal([]byte(`{"turns":[{"id":"t1","state":"running"},{"id":"tQ","state":"queued"},{"id":"tD","state":"queued"}],
+		"messages":[{"turnId":"t1","role":"user"},{"turnId":"tQ","role":"user"},{"turnId":"tD","role":"user","clientMessageId":"report-batch:x"}]}`), &conv); err != nil {
+		t.Fatal(err)
+	}
+	if got := conv.latestTaskTurn(); got != "t1" {
+		t.Fatalf("latest with a queued follow-up = %q, want the running t1", got)
+	}
+	conv.Turns[0].State = "completed"
+	if got := conv.latestTaskTurn(); got != "tQ" {
+		t.Fatalf("latest after t1 = %q, want tQ", got)
+	}
 }
 
 func TestTaskRouteRefusals(t *testing.T) {
@@ -3047,6 +3059,7 @@ func TestTaskWaitOnAnOldHostTriesTheRouteOnce(t *testing.T) {
 		}
 		return 200, `{"recordsDeliveredTurn":true,"reports":[{"sessionId":"repo-w1","deliveryState":"abandoned"}]}`
 	})
+	d.set(taskRouteKey, 404, `{"error":"not_found","code":"ROUTE_NOT_FOUND","message":"GET /api/v1/sessions/repo-orch/task has no handler"}`)
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done", "--json")
 	if got := taskJSON(t, out); err != nil || got.Status != taskStatusDone {
 		t.Fatalf("wait = %+v, %v", got, err)

@@ -88,6 +88,7 @@ func daemonTaskStatus(r *http.Request, root http.Handler, sessionID, turn string
 }
 
 func (conv *taskConversation) latestTaskTurn() string {
+	latest := ""
 	for i := len(conv.Turns) - 1; i >= 0; i-- {
 		reportOnly, asked := true, false
 		for _, msg := range conv.Messages {
@@ -96,11 +97,17 @@ func (conv *taskConversation) latestTaskTurn() string {
 				reportOnly = reportOnly && strings.HasPrefix(msg.ClientMessageID, reportDeliveryPrefix)
 			}
 		}
-		if !asked || !reportOnly {
+		if asked && reportOnly {
+			continue
+		}
+		if conv.Turns[i].State == "running" {
 			return conv.Turns[i].ID
 		}
+		if latest == "" {
+			latest = conv.Turns[i].ID
+		}
 	}
-	return ""
+	return latest
 }
 
 func (c *commandContext) observeTaskRoute(ctx context.Context, id taskID) (taskObservation, bool) {
