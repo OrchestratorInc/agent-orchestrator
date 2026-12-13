@@ -906,6 +906,13 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 				o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
 				return dispatchIncomplete
 			}
+			// Details can arrive a poll after the change that moved the PR (a
+			// failed details read), carrying a conversation comment to relay.
+			if o.lifecycle != nil && !prepared.PR.Merged && !prepared.PR.Closed {
+				if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
+					o.logger.Warn("scm observer: lifecycle after PR details failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+				}
+			}
 		}
 		o.clearPendingLifecycle(local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
 		return dispatchUnchanged

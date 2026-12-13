@@ -1973,8 +1973,10 @@ func TestPoll_StoresDetailsReadForAnOtherwiseUnchangedPR(t *testing.T) {
 	if len(w.checks) != 0 || w.reviewMode != ports.ReviewWritePreserve {
 		t.Fatalf("details write touched checks/reviews: checks=%d mode=%v", len(w.checks), w.reviewMode)
 	}
-	if len(lc.observed) != 0 {
-		t.Fatalf("lifecycle notified %d times for a details-only write", len(lc.observed))
+	// Details read late can carry a conversation comment, so the lifecycle
+	// sees them once; its nudges dedupe anything it already sent.
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle notified %d times for a details-only write, want once", len(lc.observed))
 	}
 }
 
