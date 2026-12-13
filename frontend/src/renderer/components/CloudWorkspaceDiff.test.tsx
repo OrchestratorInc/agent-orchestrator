@@ -48,10 +48,12 @@ describe("Cloud workspace compatibility exports", () => {
 		act(() => { contentProps.mock.lastCall?.[0].onNeedsData(); contentProps.mock.lastCall?.[0].onNeedsData(); });
 		expect(client.resumeSession).toHaveBeenCalledTimes(1);
 		expect(client.resumeSession).toHaveBeenCalledWith("org-1", "session-1");
-		expect(await screen.findByText("Could not wake")).toBeInTheDocument();
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not wake");
+		expect(screen.getByText("cloud content")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(client.resumeSession).toHaveBeenCalledTimes(2);
-		await waitFor(() => expect(screen.getByText("cloud content")).toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(screen.getByText("cloud content")).toBeInTheDocument();
 	});
 
 	it("drops a refused file wake once the session wakes another way", async () => {
