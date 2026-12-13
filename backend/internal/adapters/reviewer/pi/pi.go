@@ -218,9 +218,12 @@ func seedHostConfig(configRoot string) error {
 		return err
 	}
 	for _, name := range []string{"auth.json", "models.json"} {
-		data, err := os.ReadFile(filepath.Join(hostDir, name))
-		if err != nil {
+		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
+		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		if err := hookutil.AtomicWriteFile(filepath.Join(dstDir, name), data, 0o600); err != nil {
 			return err
@@ -232,17 +235,21 @@ func seedHostConfig(configRoot string) error {
 // seedDefaultModel carries only defaultProvider/defaultModel from the host
 // settings.json so the reviewer starts on the user's usual model.
 func seedDefaultModel(hostDir, dstDir string) error {
-	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json"))
-	if err != nil {
+	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
 	var host map[string]any
-	if json.Unmarshal(raw, &host) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &host); err != nil {
+		// Malformed host settings must not block a review; skip the defaults.
+		return nil //nolint:nilerr // best-effort default model carry-over
 	}
 	dstPath := filepath.Join(dstDir, "settings.json")
 	dst := map[string]any{}
-	if existing, err := os.ReadFile(dstPath); err == nil {
+	if existing, err := os.ReadFile(dstPath); err == nil { //nolint:gosec // AO-owned reviewer home
 		_ = json.Unmarshal(existing, &dst)
 	}
 	changed := false
