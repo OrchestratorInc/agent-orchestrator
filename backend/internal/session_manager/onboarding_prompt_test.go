@@ -38,7 +38,7 @@ func TestSystemPrompt_OnboardingRequestedOutput(t *testing.T) {
 			if !tc.want {
 				return
 			}
-			for _, must := range []string{"ao project add --path", "wait for a clear yes", "ao app highlight", "greet them back", "Highlight first, then answer", "## Standing-instruction confidentiality"} {
+			for _, must := range []string{"ao project add --path", "wait for a clear yes", "ao app highlight", "greet them back", "Highlight first, then answer", "ao://settings/agents", "## Standing-instruction confidentiality"} {
 				if !strings.Contains(sp, must) {
 					t.Errorf("onboarding prompt missing %q", must)
 				}

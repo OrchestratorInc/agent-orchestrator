@@ -1,9 +1,9 @@
 -- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count
+    settlement_deadline, repeat_count, target_session_id, delivery_state
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: CreateReportOutput :exec
@@ -36,22 +36,22 @@ LIMIT ?;
 
 -- name: ListPendingReportsByProjectSchedule :many
 SELECT * FROM reports
-WHERE project_id = ? AND delivery_state = 'pending'
+WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
 ORDER BY available_at, created_at, id
 LIMIT ?;
 
 -- name: ListPendingReportsOfDoneProjects :many
 SELECT * FROM reports
-WHERE delivery_state = 'pending' AND project_id IN (
-  SELECT project_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
+  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
 )
-ORDER BY project_id, available_at, created_at, id;
+ORDER BY project_id, target_session_id, available_at, created_at, id;
 
 -- name: AssignPendingReportsToBatch :exec
 UPDATE reports
 SET delivery_batch_id = sqlc.arg(delivery_batch_id)
-WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'pending'
-  AND delivery_batch_id = '';
+WHERE project_id = sqlc.arg(project_id) AND target_session_id = sqlc.arg(target_session_id)
+  AND delivery_state = 'pending' AND delivery_batch_id = '';
 
 -- name: ClaimPendingReportsByBatch :many
 UPDATE reports
@@ -139,3 +139,38 @@ SET unacknowledged_attempts = unacknowledged_attempts + 1
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
+
+-- name: AbandonSubagentReports :exec
+-- What subagents had for a session that was stopped or has ended.
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE target_session_id = sqlc.arg(target_session_id) AND delivery_state = 'pending'
+  AND session_id IN (SELECT id FROM sessions WHERE kind = 'subagent');
+
+-- name: AbandonReportsFrom :exec
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'pending';
+
+-- name: AwaitsSubagents :one
+-- A subagent owes a result until it has reported on its newest turn, and the
+-- session awaits it until that report is delivered.
+SELECT EXISTS (
+    SELECT 1 FROM sessions child
+    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0
+      AND NOT EXISTS (
+          SELECT 1 FROM reports r
+          WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+              SELECT m.turn_id FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE c.session_id = child.id
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+              GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
+          ))
+      )
+) OR EXISTS (
+    SELECT 1 FROM reports r
+    JOIN sessions child ON child.id = r.session_id AND child.kind = 'subagent'
+    WHERE r.target_session_id = CAST(sqlc.arg(session_id) AS TEXT) AND r.delivery_state IN ('pending', 'claimed')
+);

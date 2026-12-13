@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpSessionLive } from "../../lib/cloud-cp/types";
 import { sharedComposerNoticeShows } from "./SharedComposerNotice";

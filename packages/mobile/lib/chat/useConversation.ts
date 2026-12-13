@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
+import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
 	cancelQueuedConversationTurn,
 	compactConversation,
@@ -49,6 +51,7 @@ import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
 const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
@@ -56,10 +59,28 @@ const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it w
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
 /** Waits before each automatic resend of a send whose connection dropped. */
 export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+/**
+ * How long a send whose connection dropped keeps going again by itself, from
+ * its first try: the desktop's SEND_ANSWER_TIMEOUT_MS, after which a send with
+ * no answer is treated as unanswered. Past it, the last delay repeats.
+ */
+export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
+
+/**
+ * How long after a read the machine did not answer, with the transcript shown,
+ * the conversation reads again by itself (see `refresh`).
+ */
+export const QUIET_READ_RETRY_MS = 10_000;
+/**
+ * How many unanswered reads in a row, while the board still hears the machine,
+ * before the chat reports the error: a page that times out every time (a large
+ * one over a slow tunnel) would otherwise leave the transcript stale unseen.
+ */
+export const QUIET_READ_FAILURES_BEFORE_ERROR = 3;
 
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
@@ -67,6 +88,20 @@ const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
 const NO_SKILLS: ChatSkill[] = [];
+// The read of a page saved on the phone that a chat's first render started,
+// for that chat's effect to take. One chat opens at a time.
+let startedSavedRead: { key: string; page: Promise<ConversationPage | null> } | undefined;
+
+function startSavedRead(key: string): void {
+	startedSavedRead = { key, page: loadSavedConversation(key) };
+}
+
+/** The read started for `key`, once; a later open reads the file again. */
+function savedRead(key: string): Promise<ConversationPage | null> {
+	const started = startedSavedRead;
+	startedSavedRead = undefined;
+	return started?.key === key ? started.page : loadSavedConversation(key);
+}
 
 export type PendingSend = {
 	id: string;
@@ -120,6 +155,12 @@ export type MobileConversation = {
 	loading: boolean;
 	loadingOlder: boolean;
 	error?: string;
+	/**
+	 * `error` is a read the machine did not answer, not one it refused: with no
+	 * transcript to show, the screen says the machine is being reached again
+	 * rather than that the conversation failed to load.
+	 */
+	errorUnreachable: boolean;
 	unavailable?: { code?: string; message: string };
 	models: ChatModel[];
 	configOptions: ChatConfigOption[];
@@ -187,6 +228,16 @@ export function useMobileConversation(
 		 * are refused as reconnecting.
 		 */
 		waitForConnection?: () => Promise<ServerConfig>;
+		/**
+		 * For a screen that shows the machine's own status (the session chat's
+		 * FreshnessLine): a read the machine does not answer, with the transcript
+		 * shown, raises no error and is read again by itself. `machineAnswering`
+		 * is the board's view; while it still hears the machine, a few such reads
+		 * in a row (QUIET_READ_FAILURES_BEFORE_ERROR) report the error after all,
+		 * since nothing else on screen would say the chat is stuck. Without this
+		 * option every failed read reports its error, as the reviewer chat needs.
+		 */
+		quietUnanswered?: { machineAnswering: boolean };
 	},
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
@@ -226,9 +277,16 @@ export function useMobileConversation(
 		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
 		[connection],
 	);
-	const [initialState] = useState(() => cacheKey
-		? cachedConversationState(conversationPageCache, cacheKey)
-		: { pages: [] as ConversationPage[], loading: true });
+	const [initialState] = useState(() => {
+		const cached = cacheKey
+			? cachedConversationState(conversationPageCache, cacheKey)
+			: { pages: [] as ConversationPage[], loading: true };
+		// Nothing in memory: the page saved on the phone is read from this first
+		// render on, not from the effect after the page's first commit, which on
+		// a launch that reopens a chat is the whole app's first render away.
+		if (cacheKey && !cached.pages.length) startSavedRead(cacheKey);
+		return cached;
+	});
 	const [pages, setPages] = useState<ConversationPage[]>(initialState.pages);
 	// The newest pages: `pages`, or ahead of it by streaming text published to
 	// `liveReplies` alone. Each read builds on these.
@@ -245,6 +303,14 @@ export function useMobileConversation(
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [error, setError] = useState<string>();
+	const [errorUnreachable, setErrorUnreachableState] = useState(false);
+	// Read outside a render (the saved page landing after a failed first read):
+	// kept in step with the state as it is set, not on the next render.
+	const errorUnreachableRef = useRef(false);
+	const setErrorUnreachable = useCallback((value: boolean) => {
+		errorUnreachableRef.current = value;
+		setErrorUnreachableState(value);
+	}, []);
 	const [unavailable, setUnavailable] = useState<{ code?: string; message: string }>();
 	// The remembered catalog of the agent this chat last ran, never another's: a
 	// chat that switched agents keeps the outgoing agent's catalog remembered.
@@ -282,6 +348,20 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// The read again after one the machine did not answer (see `refresh`).
+	const quietRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const quietFailures = useRef(0);
+	const quietRef = useRef(options?.quietUnanswered);
+	quietRef.current = options?.quietUnanswered;
+	// The newest `refresh`, for reads scheduled outside it.
+	const refreshRef = useRef<() => Promise<void>>(async () => {});
+	const scheduleQuietRetry = useCallback(() => {
+		if (quietRetryTimer.current) return;
+		quietRetryTimer.current = setTimeout(() => {
+			quietRetryTimer.current = null;
+			void refreshRef.current();
+		}, QUIET_READ_RETRY_MS);
+	}, []);
 	// When the last read started (monotonicNow); unset until the first, which is read at once.
 	const lastRefreshAt = useRef<number | null>(null);
 	// What showing a read costs (render, commit and layout), which paces the
@@ -295,6 +375,9 @@ export function useMobileConversation(
 	// The agent the chat runs, for a retried switch's send (see deliver).
 	const harnessRef = useRef(snapshot?.harness);
 	harnessRef.current = snapshot?.harness;
+	// Read by the event subscription, which must not resubscribe as it changes.
+	const controllerStateRef = useRef(snapshot?.controller.state);
+	controllerStateRef.current = snapshot?.controller.state;
 	const hasConversation = Boolean(snapshot);
 	// A new agent's catalog starts empty: the outgoing agent's models and
 	// options are never offered for it, even when its first load fails. Loads
@@ -363,19 +446,67 @@ export function useMobileConversation(
 						setPages((state) => state === old ? next : withLivePage(state, live));
 					}
 				}
+				if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
+				quietRetryTimer.current = null;
+				quietFailures.current = 0;
 				setSavedShown(false);
 				setUnavailable(undefined);
 				setError(undefined);
+				setErrorUnreachable(false);
 			} catch (cause) {
 				if (!mounted.current || !isCurrent()) return;
+				// A machine that did not answer is the connection's news, not the
+				// conversation's: on a screen that shows the machine's status
+				// (`quietUnanswered`), with the transcript on screen the read stays
+				// quiet and the next one brings it up to date, as the desktop does for
+				// a host that did not answer. A send waiting to go again says so in its
+				// own bubble. A first load still reports it: the offline states need it.
+				const unanswered = isUnreachableError(cause);
+				const quiet = quietRef.current;
+				// The saved page counts as shown from when it is read, before it renders.
+				const shown = newestPages.current.length > 0 || savedPage.current !== undefined;
+				if (quiet && unanswered && shown) {
+					// No banner offers Retry, and no event may follow (the agent's last
+					// reply), so the next read is not left to one: it comes by itself.
+					scheduleQuietRetry();
+					// The board has lost the machine too: its status line says so, and
+					// reads made then are not this chat's problem, so the count restarts.
+					if (!quiet.machineAnswering) {
+						quietFailures.current = 0;
+						// An error raised for unanswered reads the board could not explain
+						// is the status line's to show now. One the machine answered stays.
+						if (errorUnreachableRef.current) {
+							setError(undefined);
+							setErrorUnreachable(false);
+						}
+						return;
+					}
+					// The board still hears the machine, so its status line stays hidden:
+					// reads that keep failing are this chat's problem, and are said.
+					quietFailures.current += 1;
+					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return;
+				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
+				setErrorUnreachable(unanswered && !classified.permanent);
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
 				else setError(classified.message);
 			} finally {
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
 		});
-	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId]);
+	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
+	refreshRef.current = refresh;
+
+	// The board loses the machine after unanswered reads raised the error: its
+	// status line says so from then, so the error goes at once, not at the next
+	// read. With nothing shown it stays: the full-screen offline states need it.
+	const machineAnswering = options?.quietUnanswered?.machineAnswering;
+	useEffect(() => {
+		if (machineAnswering !== false || !errorUnreachableRef.current) return;
+		if (newestPages.current.length === 0 && savedPage.current === undefined) return;
+		setError(undefined);
+		setErrorUnreachable(false);
+	}, [machineAnswering, setErrorUnreachable]);
 
 	// A read that changed the pages is on screen once this runs: what it took
 	// from the read's answer to here paces the reads after it.
@@ -436,19 +567,29 @@ export function useMobileConversation(
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
+		// Another chat's saved page is not this one's.
+		savedPage.current = undefined;
 		// Nothing in memory (the app was closed since): the page saved on the phone
 		// shows, read-only, until the first read answers, which replaces it.
 		if (!cacheKey || cached.pages.length) return;
 		let active = true;
-		void loadSavedConversation(cacheKey).then((saved) => {
+		void savedRead(cacheKey).then((saved) => {
 			if (!active || !saved) return;
 			savedPage.current = saved;
 			setPages((current) => current.length ? current : [saved]);
 			setSavedShown(true);
 			setLoading(false);
+			// A first read the machine did not answer can fail before this lands:
+			// with the transcript now on screen it is quiet, as any later one is,
+			// and is read again by itself.
+			if (quietRef.current && errorUnreachableRef.current) {
+				setError(undefined);
+				setErrorUnreachable(false);
+				scheduleQuietRetry();
+			}
 		});
 		return () => { active = false; };
-	}, [cacheKey, liveReplies]);
+	}, [cacheKey, liveReplies, scheduleQuietRetry]);
 
 	// Asks the machine whenever a verified connection to it is (again) available.
 	useEffect(() => {
@@ -459,6 +600,11 @@ export function useMobileConversation(
 			refreshQueue.invalidate();
 			if (refreshTimer.current) clearTimeout(refreshTimer.current);
 			refreshTimer.current = null;
+			// It reads the chat and connection it was set for: another chat, or a
+			// new connection (which reads at once), does not take it over.
+			if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
+			quietRetryTimer.current = null;
+			quietFailures.current = 0;
 		};
 	}, [refresh, refreshQueue]);
 
@@ -476,7 +622,7 @@ export function useMobileConversation(
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
 			if (active && saved) setPendingSends((old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
-		}).catch((cause) => { if (active) setError(conversationActionError(cause)); });
+		}).catch((cause) => { if (active) { setError(conversationActionError(cause)); setErrorUnreachable(false); } });
 		return () => { active = false; };
 	}, [pendingKey, options?.reviewId]);
 
@@ -543,9 +689,19 @@ export function useMobileConversation(
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
 		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
-			if (event.payload?.conversationId) scheduleRefresh();
+			const payload = event.payload;
+			if (payload?.conversationId) scheduleRefresh();
+			// A starting chat learns it is up only from the session's own update
+			// (sessionUpdateRefreshesChat). A reviewer's chat is not the session's.
+			else if (
+				!options?.reviewId &&
+				event.type === "session_updated" &&
+				typeof payload?.interfaceTransitionId !== "string" &&
+				typeof payload?.shellTerminalHandleId !== "string" &&
+				sessionUpdateRefreshesChat(payload, controllerStateRef.current)
+			) scheduleRefresh();
 		});
-	}, [cfg, options?.eventSessionId, sessionId, scheduleRefresh, unavailable]);
+	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, unavailable]);
 
 	// Poll the conversation on paths where the event stream cannot deliver.
 	// Over a Cloudflare quick tunnel the subscription above never fires — the
@@ -555,7 +711,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		const every = conversationPollIntervalFor(cfg);
 		if (every === null || unavailable) return;
-		const timer = setInterval(() => scheduleRefresh(), every);
+		const timer = setInterval(() => { if (isAppActive()) scheduleRefresh(); }, every);
 		return () => clearInterval(timer);
 	}, [cfg, unavailable, scheduleRefresh]);
 
@@ -653,23 +809,45 @@ export function useMobileConversation(
 				// lost signal) goes again by itself, under the same id, over the newest
 				// route. The machine keeps one message per id, so one that did arrive is
 				// not sent twice. Only an answer from the machine, or a connection that
-				// stays gone, fails it. Leaving the chat ends it, even after coming back.
+				// stays gone past LOST_SEND_RESEND_WINDOW_MS, fails it. While the machine
+				// is known down, a reconnect that finds no route is one more lost try,
+				// not an answer: it used to end the send at the first one, seconds into
+				// an outage the message had already been delivered in. Leaving the chat
+				// ends it, even after coming back.
 				const visit = pendingVisit.current;
 				const here = () => mounted.current && pendingKeyRef.current === pendingKey && pendingVisit.current === visit;
-				for (let tries = 0; ; tries++) {
+				const firstTryAt = Date.now();
+				let tries = 0;
+				for (;;) {
 					const startedAt = Date.now();
+					let lost: unknown;
 					try {
 						await attempt(route);
 						break;
 					} catch (cause) {
-						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
 						// A long upload that ran out its time is not silently redone.
-						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						lost = cause;
+					}
+					// The next try, once there is a route for it.
+					for (;;) {
+						const delay = LOST_SEND_RESEND_DELAYS_MS[Math.min(tries++, LOST_SEND_RESEND_DELAYS_MS.length - 1)];
+						if (Date.now() + delay - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
 						await new Promise((resolve) => setTimeout(resolve, delay));
-						if (!here()) throw cause;
-						route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
-						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
-						if (!here()) throw cause;
+						if (!here()) throw lost;
+						try {
+							route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						} catch (cause) {
+							// Only "no route answered" waits on; an answer (another version,
+							// another machine selected) ends the send.
+							if (!(cause instanceof MachineUnreachableError)) throw cause;
+							if (!here()) throw lost;
+							continue;
+						}
+						// The wait for a route can outlast the chat, or the window: left
+						// meanwhile, or found too late, it is not sent.
+						if (!here() || Date.now() - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
+						break;
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
@@ -967,6 +1145,7 @@ export function useMobileConversation(
 		loading,
 		loadingOlder,
 		error,
+		errorUnreachable,
 		unavailable,
 		models,
 		configOptions,

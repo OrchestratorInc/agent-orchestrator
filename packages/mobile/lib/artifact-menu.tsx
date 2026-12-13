@@ -15,6 +15,7 @@ const LABELS: Record<ArtifactMenuAction, string> = {
 	open: "Open",
 	"share-link": "Share link",
 	"copy-link": "Copy link",
+	publish: "Publish",
 	ask: "Ask the agent",
 	copy: "Copy contents",
 	history: "Version history",
@@ -25,6 +26,7 @@ const GLYPHS: Record<ArtifactMenuAction, FeatherIconName> = {
 	open: "eye",
 	"share-link": "share",
 	"copy-link": "link",
+	publish: "globe",
 	ask: "message-square-plus",
 	copy: "copy",
 	history: "clock",
@@ -36,8 +38,13 @@ const AFTER_CLOSE_MS = 180;
 
 type OpenMenu = { artifact: SessionArtifact; actions: ArtifactMenuAction[]; run: (action: ArtifactMenuAction) => void };
 
+/** An action's words; a published file's link is managed rather than published. */
+function actionLabel(action: ArtifactMenuAction, artifact: SessionArtifact): string {
+	return action === "publish" && artifact.shareUrl ? "Manage link" : LABELS[action];
+}
+
 /**
- * Open, the public link, Copy, History and Delete for one session's artifacts, shared by the gallery's
+ * Open, the public link, Publish, Copy, History and Delete for one session's artifacts, shared by the gallery's
  * long-press menu and the viewer's header menu. iOS shows a native action
  * sheet. Android shows `menu`, an in-app list like the worker row's options:
  * an Android alert holds at most three buttons. A published file's menu shows
@@ -103,16 +110,17 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 		]);
 	}, [backend, onDeleted, refresh, sessionId]);
 
-	/** Opens the menu for `artifact`; Open runs `onOpen`, Ask the agent `onAsk`, Version history `onHistory`. */
-	const openMenu = useCallback((artifact: SessionArtifact, { inViewer = false, onOpen, onAsk, onHistory }: { inViewer?: boolean; onOpen?: () => void; onAsk?: () => void; onHistory?: () => void } = {}) => {
+	/** Opens the menu for `artifact`; Open runs `onOpen`, Publish `onPublish`, Ask the agent `onAsk`, Version history `onHistory`. */
+	const openMenu = useCallback((artifact: SessionArtifact, { inViewer = false, onOpen, onPublish, onAsk, onHistory }: { inViewer?: boolean; onOpen?: () => void; onPublish?: () => void; onAsk?: () => void; onHistory?: () => void } = {}) => {
 		// On Cloud only the session's creator may delete its files.
-		const actions = artifactMenuActions(artifact, { inViewer }).filter((action) => action !== "delete" || backend?.canChange !== false);
+		const actions = artifactMenuActions(artifact, { inViewer, canPublish: Boolean(onPublish) }).filter((action) => action !== "delete" || backend?.canChange !== false);
 		if (!actions.length) return;
 		haptics.select();
 		const run = (action: ArtifactMenuAction) => {
 			if (action === "open") onOpen?.();
 			else if (action === "share-link") { if (artifact.shareUrl) shareLink(artifact, artifact.shareUrl); }
 			else if (action === "copy-link") { if (artifact.shareUrl) void copyLink(artifact.shareUrl); }
+			else if (action === "publish") onPublish?.();
 			else if (action === "ask") onAsk?.();
 			else if (action === "copy") void copy(artifact);
 			else if (action === "history") onHistory?.();
@@ -124,7 +132,7 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 				{
 					title: artifact.name,
 					message: artifact.shareUrl,
-					options: [...actions.map((action) => LABELS[action]), "Cancel"],
+					options: [...actions.map((action) => actionLabel(action, artifact)), "Cancel"],
 					cancelButtonIndex: actions.length,
 					destructiveButtonIndex: destructiveButtonIndex >= 0 ? destructiveButtonIndex : undefined,
 				},
@@ -167,13 +175,13 @@ function ArtifactActionModal({ menu, onClose }: { menu: OpenMenu; onClose(): voi
 								<Pressable
 									key={action}
 									accessibilityRole="button"
-									accessibilityLabel={LABELS[action]}
+									accessibilityLabel={actionLabel(action, menu.artifact)}
 									onPress={() => choose(action)}
 									android_ripple={{ color: destructive ? t.tintRed : t.accentTint }}
 									style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 								>
 									<Feather name={GLYPHS[action]} size={18} color={destructive ? t.red : t.textSecondary} />
-									<Text style={[styles.rowText, destructive && styles.destructive]}>{LABELS[action]}</Text>
+									<Text style={[styles.rowText, destructive && styles.destructive]}>{actionLabel(action, menu.artifact)}</Text>
 								</Pressable>
 							);
 						})}

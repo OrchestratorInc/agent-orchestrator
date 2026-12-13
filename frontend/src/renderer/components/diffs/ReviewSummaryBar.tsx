@@ -44,7 +44,7 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 					className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground"
 					onClick={() => onListOpenChange(!listOpen)}
 				>
-					<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", listOpen && "rotate-90")} />
+					<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-150 motion-reduce:transition-none", listOpen && "rotate-90")} />
 					<span className="truncate tabular-nums">{t("files.reviewProgress", { viewed: done, total: files.length })}</span>
 				</Pressable>
 				<span aria-hidden="true" className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
@@ -68,11 +68,11 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 										<PRAvatar bot={first?.isBot} name={first?.author ?? ""} size="sm" />
 										<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 											<span className="flex min-w-0 items-center gap-1.5">
-												<span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">{threadLocation(entry.thread) || t("pr.comments.general")}</span>
+												<span className="min-w-0 truncate font-mono text-caption text-muted-foreground">{threadLocation(entry.thread) || t("pr.comments.general")}</span>
 												{!outside ? null : (
-													<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+													<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
 														{t("files.commentNotInView")}
-														<ExternalLink aria-hidden="true" className="size-3!" />
+														<ExternalLink aria-hidden="true" className="size-icon-xs!" />
 													</span>
 												)}
 											</span>
@@ -100,13 +100,13 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 									onCheckedChange={(checked) => onToggleViewed(file, checked === true)}
 								/>
 								<Pressable className={cn("flex h-full min-w-0 flex-1 items-center gap-1.5 focus-visible:underline", isViewed && "opacity-60")} onClick={() => onPickFile(file.path)} title={file.path}>
-									<WorkspaceEntryIcon className="size-icon-md shrink-0" kind="file" name={name} />
+									<WorkspaceEntryIcon className="size-icon-sm shrink-0" kind="file" name={name} />
 									<span className="flex min-w-0 items-baseline">
 										{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
 										<span className="max-w-full shrink-0 truncate text-foreground">{name}</span>
 									</span>
-									<span className={cn("shrink-0 text-2xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-									{open > 0 ? <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs tabular-nums text-muted-foreground"><MessageSquare aria-hidden="true" className="size-3" />{open}</span> : null}
+									<span className={cn("shrink-0 text-caption font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+									{open > 0 ? <span className="inline-flex shrink-0 items-center gap-0.5 text-caption tabular-nums text-muted-foreground"><MessageSquare aria-hidden="true" className="size-icon-xs" />{open}</span> : null}
 								</Pressable>
 								<span className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
 									<span className="text-success">+{file.additions}</span>

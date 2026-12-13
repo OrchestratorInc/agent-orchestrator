@@ -80,4 +80,45 @@ describe("requestDownscaledImage", () => {
 		answers[2]?.();
 		expect(await fourth).toMatchObject({ url: expect.stringMatching(/^blob:/) });
 	});
+
+	it("lets normal requests bypass queued low-priority jobs and promotes deduplicated ones", async () => {
+		const answers: Array<() => void> = [];
+		vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+			answers.push(() => resolve(new Response("png", { headers: { "content-type": "image/png" } })));
+		})));
+		const { requestDownscaledImage } = await import("./downscaled-image");
+		const first = requestDownscaledImage("http://x/1.png", "v1");
+		const second = requestDownscaledImage("http://x/2.png", "v1");
+		const lowController = new AbortController();
+		void requestDownscaledImage("http://x/dropped.png", "v1", lowController.signal, { priority: "low" });
+		const queuedLow = requestDownscaledImage("http://x/low.png", "v1", undefined, { priority: "low" });
+		const promotedLow = requestDownscaledImage("http://x/shared.png", "v1", lowController.signal, { priority: "low" });
+		const visible = requestDownscaledImage("http://x/visible.png", "v1");
+		const promotedVisible = requestDownscaledImage("http://x/shared.png", "v1");
+		expect(promotedVisible).toBe(promotedLow);
+		lowController.abort();
+		answers[0]?.();
+		await first;
+		answers[1]?.();
+		await second;
+		expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+			"http://x/1.png?v=v1",
+			"http://x/2.png?v=v1",
+			"http://x/shared.png?v=v1",
+			"http://x/visible.png?v=v1",
+		]);
+		answers[2]?.();
+		answers[3]?.();
+		expect(await promotedVisible).toMatchObject({ url: expect.stringMatching(/^blob:/) });
+		expect(await visible).toMatchObject({ url: expect.stringMatching(/^blob:/) });
+		answers[4]?.();
+		expect(await queuedLow).toMatchObject({ url: expect.stringMatching(/^blob:/) });
+		expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+			"http://x/1.png?v=v1",
+			"http://x/2.png?v=v1",
+			"http://x/shared.png?v=v1",
+			"http://x/visible.png?v=v1",
+			"http://x/low.png?v=v1",
+		]);
+	});
 });

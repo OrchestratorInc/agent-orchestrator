@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RecordSessionFork stores where a forked session came from.
@@ -25,7 +24,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(fork.ForkSessionID), string(fork.SourceSessionID), string(fork.RootSessionID), fork.SourceTurnID,
 		fork.SourceTitle, string(fork.ContextMode), fork.ForkNumber, fork.CreatedAt.UTC())
 	if err != nil {
-		return fmt.Errorf("record session fork %s: %w", fork.ForkSessionID, err)
+		return errors.Errorf("record session fork %s: %w", fork.ForkSessionID, err)
 	}
 	return nil
 }
@@ -39,7 +38,7 @@ func (s *Store) GetSessionFork(ctx context.Context, forkID domain.SessionID) (do
 		return domain.SessionFork{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionFork{}, false, fmt.Errorf("get session fork %s: %w", forkID, err)
+		return domain.SessionFork{}, false, errors.Errorf("get session fork %s: %w", forkID, err)
 	}
 	return fork, true, nil
 }
@@ -48,14 +47,14 @@ func (s *Store) GetSessionFork(ctx context.Context, forkID domain.SessionID) (do
 func (s *Store) ListSessionForks(ctx context.Context, sourceID domain.SessionID) ([]domain.SessionFork, error) {
 	rows, err := s.readDB.QueryContext(ctx, sessionForkSelect+` WHERE source_session_id = ? ORDER BY fork_number, created_at`, string(sourceID))
 	if err != nil {
-		return nil, fmt.Errorf("list session forks of %s: %w", sourceID, err)
+		return nil, errors.Errorf("list session forks of %s: %w", sourceID, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var forks []domain.SessionFork
 	for rows.Next() {
 		fork, err := scanSessionFork(rows)
 		if err != nil {
-			return nil, fmt.Errorf("list session forks of %s: %w", sourceID, err)
+			return nil, errors.Errorf("list session forks of %s: %w", sourceID, err)
 		}
 		forks = append(forks, fork)
 	}
@@ -68,7 +67,7 @@ func (s *Store) NextSessionForkNumber(ctx context.Context, rootID domain.Session
 	var highest int
 	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE(MAX(fork_number), 0) FROM session_forks WHERE root_session_id = ?`, string(rootID)).Scan(&highest)
 	if err != nil {
-		return 0, fmt.Errorf("next fork number of %s: %w", rootID, err)
+		return 0, errors.Errorf("next fork number of %s: %w", rootID, err)
 	}
 	return highest + 1, nil
 }
@@ -107,7 +106,7 @@ func (s *Store) RewriteConversationText(ctx context.Context, conversationID, fro
 		SET text = replace(text, ?, ?), revision = revision + 1
 		WHERE conversation_id = ? AND instr(text, ?) > 0`, from, to, conversationID, from)
 	if err != nil {
-		return 0, fmt.Errorf("rewrite conversation text: %w", err)
+		return 0, errors.Errorf("rewrite conversation text: %w", err)
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
@@ -146,11 +145,11 @@ func (s *Store) CopyForkMessageContent(ctx context.Context, sourceConversationID
 	}
 	source, err := load(sourceConversationID)
 	if err != nil {
-		return 0, fmt.Errorf("load original messages: %w", err)
+		return 0, errors.Errorf("load original messages: %w", err)
 	}
 	fork, err := load(forkConversationID)
 	if err != nil {
-		return 0, fmt.Errorf("load fork messages: %w", err)
+		return 0, errors.Errorf("load fork messages: %w", err)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -166,7 +165,7 @@ func (s *Store) CopyForkMessageContent(ctx context.Context, sourceConversationID
 				if _, err := s.writeDB.ExecContext(ctx, `UPDATE conversation_messages
 					SET text = ?, delivery_content_json = ?, revision = revision + 1 WHERE id = ?`,
 					source[i].text, source[i].content, m.id); err != nil {
-					return changed, fmt.Errorf("copy message content: %w", err)
+					return changed, errors.Errorf("copy message content: %w", err)
 				}
 				changed++
 			}
@@ -183,10 +182,10 @@ func (s *Store) SetConversationBranchHandoffNote(ctx context.Context, conversati
 	defer s.writeMu.Unlock()
 	res, err := s.writeDB.ExecContext(ctx, `UPDATE conversation_branches SET handoff_note = ? WHERE conversation_id = ? AND id = ?`, note, conversationID, branchID)
 	if err != nil {
-		return fmt.Errorf("set handoff note on branch %s: %w", branchID, err)
+		return errors.Errorf("set handoff note on branch %s: %w", branchID, err)
 	}
 	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return fmt.Errorf("set handoff note: branch %s not found", branchID)
+		return errors.Errorf("set handoff note: branch %s not found", branchID)
 	}
 	return nil
 }

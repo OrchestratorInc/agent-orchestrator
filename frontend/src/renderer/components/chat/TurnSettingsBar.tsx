@@ -111,7 +111,7 @@ export interface ApprovalModeLimits {
 }
 
 export const TRIGGER_CLASS = cn(
-	"h-7 gap-1 bg-transparent rounded-lg px-3 text-[length:var(--font-size-base)]! leading-4 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
+	"h-7 gap-1 bg-transparent rounded-lg px-3 text-control! leading-4 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
 	GHOST_PILL_CLASS,
 );
 export const CHAT_MENU_CLASS = "chat-settings-menu text-xs!";
@@ -212,7 +212,7 @@ export function TurnSettingsBar({
 	);
 	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
-		() => (harness === "agy" ? agyComposerOptions(configOptions ?? []) : configOptions ?? []).map((option) => isModelOption(option) ? {
+		() => (harness === "agy" ? agyComposerOptions(configOptions ?? [], settings.approvalMode) : configOptions ?? []).map((option) => isModelOption(option) ? {
 			...option,
 			// Claude Code can list one model twice (alias and start id); it shows once.
 			choices: dedupeChoicesByName(option.choices.map((choice) => providerQualifiedChoice(choice, harness ?? "")).map((choice) => ({
@@ -223,7 +223,7 @@ export function TurnSettingsBar({
 					: choice.description,
 			})), option.currentValue),
 		} : option),
-		[claudeLabels, configOptions, harness],
+		[claudeLabels, configOptions, harness, settings.approvalMode],
 	);
 	const selected = displayModels.find((model) => model.id === settings.model);
 	const fallback = settings.model ? undefined : displayModels.find((model) => model.default);
@@ -264,6 +264,10 @@ export function TurnSettingsBar({
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
+		if (harness === "agy" && onChange && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
+			pickApprovalMode(settings.approvalMode === "bypass-permissions" ? "bypass-permissions" : "auto");
+			return;
+		}
 		if (!onChangeConfigOption) return;
 		const providerId = harness === "agy" && optionId === AGY_MODEL_EFFORT
 			? configOptions?.find(isModelOption)?.id ?? "model"
@@ -546,7 +550,7 @@ export function TurnSettingsBar({
 							<Tooltip>
 								<TooltipTrigger asChild>
 									<p role="alert" tabIndex={0} className="ml-1 flex min-w-3.5 flex-1 cursor-default items-center gap-1.5 overflow-hidden text-xs text-destructive">
-										<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+										<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
 										<span className="min-w-0 truncate">{settingsProblem}</span>
 									</p>
 								</TooltipTrigger>
@@ -570,7 +574,7 @@ export function TurnSettingsBar({
 							>
 								{startsInNote ? (
 									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
-										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-3.5 shrink-0" />
+										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
@@ -658,7 +662,7 @@ export function TurnSettingsBar({
 								title="Plan mode is on. Click to turn it off"
 								className="rounded-lg"
 							>
-								<ListTodo aria-hidden="true" className="size-3.5 shrink-0" />
+								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
 							</Button>
 						) : null}
@@ -688,7 +692,23 @@ const AGY_MODEL_EFFORT = "ao-agy-model-effort";
 
 // Antigravity encodes reasoning levels in model IDs. Present the same model /
 // effort menu as Codex while sending only the original, advertised model IDs.
-function agyComposerOptions(options: ChatConfigOption[]): ChatConfigOption[] {
+// The daemon's Auto-approve choice for agy acp, which has no mode that never asks:
+// AO runs its auto tiers in accept-edits and approves the rest itself.
+const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
+
+// agy acp runs AO's auto tiers in accept-edits and reports the mode before them
+// until the next turn applies one, so show the session's own tier instead.
+function agyApprovalMode(option: ChatConfigOption, approvalMode: ApprovalMode | undefined): ChatConfigOption {
+	const aoTier = approvalMode === "auto" || approvalMode === "bypass-permissions";
+	const choices = option.choices;
+	const auto = choices.find((choice) => choice.permissionMode === "auto");
+	const reported = choices.find((choice) => choice.value === option.currentValue)?.permissionMode;
+	if (!aoTier || !auto || !reported || reported === "auto") return option;
+	const shown = { ...auto, permissionMode: approvalMode };
+	return { ...option, choices: choices.map((choice) => choice === auto ? shown : choice), currentValue: shown.value };
+}
+
+function agyComposerOptions(options: ChatConfigOption[], approvalMode?: ApprovalMode): ChatConfigOption[] {
 	const model = options.find(isModelOption);
 	const filtered = options.filter((option) =>
 		!isAgentOption(option) && (option.id === "mode" || (
@@ -704,7 +724,7 @@ function agyComposerOptions(options: ChatConfigOption[]): ChatConfigOption[] {
 			name: choice.permissionMode ? AGY_APPROVAL_COPY[choice.permissionMode].label
 				: choice.value === "default" ? "Ask for approval" : choice.name,
 		})),
-	} : option);
+	} : option).map((option) => option.id === "mode" ? agyApprovalMode(option, approvalMode) : option);
 	if (!model || options.some(isEffortOption)) return filtered;
 	const variants = model.choices.map((choice) => {
 		const match = /^(.*)-(minimal|low|medium|high|xhigh)$/i.exec(choice.value);
@@ -1305,7 +1325,7 @@ function ConfigModelChoices({
 							aria-expanded={otherOpen}
 						>
 							{t("settings.models.otherModels")}
-							<ChevronDown className={cn("ml-auto size-3 opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+							<ChevronDown className={cn("ml-auto size-icon-xs text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 						</OptionMenuItem>
 					) : null}
 				</>
@@ -1320,7 +1340,7 @@ function UnavailableLabel({ label, reason }: { label: string; reason?: string })
 	return (
 		<span className="block min-w-0">
 			<span className="block truncate">{label}</span>
-			<span className="block whitespace-normal text-micro text-muted-foreground">{reason}</span>
+			<span className="block whitespace-normal text-caption text-muted-foreground">{reason}</span>
 		</span>
 	);
 }
@@ -1454,16 +1474,16 @@ function PermissionRow({
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
-			<Icon aria-hidden="true" className={cn("size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+			<Icon aria-hidden="true" className={cn("size-icon-md shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning" : "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}
 			</span>
-			{active ? <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground" /> : null}
+			{active ? <Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
@@ -1486,10 +1506,10 @@ export function ComposerMenuRow({
 }) {
 	return (
 		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
-			{checked ? <Check aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-foreground" /> : null}
+			{checked ? <Check aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
@@ -1602,8 +1622,8 @@ function Picker({
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}
-					{alert ? <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-3.5 shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
+					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
+						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
 					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>

@@ -939,7 +939,32 @@ describe("useReconciledShareLinks", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["host-share-links"] });
 	});
 
-	it("asks for nothing while signed out", async () => {
+	it("takes a list reconciled under a minute ago as is when a surface mounts again", async () => {
+		mocks.baseUrl = "https://reconcile-fresh.test";
+		vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(true);
+		const list = vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const client = new QueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const first = renderHook(() => useReconciledShareLinks(), { wrapper });
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+		first.unmount();
+		// Opened again straight away (the + menu's artifacts, Cmd+K): no new read, no reload.
+		const second = renderHook(() => useReconciledShareLinks(), { wrapper });
+		expect(second.result.current.get("https://viewer.test/artifact/abc")).toBe("restricted");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(list).toHaveBeenCalledTimes(1);
+		expect(invalidate).toHaveBeenCalledTimes(3);
+		second.unmount();
+		// A minute later it reads and reconciles again.
+		const now = Date.now();
+		const later = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+		renderHook(() => useReconciledShareLinks(), { wrapper });
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		later.mockRestore();
+	});
+
+		it("asks for nothing while signed out", async () => {
 		mocks.baseUrl = "https://reconcile-signed-out.test";
 		mocks.status = "unauthenticated";
 		const available = vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(true);

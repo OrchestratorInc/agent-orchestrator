@@ -2,6 +2,7 @@ import type {
   CreatedServiceKey,
   CreateServiceKeyInput,
   ServiceKeyList,
+  SetServiceKeyComputersInput,
   AgentProfile,
   ClientEvent,
   ClientEventPage,
@@ -311,6 +312,12 @@ export class CloudClient {
   createServiceKey(orgId: string, input: CreateServiceKeyInput, options: RequestOptions = {}): Promise<CreatedServiceKey> {
     return this.request(this.orgPath(orgId, "/service-keys"), {
       method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  async setServiceKeyComputers(orgId: string, keyId: string, input: SetServiceKeyComputersInput, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}/computers`), {
+      method: "PUT", body: input, signal: options.signal,
     });
   }
 

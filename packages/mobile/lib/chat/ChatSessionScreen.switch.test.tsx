@@ -50,6 +50,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		refreshHost: vi.fn(async (_hostId: string) => {}),
+		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -82,6 +84,7 @@ vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
+vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
 vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
@@ -89,11 +92,12 @@ vi.mock("../store", () => ({
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
-		unreachable: false,
-		linkHealth: "ok",
+		unreachable: fixtures.link.unreachable,
+		linkHealth: fixtures.link.health,
 		projects: [],
 		sessions: [],
 		refresh: fixtures.refreshBoard,
+		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
 		kill: vi.fn(),
 	}),
@@ -188,7 +192,7 @@ vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: aw
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
-import { ChatSessionScreen } from "./ChatSessionScreen";
+import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -198,7 +202,9 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
+	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -627,5 +633,93 @@ describe("A send waiting for the machine's connection", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("Chat whose machine is down", () => {
+	// A machine that is off (a shut-down Mac mini) cannot be read: the chat keeps
+	// the saved transcript and says why it is not updating, as the board does.
+	it("shows the machine's status line over the transcript, and Retry checks the machine and reads the chat again", async () => {
+		await mount();
+		const [line] = find("FreshnessLine");
+		expect(line?.props.hostId).toBe("host-1");
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Chat never opened on this phone, whose machine does not answer", () => {
+	const unanswered = () => {
+		const shown = fixtures.conversation as unknown as Record<string, unknown>;
+		shown.snapshot = undefined;
+		shown.error = "Couldn't reach your machine. Make sure Orchestrator is running there, then try again.";
+		shown.errorUnreachable = true;
+	};
+	const emptyTitles = () => find("EmptyState").map((state) => state.props.title);
+
+	// The first read can time out before the app's own check of the machine
+	// does: until it does, the screen says the machine is being reached again,
+	// not that the chat failed to load.
+	it("says it is reconnecting while the app has not yet found the machine down", async () => {
+		unanswered();
+		await mount();
+		expect(emptyTitles()).toEqual(["Reconnecting…"]);
+	});
+
+	it("offers Retry, which checks the machine and reads the chat again", async () => {
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		await act(async () => { await retry.props.onPress(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	// The screen stays mounted when it moves to another chat: a read of the
+	// chat Retry was tapped in would land in the next one.
+	it("does not read the previous chat when the screen moved on during Retry's machine check", async () => {
+		unanswered();
+		let hostChecked!: () => void;
+		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		await mount();
+		const previous = fixtures.conversation.refresh;
+		previous.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		let retried!: Promise<void>;
+		await act(async () => { retried = retry.props.onPress(); });
+		fixtures.conversation = fixtures.freshConversation();
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => { hostChecked(); await retried; });
+		expect(previous).not.toHaveBeenCalled();
+	});
+
+	// A slow first page or a stalled body times out while the board still
+	// reaches the machine, so no reconnect comes along to retry the read.
+	it("reads the chat again on its own while the app still reaches the machine", async () => {
+		vi.useFakeTimers();
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("says the machine is offline once the app has found it down", async () => {
+		unanswered();
+		fixtures.link = { unreachable: true, health: "unreachable" };
+		await mount();
+		expect(emptyTitles()).toEqual(["This machine is offline"]);
+	});
+
+	it("still says the chat could not load when the machine answered with an error", async () => {
+		unanswered();
+		(fixtures.conversation as unknown as Record<string, unknown>).errorUnreachable = false;
+		await mount();
+		expect(emptyTitles()).toEqual(["Couldn't load the conversation"]);
 	});
 });

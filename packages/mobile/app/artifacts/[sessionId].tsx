@@ -69,6 +69,9 @@ function SessionArtifactsContent() {
 	const openHistory = useCallback((artifact: SessionArtifact) => {
 		router.push({ pathname: "/sheets/artifact-history", params: { sessionId, path: artifact.path, name: artifact.name, hostId: routeHostId, origin: "gallery" } });
 	}, [routeHostId, router, sessionId]);
+	const openPublish = useCallback((artifact: SessionArtifact) => {
+		router.push({ pathname: "/artifact-share/[sessionId]", params: { sessionId, path: artifact.path, hostId: routeHostId } });
+	}, [routeHostId, router, sessionId]);
 
 	// Previews load only for cards on screen; FlatList wants these callbacks stable.
 	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
@@ -116,7 +119,7 @@ function SessionArtifactsContent() {
 				ListEmptyComponent={<EmptyState icon={{ ios: "doc.text", android: "description" }} title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
 				renderItem={({ item }) => (
 					<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
-						<ArtifactCard artifact={item} backend={backend} sessionId={sessionId} visible={visiblePaths.has(item.path)} refreshes={refreshes} versionOf={versionOf} onOpen={() => open(item)} onMenu={item.bundle ? undefined : () => openMenu(item, { onOpen: () => open(item), onAsk: () => ask(item), onHistory: () => openHistory(item) })} />
+						<ArtifactCard artifact={item} backend={backend} sessionId={sessionId} visible={visiblePaths.has(item.path)} refreshes={refreshes} versionOf={versionOf} onOpen={() => open(item)} onMenu={item.bundle ? undefined : () => openMenu(item, { onOpen: () => open(item), onPublish: () => openPublish(item), onAsk: () => ask(item), onHistory: () => openHistory(item) })} />
 					</View>
 				)}
 			/>
@@ -139,7 +142,8 @@ function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versio
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const age = relativeTime(artifact.updatedAt);
-	const meta = [artifact.shareUrl ? "Public" : "", age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
+	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	return (
 		<Pressable
 			accessibilityRole="button"

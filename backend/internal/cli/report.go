@@ -52,7 +52,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
-	f.BoolVar(&o.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &o.json)
 	return cmd
 }
 

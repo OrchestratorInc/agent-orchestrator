@@ -6,7 +6,7 @@ import type { ServerConfig } from "../config";
 import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { menuModels } from "../spawnModel";
+import { MENU_MODEL_LIMIT, menuModels } from "../spawnModel";
 
 export type AgentSwitchMenu = {
 	/** The agents the session can be handed to; never the running one. */
@@ -87,7 +87,7 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
 				.then((catalog) => {
 					if (cancelled) return;
-					const listed = menuModels(catalog?.models ?? [], AUTOMATIC_MODEL);
+					const listed = menuModels(catalog?.models ?? [], AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id);
 					// Only a list worth keeping: a failed or empty read is read again
 					// on the next return rather than showing "Automatic" alone for minutes.
 					if (catalog?.refreshState !== "error" && catalog?.models?.length) readModels.mark(key, listed);

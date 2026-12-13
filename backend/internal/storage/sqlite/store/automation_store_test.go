@@ -19,6 +19,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
 	lastRun := now.Add(-24 * time.Hour)
 	want := domain.Automation{
+		OwnerID: "a", OwnerName: "First bot",
 		ID:          "automation-1",
 		ProjectID:   "scheduled",
 		DisplayName: "Morning triage",
@@ -52,6 +53,8 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 		t.Fatalf("automation round trip = %#v, want %#v", got, want)
 	}
 
+	stale := want
+	want.OwnerID, want.OwnerName = "b", "Second bot"
 	want.Model, want.Mode, want.Effort = "capable", "", "low"
 	want.UpdatedAt = now.Add(time.Minute)
 	if updated, err := store.UpdateAutomation(ctx, want); err != nil || !updated {
@@ -60,6 +63,14 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	got, ok, err = store.GetAutomation(ctx, want.ID)
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("updated automation = %#v, want %#v; ok=%v err=%v", got, want, ok, err)
+	}
+	stale.OwnerID, stale.OwnerName = "", ""
+	stale.DisplayName = "Renamed"
+	if ok, err := store.UpdateAutomation(ctx, stale); err != nil || !ok {
+		t.Fatal("rename failed", err)
+	}
+	if renamed, ok, err := store.GetAutomation(ctx, want.ID); err != nil || !ok || renamed.OwnerID != "b" || renamed.OwnerName != "Second bot" || renamed.DisplayName != stale.DisplayName {
+		t.Fatal("rename changed owner", err)
 	}
 	got.TemplateID = "custom" // Store updates must never rewrite origin.
 	got.UseCase = "ci_triage"
@@ -234,9 +245,17 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	}
 	seed := sampleRecord("scheduled")
 	seed.AutomationRunID = &runID
+	seed.OwnerID, seed.OwnerName = "a", "First bot"
 	created, fresh, err := store.CreateAutomationSession(ctx, seed)
 	if err != nil || !fresh {
 		t.Fatalf("first CreateAutomationSession: fresh=%v err=%v", fresh, err)
+	}
+	got, ok, err := store.GetSession(ctx, created.ID)
+	if err != nil || !ok || got.OwnerID != "a" || got.OwnerName != "First bot" {
+		t.Fatalf("owner at creation: %q, %q, %v", got.OwnerID, got.OwnerName, err)
+	}
+	if ok, err := store.SetSessionOwner(ctx, created.ID, "b", "Second bot", now); err != nil || !ok {
+		t.Fatalf("claim session: %v", err)
 	}
 	created.AutomationLaunchCompleted = true
 	if err := store.UpdateSession(ctx, created); err != nil {
@@ -246,7 +265,7 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatalf("retry CreateAutomationSession: fresh=%v err=%v", fresh, err)
 	}
-	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted {
+	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted || adopted.OwnerID != "b" {
 		t.Fatalf("adopted session = %+v, want completed %q", adopted, created.ID)
 	}
 }
@@ -425,6 +444,35 @@ func TestAutomationDueScanSkipsArchivedProjects(t *testing.T) {
 	}
 	if len(due) != 1 || due[0].ID != "automation-live" {
 		t.Fatalf("due automations = %#v, want only automation-live", due)
+	}
+}
+
+// A Scratchpad automation has no project, so the archived-project filter must
+// not drop it: a NULL project_id never matches "IN (projects)", and the
+// scheduler would then never run it.
+func TestAutomationDueScanIncludesScratchpadAutomations(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "removed")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	for _, rec := range []domain.Automation{
+		{ID: "automation-scratchpad", DisplayName: "Cleanup", Prompt: "Clean up", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+		{ID: "automation-removed", ProjectID: "removed", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+	} {
+		if _, err := store.CreateAutomation(ctx, rec); err != nil {
+			t.Fatalf("CreateAutomation(%s): %v", rec.ID, err)
+		}
+	}
+	if archived, err := store.ArchiveProject(ctx, "removed", base); err != nil || !archived {
+		t.Fatalf("ArchiveProject: archived=%v err=%v", archived, err)
+	}
+
+	due, err := store.ListDueAutomations(ctx, base.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatalf("ListDueAutomations: %v", err)
+	}
+	if len(due) != 1 || due[0].ID != "automation-scratchpad" {
+		t.Fatalf("due automations = %#v, want only automation-scratchpad", due)
 	}
 }
 

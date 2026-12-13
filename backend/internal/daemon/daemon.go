@@ -64,6 +64,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
@@ -103,6 +104,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
@@ -125,6 +127,10 @@ const usageReconcileTick = 3 * time.Minute
 const previewIdlePollInterval = 5 * time.Second
 
 const chatHibernateSweepTick = 30 * time.Second
+
+// claudeInChromeCheckTick is how often a change to Claude's own Claude in
+// Chrome setting is looked for.
+const claudeInChromeCheckTick = 15 * time.Second
 
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
@@ -261,9 +267,10 @@ func Run(buildVersion string) (retErr error) {
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
 	chrome := newChromeMode(cfg, log)
-	var browserLifecycle sessionmanager.BrowserLifecycle = browserBroker
+	lender := lend.New(cfg.DataDir, log)
+	browserLifecycle := browsersvc.Lifecycle{Panel: browserBroker, Lender: lender}
 	if chrome != nil {
-		browserLifecycle = chrome.lifecycle(browserBroker)
+		browserLifecycle = chrome.lifecycle(browserBroker, lender)
 	}
 	browserStreamBroker := browserstream.New(log, browserRuntimeToken)
 
@@ -392,6 +399,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 	}
 	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
+	startHelperErrorDrain(ctx, cfg.DataDir, telemetryPolicy)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -422,7 +430,14 @@ func Run(buildVersion string) (retErr error) {
 	})
 	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
 	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
-	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry})
+	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry, Owner: func(ctx context.Context, id domain.SessionID) (domain.SessionID, string) {
+		rec, ok, err := store.GetSession(ctx, id)
+		for err == nil && ok && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			rec, ok, err = store.GetSession(ctx, id)
+		}
+		return id, rec.DisplayName
+	}})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -460,6 +475,21 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.SetOwners(func(ctx context.Context, id string) (string, string) {
+		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+		if err != nil || !ok {
+			return "", ""
+		}
+		if rec.Kind == domain.KindSubagent {
+			return rec.OwnerID, string(rec.ParentSessionID)
+		}
+		return rec.OwnerID, ""
+	})
+	hostClient := newHostClient()
+	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
+		return botKeyActive(ctx, hostClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, keyID, mobilebridge.Path(cfg.DataDir))
+	})
+	notificationWriter.OnRepeatedQuestion(webhooks.QuestionRepeated)
 	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
@@ -514,8 +544,11 @@ func Run(buildVersion string) (retErr error) {
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	createdPRs := &createdPRClaimer{}
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
+		PRCreated:           createdPRs.ClaimCreatedPRs,
+		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
 		Renders:             attachmentstore.New(cfg.DataDir),
@@ -744,6 +777,7 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return errors.Errorf("wire session service: %w", err)
 	}
+	createdPRs.Bind(sessionSvc)
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
@@ -755,6 +789,9 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetRemoteHandoffNote(func(ctx context.Context, rec domain.SessionRecord, source string) (string, error) {
+		return chatSvc.MoveNote(ctx, rec, source, "", 0)
+	})
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
 	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)
@@ -841,14 +878,14 @@ func Run(buildVersion string) (retErr error) {
 		agentSvc.WarmModelCatalogs(ctx)
 	}
 	if runner, ok := sessMgr.(interface {
-		RunPromptSuggestionTask(context.Context, domain.SessionID, string, string, string) (string, error)
+		RunBackgroundTask(context.Context, domain.SessionID, string, string) (string, error)
 	}); ok {
-		chatSvc.SetPromptSuggestionRunner(func(requestCtx context.Context, id domain.SessionID, turnID, systemPrompt, prompt string) (string, error) {
+		chatSvc.SetPromptSuggestionRunner(func(requestCtx context.Context, id domain.SessionID, _, systemPrompt, prompt string) (string, error) {
 			taskCtx, cancel := context.WithCancel(requestCtx)
 			stopOnShutdown := context.AfterFunc(ctx, cancel)
 			defer stopOnShutdown()
 			defer cancel()
-			return runner.RunPromptSuggestionTask(taskCtx, id, turnID, systemPrompt, prompt)
+			return runner.RunBackgroundTask(taskCtx, id, systemPrompt, prompt)
 		})
 	}
 	if fenced, ok := sessMgr.(interface{ SetPersistentHostReconcileDone(<-chan struct{}) }); ok {
@@ -924,6 +961,30 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	// Claude in Chrome applies to every Claude Code launch; a change restarts
+	// open Claude chats in the background.
+	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
+		claudecodeagent.New().ApplyClaudeInChrome(env, mode)
+		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
+	}
+	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
+	chromeStatus := claudeInChromeStatus{
+		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,
+		progress: sessMgr.ClaudeInChromeProgress, projects: store.ListProjects, signIn: claudeSignIn,
+	}
+	// Record the choice before any change can be saved, so the first change
+	// is compared with it. Restarts wait for boot reconciliation.
+	sessMgr.RefreshClaudeInChrome(ctx)
+	claudeInChromeReady := make(chan struct{})
+	settingsSvc.SetClaudeInChromeObserver(func() {
+		go func() {
+			select {
+			case <-claudeInChromeReady:
+				sessMgr.RefreshClaudeInChrome(ctx)
+			case <-ctx.Done():
+			}
+		}()
+	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
@@ -942,6 +1003,7 @@ func Run(buildVersion string) (retErr error) {
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
 	go projectSvc.WarmCanonicalRepos(ctx)
+	sessionSvc.SetProjectIntake(projectSvc)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
@@ -973,10 +1035,19 @@ func Run(buildVersion string) (retErr error) {
 	}
 	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
+	if !ok {
+		return errors.New("wire subagents: session manager cannot end them")
+	}
+	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
+	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
+	subagentsDone := subagents.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
+		unsubscribeSubagents()
 		stop()
 		<-reportDeliveryDone
+		<-subagentsDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1094,6 +1165,10 @@ func Run(buildVersion string) (retErr error) {
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
+	browserService.UseLender(lender)
+	computerUse.UseLender(lender)
+	computerUse.SetHostID(hostIdentity.HostID)
+	go computerUse.RefreshRemoteTarget(ctx)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.
 	var approvals controllers.ApprovalService
@@ -1272,7 +1347,7 @@ func Run(buildVersion string) (retErr error) {
 			wired.SetUsageFlusher(usagePipeline)
 		}
 	}
-	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, log)
+	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, log)
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	// A nil service leaves the route answering 501, so chat PR links fall
@@ -1300,6 +1375,7 @@ func Run(buildVersion string) (retErr error) {
 			Stacker:       prReader,
 			HeadChecks:    prReader,
 			Queuer:        prReader,
+			AdminMerge:    prReader,
 			Details:       store,
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
@@ -1533,13 +1609,15 @@ func Run(buildVersion string) (retErr error) {
 		}),
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
-		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
+		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
+		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
+		CreatedPRs:         createdPRs,
 		NativeSessions:     nativeSessions,
 		TerminalReplies:    agents,
 		UsageHooks:         usageHooks,
@@ -1550,6 +1628,7 @@ func Run(buildVersion string) (retErr error) {
 		UsagePrices:        usagePrices(usagePricing),
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
+		LatestMessages:     store,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,
@@ -1647,6 +1726,7 @@ func Run(buildVersion string) (retErr error) {
 	// Late-bind: the LAN listener shares the exact loopback router instance so
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
+	lan.SetLender(lender)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
 	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
@@ -1762,12 +1842,34 @@ func Run(buildVersion string) (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if !settingsSvc.ChatHibernationEnabled() {
-						continue
+					sweep := sessMgr.HibernateIdleSubagents
+					if settingsSvc.ChatHibernationEnabled() {
+						sweep = sessMgr.HibernateIdleChats
 					}
-					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
+					if err := sweep(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
+				}
+			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			// After boot reconciliation, so reattached providers are not
+			// restarted; then a change to Claude's own setting is picked up.
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			close(claudeInChromeReady)
+			ticker := time.NewTicker(claudeInChromeCheckTick)
+			defer ticker.Stop()
+			for {
+				sessMgr.RefreshClaudeInChrome(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
 				}
 			}
 		}()
@@ -1983,13 +2085,55 @@ type reportSemanticSession interface {
 // conversation interrupt keeps its Chat-only contract.
 type sessionConversationService struct {
 	*chatsvc.Service
-	sessions sessionLifecycle
+	sessions  sessionLifecycle
+	subagents *subagentsvc.Watcher
+}
+
+// Interrupt stops a chat's turn and the subagents working for it.
+func (s sessionConversationService) Interrupt(ctx context.Context, id domain.SessionID) error {
+	return s.withSubagents(ctx, id, s.Service.Interrupt(ctx, id))
+}
+
+// InterruptTurn leaves the subagents alone when the turn had already ended: a newer turn may have started them.
+func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	err := s.Service.InterruptTurn(ctx, id, turnID)
+	switch {
+	case errors.Is(err, chatsvc.ErrTurnAlreadyStopped):
+		return nil
+	case err != nil:
+		return err
+	}
+	return s.withSubagents(ctx, id, nil)
+}
+
+// withSubagents stops the subagents of a chat whose own turn was stopped, or had already ended.
+func (s sessionConversationService) withSubagents(ctx context.Context, id domain.SessionID, err error) error {
+	idle := errors.Is(err, chatsvc.ErrNoActiveTurn) || errors.Is(err, sessionmanager.ErrNoActiveTurn)
+	if s.subagents == nil || (err != nil && !idle) {
+		return err
+	}
+	running, stopErr := s.subagents.StopTree(ctx, id)
+	if stopErr == nil && idle && !running {
+		return err
+	}
+	return stopErr
+}
+
+func (s sessionConversationService) SubagentResult(ctx context.Context, id, reader domain.SessionID) (subagentsvc.Result, error) {
+	if s.subagents == nil {
+		return subagentsvc.Result{}, subagentsvc.ErrNotSubagent
+	}
+	result, err := s.subagents.Result(ctx, id, reader)
+	if errors.Is(err, subagentsvc.ErrNotSubagent) {
+		err = apierr.NotFound("SUBAGENT_NOT_FOUND", "there is no subagent with that session id")
+	}
+	return result, err
 }
 
 func (s sessionConversationService) StopTurn(ctx context.Context, id domain.SessionID) error {
 	err := s.Interrupt(ctx, id)
 	if errors.Is(err, chatsvc.ErrNotChatMode) {
-		err = s.sessions.StopTUITurn(ctx, id)
+		err = s.withSubagents(ctx, id, s.sessions.StopTUITurn(ctx, id))
 		switch {
 		case errors.Is(err, sessionmanager.ErrNotFound):
 			return apierr.NotFound("SESSION_NOT_FOUND", "session not found")
@@ -2028,6 +2172,9 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
 		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+	}
+	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
+		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 	}
 	return err
 }

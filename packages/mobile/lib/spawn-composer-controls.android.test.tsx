@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
+	tap: vi.fn(),
 }));
 
 vi.mock("./ThemeProvider", () => ({
@@ -11,7 +12,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 	useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme),
 }));
-vi.mock("./haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("./harnessLogoAssets", () => ({ logoFor: (harness?: string) => (harness === "codex" || harness === "opencode" ? `logo:${harness}` : null) }));
 vi.mock("./effort-gauge", async () => {
 	const React = await import("react");
@@ -132,6 +133,9 @@ const baseProps = (overrides: Partial<Props> = {}): Props => ({
 
 async function render(props: Props) {
 	await act(async () => { renderer = create(<SpawnComposerControls {...props} />); });
+	// The composer lays out as on a phone: the effort slider floats that high.
+	const composer = renderer!.root.findAll((node) => typeof node.type === "string" && typeof node.props.onLayout === "function")[0];
+	await act(async () => composer.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 120 } } }));
 	return renderer!.root;
 }
 
@@ -187,6 +191,29 @@ describe("Android spawn selectors", () => {
 		expect(props.onSelectHost).toHaveBeenCalledWith("host-b");
 		expect(fixtures.select).toHaveBeenCalledOnce();
 		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+	});
+
+	// The popup hears a tap on its trigger as the finger lands and closes; the
+	// trigger's click as it lifts opened it again, and the menu flickered.
+	it("closes a menu on a second tap of its trigger, and another trigger still opens its own", async () => {
+		const root = await render(baseProps());
+		await act(async () => trigger(root, "spawn-host").props.onClick());
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(true);
+		await act(async () => {
+			menuOf(trigger(root, "spawn-host")).props.onDismissRequest();
+			trigger(root, "spawn-host").props.onClick();
+		});
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+
+		await act(async () => trigger(root, "spawn-host").props.onClick());
+		// A tap on the project's selector closes the machine's menu as it lands
+		// and opens the project's as it lifts.
+		await act(async () => {
+			menuOf(trigger(root, "spawn-host")).props.onDismissRequest();
+			trigger(root, "spawn-project").props.onClick();
+		});
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+		expect(menuOf(trigger(root, "spawn-project")).props.expanded).toBe(true);
 	});
 
 	it("closes without a change when the current choice is picked again", async () => {

@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
@@ -9,6 +9,7 @@ import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove
 export { moveNeedsPlan } from "../hooks/useSessionMove";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
@@ -29,6 +30,7 @@ import { Button } from "./ui/button";
 import {
 	Dialog,
 	DialogContent,
+	DialogDescription,
 	DialogTitle,
 	settingsDialogBodyClass,
 	settingsDialogContentClass,
@@ -36,7 +38,8 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { MoveCloudAccess } from "./MoveCloudAccess";
+import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
+import { MoveIllustration } from "./MoveIllustration";
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -85,87 +88,86 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 		navigateToSession(result.projectId, result.sessionId);
 	};
 
+	const signIn = useMoveSignIn();
+	const signedOut = access === "sign_in";
+	// The move can run: nothing in the way, so the footer offers it.
+	const ready = step !== undefined || (!loading && !access && !unavailable);
+	const projectName = project?.displayName ?? newProject?.request.displayName ?? "";
+	const summaryKey = project
+		? carriesTranscript ? "move.summaryExisting" : "move.summaryExistingNote"
+		: carriesTranscript ? "move.summaryNew" : "move.summaryNewNote";
+	const summary = (
+		<span data-testid="move-summary">
+			<Trans t={t} i18nKey={summaryKey} values={{ project: projectName }} components={{ project: <span className="font-medium text-settings-label" /> }} />
+		</span>
+	);
+	const untracked = changes.filter((change) => change.untracked);
+	// The picture shows the move only while it can happen (or has): not over a reason it can't.
+	const pictured = step !== undefined || loading || signedOut || ready;
+	const agentWorking = session.activity?.state === "active" || session.activity?.state === "blocked";
+	// The picture draws the session's project as the sidebar does: its avatar, or its letter tile.
+	const localProjects = useQuery(workspaceQueryOptions);
+	const workspace = localProjects.data?.find((candidate) => candidate.id === session.workspaceId);
+	const avatarProjects = useMemo(() => (workspace ? [workspace] : []), [workspace]);
+	const avatars = useProjectAvatars(avatarProjects);
+
 	return (
 		<Dialog open onOpenChange={(open) => !open && !moving && onClose()}>
 			<DialogContent
-				className={settingsDialogContentClass}
+				className={cn(settingsDialogContentClass, "w-[min(420px,calc(100vw-24px))]")}
+				data-dialog-layout="confirm"
 				data-testid="move-session-dialog"
 				showCloseButton={Boolean(result)}
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
-				<div className={cn(settingsDialogHeaderClass, "py-4")}>
-					<DialogTitle>{t("move.title", { title: session.title })}</DialogTitle>
+				{pictured ? (
+					<MoveIllustration
+						avatarUrl={workspace ? avatars.get(projectAvatarKey(workspace)) : undefined}
+						project={projectName || session.workspaceName}
+						seed={workspace?.path || session.workspaceId}
+						state={result ? "done" : "idle"}
+						title={session.title}
+						working={agentWorking}
+					/>
+				) : null}
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
+					<DialogTitle className="settings-dialog-title text-base">{t("move.title")}</DialogTitle>
+					<DialogDescription asChild>
+						<div className="text-control leading-5 text-settings-muted">
+							{step !== undefined ? (
+								summary
+							) : loading ? (
+								<span role="status" className="flex items-center gap-2">
+									<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+									{t("move.loading")}
+								</span>
+							) : signedOut ? (
+								signIn.waiting ? t("move.signingIn") : t("move.signedOut")
+							) : access ? null : unavailable ? (
+								unavailable
+							) : saved ? (
+								t("move.finishEarlier")
+							) : (
+								summary
+							)}
+						</div>
+					</DialogDescription>
 				</div>
-				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
+				<div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "gap-2 px-5 pt-0 pb-3 text-control leading-5 empty:hidden")}>
 					{step === undefined ? (
-						loading ? (
-							<p role="status" className="flex items-center gap-2 text-sm text-settings-muted">
-								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-								{t("move.loading")}
-							</p>
-						) : access ? (
+						access && !signedOut && !loading ? (
 							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
-						) : unavailable ? (
-							<div className="space-y-3">
-								<p className="text-sm text-settings-muted">{unavailable}</p>
-								{needsPlan ? (
-									<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
-										{t("move.choosePlan")}
-									</Button>
-								) : null}
-							</div>
-						) : saved ? (
-							<p className="text-sm text-settings-muted">{t("move.finishEarlier")}</p>
-						) : (
-							<>
-								<dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">
-									<dt className="text-settings-muted">{t("move.branch")}</dt>
-									<dd className="min-w-0 truncate font-mono text-settings-label">{branch}</dd>
-									<dt className="text-settings-muted">{t("move.cloudProject")}</dt>
-									{project ? (
-										<dd className="flex min-w-0 gap-2">
-											<span className="truncate text-settings-label">{project.displayName}</span>
-											<span className="truncate text-settings-muted">{t("move.useCloudProject", { repo: repoName })}</span>
-										</dd>
-									) : (
-										<dd className="flex min-w-0 gap-2">
-											<span className="truncate text-settings-label">{newProject?.request.displayName}</span>
-											<span className="truncate text-settings-muted">{t("move.newCloudProject")}</span>
-										</dd>
-									)}
-									<dt className="text-settings-muted">{t("move.conversation")}</dt>
-									<dd className={transcript?.unavailable === "too_large" ? "text-warning" : "text-settings-label"}>
-										{carriesTranscript && transcript
-											? transcript.subagents
-												? t("move.conversationTranscriptSubagents", { count: transcript.subagents, size: formatBytes(transcript.bytes) })
-												: t("move.conversationTranscript", { size: formatBytes(transcript.bytes) })
-											: transcript?.unavailable === "too_large"
-												? t("move.conversationTooLarge")
-												: t("move.conversationNote")}
-									</dd>
-									<AgentRow session={session} />
-									<dt className="text-settings-muted">{t("move.uncommitted")}</dt>
-									<dd className="text-settings-label">{changes.length || t("move.uncommittedNone")}</dd>
-								</dl>
-								<UncommittedList changes={changes} />
-								<WithheldList files={withheld} />
-								{carriesTranscript && transcript?.sidecarUnavailable === "too_large" ? (
-									<p className="text-sm text-warning">{t("move.sidecarTooLarge")}</p>
-								) : null}
-								<p className="text-sm text-settings-muted">
-									{/* The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay. */}
-									{withheld.length > 0
-										? changes.length > 0
-											? t("move.consequenceKept", { branch })
-											: t("move.consequenceCleanKept", { branch })
-										: changes.length > 0
-											? t("move.consequence", { branch })
-											: t("move.consequenceClean", { branch })}
-								</p>
-								<p className="text-sm text-settings-muted">{carriesTranscript ? t("move.conversationUploaded") : t("move.noteUploaded")}</p>
-							</>
-						)
+						) : ready && !saved ? (
+							<MoveNotes
+								agentWorking={agentWorking}
+								changes={changes.length}
+								untracked={untracked.map((change) => change.path)}
+								withheld={withheld}
+								tooLarge={transcript?.unavailable === "too_large"}
+								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
+							/>
+						) : null
 					) : (
 						<MoveStepList
 							steps={steps}
@@ -180,7 +182,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 						/>
 					)}
 					{error ? (
-						<div role="alert" className="space-y-1 text-sm text-destructive">
+						<div role="alert" className="space-y-1 text-destructive">
 							<p>{(error instanceof MoveError && moveErrorText(error.code)) || error.message}</p>
 							{error instanceof MoveError && error.pushed ? (
 								<p className="text-settings-muted">
@@ -195,19 +197,16 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								resumed: t("move.failedResumed"),
 								rolledBack: t("move.failedRolledBack"),
 							})}
-							{planRefused(error) && offering.selfServeBilling && !moving ? (
-								<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
-									{t("move.choosePlan")}
-								</Button>
-							) : null}
 						</div>
 					) : null}
 					{result?.completeError ? (
-						<p role="alert" className="text-sm text-settings-label">{t("move.completeFailed")}</p>
+						<p role="alert" className="text-settings-label">{t("move.completeFailed")}</p>
 					) : null}
 					<MoveWarnings warnings={result?.warnings} />
 				</div>
-				<div className={cn(settingsDialogFooterClass, "py-4")}>
+				{/* The buttons sit at the text's 20px inset on the right and bottom too
+				    (Interface v2 sets confirm footers to 12px), so the dialog reads even. */}
+				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1 px-5! pb-5!")}>
 					{result ? (
 						<Button type="button" variant="primary" onClick={openMoved}>
 							{t("move.open")}
@@ -217,14 +216,78 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
-								{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
-							</Button>
+							{signedOut && step === undefined && !loading ? (
+								<Button type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
+									{signIn.waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+									{t("move.signInShort")}
+								</Button>
+							) : needsPlan && step === undefined ? (
+								<Button type="button" variant="primary" onClick={choosePlan}>
+									{t("move.choosePlan")}
+								</Button>
+							) : ready ? (
+								<>
+									{/* Cloud refused the session for its plan mid-move: a bigger plan is
+									    one way out, and Try again stays, since a slot can free up. */}
+									{planRefused(error) && offering.selfServeBilling && !moving ? (
+										<Button type="button" variant="secondary" onClick={choosePlan}>
+											{t("move.choosePlan")}
+										</Button>
+									) : null}
+									<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
+										{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
+									</Button>
+								</>
+							) : null}
 						</>
 					)}
 				</div>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/**
+ * What the person should know before a move, each line only when it applies:
+ * a working agent stops, uncommitted files are pushed (untracked ones named,
+ * to check for secrets), secret env files stay here, what of the
+ * conversation can't upload, and that the worktree is removed with its
+ * ignored files (unless secret env files keep it here).
+ */
+function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidecarTooLarge }: {
+	agentWorking: boolean;
+	changes: number;
+	untracked: string[];
+	withheld: string[];
+	tooLarge: boolean;
+	sidecarTooLarge: boolean;
+}) {
+	const { t } = useTranslation();
+	const notes: { key: string; text: string; warning?: boolean; files?: string[] }[] = [];
+	if (agentWorking) notes.push({ key: "agent", text: t("move.noteAgentWorking") });
+	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
+	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
+	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
+	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
+	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
+	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
+	if (withheld.length === 0) notes.push({ key: "worktree", text: t("move.noteWorktreeRemoved") });
+	if (notes.length === 0) return null;
+	return (
+		<ul className="flex flex-col gap-1.5" data-testid="move-notes">
+			{notes.map((note) => (
+				<li key={note.key} className={note.warning ? "text-warning" : "text-settings-muted"}>
+					{note.text}
+					{note.files ? (
+						<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.untracked")}>
+							{note.files.map((file) => (
+								<li key={file} className="break-all">{file}</li>
+							))}
+						</ul>
+					) : null}
+				</li>
+			))}
+		</ul>
 	);
 }
 
@@ -270,24 +333,6 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 	);
 }
 
-
-/** The secret environment files a move leaves on this computer; they are never pushed. */
-function WithheldList({ files }: { files: string[] }) {
-	const { t } = useTranslation();
-	if (files.length === 0) return null;
-	return (
-		<div className="space-y-1">
-			<p className="text-sm text-settings-label">{t("move.withheldNote")}</p>
-			<ul className="settings-thin-scrollbar flex max-h-24 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-settings-muted" aria-label={t("move.withheld")}>
-				{files.map((file) => (
-					<li key={file} className="break-all">
-						{file}
-					</li>
-				))}
-			</ul>
-		</div>
-	);
-}
 
 /** The move's four steps; finished is set once the session runs at its destination. */
 function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label }: {

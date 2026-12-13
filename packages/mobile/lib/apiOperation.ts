@@ -8,18 +8,18 @@
 
 const ROUTE_WORDS = new Set([
 	"api", "v1",
-	"account-token", "accounts", "agents", "approvals", "artifact-files", "artifact-versions", "artifacts",
+	"account-token", "accounts", "agents", "approvals", "artifact-files", "artifact-snapshots", "artifact-versions", "artifacts",
 	"attachments", "auto-inject-ci", "auto-inject-review", "auto-resume", "auto-review", "blob", "branches",
 	"browser", "button", "cancel", "chat", "chat-view", "cleanup", "clone", "close", "codex", "comments",
 	"compact", "config-options", "conversation", "decision", "delegate", "details", "device", "devices", "diffs", "dirs",
 	"edit", "endpoints", "file", "files", "fork", "fork-options", "fs", "github-availability", "github-owners",
 	"history", "identity", "imports", "initialize", "inputs", "interface-transition", "interrupt", "kill",
 	"live", "manifest", "mcp", "merge", "messages", "models", "notice-acknowledgement", "notifications", "open",
-	"orchestrators", "pairings", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm", "projects",
+	"orchestrators", "pairings", "part-hashes", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm", "projects",
 	"provider-switch", "prs", "push", "quality", "read-all", "refresh", "released", "reload", "remote-host",
 	"renders", "rerequest", "resolve", "restore", "resume-agent", "retry", "reviews", "revision", "rollback",
 	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "steer",
-	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "validate",
+	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "validate",
 	"workspace",
 ]);
 
