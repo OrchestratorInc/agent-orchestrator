@@ -140,7 +140,9 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// WHEN that needs it to go from 1 to 0. Timestamp repair rewrites no such
 	// column and changes no flag, so the trigger cannot fire and the record of
 	// deliberately skipped children survives a repair.
-	const reviewed = "a1a521e4f9846032da5ada3635c99e4ebc8e4489094103ad6a56b2175dc1b70d"
+	// conversation_turn_settings_cdc_update fires only on updates OF the turn
+	// settings columns and config_options_revision, none of which repair writes.
+	const reviewed = "767c11563e2729bd35a37986db6fde229c1982c928e79c32959af017fd3d98b2"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

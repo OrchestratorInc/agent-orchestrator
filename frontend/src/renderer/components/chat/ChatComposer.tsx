@@ -297,6 +297,7 @@ function restoredDeliveryNotice(delivery: ChatComposerDelivery | undefined, park
 /** A retained server-owned attachment; image bytes stay in durable storage. */
 export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?: string };
 export type ChatComposerHandle = {
+	hasUnsavedText?(): boolean;
 	focus(): void;
 	isEmpty(): boolean;
 	/** Files still being read or prepared, which land in the draft once done. */
@@ -2122,6 +2123,7 @@ export const ChatComposer = memo(function ChatComposer({
 		focusRef,
 		() => ({
 			focus: focusEditor,
+			hasUnsavedText: () => Boolean(unsavedText.current),
 			isEmpty: () => !hasDraft,
 			hasPendingAttachments: () => fileAttachments.preparing || fileAttachments.hasPendingReads(),
 			setDraft: (text: string) => {
@@ -3637,7 +3639,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-label!"
+											className="max-w-none text-label!"
 											onCloseAutoFocus={(event) => {
 												if (!mentionFromAddMenu.current) return;
 												mentionFromAddMenu.current = false;

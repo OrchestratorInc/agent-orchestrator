@@ -475,12 +475,15 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
-	webhooks.SetOwners(func(ctx context.Context, id string) string {
+	webhooks.SetOwners(func(ctx context.Context, id string) (string, string) {
 		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
 		if err != nil || !ok {
-			return ""
+			return "", ""
 		}
-		return rec.OwnerID
+		if rec.Kind == domain.KindSubagent {
+			return rec.OwnerID, string(rec.ParentSessionID)
+		}
+		return rec.OwnerID, ""
 	})
 	hostClient := newHostClient()
 	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
@@ -786,6 +789,9 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetRemoteHandoffNote(func(ctx context.Context, rec domain.SessionRecord, source string) (string, error) {
+		return chatSvc.MoveNote(ctx, rec, source, "", 0)
+	})
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
 	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)
@@ -997,6 +1003,7 @@ func Run(buildVersion string) (retErr error) {
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
 	go projectSvc.WarmCanonicalRepos(ctx)
+	sessionSvc.SetProjectIntake(projectSvc)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")

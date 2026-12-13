@@ -5,6 +5,8 @@ import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
 import { readRenderSelection } from "../../lib/render-frame";
+import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo";
+import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
 import { useChatFind } from "../../hooks/useChatFind";
@@ -136,6 +138,7 @@ import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
+	sessionAgentExited,
 	sessionIsActive,
 	STANDALONE_WORKSPACE_ID,
 	type SessionKind,
@@ -1158,6 +1161,12 @@ function ChatWorkspaceContent({
 	const suppressStopped = wakingFromHibernate.current && snapshot.controller.state === "stopped";
 	// A terminated session has no agent to resume: only a restore brings it back.
 	const terminated = Boolean(session && !sessionIsActive(session));
+	// While a move runs, the stopped agent is expected, not a failure.
+	const moving = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)] : undefined));
+	// Where a stopped session moved, or is still being moved, as MoveStateProbe reports it.
+	const [moveState, setMoveState] = useState<MoveProbeState>({});
+	const moveActions = useRef<MoveProbeActions>({});
+	const movedToLabel = terminated ? moveState.movedTo?.label : undefined;
 	// A message sent to an archived chat restores it first. The restore reads as one
 	// step until the agent is back, though the session turns live partway through it.
 	// Kept by session id: the Cloud surface shows several sessions in one workspace.
@@ -2353,6 +2362,7 @@ function ChatWorkspaceContent({
 		(openingStarting && !session && !followUpWhileOpening) ||
 		loadingQuietly ||
 		stoppedLocksComposer ||
+		Boolean(movedToLabel) ||
 		(controllerTransitioning && !accountMoveQueues) ||
 		(newWorkDisabled && sendBlockedReason === undefined) ||
 		composerLockedPlaceholder !== undefined
@@ -2532,11 +2542,24 @@ function ChatWorkspaceContent({
 		openingShell: openingShell,
 		shellError: shellError,
 		signInRequired: signInRequired,
+		moving: moving?.phase === "moving" || moving?.phase === "done" ? moving.targetLabel : undefined,
+		movedTo: movedToLabel && moveState.movedTo
+			? { ...moveState.movedTo, open: moveState.movedTo.canOpen ? () => moveActions.current.open?.() : undefined }
+			: undefined,
+		pendingMove: moveState.pending && !terminated
+			? {
+				label: moveState.pending.label,
+				keeping: moveState.pending.keeping,
+				finish: moveState.pending.canFinish ? () => moveActions.current.finish?.() : undefined,
+				keepHere: () => void moveActions.current.keepHere?.(),
+			}
+			: undefined,
 	};
 	useOpenElsewhereRecheck(controllerInput);
 	// An archived chat reads as an ordinary one: sending to it restores it, and the
 	// composer, not a notice, says so until the agent is back.
-	const controllerState = resumeHidden ? null : controllerNotice(controllerInput, t);
+	// A moved chat keeps a notice pointing to where it continues.
+	const controllerState = resumeHidden && !movedToLabel ? null : controllerNotice(controllerInput, t);
 	// Rebuilt only when what it shows or calls changes, so the memoized composer is
 	// not redrawn on every render. The notice's handlers close over only these two.
 	const controllerKey = controllerState && JSON.stringify(controllerState);
@@ -2690,6 +2713,7 @@ function ChatWorkspaceContent({
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
 					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
+					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
@@ -2955,6 +2979,10 @@ function ChatWorkspaceContent({
 												? t("chat.accountSwitching")
 												: controllerTransitioning || newWorkDisabled
 												? ""
+												: moving?.phase === "moving"
+												? t("moveSession.moving", { host: moving.targetLabel })
+												: movedToLabel
+												? t("moveSession.movedHeading", { host: movedToLabel })
 												: restoring
 												? t("shell.restoringSession")
 												: terminated
@@ -3660,6 +3688,12 @@ type ControllerNoticeInput = {
 	openingShell?: boolean;
 	shellError?: string;
 	signInRequired?: boolean;
+	/** The computer this session is moving to, while the move runs. */
+	moving?: string;
+	/** Where an archived session continues. */
+	movedTo?: { label: string; sessionId: string; open?: () => void };
+	/** A move that did not finish, which keeps the agent from resuming. */
+	pendingMove?: { label: string; keeping: boolean; finish?: () => void; keepHere: () => void };
 };
 
 type ControllerNotice = {
@@ -3680,9 +3714,30 @@ type ControllerNotice = {
  * Controller health and hibernation, or nothing when there is nothing to say. A
  * silent chat is indistinguishable from an agent that is simply thinking.
  */
-function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
+export function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
 	const { controller, provisionState, needsResume, transitioning, automaticWakePending, reconnecting, onResume, resuming,
-		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false } = input;
+		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false, moving, movedTo, pendingMove } = input;
+	// The move banner above the session shows a running move; the stopped agent is expected.
+	if (moving && controller.state === "stopped") return null;
+	if (movedTo) {
+		return {
+			kind: "stopped",
+			actionable: true,
+			title: t("moveSession.movedHeading", { host: movedTo.label }),
+			detail: t("moveSession.movedMessage", { sessionId: movedTo.sessionId }),
+			resume: movedTo.open ? { label: t("moveSession.open"), pending: false, onClick: movedTo.open } : undefined,
+		};
+	}
+	if (pendingMove && controller.state === "stopped") {
+		return {
+			kind: "stopped",
+			actionable: true,
+			title: t("moveSession.pendingHeading", { host: pendingMove.label }),
+			detail: t("moveSession.pendingBody"),
+			resume: { label: t("moveSession.finish"), pending: !pendingMove.finish, onClick: () => pendingMove.finish?.() },
+			shell: { label: t("moveSession.keepHere"), pending: pendingMove.keeping, onClick: pendingMove.keepHere },
+		};
+	}
 	// An earlier failure can outlive a later successful resume; only a stopped agent is still held elsewhere.
 	const openElsewhere = Boolean(input.resumeOpenElsewhere) && controller.state === "stopped";
 	// Startup failures use the checklist's Retry action.
@@ -3744,6 +3799,38 @@ function controllerNotice(input: ControllerNoticeInput, t: TFunction): Controlle
 			? { label: openingShell ? "Opening shell…" : "Open shell", pending: Boolean(openingShell), onClick: onOpenShell }
 			: undefined,
 	};
+}
+
+type MoveProbeState = {
+	movedTo?: { label: string; sessionId: string; canOpen: boolean };
+	pending?: { label: string; canFinish: boolean; keeping: boolean };
+};
+type MoveProbeActions = { open?: () => void; finish?: () => void; keepHere?: () => unknown };
+
+/**
+ * Reads where a stopped session moved, or is still being moved: only a stopped
+ * session needs it. It reports plain values, and keeps the handlers in a ref.
+ */
+function MoveStateProbe({ session, onChange, actions }: { session: WorkspaceSession; onChange: (state: MoveProbeState) => void; actions: { current: MoveProbeActions } }) {
+	const movedTo = useSessionMovedTo(session);
+	const pending = usePendingMove(session);
+	useEffect(() => {
+		actions.current = { open: movedTo?.open, finish: pending?.finish, keepHere: pending?.keepHere };
+	});
+	const movedLabel = movedTo?.label;
+	const movedSession = movedTo?.sessionId ?? "";
+	const canOpen = Boolean(movedTo?.open);
+	const pendingLabel = pending?.label;
+	const canFinish = Boolean(pending?.finish);
+	const keeping = Boolean(pending?.keeping);
+	useEffect(() => {
+		onChange({
+			movedTo: movedLabel ? { label: movedLabel, sessionId: movedSession, canOpen } : undefined,
+			pending: pendingLabel ? { label: pendingLabel, canFinish, keeping } : undefined,
+		});
+		return () => onChange({});
+	}, [movedLabel, movedSession, canOpen, pendingLabel, canFinish, keeping, onChange]);
+	return null;
 }
 
 /**
@@ -9855,7 +9942,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}

@@ -398,7 +398,7 @@ export function TaskComposerView({
 										onChange={(event) => submission.errorAction?.input?.onChange(event.target.value)}
 										className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 									/> : null}
-									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline underline-offset-2">
+									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline decoration-destructive/50 underline-offset-2 enabled:hover:decoration-destructive">
 										{submission.errorAction.label}
 									</button>
 								</div>
