@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Columns2, Maximize2, Minimize2, Rows3, Search } from "@/components/app-icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
@@ -145,7 +145,9 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	if (!paused && viewWaitingFor) setViewWaitingFor("");
 	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || viewWaitingFor === session.id);
 	const wokeForFilesRef = useRef("");
-	if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
+	useLayoutEffect(() => {
+		if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
+	}, [paused, session.id]);
 	useEffect(() => {
 		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
 		wokeForFilesRef.current = session.id;
