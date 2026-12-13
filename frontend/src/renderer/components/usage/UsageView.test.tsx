@@ -248,6 +248,18 @@ describe("UsageView", () => {
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 	});
 
+	it("opens on Cloud for AO Cloud when no scope is given, and keeps an explicit scope", () => {
+		mocks.planAvailable = true;
+		mocks.cloudAvailable = true;
+		const view = renderView({ initialView: "aoCloud" });
+		expect(screen.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+		view.unmount();
+		renderView({ initialScope: "local", initialView: "aoCloud" });
+		expect(screen.getByRole("button", { name: "Local" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
+	});
+
 	it("gives AO Cloud plan usage its own view next to Limits and Spend, and falls back to Limits in Local", async () => {
 		mocks.planAvailable = true;
 		mocks.cloudAvailable = true;

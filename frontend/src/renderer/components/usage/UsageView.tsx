@@ -52,10 +52,11 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-export function UsageView({ initialScope = "local", initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
+export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
 	const [tab, setTab] = useState<UsageTab>(initialView);
-	const [selectedScope, setScope] = useState<UsageScope>(initialScope);
+	// AO Cloud is a Cloud-only view, so asking for it implies Cloud unless a scope is given.
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
