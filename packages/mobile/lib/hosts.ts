@@ -1,8 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../shared/telemetry/ao-error";
 import * as SecureStore from "expo-secure-store";
 import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
 import { clearConfig, loadConfig, saveConfig, type ServerConfig } from "./config";
+import { pairSavedChatMachines, savedConversationMachines } from "./chat/savedChatMachines";
 
 /**
  * A paired machine.
@@ -23,9 +25,19 @@ export type Host = {
 	endpoints: Endpoint[];
 	/** Connection token. Lives in the device keystore, never in AsyncStorage. */
 	token: string;
+	/** The pairing password swapped for the token, used again if the machine forgets the token. Keystore only. */
+	fallbackToken?: string;
 	lastConnected: number;
 	/** Present only for a machine discovered through AO Cloud. */
 	accountUserId?: string;
+	/** The account's label for the machine at the last sync. While `name` still
+	 * equals it, the name follows renames made on the account; a rename on the
+	 * phone makes them differ and keeps the phone's name. */
+	accountLabel?: string;
+	/** Phone-local, for a machine saved without an id. It stays when the machine
+	 * adopts one (adoptHostIdentity), so a page or action that read the machine
+	 * before can tell it from another machine saved without an id since. */
+	unidentifiedKey?: string;
 };
 
 /** activeHost() uses explicit selection or the most recent machine. */
@@ -39,9 +51,15 @@ export function sameHostConnections(left: Host[], right: Host[]): boolean {
 const HOSTS_KEY = "ao.hosts";
 const ACTIVE_HOST_KEY = "ao.activeHost";
 const tokenKey = (id: string) => `ao.hostToken.${id}`;
+const fallbackTokenKey = (id: string) => `ao.hostFallbackToken.${id}`;
 
-/** What is written to AsyncStorage: everything except the token. */
-export type HostMetadata = Omit<Host, "token">;
+async function writeSecret(key: string, value: string | undefined): Promise<void> {
+	if (value) await SecureStore.setItemAsync(key, value);
+	else await SecureStore.deleteItemAsync(key);
+}
+
+/** What is written to AsyncStorage: everything except the tokens. */
+export type HostMetadata = Omit<Host, "token" | "fallbackToken">;
 type StoredHost = HostMetadata;
 
 function isStoredHost(v: unknown): v is StoredHost {
@@ -76,20 +94,51 @@ async function writeStored(hosts: StoredHost[]): Promise<void> {
 // Several hosts can reconnect together. Serialize read-modify-write so one
 // host's endpoint refresh cannot overwrite another's update.
 let pendingWrite: Promise<void> = Promise.resolve();
-function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>): Promise<void> {
-	const write = pendingWrite.then(async () => writeStored(await change(await readStored())));
+function mutateStored(
+	change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>,
+	afterWrite?: () => void | Promise<void>,
+	// Undoes what `change` did outside the list (credentials) when `change`
+	// itself or the list write fails, still inside the serialized step.
+	onWriteFailed?: () => Promise<void>,
+): Promise<void> {
+	const write = pendingWrite.then(async () => {
+		try {
+			await writeStored(await change(await readStored()));
+		} catch (error) {
+			await onWriteFailed?.();
+			throw error;
+		}
+		await afterWrite?.();
+	});
 	pendingWrite = write.then(() => {}, () => {});
 	return write;
 }
 
+const newUnidentifiedKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 /** Every paired machine, most recently connected first. */
 export async function loadHosts(): Promise<Host[]> {
-	const stored = sortHosts(await readStored());
+	let stored = sortHosts(await readStored());
+	// A machine an older build saved without an id has no key yet: give it one
+	// that stays, so every read describes it the same way.
+	if (stored.some((h) => h.id === "" && !h.unidentifiedKey)) {
+		await mutateStored((current) => current.map((h) => h.id === "" && !h.unidentifiedKey ? { ...h, unidentifiedKey: newUnidentifiedKey() } : h));
+		stored = sortHosts(await readStored());
+	}
+	// Taken with the list it describes, before the keystore reads below can
+	// let another save land.
+	const revisions = new Map(stored.map((h) => [h.id, hostEndpointRevision(h.id)]));
 	return Promise.all(
-		stored.map(async (h) => ({
-			...h,
-			token: (await SecureStore.getItemAsync(tokenKey(h.id))) ?? "",
-		})),
+		stored.map(async (h) => {
+			const fallbackToken = await SecureStore.getItemAsync(fallbackTokenKey(h.id));
+			const host: Host = {
+				...h,
+				token: (await SecureStore.getItemAsync(tokenKey(h.id))) ?? "",
+				...(fallbackToken ? { fallbackToken } : {}),
+			};
+			snapshotRevisions.set(host, revisions.get(h.id) ?? 0);
+			return host;
+		}),
 	);
 }
 
@@ -101,19 +150,34 @@ export async function findHost(id: string): Promise<Host | null> {
 /** Adds or replaces a machine. Re-pairing the same machine updates it in place
  * rather than adding a second entry for it. */
 export async function saveHost(host: Host): Promise<void> {
-	const { token, ...rest } = host;
-	await mutateStored((stored) => [rest, ...stored.filter((h) => h.id !== host.id)]);
-	if (token) {
-		await SecureStore.setItemAsync(tokenKey(host.id), token);
-	} else {
-		await SecureStore.deleteItemAsync(tokenKey(host.id));
-	}
+	const { token, fallbackToken, ...saved } = host;
+	const rest = saved.id === "" && !saved.unidentifiedKey ? { ...saved, unidentifiedKey: newUnidentifiedKey() } : saved;
+	// Its endpoints are replaced too: a refresh that read the list before must not save over them.
+	await mutateStored(
+		(stored) => [rest, ...stored.filter((h) => h.id !== host.id)],
+		() => { endpointRevisions.set(host.id, hostEndpointRevision(host.id) + 1); },
+	);
+	await writeSecret(tokenKey(host.id), token);
+	await writeSecret(fallbackTokenKey(host.id), fallbackToken);
+	// Paired (again): its chats may be saved on the phone, even if it was forgotten before.
+	pairSavedChatMachines(savedConversationMachines(host));
+}
+
+/** Queued with the other credential writes: an edit rolling back its own
+ * credentials can't restore an older token over this one. */
+export function updateHostToken(id: string, token: string, fallbackToken?: string): Promise<void> {
+	const write = pendingWrite.then(async () => {
+		await writeSecret(tokenKey(id), token);
+		await writeSecret(fallbackTokenKey(id), fallbackToken);
+	});
+	pendingWrite = write.then(() => {}, () => {});
+	return write;
 }
 
 /** Rename a pairing without rewriting its credential or discovered endpoints. */
 export async function renameHost(id: string, name: string): Promise<void> {
 	const trimmed = name.trim();
-	if (!trimmed) throw new Error("Machine name cannot be empty");
+	if (!trimmed) throw new AoError("HOST_NAME_EMPTY", "Machine name cannot be empty");
 	await mutateStored((stored) => stored.map((host) => host.id === id ? { ...host, name: trimmed } : host));
 }
 
@@ -129,8 +193,35 @@ export async function updateHostAppearance(id: string, appearance: MachineAppear
  * advertises, so a rotated tunnel hostname or a changed LAN address is picked
  * up without the user doing anything.
  */
-export async function updateHostEndpoints(id: string, endpoints: Endpoint[]): Promise<void> {
-	await mutateStored((stored) => stored.map((h) => (h.id === id ? { ...h, endpoints } : h)));
+export async function updateHostEndpoints(id: string, endpoints: Endpoint[], unchangedSince?: number): Promise<void> {
+	let saved = false;
+	// The revision is counted once the list is on the phone, so a read in
+	// between still pairs the old list with the old revision.
+	await mutateStored((stored) => {
+		// Checked inside the serialized write, so no other save can land between
+		// the check and this one.
+		if (unchangedSince !== undefined && hostEndpointRevision(id) !== unchangedSince) return stored;
+		saved = true;
+		return stored.map((h) => (h.id === id ? { ...h, endpoints } : h));
+	}, () => { if (saved) endpointRevisions.set(id, hostEndpointRevision(id) + 1); });
+}
+
+const endpointRevisions = new Map<string, number>();
+const snapshotRevisions = new WeakMap<Host, number>();
+
+/** The endpoint revision a host from loadHosts/findHost was read at. */
+export function endpointRevisionOf(host: Host): number | undefined {
+	return snapshotRevisions.get(host);
+}
+
+/**
+ * Counts the endpoint saves for a machine in this process. A refresh that read
+ * the stored list at revision N saves only while it is still N, so a slow
+ * refresh cannot replace a list a later connection already saved (a rotated
+ * tunnel address above all).
+ */
+export function hostEndpointRevision(id: string): number {
+	return endpointRevisions.get(id) ?? 0;
 }
 
 /** Records a successful connection, so the list orders by recency. */
@@ -180,8 +271,18 @@ export async function clearActiveHost(): Promise<void> {
 	await AsyncStorage.removeItem(ACTIVE_HOST_KEY);
 }
 
-export async function removeHost(id: string): Promise<void> {
+/**
+ * Forgets a machine's record and token. For a machine read without an id, pass
+ * its unidentified key: another machine saved without an id since, which took
+ * the empty id, is left alone.
+ */
+export async function removeHost(id: string, unidentifiedKey?: string): Promise<void> {
+	let removed = true;
 	await mutateStored(async (stored) => {
+		if (id === "" && unidentifiedKey !== undefined && !stored.some((item) => item.id === "" && item.unidentifiedKey === unidentifiedKey)) {
+			removed = false;
+			return stored;
+		}
 		const host = stored.find((item) => item.id === id);
 		const cached = await loadConfig();
 		// Config also feeds legacy migration. Clear it in the same local queue
@@ -190,7 +291,9 @@ export async function removeHost(id: string): Promise<void> {
 			address.host === cached.host && String(address.port) === cached.httpPort && address.secure === !!cached.secure))) await clearConfig();
 		return stored.filter((h) => h.id !== id);
 	});
+	if (!removed) return;
 	await SecureStore.deleteItemAsync(tokenKey(id));
+	await SecureStore.deleteItemAsync(fallbackTokenKey(id));
 	// A pointer at a machine that no longer exists would resolve to nothing;
 	// clearing it falls back to recency instead.
 	if ((await AsyncStorage.getItem(ACTIVE_HOST_KEY)) === id) await clearActiveHost();
@@ -270,6 +373,94 @@ export async function migrateLegacyConfig(): Promise<void> {
 }
 
 /**
+ * The id a machine read as `held` has now among the `stored` machines, or null
+ * when it is no longer saved.
+ *
+ * A page or action can hold a machine read while it had no id; it adopts one
+ * on its first connect (adoptHostIdentity). Acting on the empty id after that
+ * forgets or renames nothing, and once another machine is saved without an id
+ * (Connect manually does that when its identity probe fails), the empty id
+ * names that machine instead. The machine's unidentified key tells them apart.
+ */
+export function followHostId(held: Pick<Host, "id" | "unidentifiedKey">, stored: readonly Pick<Host, "id" | "unidentifiedKey">[]): string | null {
+	if (held.id !== "") return held.id;
+	// Not read yet (a page opened by its address): the machine without an id.
+	if (!held.unidentifiedKey) return stored.some((host) => host.id === "") ? "" : null;
+	return stored.find((host) => host.unidentifiedKey === held.unidentifiedKey)?.id ?? null;
+}
+
+/** The machine as saved now, for one read before it adopted an id; null when it is no longer saved. */
+export async function currentHost(host: Host): Promise<Host | null> {
+	if (host.id !== "") return host;
+	const stored = await loadHosts();
+	const id = followHostId(host, stored);
+	return id === null ? null : stored.find((candidate) => candidate.id === id) ?? null;
+}
+
+/**
+ * Changes the record a machine read as `held` is now (see followHostId), inside
+ * the serialized write, and no other record. The id it changed, or null when
+ * that machine is no longer saved.
+ */
+async function changeHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, change: (host: StoredHost) => StoredHost): Promise<string | null> {
+	let id: string | null = null;
+	await mutateStored((stored) => {
+		const found = followHostId(held, stored);
+		if (found === null || !stored.some((host) => host.id === found)) return stored;
+		id = found;
+		return stored.map((host) => host.id === found ? change(host) : host);
+	});
+	return id;
+}
+
+/**
+ * Saves an edit of a machine read as `held` over the record it is now: one read
+ * before it adopted an id lands on the adopted record, and one replaced by
+ * another machine saved without an id changes nothing. The id it saved, or null.
+ */
+export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, edited: Host): Promise<string | null> {
+	const { token, fallbackToken, ...fields } = edited;
+	let id: string | null = null;
+	let previous: [string | undefined, string | undefined] | undefined;
+	// The credentials are written in the same serialized step that resolves the
+	// machine's id: adoptHostIdentity moves them in its own step, so it can't
+	// move the old token over these or delete them half-way. If the record write
+	// fails, the old credentials go back with the old record.
+	await mutateStored(async (stored) => {
+		const found = followHostId(held, stored);
+		if (found === null || !stored.some((host) => host.id === found)) return stored;
+		id = found;
+		previous = [
+			(await SecureStore.getItemAsync(tokenKey(found))) ?? undefined,
+			(await SecureStore.getItemAsync(fallbackTokenKey(found))) ?? undefined,
+		];
+		await writeSecret(tokenKey(found), token);
+		await writeSecret(fallbackTokenKey(found), fallbackToken);
+		return stored.map((host) => host.id === found ? { ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey } : host);
+	}, undefined, async () => {
+		if (id === null || !previous) return;
+		await writeSecret(tokenKey(id), previous[0]);
+		await writeSecret(fallbackTokenKey(id), previous[1]);
+	});
+	if (id === null) return null;
+	endpointRevisions.set(id, hostEndpointRevision(id) + 1);
+	pairSavedChatMachines(savedConversationMachines({ ...edited, id }));
+	return id;
+}
+
+/** renameHost for a machine read as `held` (see saveHeldHost). */
+export async function renameHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, name: string): Promise<string | null> {
+	const trimmed = name.trim();
+	if (!trimmed) throw new AoError("HOST_NAME_EMPTY", "Machine name cannot be empty");
+	return changeHeldHost(held, (host) => ({ ...host, name: trimmed }));
+}
+
+/** updateHostAppearance for a machine read as `held` (see saveHeldHost). */
+export async function updateHeldHostAppearance(held: Pick<Host, "id" | "unidentifiedKey">, appearance: MachineAppearance): Promise<string | null> {
+	return changeHeldHost(held, (host) => ({ ...host, appearance }));
+}
+
+/**
  * Gives a migrated machine the identity it just reported.
  *
  * A pairing carried over from the single-server config has no id — the daemon
@@ -287,15 +478,22 @@ export async function migrateLegacyConfig(): Promise<void> {
 export async function adoptHostIdentity(oldId: string, hostId: string): Promise<void> {
 	if (oldId !== "" || hostId === "") return;
 
-	const token = (await SecureStore.getItemAsync(tokenKey(""))) ?? "";
-	let adopted = false;
-	await mutateStored((stored) => {
-		adopted = stored.some((h) => h.id === "");
+	// Moved inside the serialized step, so a save of the same machine
+	// (saveHeldHost) lands entirely before or after the move. The credentials
+	// are copied before the record takes the new id and removed from the empty
+	// id only once it has: a failed write leaves the record and its credentials
+	// where they were.
+	const moved: string[] = [];
+	await mutateStored(async (stored) => {
+		if (!stored.some((h) => h.id === "")) return stored;
+		for (const key of [tokenKey, fallbackTokenKey]) {
+			const value = await SecureStore.getItemAsync(key(""));
+			if (!value) continue;
+			await SecureStore.setItemAsync(key(hostId), value);
+			moved.push(key(""));
+		}
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
+	}, async () => {
+		for (const key of moved) await SecureStore.deleteItemAsync(key);
 	});
-	if (!adopted) return;
-	if (token) {
-		await SecureStore.setItemAsync(tokenKey(hostId), token);
-		await SecureStore.deleteItemAsync(tokenKey(""));
-	}
 }

@@ -2,6 +2,7 @@
 // registration/unregistration with the daemon. Delivery + routing of taps lives
 // in PushManager.tsx; this module owns the "get a token and tell the daemon"
 // half. See docs/adr/0001-mobile-push-notifications.md (D1, D4, D7, D9).
+import { BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions } from "./approvals/approvalPush";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -14,6 +15,7 @@ import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
 import { findHost, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
 export type { PushRegisterResult, PushStatus } from "./pushStatus";
@@ -39,6 +41,8 @@ const registrationKey = (hostId: string) => `${REGISTRATION_KEY}.${hostId}`;
 const PENDING_UNREG_KEY = "ao.pushPendingUnregister";
 // Bound the pending list so a permanently-dead daemon can't grow it forever.
 const MAX_PENDING_UNREG = 10;
+/** How long FCM/APNs and Expo get to hand over this phone's push token. */
+const PUSH_TOKEN_TIMEOUT_MS = 10_000;
 
 // Finish each storage mutation before the next one reads or writes it.
 let mutationTail: Promise<void> = Promise.resolve();
@@ -183,6 +187,14 @@ export function configurePushHandler(): void {
 	});
 }
 
+// The approval notification's buttons: Deny acts from the notification, the
+// other opens the app to the card (approvals/approvalPush.ts). Safe to repeat.
+export async function ensureApprovalCategory(): Promise<void> {
+	await Notifications.setNotificationCategoryAsync(BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions.map((action) => ({
+		identifier: action.identifier, buttonTitle: action.buttonTitle, options: { ...action.options },
+	})));
+}
+
 // One high-importance Android channel so `needs_input` actually buzzes (D5).
 // No-op on iOS. Safe to call repeatedly.
 export async function ensureAndroidChannel(): Promise<void> {
@@ -199,6 +211,29 @@ export async function ensureAndroidChannel(): Promise<void> {
 function easProjectId(): string | undefined {
 	const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined;
 	return extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+}
+
+/**
+ * The Expo push token for this install, for a registrar other than a daemon
+ * (Orchestrator Cloud). Null when this build or device cannot receive pushes, or when
+ * permission is not granted and `ask` is false.
+ */
+export async function expoPushToken({ ask }: { ask: boolean }): Promise<string | null> {
+	if (!Device.isDevice) return null;
+	await ensureAndroidChannel();
+	const current = await Notifications.getPermissionsAsync();
+	let status = current.status;
+	if (status !== "granted" && ask && current.canAskAgain) status = (await Notifications.requestPermissionsAsync()).status;
+	if (status !== "granted") return null;
+	const projectId = easProjectId();
+	if (!projectId) return null;
+	try {
+		// Not a request of ours, so bounded here: FCM/APNs or Expo's push service
+		// that never answers must not hold up whoever waits on a registration.
+		return (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data;
+	} catch {
+		return null;
+	}
 }
 
 // Acquire the Expo push token and register it with the daemon. Returns the token

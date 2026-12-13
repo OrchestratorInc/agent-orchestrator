@@ -4,8 +4,6 @@ package systemexec
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -21,7 +20,12 @@ import (
 // Adapter implements the host executable and command-runner ports.
 type Adapter struct {
 	installerRoot string
-	httpClient    *http.Client
+	// binDir holds release binaries AO downloads itself (<data dir>/bin).
+	binDir     string
+	httpClient *http.Client
+	// downloadStall overrides how long a managed binary download may go
+	// without a byte. Zero uses managedBinaryStallTimeout.
+	downloadStall time.Duration
 }
 
 var (
@@ -31,6 +35,7 @@ var (
 	_ ports.InstallScriptRunner    = Adapter{}
 	_ ports.InstallCapabilityProbe = Adapter{}
 	_ ports.PathWritableProbe      = Adapter{}
+	_ ports.ManagedBinaryInstaller = Adapter{}
 )
 
 // New creates a host adapter whose installer scratch space stays inside AO's
@@ -48,6 +53,7 @@ func (Adapter) PathWritable(ctx context.Context, path string) (bool, error) {
 func newAdapter(dataDir string, client *http.Client) Adapter {
 	return Adapter{
 		installerRoot: filepath.Join(dataDir, "installers", "tmp"),
+		binDir:        filepath.Join(dataDir, "bin"),
 		httpClient:    client,
 	}
 }
@@ -163,7 +169,7 @@ func capabilityOutput(parent context.Context, name string, args ...string) (stri
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		return "", errors.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

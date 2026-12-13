@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -28,7 +29,7 @@ const lidHelperLabel = "com.aoagents.mobile-wake"
 // upgraded before the native coordinator can be used.
 func IsLidHelperUpgrade(err error) bool { return errors.Is(err, errLidHelperUpgrade) }
 
-var errLidHelperUpgrade = errors.New("registered wake helper is incompatible; open the lid, turn closed-lid wake off in every AO instance and wait for recovery to finish, then run in Terminal: launchctl bootout gui/$(id -u)/com.aoagents.mobile-wake; turn closed-lid wake on again")
+var errLidHelperUpgrade = errors.New("registered wake helper is incompatible; open the lid, turn closed-lid wake off in every Orchestrator instance and wait for recovery to finish, then run in Terminal: launchctl bootout gui/$(id -u)/com.aoagents.mobile-wake; turn closed-lid wake on again")
 
 // LidAwake is a lease client for the independent, launchd-owned coordinator.
 // Default-data AO instances for this login share ~/.ao/data/wake. Custom data
@@ -456,7 +457,7 @@ func (l *LidAwake) checkRegisteredHelper(ctx context.Context) error {
 		if os.IsNotExist(err) {
 			// The label may still belong to a coordinator using the legacy
 			// ~/.ao/wake layout. Never replace it while it could own leases.
-			return fmt.Errorf("registered wake helper metadata is missing: %w", errLidHelperUpgrade)
+			return errors.Errorf("registered wake helper metadata is missing: %w", errLidHelperUpgrade)
 		}
 		return err
 	}

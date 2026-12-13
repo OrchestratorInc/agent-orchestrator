@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "./notifications";
@@ -24,6 +24,8 @@ const {
 }));
 
 vi.mock("./api-client", () => ({
+	// Streams keep the daemon base URL here; api-client.test.ts covers the stream host.
+	eventStreamBaseUrl: (baseUrl: string) => baseUrl.replace(/\/+$/, ""),
 	apiClient: { DELETE: apiDeleteMock, GET: apiGetMock },
 	apiErrorMessage: () => "Request failed",
 	getApiBaseUrl: getApiBaseUrlMock,
@@ -551,6 +553,38 @@ describe("notification cache helpers", () => {
 });
 
 describe("createNotificationsTransport", () => {
+	it("refreshes unread counts and read history after an external API acknowledgement without alerting", async () => {
+		const qc = queryClient();
+		let unreadCount = 36;
+		const rows = Array.from({ length: 36 }, (_, index) => notification({ id: `n${index}` }));
+		const observers = (["unread", "all"] as const).map((status) => new InfiniteQueryObserver(qc, {
+			queryKey: status === "unread" ? unreadNotificationsQueryKey : recentNotificationsQueryKey,
+			queryFn: async () => ({
+				notifications: rows.map((row, index) => ({ ...row, status: index < unreadCount ? "unread" as const : "read" as const }))
+					.filter((row) => status === "all" || row.status === "unread"),
+				unreadCount,
+				unresolvedCount: 36,
+			}),
+			initialPageParam: "",
+			getNextPageParam: () => undefined,
+		}));
+		const unsubscribe = observers.map((observer) => observer.subscribe(() => {}));
+		const disconnect = createNotificationsTransport(qc).connect();
+		try {
+			await vi.waitFor(() => expect(getCachedUnreadCount(qc.getQueryData(unreadNotificationsQueryKey))).toBe(36));
+			unreadCount = 4;
+			EventSourceStub.instances[0].dispatch("notification_read_changed", {});
+			await vi.waitFor(() => expect(getCachedUnreadCount(qc.getQueryData(unreadNotificationsQueryKey))).toBe(4));
+			expect(getCachedNotifications(qc.getQueryData(recentNotificationsQueryKey)).filter((row) => row.status === "read")).toHaveLength(32);
+			expect(qc.getQueryData<NotificationsCache>(recentNotificationsQueryKey)?.pages[0]?.unresolvedCount).toBe(36);
+			expect(showNotificationMock).not.toHaveBeenCalled();
+		} finally {
+			disconnect();
+			unsubscribe.forEach((stop) => stop());
+			qc.clear();
+		}
+	});
+
 	it("opens the notification stream and invalidates unread notifications on open", () => {
 		const qc = queryClient();
 		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
@@ -562,6 +596,24 @@ describe("createNotificationsTransport", () => {
 		expect(EventSourceStub.instances[0].url).toBe("http://127.0.0.1:3001/api/v1/notifications/stream");
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: unreadNotificationsQueryKey });
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: recentNotificationsQueryKey });
+	});
+
+	it("refreshes again when read state changes during an older snapshot request", async () => {
+		const qc = queryClient();
+		let finishRefresh!: () => void;
+		const refresh = new Promise<void>((resolve) => { finishRefresh = resolve; });
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries").mockReturnValueOnce(refresh).mockReturnValueOnce(refresh);
+		const disconnect = createNotificationsTransport(qc).connect();
+		try {
+			EventSourceStub.instances[0].onopen?.();
+			EventSourceStub.instances[0].dispatch("notification_read_changed", {});
+			expect(invalidateSpy).toHaveBeenCalledTimes(2);
+			finishRefresh();
+			await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(4));
+		} finally {
+			disconnect();
+			qc.clear();
+		}
 	});
 
 	it("merges live notifications and shows one toast for a new id", () => {

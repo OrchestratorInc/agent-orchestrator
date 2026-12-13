@@ -3,8 +3,9 @@
 package httpd
 
 import (
-	"errors"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // canRetryOnEphemeralPort reports whether a failed bind on the configured port

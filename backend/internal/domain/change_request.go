@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrInvalidChangeRequestURL reports an unsupported or malformed PR/MR URL.
@@ -23,6 +24,15 @@ type ChangeRequestReference struct {
 // Key returns the provider-neutral identity used to deduplicate references.
 func (r ChangeRequestReference) Key() string {
 	return fmt.Sprintf("%s|%s|%s|%d", r.Provider, r.Host, r.Repository, r.Number)
+}
+
+// RepositoryRename is the provider's current name for a renamed or
+// transferred repository that is still reachable under its old name.
+// Names are lowercase "owner/name".
+type RepositoryRename struct {
+	Host    string
+	OldName string
+	Name    string
 }
 
 // ParseChangeRequestURL accepts complete GitHub PR and GitLab MR web URLs.

@@ -23,21 +23,22 @@ type fakeStore struct {
 	unreadCount     int64
 	unresolvedCount int64
 
-	markRow       domain.NotificationRecord
-	markOK        bool
-	markAllCount  int64
-	markedAll     bool
-	markedIDs     []string
-	deleteRow     domain.NotificationRecord
-	deleteOK      bool
-	deletedID     string
-	deleteSawLock bool
-	deleteLock    *recordingLocker
-	clearAllCount int64
-	clearedAll    bool
-	clearSawLock  bool
-	clearLock     *recordingLocker
-	err           error
+	markRow          domain.NotificationRecord
+	markOK           bool
+	markAllCount     int64
+	markPartialCount int64
+	markedAll        bool
+	markedIDs        []string
+	deleteRow        domain.NotificationRecord
+	deleteOK         bool
+	deletedID        string
+	deleteSawLock    bool
+	deleteLock       *recordingLocker
+	clearAllCount    int64
+	clearedAll       bool
+	clearSawLock     bool
+	clearLock        *recordingLocker
+	err              error
 }
 
 type recordingLocker struct{ held bool }
@@ -97,6 +98,9 @@ func (f *fakeStore) MarkAllNotificationsRead(context.Context) (int64, error) {
 
 func (f *fakeStore) MarkNotificationsRead(_ context.Context, ids []string) (int64, error) {
 	f.markedIDs = ids
+	if f.err != nil {
+		return f.markPartialCount, f.err
+	}
 	return int64(len(ids)), f.err
 }
 
@@ -195,6 +199,78 @@ func TestMarkAllReadReturnsUpdatedCount(t *testing.T) {
 	}
 	if got != 42 || !st.markedAll {
 		t.Fatalf("updated count = %d markedAll=%v, want 42 true", got, st.markedAll)
+	}
+}
+
+func TestReadChangesPublishAfterCommit(t *testing.T) {
+	for _, operation := range []string{"single", "ids", "all"} {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fails=%v", operation, fails), func(t *testing.T) {
+				barrier := &recordingLocker{}
+				st := &fakeStore{markOK: true, markAllCount: 2}
+				if fails {
+					st.err = errors.New("write failed")
+					st.markAllCount = 0
+				}
+				publisher := &capturePublisher{barrier: barrier, t: t}
+				mgr := New(Deps{Store: st, Publisher: publisher, Barrier: barrier})
+				var err error
+				switch operation {
+				case "single":
+					_, _, err = mgr.MarkRead(context.Background(), "n1")
+				case "ids":
+					_, err = mgr.MarkAllRead(context.Background(), []string{"n1", "n2"})
+				case "all":
+					_, err = mgr.MarkAllRead(context.Background(), nil)
+				}
+				if fails {
+					if err == nil || len(publisher.events) != 0 {
+						t.Fatalf("failed write: err=%v events=%+v", err, publisher.events)
+					}
+					return
+				}
+				if err != nil || len(publisher.events) != 1 || publisher.events[0].Kind != "read_changed" {
+					t.Fatalf("committed write: err=%v events=%+v", err, publisher.events)
+				}
+			})
+		}
+	}
+}
+
+func TestReadNoOpDoesNotPublish(t *testing.T) {
+	publisher := &capturePublisher{}
+	mgr := New(Deps{Store: &fakeStore{}, Publisher: publisher})
+	_, _, _ = mgr.MarkRead(context.Background(), "missing")
+	if _, err := mgr.MarkAllRead(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(publisher.events) != 0 {
+		t.Fatalf("events = %+v", publisher.events)
+	}
+}
+
+func TestReadReturnsCommittedResultWhenPublishFails(t *testing.T) {
+	var logs bytes.Buffer
+	publisher := &capturePublisher{err: errors.New("subscriber failed")}
+	mgr := New(Deps{
+		Store: &fakeStore{markAllCount: 2}, Publisher: publisher,
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	updated, err := mgr.MarkAllRead(context.Background(), nil)
+	if err != nil || updated != 2 || !strings.Contains(logs.String(), "notification read event publish failed") {
+		t.Fatalf("updated=%d err=%v logs=%q", updated, err, logs.String())
+	}
+}
+
+func TestReadPartialWritePublishesAndPreservesError(t *testing.T) {
+	writeErr := errors.New("second write failed")
+	publisher := &capturePublisher{}
+	mgr := New(Deps{
+		Store: &fakeStore{markPartialCount: 1, err: writeErr}, Publisher: publisher,
+	})
+	updated, err := mgr.MarkAllRead(context.Background(), []string{"n1", "n2"})
+	if updated != 1 || !errors.Is(err, writeErr) || len(publisher.events) != 1 || publisher.events[0].Kind != domain.NotificationReadChanged {
+		t.Fatalf("updated=%d err=%v events=%+v", updated, err, publisher.events)
 	}
 }
 

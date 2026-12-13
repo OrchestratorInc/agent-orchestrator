@@ -13,19 +13,56 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const addDeletedSessionAccountUsage = `-- name: AddDeletedSessionAccountUsage :exec
+INSERT INTO deleted_session_account_usage (
+    account_id, day, model_id, input_tokens, cached_input_tokens, output_tokens, estimated_cost_nanos
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7
+)
+ON CONFLICT (account_id, day, model_id) DO UPDATE SET
+    input_tokens = input_tokens + excluded.input_tokens,
+    cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+    output_tokens = output_tokens + excluded.output_tokens,
+    estimated_cost_nanos = estimated_cost_nanos + excluded.estimated_cost_nanos
+`
+
+type AddDeletedSessionAccountUsageParams struct {
+	AccountID          string
+	Day                string
+	ModelID            string
+	InputTokens        int64
+	CachedInputTokens  int64
+	OutputTokens       int64
+	EstimatedCostNanos int64
+}
+
+func (q *Queries) AddDeletedSessionAccountUsage(ctx context.Context, arg AddDeletedSessionAccountUsageParams) error {
+	_, err := q.db.ExecContext(ctx, addDeletedSessionAccountUsage,
+		arg.AccountID,
+		arg.Day,
+		arg.ModelID,
+		arg.InputTokens,
+		arg.CachedInputTokens,
+		arg.OutputTokens,
+		arg.EstimatedCostNanos,
+	)
+	return err
+}
+
 const agentAccountUsageSince = `-- name: AgentAccountUsageSince :many
 SELECT
     CAST(COALESCE(
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
            AND a.bound_at <= e.created_at
          ORDER BY a.bound_at DESC LIMIT 1),
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
          ORDER BY a.bound_at ASC LIMIT 1),
-        'device-' || CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+        'device-' || CAST(?1 AS TEXT)
     ) AS TEXT) AS account_id,
     CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
     e.model_id,
@@ -35,11 +72,17 @@ SELECT
     CAST(COALESCE(SUM(e.estimated_cost_nanos), 0) AS INTEGER) AS estimated_cost_nanos
 FROM model_usage_events e
 JOIN usage_bindings b ON b.id = e.binding_id
-WHERE e.created_at >= ?1
-  AND b.harness IN ('claude-code', 'codex')
+WHERE e.created_at >= ?2
+  AND b.harness = ?3
 GROUP BY 1, 2, 3
 ORDER BY 2, 1, 3
 `
+
+type AgentAccountUsageSinceParams struct {
+	Provider string
+	Since    sql.NullTime
+	Harness  domain.AgentHarness
+}
 
 type AgentAccountUsageSinceRow struct {
 	AccountID          string
@@ -53,9 +96,10 @@ type AgentAccountUsageSinceRow struct {
 
 // Each usage event counts for the account its session used when the event
 // happened; an event older than the session's first binding counts for that
-// first account. Days are UTC calendar days.
-func (q *Queries) AgentAccountUsageSince(ctx context.Context, since sql.NullTime) ([]AgentAccountUsageSinceRow, error) {
-	rows, err := q.db.QueryContext(ctx, agentAccountUsageSince, since)
+// first account. Days are UTC calendar days. It reads one provider's usage:
+// the events of the harness it signs in (the store asks once per provider).
+func (q *Queries) AgentAccountUsageSince(ctx context.Context, arg AgentAccountUsageSinceParams) ([]AgentAccountUsageSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, agentAccountUsageSince, arg.Provider, arg.Since, arg.Harness)
 	if err != nil {
 		return nil, err
 	}
@@ -114,24 +158,24 @@ SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
 WHERE handled_by_session_id = ?1 AND usage_limit_auto_resume = 1
   AND EXISTS (
       SELECT 1 FROM sessions s WHERE s.id = conversation_turns.handled_by_session_id
-        AND CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END = CAST(?2 AS TEXT)
+        AND s.harness = ?2
   )
 `
 
 type CancelSessionTurnAutoResumeParams struct {
 	SessionID domain.SessionID
-	Provider  string
+	Harness   domain.AgentHarness
 }
 
 // Account changes invalidate only this session's active provider's pending work.
 func (q *Queries) CancelSessionTurnAutoResume(ctx context.Context, arg CancelSessionTurnAutoResumeParams) error {
-	_, err := q.db.ExecContext(ctx, cancelSessionTurnAutoResume, arg.SessionID, arg.Provider)
+	_, err := q.db.ExecContext(ctx, cancelSessionTurnAutoResume, arg.SessionID, arg.Harness)
 	return err
 }
 
 const createAgentAccount = `-- name: CreateAgentAccount :exec
-INSERT INTO agent_accounts (id, provider, home, email, plan, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO agent_accounts (id, provider, home, email, plan, kind, name, key_hint, color, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateAgentAccountParams struct {
@@ -140,6 +184,10 @@ type CreateAgentAccountParams struct {
 	Home      string
 	Email     string
 	Plan      string
+	Kind      string
+	Name      string
+	KeyHint   string
+	Color     sql.NullString
 	CreatedAt time.Time
 }
 
@@ -150,6 +198,10 @@ func (q *Queries) CreateAgentAccount(ctx context.Context, arg CreateAgentAccount
 		arg.Home,
 		arg.Email,
 		arg.Plan,
+		arg.Kind,
+		arg.Name,
+		arg.KeyHint,
+		arg.Color,
 		arg.CreatedAt,
 	)
 	return err
@@ -171,6 +223,44 @@ DELETE FROM agent_account_defaults WHERE account_id = ?
 func (q *Queries) DeleteAgentAccountDefaultFor(ctx context.Context, accountID string) error {
 	_, err := q.db.ExecContext(ctx, deleteAgentAccountDefaultFor, accountID)
 	return err
+}
+
+const deletedSessionAccountUsageSince = `-- name: DeletedSessionAccountUsageSince :many
+SELECT account_id, day, model_id, input_tokens, cached_input_tokens, output_tokens, estimated_cost_nanos
+FROM deleted_session_account_usage
+WHERE day >= CAST(?1 AS TEXT)
+ORDER BY day, account_id, model_id
+`
+
+func (q *Queries) DeletedSessionAccountUsageSince(ctx context.Context, sinceDay string) ([]DeletedSessionAccountUsage, error) {
+	rows, err := q.db.QueryContext(ctx, deletedSessionAccountUsageSince, sinceDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeletedSessionAccountUsage{}
+	for rows.Next() {
+		var i DeletedSessionAccountUsage
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.Day,
+			&i.ModelID,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.EstimatedCostNanos,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getAgentAccountDefault = `-- name: GetAgentAccountDefault :one
@@ -205,10 +295,10 @@ func (q *Queries) GetSessionAgentAccount(ctx context.Context, arg GetSessionAgen
 
 const listAgentAccounts = `-- name: ListAgentAccounts :many
 
-SELECT id, provider, home, email, "plan", created_at FROM agent_accounts ORDER BY provider, created_at, id
+SELECT id, provider, home, email, "plan", created_at, kind, name, key_hint, color FROM agent_accounts ORDER BY provider, created_at, id
 `
 
-// Subscription accounts AO launches Claude Code and Codex with.
+// Subscription and API key accounts AO launches Claude Code and Codex with.
 func (q *Queries) ListAgentAccounts(ctx context.Context) ([]AgentAccount, error) {
 	rows, err := q.db.QueryContext(ctx, listAgentAccounts)
 	if err != nil {
@@ -225,7 +315,40 @@ func (q *Queries) ListAgentAccounts(ctx context.Context) ([]AgentAccount, error)
 			&i.Email,
 			&i.Plan,
 			&i.CreatedAt,
+			&i.Kind,
+			&i.Name,
+			&i.KeyHint,
+			&i.Color,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeviceAgentAccountIdentities = `-- name: ListDeviceAgentAccountIdentities :many
+SELECT account_id, name, color FROM device_agent_account_identities ORDER BY account_id
+`
+
+// The "This computer" accounts have no agent_accounts row; their name and
+// color live here, keyed by account id.
+func (q *Queries) ListDeviceAgentAccountIdentities(ctx context.Context) ([]DeviceAgentAccountIdentity, error) {
+	rows, err := q.db.QueryContext(ctx, listDeviceAgentAccountIdentities)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeviceAgentAccountIdentity{}
+	for rows.Next() {
+		var i DeviceAgentAccountIdentity
+		if err := rows.Scan(&i.AccountID, &i.Name, &i.Color); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -243,12 +366,12 @@ const sessionAgentAccountChangedSince = `-- name: SessionAgentAccountChangedSinc
 SELECT EXISTS (
     SELECT 1 FROM sessions s
     JOIN session_agent_accounts source ON source.session_id = s.id
-      AND source.provider = CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END
-    WHERE s.id = ?1
+      AND source.provider = ?1
+    WHERE s.id = ?2 AND s.harness = ?3
       AND source.bound_at = (
           SELECT MAX(a.bound_at) FROM session_agent_accounts a
           WHERE a.session_id = s.id AND a.provider = source.provider
-            AND a.bound_at <= ?2
+            AND a.bound_at <= ?4
       )
       AND source.account_id <> (
           SELECT a.account_id FROM session_agent_accounts a
@@ -259,16 +382,112 @@ SELECT EXISTS (
 `
 
 type SessionAgentAccountChangedSinceParams struct {
+	Provider    string
 	SessionID   domain.SessionID
+	Harness     domain.AgentHarness
 	RequestedAt time.Time
 }
 
 // Only a known source-time binding can prove that a turn used another account.
+// harness and provider are one account provider and the harness it signs in;
+// the store asks once per provider, so the mapping lives only in Go.
 func (q *Queries) SessionAgentAccountChangedSince(ctx context.Context, arg SessionAgentAccountChangedSinceParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, sessionAgentAccountChangedSince, arg.SessionID, arg.RequestedAt)
+	row := q.db.QueryRowContext(ctx, sessionAgentAccountChangedSince,
+		arg.Provider,
+		arg.SessionID,
+		arg.Harness,
+		arg.RequestedAt,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const sessionAgentAccountUsageSince = `-- name: SessionAgentAccountUsageSince :many
+SELECT
+    CAST(COALESCE(
+        (SELECT a.account_id FROM session_agent_accounts a
+         WHERE a.session_id = b.session_id
+           AND a.provider = ?1
+           AND a.bound_at <= e.created_at
+         ORDER BY a.bound_at DESC LIMIT 1),
+        (SELECT a.account_id FROM session_agent_accounts a
+         WHERE a.session_id = b.session_id
+           AND a.provider = ?1
+         ORDER BY a.bound_at ASC LIMIT 1),
+        'device-' || CAST(?1 AS TEXT)
+    ) AS TEXT) AS account_id,
+    CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
+    e.model_id,
+    CAST(COALESCE(SUM(e.input_tokens), 0) AS INTEGER) AS input_tokens,
+    CAST(COALESCE(SUM(e.cached_input_tokens), 0) AS INTEGER) AS cached_input_tokens,
+    CAST(COALESCE(SUM(e.output_tokens), 0) AS INTEGER) AS output_tokens,
+    CAST(COALESCE(SUM(e.estimated_cost_nanos), 0) AS INTEGER) AS estimated_cost_nanos
+FROM model_usage_events e
+JOIN usage_bindings b ON b.id = e.binding_id
+WHERE b.session_id = ?2
+  AND e.created_at >= ?3
+  AND b.harness = ?4
+GROUP BY 1, 2, 3
+ORDER BY 2, 1, 3
+`
+
+type SessionAgentAccountUsageSinceParams struct {
+	Provider  string
+	SessionID domain.SessionID
+	Since     sql.NullTime
+	Harness   domain.AgentHarness
+}
+
+type SessionAgentAccountUsageSinceRow struct {
+	AccountID          string
+	Day                string
+	ModelID            string
+	InputTokens        int64
+	CachedInputTokens  int64
+	OutputTokens       int64
+	EstimatedCostNanos int64
+}
+
+// AgentAccountUsageSince limited to one session's events, which the session
+// delete folds into deleted_session_account_usage before they cascade away.
+// Keep the two in step. The plain session_id equality lets the delete, which
+// holds the writer, reach the events through the usage_bindings session index
+// instead of reading every usage event.
+func (q *Queries) SessionAgentAccountUsageSince(ctx context.Context, arg SessionAgentAccountUsageSinceParams) ([]SessionAgentAccountUsageSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, sessionAgentAccountUsageSince,
+		arg.Provider,
+		arg.SessionID,
+		arg.Since,
+		arg.Harness,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SessionAgentAccountUsageSinceRow{}
+	for rows.Next() {
+		var i SessionAgentAccountUsageSinceRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.Day,
+			&i.ModelID,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.EstimatedCostNanos,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setAgentAccountDefault = `-- name: SetAgentAccountDefault :exec
@@ -284,4 +503,55 @@ type SetAgentAccountDefaultParams struct {
 func (q *Queries) SetAgentAccountDefault(ctx context.Context, arg SetAgentAccountDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, setAgentAccountDefault, arg.Provider, arg.AccountID)
 	return err
+}
+
+const setDeviceAgentAccountIdentity = `-- name: SetDeviceAgentAccountIdentity :exec
+INSERT INTO device_agent_account_identities (account_id, name, color) VALUES (?, ?, ?)
+ON CONFLICT (account_id) DO UPDATE SET name = excluded.name, color = excluded.color
+`
+
+type SetDeviceAgentAccountIdentityParams struct {
+	AccountID string
+	Name      string
+	Color     sql.NullString
+}
+
+func (q *Queries) SetDeviceAgentAccountIdentity(ctx context.Context, arg SetDeviceAgentAccountIdentityParams) error {
+	_, err := q.db.ExecContext(ctx, setDeviceAgentAccountIdentity, arg.AccountID, arg.Name, arg.Color)
+	return err
+}
+
+const updateAgentAccountIdentity = `-- name: UpdateAgentAccountIdentity :execrows
+UPDATE agent_accounts SET name = ?, color = ? WHERE id = ?
+`
+
+type UpdateAgentAccountIdentityParams struct {
+	Name  string
+	Color sql.NullString
+	ID    string
+}
+
+func (q *Queries) UpdateAgentAccountIdentity(ctx context.Context, arg UpdateAgentAccountIdentityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateAgentAccountIdentity, arg.Name, arg.Color, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateAgentAccountKeyHint = `-- name: UpdateAgentAccountKeyHint :execrows
+UPDATE agent_accounts SET key_hint = ? WHERE id = ? AND kind IN ('api_key', 'setup_token')
+`
+
+type UpdateAgentAccountKeyHintParams struct {
+	KeyHint string
+	ID      string
+}
+
+func (q *Queries) UpdateAgentAccountKeyHint(ctx context.Context, arg UpdateAgentAccountKeyHintParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateAgentAccountKeyHint, arg.KeyHint, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight, TriangleAlert } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -20,6 +20,7 @@ import { LiveStatus } from "./LiveStatus";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 
@@ -122,8 +123,7 @@ export function CoderTemplateOptions({
 			{isError ? <p className={onboardingFieldErrorClass} role="alert">{t("coder.templateOptions.checkFailed")}</p> : null}
 			<div className="flex flex-col gap-1">
 				{collapsible ? (
-					<button
-						type="button"
+					<Pressable
 						className="flex w-fit items-center gap-1 font-medium text-foreground"
 						aria-expanded={expanded}
 						aria-describedby={collapsedDuplicates.length > 0 ? collapsedWarningId : undefined}
@@ -133,7 +133,7 @@ export function CoderTemplateOptions({
 							? <ChevronDown aria-hidden="true" className="size-icon-sm text-muted-foreground" />
 							: <ChevronRight aria-hidden="true" className="size-icon-sm text-muted-foreground" />}
 						{t("coder.templateOptions.titleCount", { total: parameters.length })}
-					</button>
+					</Pressable>
 				) : (
 					<span className="font-medium text-foreground">{t("coder.templateOptions.title")}</span>
 				)}
@@ -182,7 +182,7 @@ function TemplateOptionWarning({ id, startFails, children }: { id: string; start
 	// option; the section's live status says it when it appears.
 	return (
 		<p id={id} className={cn(onboardingFieldHintClass, "flex items-start gap-1.5", startFails ? "text-warning" : "text-muted-foreground")}>
-			<TriangleAlert aria-hidden="true" className="mt-1 size-3 shrink-0 text-warning" />
+			<TriangleAlert aria-hidden="true" className="mt-1 size-icon-xs shrink-0 text-warning" />
 			<span className="min-w-0">{children}</span>
 		</p>
 	);

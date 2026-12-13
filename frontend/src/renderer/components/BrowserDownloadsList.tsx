@@ -1,4 +1,4 @@
-import { Ban, Folder, FolderOpen, Pause, Play, Trash2, X } from "lucide-react";
+import { Ban, Folder, FolderOpen, Pause, Play, Trash2, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { BrowserDownload, BrowserDownloadAction } from "../../shared/browser-downloads";
 import { Button } from "./ui/button";
@@ -66,8 +66,8 @@ export function BrowserDownloadsList({
 						<div className="flex min-w-0 items-center gap-2">
 							<div className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
 								{blocked || download.status === "cancelled" || download.status === "interrupted"
-									? <Ban aria-hidden="true" className="size-4" />
-									: <FolderOpen aria-hidden="true" className="size-4" />}
+									? <Ban aria-hidden="true" className="size-icon-md" />
+									: <FolderOpen aria-hidden="true" className="size-icon-md" />}
 							</div>
 							<div className="min-w-0 flex-1">
 								<p className="truncate text-xs font-medium text-foreground" title={download.fileName}>{download.fileName}</p>
@@ -84,25 +84,25 @@ export function BrowserDownloadsList({
 							</div>
 							<div className="flex shrink-0 items-center gap-0.5">
 								{blocked ? (
-									<Button aria-label={t("browser.downloads.allow", { file: download.fileName })} className="text-settings-muted hover:text-settings-label" onClick={() => onAction(download.id, "allow")} size="sm" type="button" variant="ghost">{t("browser.downloads.allowAction")}</Button>
+									<Button aria-label={t("browser.downloads.allow", { file: download.fileName })} onClick={() => onAction(download.id, "allow")} size="sm" type="button" variant="quiet">{t("browser.downloads.allowAction")}</Button>
 								) : download.status === "progressing" ? (
-									<Button aria-label={t("browser.downloads.pause", { file: download.fileName })} onClick={() => onAction(download.id, "pause")} size="icon-sm" type="button" variant="ghost"><Pause aria-hidden="true" className="size-3.5" /></Button>
+									<Button aria-label={t("browser.downloads.pause", { file: download.fileName })} onClick={() => onAction(download.id, "pause")} size="icon-sm" type="button" variant="ghost"><Pause aria-hidden="true" className="size-icon-sm" /></Button>
 								) : download.status === "paused" || resumableInterrupted ? (
-									<Button aria-label={t("browser.downloads.resume", { file: download.fileName })} onClick={() => onAction(download.id, "resume")} size="icon-sm" type="button" variant="ghost"><Play aria-hidden="true" className="size-3.5" /></Button>
+									<Button aria-label={t("browser.downloads.resume", { file: download.fileName })} onClick={() => onAction(download.id, "resume")} size="icon-sm" type="button" variant="ghost"><Play aria-hidden="true" className="size-icon-sm" /></Button>
 								) : download.status === "completed" ? (
 									<>
-										<Button aria-label={t("browser.downloads.open", { file: download.fileName })} onClick={() => onAction(download.id, "open")} size="icon-sm" type="button" variant="ghost"><Folder aria-hidden="true" className="size-3.5" /></Button>
-										<Button aria-label={t("browser.downloads.show", { file: download.fileName })} onClick={() => onAction(download.id, "show")} size="icon-sm" type="button" variant="ghost"><FolderOpen aria-hidden="true" className="size-3.5" /></Button>
+										<Button aria-label={t("browser.downloads.open", { file: download.fileName })} onClick={() => onAction(download.id, "open")} size="icon-sm" type="button" variant="ghost"><Folder aria-hidden="true" className="size-icon-sm" /></Button>
+										<Button aria-label={t("browser.downloads.show", { file: download.fileName })} onClick={() => onAction(download.id, "show")} size="icon-sm" type="button" variant="ghost"><FolderOpen aria-hidden="true" className="size-icon-sm" /></Button>
 									</>
 								) : null}
 								<Button
-									aria-label={t(active ? "browser.downloads.cancel" : blocked ? "browser.downloads.dismiss" : "browser.downloads.remove", { file: download.fileName })}
+									aria-label={t(active ? "browser.downloads.cancel" : blocked ? "browser.downloads.dismiss" : download.status === "completed" && download.fileRemovable !== false ? "browser.downloads.remove" : "browser.downloads.removeHistory", { file: download.fileName })}
 									onClick={() => onAction(download.id, active ? "cancel" : "remove")}
 									size="icon-sm"
 									type="button"
 									variant="ghost"
 								>
-									{active || blocked ? <X aria-hidden="true" className="size-3.5" /> : <Trash2 aria-hidden="true" className="size-3.5" />}
+									{active || blocked ? <X aria-hidden="true" className="size-icon-sm" /> : <Trash2 aria-hidden="true" className="size-icon-sm" />}
 								</Button>
 							</div>
 						</div>

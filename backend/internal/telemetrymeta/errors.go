@@ -1,13 +1,19 @@
 package telemetrymeta
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
+
+	sqlite3 "modernc.org/sqlite"
 
 	"github.com/go-chi/chi/v5"
 
@@ -22,6 +28,43 @@ func ErrorKindAndCode(err error) (kind, code string) {
 		return ErrorKind(apiErr.Kind), apiErr.Code
 	}
 	return kind, ""
+}
+
+// ErrorType returns a fixed diagnostic type from the wrapped cause chain.
+func ErrorType(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "context_deadline"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context_canceled"
+	}
+	var sqliteErr *sqlite3.Error
+	if errors.As(err, &sqliteErr) {
+		return "sqlite"
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return "exec_exit"
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return "filesystem"
+	}
+	var netErr *net.OpError
+	if errors.As(err, &netErr) {
+		return "network"
+	}
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) {
+		if apiErr.Cause != nil {
+			return "unknown"
+		}
+		return "api_error"
+	}
+	return "unknown"
 }
 
 var errorKinds = map[apierr.Kind]string{
@@ -82,10 +125,11 @@ func StatusFamily(status int) string {
 // be built from a request URL path, which may contain user-provided names.
 type SafeRoute struct{ pattern string }
 
-// FailureSite is a function name obtained from the running AO binary.
+// FailureSite records a function and caller stack from the running AO binary.
 // Request and error strings cannot construct one.
 type FailureSite struct {
 	function string
+	pcs      []uintptr
 	line     int
 }
 
@@ -109,7 +153,7 @@ func CurrentFailureSite() FailureSite {
 			!strings.Contains(name, "/observe/sentryobs.RecoverBackground") &&
 			!strings.Contains(name, "/httpd/envelope.") &&
 			!strings.Contains(name, "/httpd.recoverTelemetry") {
-			return FailureSite{function: name, line: frame.Line}
+			return FailureSite{function: name, line: frame.Line, pcs: append([]uintptr(nil), pcs[:n]...)}
 		}
 		if !more {
 			return FailureSite{}
@@ -153,4 +197,22 @@ func Fingerprint(parts ...string) string {
 		return sum[:16]
 	}
 	return sum
+}
+
+// Frames returns the recorded failure stack from the caller outward.
+func (site FailureSite) Frames() []runtime.Frame {
+	if len(site.pcs) == 0 {
+		return nil
+	}
+	frames := runtime.CallersFrames(site.pcs)
+	var out []runtime.Frame
+	for {
+		frame, more := frames.Next()
+		if len(out) > 0 || frame.Function == site.function {
+			out = append(out, frame)
+		}
+		if !more {
+			return out
+		}
+	}
 }

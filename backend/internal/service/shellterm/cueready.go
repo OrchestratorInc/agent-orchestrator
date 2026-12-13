@@ -2,12 +2,13 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -57,11 +58,11 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 	}
 	dir := filepath.Join(dataDir, "cue-readiness")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	f, err := os.CreateTemp(dir, "ready-*")
 	if err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	result.file = f.Name()
 	result.env["AO_CUE_READY_FILE"] = result.file
@@ -108,6 +109,17 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 		if original == "" {
 			original = getenv("HOME")
 		}
+		// ZDOTDIR may hold AO's login-shell wrappers, which run the user's own
+		// files and keep AO's ao first. The shell still ends on the user's own:
+		// the one the wrappers saw last, since a ~/.zshenv may set it.
+		handBack := "ZDOTDIR=\"$AO_USER_ZDOTDIR\"\n"
+		if _, wrapped := env["AO_USER_ZDOTDIR"]; !wrapped {
+			if user := getenv("ZDOTDIR"); user == "" {
+				handBack = "unset ZDOTDIR\n"
+			} else {
+				handBack = "export ZDOTDIR=" + shellSingleQuote(user) + "\n"
+			}
+		}
 		for _, file := range []string{".zshenv", ".zshrc"} {
 			content := "if [[ -f " + shellSingleQuote(filepath.Join(original, file)) + " ]]; then source " + shellSingleQuote(filepath.Join(original, file)) + "; fi\n"
 			if file == ".zshenv" {
@@ -116,11 +128,7 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 			if file == ".zshrc" {
 				content += "function _ao_cue_ready { print -rn -- ready > " + shellSingleQuote(result.file) + "; precmd_functions=(${precmd_functions:#_ao_cue_ready}); }\n"
 				content += "precmd_functions+=(_ao_cue_ready)\n"
-				if getenv("ZDOTDIR") == "" {
-					content += "unset ZDOTDIR\n"
-				} else {
-					content += "export ZDOTDIR=" + shellSingleQuote(getenv("ZDOTDIR")) + "\n"
-				}
+				content += handBack
 			}
 			if err := os.WriteFile(filepath.Join(wrapper, file), []byte(content), 0o600); err != nil {
 				_ = os.RemoveAll(wrapper)
@@ -156,7 +164,7 @@ var cueShellReadyTimeout = 10 * time.Second
 
 func (s *Service) waitForCueShellReady(ctx context.Context, handle ports.RuntimeHandle, file string) error {
 	if file == "" {
-		return apierr.Conflict("CUE_SHELL_NOT_READY", "AO cannot verify that this shell is ready; the terminal remains open for manual use", nil)
+		return apierr.Conflict("CUE_SHELL_NOT_READY", "Orchestrator cannot verify that this shell is ready; the terminal remains open for manual use", nil)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, cueShellReadyTimeout)
 	defer cancel()

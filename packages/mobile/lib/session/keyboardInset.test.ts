@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP, keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
+import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP, keyboardDragOffset, keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
 import { CONTROL_KEYS } from "./keys";
 
 describe("dockInset", () => {
@@ -155,16 +155,20 @@ describe("CONTROL_KEYS", () => {
 	});
 
 	it("sends the bytes a PTY expects", () => {
-		const seq = Object.fromEntries(CONTROL_KEYS.map((k) => [k.label, k.seq]));
+		const seq = Object.fromEntries(CONTROL_KEYS.map((k) => [k.id, k.seq]));
 		expect(seq.esc).toBe("\x1b");
 		expect(seq.tab).toBe("\t");
-		expect(seq["^C"]).toBe("\x03");
-		expect(seq["↵"]).toBe("\r");
+		expect(seq.interrupt).toBe("\x03");
+		expect(seq.enter).toBe("\r");
 		// CSI cursor keys: ESC [ A/B/C/D
-		expect(seq["↑"]).toBe("\x1b[A");
-		expect(seq["↓"]).toBe("\x1b[B");
-		expect(seq["→"]).toBe("\x1b[C");
-		expect(seq["←"]).toBe("\x1b[D");
+		expect(seq.up).toBe("\x1b[A");
+		expect(seq.down).toBe("\x1b[B");
+		expect(seq.right).toBe("\x1b[C");
+		expect(seq.left).toBe("\x1b[D");
+	});
+
+	it("repeats only the arrows while held", () => {
+		expect(CONTROL_KEYS.filter((k) => k.repeats).map((k) => k.id)).toEqual(["left", "up", "down", "right"]);
 	});
 
 	// Every one of these would be stripped by SanitizeControlChars on the REST
@@ -178,5 +182,21 @@ describe("CONTROL_KEYS", () => {
 
 	it("labels every key for accessibility", () => {
 		for (const k of CONTROL_KEYS) expect(k.hint.length).toBeGreaterThan(0);
+	});
+});
+
+describe("keyboardDragOffset", () => {
+	it("takes hold of the keyboard from the composer's visible top edge", () => {
+		// A 120 pt dock that rests 34 pt above the home indicator stands 94 pt
+		// above its bottom, plus the gap it keeps from the keys once they are up.
+		expect(keyboardDragOffset(120, 34)).toBe(120 - 34 + KEYBOARD_DOCK_GAP);
+	});
+
+	it("leaves the keyboard's own edge before the composer is measured", () => {
+		expect(keyboardDragOffset(0, 34)).toBe(0);
+	});
+
+	it("never reaches below the keyboard's edge", () => {
+		expect(keyboardDragOffset(10, 34)).toBe(0);
 	});
 });

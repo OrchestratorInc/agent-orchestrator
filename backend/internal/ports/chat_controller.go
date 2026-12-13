@@ -2,8 +2,17 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const (
+	// ChatStartHandshakeLimit bounds each request that starts a chat agent:
+	// initialize, and the load that replays a resumed conversation.
+	ChatStartHandshakeLimit = 5 * time.Minute
+	// ChatStartLimit bounds a whole chat start: launching the agent, then its handshake.
+	ChatStartLimit = ChatStartHandshakeLimit + 45*time.Second
 )
 
 // ChatHistoryMode makes required replay and deferred import mutually exclusive.
@@ -27,10 +36,13 @@ type ChatControllerStart struct {
 	SessionID            domain.SessionID
 	// Owner distinguishes worker and review conversations that share a worker
 	// session. Empty preserves the existing worker-session owner.
-	Owner         domain.ConversationOwner
-	ProjectID     domain.ProjectID
-	Kind          domain.SessionKind
-	Harness       domain.AgentHarness
+	Owner     domain.ConversationOwner
+	ProjectID domain.ProjectID
+	Kind      domain.SessionKind
+	Harness   domain.AgentHarness
+	// CreatedBy is who started the session, when the caller knows it; empty means
+	// read it from the store.
+	CreatedBy     domain.SessionCreator
 	DataDir       string
 	WorkspacePath string
 	Env           map[string]string
@@ -39,7 +51,20 @@ type ChatControllerStart struct {
 	Permissions   PermissionMode
 	// ReadOnly forces the provider's native sandbox to reject workspace writes.
 	// Reviewer-owned conversations set this independently of approval behavior.
-	ReadOnly              bool
+	ReadOnly bool
+	// ForkHandoffNote is a text-handoff fork's copy of its original's
+	// conversation. The first start stores it with the conversation, so every
+	// later start of this agent gets it too.
+	ForkHandoffNote string
+	// ForkFirstStart marks a fork's first start, resuming the provider
+	// conversation just copied for it into a conversation with no saved
+	// settings: it starts with, and saves, Model, Effort, and Permissions.
+	ForkFirstStart bool
+	// FastMode and AutoCompactWindow seed a brand-new conversation's settings.
+	// Resumes, restores and provider switches leave them unset and keep the
+	// saved ones.
+	FastMode              bool
+	AutoCompactWindow     string
 	SystemPrompt          string
 	AdditionalDirectories []string
 	MCPServers            []ChatMCPServerConfig

@@ -9,9 +9,16 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 func TestMain(m *testing.M) {
@@ -205,6 +212,7 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 	_ = readFrame(t, reader)
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`)
 	_ = readFrame(t, reader)
+	sendFrame(t, first, `{"jsonrpc":"2.0","method":"`+ACPClientStateMethod+`","params":{"sessionId":"acp-session-live","state":{"children":1}}}`)
 	pid := requestProviderPID(t, first, 3, "pid")
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"acp-session-live","prompt":[]}}`)
 	update := readFrame(t, reader)
@@ -218,6 +226,9 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 		len(second.ACPState.InitializeResult) == 0 ||
 		(!second.ACPState.ActivePrompt && second.ACPState.PendingResultEventID == "") {
 		t.Fatalf("reconnect state = %+v", second.ACPState)
+	}
+	if !second.ACPState.KeepsClientState || string(second.ACPState.ClientState) != `{"children":1}` {
+		t.Fatalf("reconnect client state = keeps %v, %s", second.ACPState.KeepsClientState, second.ACPState.ClientState)
 	}
 	secondReader := bufio.NewReader(second.Stdout)
 	replayedUpdate := readFrame(t, secondReader)
@@ -846,6 +857,121 @@ func TestReconcileKeepsDurableSessionAndStopsOrphan(t *testing.T) {
 	<-keepDone
 }
 
+func TestDetachedHostStopsWhenItLosesItsDescriptor(t *testing.T) {
+	interval := detachedCheckInterval
+	detachedCheckInterval = 50 * time.Millisecond
+	t.Cleanup(func() { detachedCheckInterval = interval })
+	for name, lose := range map[string]func(t *testing.T, cfg Config){
+		"descriptor deleted": func(t *testing.T, cfg Config) {
+			path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"data dir deleted": func(t *testing.T, cfg Config) {
+			if err := os.RemoveAll(cfg.DataDir); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"descriptor replaced": func(t *testing.T, cfg Config) {
+			lock, _ := lockPath(cfg.DataDir, cfg.SessionID)
+			if err := os.WriteFile(lock, []byte("2147483647\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeDescriptor(cfg.DataDir, Descriptor{SessionID: cfg.SessionID, Address: "127.0.0.1:1", Token: "new-owner"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if d, err := readDescriptor(cfg.DataDir, cfg.SessionID); err != nil || d.Token != "new-owner" {
+					t.Errorf("new owner's descriptor = %+v, %v", d, err)
+				}
+				if _, err := os.Stat(lock); err != nil {
+					t.Errorf("new owner's lock: %v", err)
+				}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "data dir deleted" && runtime.GOOS == "windows" {
+				t.Skip("the host's open log blocks deleting its directory")
+			}
+			cfg := Config{
+				SessionID: "lost", DataDir: filepath.Join(t.TempDir(), "data"), Workdir: t.TempDir(),
+				Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+				Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = Run(ctx, cfg)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+			transport := awaitAttach(t, awaitDescriptor(t, cfg.DataDir, cfg.SessionID))
+			pid := requestProviderPID(t, transport, 1, "pid")
+			_ = transport.Stdin.Close()
+			lose(t, cfg)
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("host kept running")
+			}
+			if processalive.Alive(pid) {
+				t.Fatalf("provider %d outlived its host", pid)
+			}
+		})
+	}
+}
+
+func TestDetachedLimitCountsOnlyDetachedTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dataDir := t.TempDir()
+		if err := writeDescriptor(dataDir, Descriptor{SessionID: "s", Address: "a", Token: "token"}); err != nil {
+			t.Fatal(err)
+		}
+		h := &host{token: "token", shutdown: make(chan struct{})}
+		go h.watchDetached(t.Context(), dataDir, "s", time.Minute)
+		setClient := func(conn net.Conn) {
+			h.mu.Lock()
+			h.client = conn
+			h.mu.Unlock()
+		}
+		wait := func(d time.Duration, wantStopped bool) {
+			t.Helper()
+			time.Sleep(d)
+			synctest.Wait()
+			select {
+			case <-h.shutdown:
+				if !wantStopped {
+					t.Fatal("host stopped early")
+				}
+			default:
+				if wantStopped {
+					t.Fatal("host kept running")
+				}
+			}
+		}
+		wait(detachedLimit-time.Minute, false)
+		conn, _ := net.Pipe()
+		setClient(conn)
+		path, _ := descriptorPath(dataDir, "s")
+		missing := path + ".gone"
+		if err := os.Rename(path, missing); err != nil {
+			t.Fatal(err)
+		}
+		wait(2*detachedLimit, false)
+		if err := os.Rename(missing, path); err != nil {
+			t.Fatal(err)
+		}
+		setClient(nil)
+		wait(detachedLimit-time.Minute, false)
+		wait(2*time.Minute, true)
+	})
+}
+
 func TestHostLaunchLockFencesConcurrentProvider(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := Config{SessionID: "fenced", DataDir: dataDir, Workdir: t.TempDir(),
@@ -1005,4 +1131,41 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
 	}
+}
+
+func TestConnectOrStartReportsMissingWorkdir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	cfg := Config{
+		SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"},
+		Prepare: func(context.Context) (PreparedProvider, error) {
+			t.Fatal("Prepare ran for invalid workdir")
+			return PreparedProvider{}, nil
+		},
+	}
+	_, err := ConnectOrStart(context.Background(), cfg)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "fork/exec") {
+		t.Fatalf("missing workdir error = %v, want os.ErrNotExist naming %q without fork/exec", err, missing)
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workdir = file
+	_, err = ConnectOrStart(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("file workdir error = %v, want not a directory", err)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := hostDir("", "../invalid")
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/persistenthost")
+	errorstest.RequireStackless(t, ErrCommandUsage)
+	errorstest.RequireStackless(t, errACPJournalFull)
+	errorstest.RequireStackless(t, ErrAttached)
+	errorstest.RequireStackless(t, ErrUnauthorized)
+	errorstest.RequireStackless(t, ErrIncompatible)
+	errorstest.RequireStackless(t, ErrHostExists)
+	errorstest.RequireStackless(t, ErrOwnershipInconclusive)
+	errorstest.RequireStackless(t, ErrNotRunning)
 }

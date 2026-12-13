@@ -3,7 +3,6 @@
 package shellterm
 
 import (
-	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -14,8 +13,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 )
 
 func TestCueReadinessUsesEffectiveZshEnvironment(t *testing.T) {
@@ -103,27 +101,44 @@ func TestCueReadinessUsesEffectiveZshEnvironment(t *testing.T) {
 	}
 }
 
-func TestCueCommandPreparesReadinessWithProjectEnvironment(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "/daemon/profile")
-	root := t.TempDir()
-	profile := filepath.Join(root, "project.env")
-	rt := newFakeShellRuntime()
-	rt.cueReady = true
-	rt.onCreate = func(cfg ports.RuntimeConfig) {
-		data, err := os.ReadFile(cfg.Env["ENV"])
-		if err != nil || !strings.HasPrefix(string(data), ". "+shellSingleQuote(profile)+"\n") {
-			t.Errorf("readiness profile = %q, error = %v", data, err)
-		}
-	}
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{
-		roots: map[domain.ProjectID]string{"project": root},
-		envs:  map[domain.ProjectID]map[string]string{"project": {"ENV": profile}},
-	})
-	svc.dataDir = t.TempDir()
-	_, err := svc.RunCueCommand(context.Background(), RunCueCommandInput{ProjectID: "project", Command: "pwd"})
-	if err != nil {
-		t.Fatal(err)
+// TestCueReadinessHandsZshBackTheUsersZDOTDIR covers a Cue zsh whose ZDOTDIR
+// holds AO's login-shell wrappers. It sources them, so AO's ao stays first,
+// and then ends on the user's own ZDOTDIR, not AO's: tools like p10k configure
+// write to ${ZDOTDIR:-~}, and AO rewrites its wrappers on the next launch. The
+// wrappers track that ZDOTDIR as the user's files run, since ~/.zshenv may set
+// it, so the hand-back reads their value rather than the daemon's.
+func TestCueReadinessHandsZshBackTheUsersZDOTDIR(t *testing.T) {
+	for _, mode := range []string{"user ZDOTDIR", "no ZDOTDIR"} {
+		t.Run(mode, func(t *testing.T) {
+			user := filepath.Join(t.TempDir(), "zsh config")
+			if mode == "no ZDOTDIR" {
+				user = ""
+			}
+			end := "ZDOTDIR=\"$AO_USER_ZDOTDIR\"\n"
+			getenv := func(key string) string {
+				if key == "ZDOTDIR" {
+					return user
+				}
+				return ""
+			}
+			env, err := agentlaunch.LoginShellEnv(t.TempDir()+":/usr/bin", getenv, nil, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ready, err := prepareCueShellReadiness(t.TempDir(), []string{"zsh"}, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ready.cleanup()
+			data, err := os.ReadFile(filepath.Join(ready.env["ZDOTDIR"], ".zshrc"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapper := filepath.Join(env["ZDOTDIR"], ".zshrc")
+			if !strings.Contains(string(data), "source "+shellSingleQuote(wrapper)) || !strings.HasSuffix(string(data), end) {
+				t.Fatalf(".zshrc = %q, want it to source %s and end with %q", data, wrapper, end)
+			}
+		})
 	}
 }
 
@@ -149,10 +164,10 @@ func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if name == "bash" {
-				// Bash must not signal before a user startup hook finishes
+			if name == "bash" || name == "zsh" {
+				// The shell must not signal before a user startup hook finishes
 				// reading from its terminal.
-				if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("printf 'startup-blocked\\n'; read -r _\n"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(home, "."+name+"rc"), []byte("printf 'startup-blocked\\n'; read -r _\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -188,7 +203,7 @@ func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 					}
 				}
 			}()
-			if name == "bash" || name == "fish" {
+			if name == "bash" || name == "zsh" || name == "fish" {
 				deadline := time.After(5 * time.Second)
 				var transcript string
 				for {

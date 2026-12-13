@@ -1,13 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ExternalLink, Loader2, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
+import { ChatMarkdown } from "./ChatMarkdown";
 import type { ConversationActivity } from "../../types/conversation";
-import { ACCENT_ACTION_PILL, QUIET_ACTION_PILL } from "./action-pill";
+import { Button } from "../ui/button";
+import { CloseButton } from "../ui/close-button";
+import { Pressable } from "../ui/pressable";
 
 type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
 type PropertyEntry = [string, Record<string, unknown>];
+
+/** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
+const ANSWER = "input[data-elicitation-answer]";
 
 /**
  * Pending questions dock above the composer. After resolution, their prompt and
@@ -15,9 +21,12 @@ type PropertyEntry = [string, Record<string, unknown>];
  */
 export function ElicitationDock({
 	activity,
+	harness,
 	onResolve,
 }: {
 	activity: ConversationActivity;
+	/** The session's agent. Antigravity's question fields are read only when it asked. */
+	harness?: string;
 	onResolve?: (
 		requestId: string,
 		action: InputAction,
@@ -47,12 +56,12 @@ export function ElicitationDock({
 			role="group"
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-200 flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
 			)}
 
 			{error ? (
@@ -64,7 +73,7 @@ export function ElicitationDock({
 	);
 }
 
-export function ElicitationHistory({ activity }: { activity: ConversationActivity }) {
+export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"
@@ -73,39 +82,51 @@ export function ElicitationHistory({ activity }: { activity: ConversationActivit
 				: answered ? "Answered" : "Question closed";
 	const schema = activity.detail?.schema;
 	const properties = Object.entries(schema?.properties ?? {});
-	const groups = claudeQuestionGroups(properties);
+	const form = questionForm(properties, harness);
+	const groups = form?.groups;
 	const message = activity.detail?.message ?? schema?.title ?? activity.summary;
 	const content = answered ? response.content : undefined;
+	// The line under the question is the answer, or how the question ended when
+	// there is no answer to show. An answer needs no "Answered" label above it.
+	const showsAnswers = answered && properties.length > 0;
+	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
 
 	return (
 		<section aria-label="Agent question history" className="min-w-0 space-y-3 rounded-lg border border-border bg-surface/45 p-3 text-xs leading-relaxed">
-			<p className="font-medium text-muted-foreground">{outcome}</p>
-			{groups ? groups.map((group) => {
+			{form && groups ? groups.map((group, index) => {
 				const question = group[0];
 				if (!question) return null;
 				return (
-					<div key={question[0]} className="space-y-1">
-						<p className="whitespace-pre-wrap break-words font-medium text-foreground">
-							{questionPrompt(question, groups.length === 1 ? activity.detail?.message : undefined)}
-						</p>
-						{answered ? <HistoryAnswers properties={group} content={content} /> : null}
+					<div key={question[0]} data-history-question="" className="space-y-1">
+						<DockText text={questionFormPrompt(form, question, activity.detail?.message)} className="font-medium text-foreground" />
+						{showsAnswers ? <HistoryAnswers properties={group} content={content} /> : index === groups.length - 1 ? ending : null}
 					</div>
 				);
 			}) : (
-				<div className="space-y-1">
-					<p className="whitespace-pre-wrap break-words font-medium text-foreground">{message}</p>
-					{schema?.description ? <p className="whitespace-pre-wrap break-words">{schema.description}</p> : null}
-					{answered && properties.length > 0 ? <HistoryAnswers properties={properties} content={content} /> : null}
+				<div data-history-question="" className="space-y-1">
+					<DockText text={message} className="font-medium text-foreground" />
+					{schema?.description ? <DockText text={schema.description} /> : null}
+					{activity.detail?.inputMode === "url" && activity.detail.url ? (
+						<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+					) : null}
+					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}
-			{activity.detail?.inputMode === "url" && activity.detail.url ? (
-				<p className="break-all text-muted-foreground">{activity.detail.url}</p>
-			) : null}
 		</section>
 	);
 }
 
-function HistoryAnswers({ properties, content }: { properties: PropertyEntry[]; content?: Record<string, unknown> }) {
+/**
+ * Only what was picked or typed. A Claude question already reads as the answer's
+ * label, so its answers drop the field name; generic forms keep it to tell their
+ * fields apart. Option descriptions and the "(Recommended)" tag only help while
+ * choosing, so neither is repeated here.
+ */
+function HistoryAnswers({ properties, content, labelled = false }: {
+	properties: PropertyEntry[];
+	content?: Record<string, unknown>;
+	labelled?: boolean;
+}) {
 	const answers = properties.filter(([name]) => {
 		const value = content?.[name];
 		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
@@ -113,35 +134,37 @@ function HistoryAnswers({ properties, content }: { properties: PropertyEntry[]; 
 	if (answers.length === 0) {
 		return <p className="text-muted-foreground">{content ? "No answer provided" : "Answer unavailable"}</p>;
 	}
+	if (!labelled) {
+		return (
+			<>
+				{answers.map(([name, property]) => (
+					<DockText key={name} text={answerText(property, content?.[name])} className="text-muted-foreground" />
+				))}
+			</>
+		);
+	}
 	return (
 		<dl className="space-y-1">
-			{answers.map(([name, property]) => {
-				const value = content?.[name];
-				const options = enumOptions(property);
-				function label(value: unknown): string {
-					if (typeof value === "boolean") return value ? "Yes" : "No";
-					if (typeof value === "number") return String(value);
-					if (typeof value !== "string") return "Answer unavailable";
-					const option = options.find((option) => option.value === value);
-					return option ? [option.label, option.description].filter(Boolean).join(" — ") : value;
-				}
-				return (
-					<div key={name} className="min-w-0">
-						<dt className="text-muted-foreground">{propertyLabel([name, property])}</dt>
-						<dd className="mt-0.5 flex min-w-0 items-start gap-2 text-foreground">
-							{/* The same tile the dock marks a picked choice with. */}
-							<span aria-hidden="true" className="mt-0.5 grid size-4 shrink-0 place-items-center rounded bg-logo-accent text-logo-accent-foreground">
-								<Check className="size-3" />
-							</span>
-							<span className="min-w-0 whitespace-pre-wrap break-words">
-								{Array.isArray(value) ? value.map(label).join(", ") : label(value)}
-							</span>
-						</dd>
-					</div>
-				);
-			})}
+			{answers.map(([name, property]) => (
+				<div key={name} className="min-w-0">
+					<dt className="text-muted-foreground">{propertyLabel([name, property])}</dt>
+					<dd className="mt-0.5"><DockText text={answerText(property, content?.[name])} className="text-foreground" /></dd>
+				</div>
+			))}
 		</dl>
 	);
+}
+
+function answerText(property: Record<string, unknown>, value: unknown): string {
+	const options = enumOptions(property);
+	function label(value: unknown): string {
+		if (typeof value === "boolean") return value ? "Yes" : "No";
+		if (typeof value === "number") return String(value);
+		if (typeof value !== "string") return "Answer unavailable";
+		const option = options.find((option) => option.value === value);
+		return option ? option.label.replace(/\s*\(recommended\)\s*$/i, "") : value;
+	}
+	return Array.isArray(value) ? value.map(label).join(", ") : label(value);
 }
 
 /** The full question stays visible above its answers, alongside the step count. */
@@ -171,37 +194,34 @@ function DockHeader({
 					Question{pager ? <span className="tabular-nums"> · {pager}</span> : null}
 				</p>
 				{/* A long question scrolls inside its own cap so the answers and actions below keep their room. */}
-				<p
+				<div
 					id={id}
 					data-testid="elicitation-question"
-					className="chat-composer-scrollbar mt-0.5 max-h-[min(25vh,8rem)] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words text-sm font-medium leading-snug text-foreground"
+					className="chat-composer-scrollbar mt-0.5 max-h-[min(25vh,8rem)] overflow-y-auto overscroll-contain break-words text-sm font-medium leading-snug text-foreground"
 				>
-					{title}
-				</p>
+					<DockText text={title} size="var(--text-sm)" className="text-sm font-medium leading-snug text-foreground" />
+				</div>
 			</div>
 			{onToggleCollapsed ? (
-				<button
-					type="button"
+				<Pressable
 					aria-label={collapsed ? "Expand question" : "Collapse question"}
 					aria-expanded={!collapsed}
 					title={collapsed ? "Expand" : "Collapse"}
 					onClick={onToggleCollapsed}
-					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 				>
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", collapsed && "-rotate-90")} />
-				</button>
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
+				</Pressable>
 			) : null}
 			{onDismiss ? (
-				<button
-					type="button"
+				<CloseButton
+					size="icon-xs"
 					aria-label="Cancel"
 					title="Cancel"
 					disabled={disabled}
 					onClick={onDismiss}
-					className="-mr-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
-				>
-					<X aria-hidden="true" className="size-3.5" />
-				</button>
+					className="-mr-1"
+				/>
 			) : null}
 		</div>
 	);
@@ -271,26 +291,28 @@ function URLRequest({
 			) : null}
 			<DockFooter>
 				<div className="flex items-center gap-1.5">
-					<button type="button" className={QUIET_ACTION_PILL} disabled={disabled} onClick={() => onResolve("cancel")}>
+					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => onResolve("cancel")}>
 						Cancel
-					</button>
-					<button type="button" className={QUIET_ACTION_PILL} disabled={disabled} onClick={() => onResolve("decline")}>
+					</Button>
+					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => onResolve("decline")}>
 						Decline
-					</button>
+					</Button>
 				</div>
-				<button
+				<Button
 					type="button"
-					className={ACCENT_ACTION_PILL}
+					variant="accent"
+					size="sm"
+					shape="pill"
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
 					{opening ? (
-						<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 					) : (
-						<ExternalLink aria-hidden="true" className="size-3.5" />
+						<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					)}
 					Open {parsed?.hostname ?? "link"}
-				</button>
+				</Button>
 			</DockFooter>
 		</div>
 	);
@@ -298,16 +320,19 @@ function URLRequest({
 
 function FormRequest({
 	activity,
+	harness,
 	disabled,
 	onResolve,
 }: {
 	activity: ConversationActivity;
+	harness?: string;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
 	const schema = activity.detail?.schema;
 	const properties = useMemo(() => Object.entries(schema?.properties ?? {}), [schema?.properties]);
-	const questionGroups = useMemo(() => claudeQuestionGroups(properties), [properties]);
+	const form = useMemo(() => questionForm(properties, harness), [properties, harness]);
+	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
 	const [values, setValues] = useState<Record<string, InputValue>>(() => initialValues(properties));
@@ -329,14 +354,15 @@ function FormRequest({
 		shownQuestion.current = activeQuestion;
 		const form = formRef.current;
 		if (!form || form.contains(document.activeElement)) return;
-		(form.querySelector<HTMLInputElement>("input:checked") ?? form.querySelector<HTMLInputElement>("input"))?.focus();
+		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
 	// Claude puts a single prompt in message and each prompt of a multi-question
-	// form in its field description. The field title is only a short topic label.
+	// form in its field description; its field title is only a short topic label.
+	// Antigravity puts every prompt in the field title.
 	const question = questionGroups ? visibleProperties[0] : undefined;
-	const title = question
-		? questionPrompt(question, questionGroups?.length === 1 ? activity.detail?.message : undefined)
+	const title = form && question
+		? questionFormPrompt(form, question, activity.detail?.message)
 		: activity.detail?.message ?? schema?.title ?? activity.summary;
 	const pager =
 		questionGroups && questionGroups.length > 1
@@ -359,8 +385,8 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLInputElement>("input[type=text], input[type=number]")
-			: form.querySelectorAll<HTMLInputElement>("input[type=radio], input[type=checkbox]")[Number(event.key) - 1];
+			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
+			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
 		if (event.key === "0") target.focus();
@@ -389,6 +415,35 @@ function FormRequest({
 		void onResolve("accept", values);
 	}
 
+	// On a form of several questions, Skip leaves only the shown question blank,
+	// as the phone's card does: it moves on, and on the last question sends what
+	// was answered. A required question has no Skip; the close still ends the
+	// form. Anywhere else, Skip declines the whole request.
+	const skipsOneQuestion = questionGroups !== undefined && questionGroups.length > 1;
+	const canSkip = !skipsOneQuestion || !visibleProperties.some(([name]) => required.has(name));
+
+	function skip() {
+		if (!skipsOneQuestion) {
+			void onResolve("decline");
+			return;
+		}
+		const next = { ...values };
+		// Cleared, not reset: a schema default would send the question as answered.
+		for (const [name, property] of visibleProperties) {
+			if (property.type === "array") next[name] = [];
+			else delete next[name];
+		}
+		setValues(next);
+		setMissing(new Set());
+		if (hasNextQuestion) {
+			setActiveQuestion((current) => current + 1);
+			return;
+		}
+		// With every question left blank, the whole form was skipped.
+		const answered = properties.some(([name]) => !isBlank(next[name]));
+		void (answered ? onResolve("accept", next) : onResolve("decline"));
+	}
+
 	return (
 		<form ref={formRef} onSubmit={submit} onKeyDown={pickByNumber} className="flex min-h-0 flex-1 flex-col">
 			<DockHeader
@@ -411,7 +466,7 @@ function FormRequest({
 					className="chat-composer-scrollbar min-h-0 flex-1 scroll-py-2 overflow-y-auto overscroll-contain py-1"
 				>
 					{!questionGroups && schema?.description ? (
-						<p className="px-3 pb-1 text-caption leading-relaxed text-muted-foreground">{schema.description}</p>
+						<DockText text={schema.description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 					) : null}
 					<div className={cn(questionGroups ? "flex flex-col" : "flex flex-col gap-3 px-3")}>
 						{visibleProperties.map(([name, property], index) => (
@@ -453,26 +508,27 @@ function FormRequest({
 				<DockFooter>
 					<div className="flex items-center gap-1">
 						{hasPreviousQuestion ? (
-							<button
+							<Button
 								type="button"
+								variant="quiet"
+								size="icon-sm"
+								shape="pill"
 								aria-label="Back"
 								title="Back"
-								className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
 								disabled={disabled}
 								onClick={() => {
 									setMissing(new Set());
 									setActiveQuestion((current) => current - 1);
 								}}
 							>
-								<ChevronLeft aria-hidden="true" className="size-4" />
-							</button>
+								<ChevronLeft aria-hidden="true" className="size-icon-md" />
+							</Button>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
 							<div className="flex items-center gap-1 px-1" aria-hidden="true">
 								{questionGroups.map((group, step) => (
-									<button
+									<Pressable
 										key={group[0]?.[0] ?? step}
-										type="button"
 										tabIndex={-1}
 										disabled={disabled || step >= activeQuestion}
 										onClick={() => {
@@ -491,34 +547,39 @@ function FormRequest({
 								))}
 							</div>
 						) : null}
-						<button
-							type="button"
-							className="h-7 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
-							disabled={disabled}
-							onClick={() => onResolve("decline")}
-						>
-							Skip
-						</button>					</div>
+						{canSkip ? (
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								shape="pill"
+								disabled={disabled}
+								onClick={skip}
+							>
+								Skip
+							</Button>
+						) : null}
+					</div>
 					{/* Sending an answer is the composer's send, so it wears the composer's send colour. */}
-					<button
+					<Button
 						type="submit"
-						className={cn(
-							ACCENT_ACTION_PILL,
-							"min-w-20 justify-center bg-foreground text-background hover:bg-foreground/90",
-						)}
+						variant="primary"
+						size="sm"
+						shape="pill"
+						className="min-w-20"
 						disabled={disabled}
 					>
 						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-3.5 animate-spin" />
+							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
 						) : hasNextQuestion ? (
 							"Next"
 						) : (
 							<>
 								Continue
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							</>
 						)}
-					</button>
+					</Button>
 				</DockFooter>
 				</>
 			)}
@@ -573,7 +634,7 @@ function FormField({
 					</legend>
 				)}
 				{description && !labelledBy ? (
-					<p className="px-3 pb-1 text-caption leading-relaxed text-muted-foreground">{description}</p>
+					<DockText text={description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 				) : null}
 				<div className="flex flex-col gap-0.5 px-2">
 					{options.map((option, index) => {
@@ -584,11 +645,12 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"group relative flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
 								<input
+									data-elicitation-answer=""
 									type={multi ? "checkbox" : "radio"}
 									name={name}
 									value={option.value}
@@ -598,13 +660,13 @@ function FormField({
 									}
 									// Invisible but laid over the whole row, so a pointer on the row
 									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full cursor-pointer opacity-0"
+									className="absolute inset-0 m-0 size-full opacity-0"
 								/>
 								{/* The number doubles as the keyboard shortcut and the selection mark. */}
 								<span
 									aria-hidden="true"
 									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-[10px] font-medium leading-none tabular-nums transition-colors",
+										"mt-px grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors",
 										checked
 											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
 											: "border-border-strong text-muted-foreground group-hover:text-foreground",
@@ -638,11 +700,12 @@ function FormField({
 			<>
 				<label
 					className={cn(
-						"flex min-h-10 min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
+						"flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "" : "rounded-lg",
 					)}
 				>
 					<input
+						data-elicitation-answer=""
 						type="checkbox"
 						checked={value === true}
 						disabled={disabled}
@@ -673,6 +736,7 @@ function FormField({
 	const numeric = property.type === "number" || property.type === "integer";
 	const control = (
 		<input
+			data-elicitation-answer=""
 			id={id}
 			type={numeric ? "number" : "text"}
 			placeholder={rows ? `${label}…` : undefined}			aria-required={required || undefined}
@@ -686,6 +750,7 @@ function FormField({
 			aria-invalid={invalid || undefined}
 			aria-describedby={invalid ? errorId : undefined}
 			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
+			data-field={rows ? undefined : "field"}
 			className={cn(
 				"w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
 				rows ? "h-7 border-0 bg-transparent px-0 focus-visible:border-transparent" : "mt-1.5 h-8",
@@ -705,7 +770,7 @@ function FormField({
 				{/* The field itself is borderless here and global CSS strips rings from
 				    the focused element, so the row carries focus like a choice row does. */}
 				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-[10px] font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
+					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
 						0
 					</span>
 					<label htmlFor={id} className="sr-only">
@@ -769,12 +834,42 @@ function enumOptions(property: Record<string, unknown>): Array<{ value: string; 
 	});
 }
 
-function claudeQuestionGroups(properties: PropertyEntry[]): PropertyEntry[][] | undefined {
+/**
+ * Field names an AskUserQuestion bridge gives each question and its free-text
+ * "Other" field. claude-agent-acp writes `question_<n>` / `question_<n>_custom`
+ * and carries a single question's prompt in `message`. Antigravity (`agy acp`)
+ * writes `q<n>` / `q<n>_other`, puts the prompt in the field title and sends only
+ * "The agent has N questions." as `message`. Any MCP form may name its fields
+ * `q1`, `q2`, so that scheme applies only when Antigravity asked.
+ */
+const QUESTION_FIELD_SCHEMES: Array<{ pattern: RegExp; promptInTitle: boolean; harness?: string }> = [
+	{ pattern: /^question_(\d+)(_custom)?$/, promptInTitle: false },
+	{ pattern: /^q(\d+)(_other)?$/, promptInTitle: true, harness: "agy" },
+];
+
+type QuestionForm = { groups: PropertyEntry[][]; promptInTitle: boolean };
+
+/** A question form shows one question, with its Other field, at a time. */
+function questionForm(properties: PropertyEntry[], harness?: string): QuestionForm | undefined {
+	for (const scheme of QUESTION_FIELD_SCHEMES) {
+		if (scheme.harness !== undefined && scheme.harness !== harness) continue;
+		const groups = questionGroups(properties, scheme.pattern);
+		if (groups) return { groups, promptInTitle: scheme.promptInTitle };
+	}
+	return undefined;
+}
+
+/** The prompt above a question: its description, else a single question's message, else its title. */
+function questionFormPrompt(form: QuestionForm, question: PropertyEntry, message?: string): string {
+	return questionPrompt(question, form.groups.length === 1 && !form.promptInTitle ? message : undefined);
+}
+
+function questionGroups(properties: PropertyEntry[], pattern: RegExp): PropertyEntry[][] | undefined {
 	if (properties.length === 0) return undefined;
 
 	const groups = new Map<number, { question?: PropertyEntry; custom?: PropertyEntry }>();
 	for (const entry of properties) {
-		const match = /^question_(\d+)(_custom)?$/.exec(entry[0]);
+		const match = pattern.exec(entry[0]);
 		if (!match) return undefined;
 		const index = Number(match[1]);
 		const group = groups.get(index) ?? {};
@@ -857,4 +952,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function humanize(value: string): string {
 	return value.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+/**
+ * An agent's words in the dock, as markdown like the reply around it: code,
+ * paths and links read as their chips. Sized by its spot, not the reply's.
+ */
+function DockText({ text, className, size = "var(--text-xs)" }: { text: string; className?: string; size?: string }) {
+	return (
+		<div style={{ "--chat-readable-font-size": size } as CSSProperties}>
+			{/* Pre-wrap: the agent's own line breaks ("Pick one:\nA) keep\nB) delete") stay.
+			    Safe origin: a question can come from an MCP server, not just the agent. */}
+			<ChatMarkdown safeOrigin text={text} className={cn("whitespace-pre-wrap text-xs leading-relaxed text-inherit break-words", size !== "var(--text-sm)" && "chat-md-small", className)} />
+		</div>
+	);
 }

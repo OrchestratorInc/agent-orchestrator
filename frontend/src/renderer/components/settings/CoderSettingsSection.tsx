@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, Plus, RefreshCw } from "lucide-react";
+import { ExternalLink, Loader2, Plus, RefreshCw } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -181,7 +181,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="text"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={baseUrl}
@@ -197,7 +197,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="password"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={tokenStored ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={token}
@@ -212,7 +212,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						<>
 							<ol className="list-decimal space-y-1 pl-4">
 								<li>{t("settings.coder.tokenStep1", { defaultValue: "Use the button to open your Coder token page. If you are not signed in to Coder, you will be asked to log in first, then land on the token page." })}</li>
-								<li>{t("settings.coder.tokenStep2", { defaultValue: "Give the token a name (for example \"AO\"), set a lifetime, and create it." })}</li>
+								<li>{t("settings.coder.tokenStep2", { defaultValue: "Give the token a name (for example \"Orchestrator\"), set a lifetime, and create it." })}</li>
 								<li>{t("settings.coder.tokenStep3", { defaultValue: "Copy the token, paste it in the field above, then Save and fetch templates." })}</li>
 							</ol>
 							{baseUrl.trim() === "" ? (
@@ -223,13 +223,13 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				>
 					<Button
 						type="button"
-						variant="ghost"
+						variant="quiet"
 						size="sm"
-						className="shrink-0 text-settings-muted hover:text-settings-label"
+						className="shrink-0"
 						disabled={baseUrl.trim() === ""}
 						onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/settings/tokens/new`)}
 					>
-						<ExternalLink className="size-3.5" aria-hidden="true" />
+						<ExternalLink className="size-icon-sm" aria-hidden="true" />
 						{t("settings.coder.tokenCreate", { defaultValue: "Create a token in Coder" })}
 					</Button>
 				</SettingsRow>
@@ -260,33 +260,33 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						<div className="flex shrink-0 items-center gap-1">
 							<Button
 								type="button"
-								variant="ghost"
+								variant="quiet"
 								size="icon-sm"
-								className="shrink-0 text-settings-muted hover:text-settings-label"
+								className="shrink-0"
 								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								disabled={templatesLoading}
 								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
 							>
-								<RefreshCw className={`size-3.5 ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+								<RefreshCw className={`size-icon-sm ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
 							</Button>
 							<Button
 								type="button"
-								variant="ghost"
+								variant="quiet"
 								size="sm"
-								className="shrink-0 text-settings-muted hover:text-settings-label"
+								className="shrink-0"
 								disabled={baseUrl.trim() === ""}
 								onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/new`)}
 							>
-								<Plus className="size-3.5" aria-hidden="true" />
+								<Plus className="size-icon-sm" aria-hidden="true" />
 								{t("settings.coder.templateCreate", { defaultValue: "New template in Coder" })}
-								<ExternalLink className="size-3" aria-hidden="true" />
+								<ExternalLink className="size-icon-xs" aria-hidden="true" />
 							</Button>
 						</div>
 					</div>
 					{templatesLoading ? (
 						<div className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
-							<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 							<span>{t("settings.coder.templatesLoading")}</span>
 						</div>
 					) : templatesError ? (
@@ -302,15 +302,15 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							>
 								<Button
 									type="button"
-									variant="ghost"
+									variant="quiet"
 									size="icon-sm"
-									className="shrink-0 text-settings-muted hover:text-settings-label"
+									className="shrink-0"
 									aria-label={t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}
 									title={t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}
 									disabled={baseUrl.trim() === ""}
 									onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
 								>
-									<ExternalLink className="size-3.5" aria-hidden="true" />
+									<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								</Button>
 							</SettingsRow>
 						))
@@ -321,16 +321,15 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				{error ? <p className={cn(onboardingFieldErrorClass, "self-stretch")} role="alert">{error}</p> : null}
 				<div className="flex items-center gap-2">
 					{hasConnection ? (
-						<Button type="button" variant="ghost" size="sm" className="text-settings-muted hover:text-settings-label" disabled={!canRemove} onClick={() => { setRemoveError(null); setConfirmingRemove(true); }}>
+						<Button type="button" variant="quiet" size="sm" disabled={!canRemove} onClick={() => { setRemoveError(null); setConfirmingRemove(true); }}>
 							{t("settings.coder.removeConnection")}
 						</Button>
 					) : null}
 					{saveAllowed ? (
 						<Button
 							type="button"
-							variant="ghost"
+							variant="quiet"
 							size="sm"
-							className="text-settings-muted hover:text-settings-label"
 							disabled={!canSave}
 							onClick={() => void save()}
 						>
@@ -388,7 +387,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 				type="text"
 				inputMode="numeric"
 				autoComplete="off"
-				className="w-32 font-mono text-[13px]"
+				className="w-32 font-mono text-control"
 				disabled={disabled}
 				aria-invalid={errors[field] ? true : undefined}
 				aria-describedby={describedBy(field, `coder-${field}-hint`)}
@@ -458,7 +457,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder={WORKING_DIRECTORY_EXAMPLE}
 					disabled={disabled}
 					aria-invalid={errors.workingDirectory ? true : undefined}
@@ -477,7 +476,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder="grep -q '^Ready' ~/.bootstrap-status"
 					disabled={disabled}
 					aria-invalid={errors.readyProbe ? true : undefined}

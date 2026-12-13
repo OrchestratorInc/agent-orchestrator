@@ -12,16 +12,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const scmBatchCheckContextLimit = 20
+const scmBatchCheckContextLimit = 100
 
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
@@ -48,51 +50,198 @@ func (p *Provider) ParseRepository(remote string) (ports.SCMRepo, bool) {
 	return repo, ok
 }
 
-// RepoPRListGuard checks GitHub's cheap open-PR-list ETag guard.
+// RepoPRListGuard is an ETag guard over the last updated PR of any state, so a merge or close moves it.
 func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error) {
 	q := url.Values{}
-	q.Set("state", "open")
+	q.Set("state", "all")
 	q.Set("sort", "updated")
 	q.Set("direction", "desc")
 	q.Set("per_page", "1")
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(repo.Owner, repo.Name, "pulls"), q, etag)
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodHead, repoPath(repo.Owner, repo.Name, "pulls"), q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
 	return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: resp.NotModified}, nil
 }
 
-// ListPRsByRepo lists pull requests in the repository, optionally filtered to
-// those updated after updatedAfter (zero = full listing). It paginates the REST
-// pulls endpoint using state=open and sort=updated
+const (
+	prListPageSize = 100
+	// prListIncrementalPageSize is an incremental listing's first page; few PRs are past the cursor.
+	prListIncrementalPageSize = 20
+)
+
+const prListQuery = `query($owner:String!,$name:String!,$states:[PullRequestState!],$first:Int!,$after:String){
+repository(owner:$owner,name:$name){ nameWithOwner
+  pullRequests(states:$states,first:$first,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){
+    nodes{
+      id number url state isDraft title headRefName headRefOid baseRefName baseRefOid createdAt updatedAt
+      author{ login avatarUrl }
+      headRepository{ nameWithOwner }
+    }
+    pageInfo{ hasNextPage endCursor }
+  }
+} }`
+
+// ListPRsByRepo lists every open PR, or with updatedAfter set, PRs of any state updated since.
+// It uses GraphQL because each PR in the REST listing is about 25 KB.
 func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
-	const perPage = 100
+	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
+	if updatedAfter.IsZero() {
+		vars["states"], vars["first"] = []string{"OPEN"}, prListPageSize
+	} else {
+		vars["first"] = prListIncrementalPageSize
+	}
 	out := []ports.SCMPRObservation{}
-	for page := 1; ; page++ {
+	for {
+		data, err := p.client.doGraphQL(ctx, prListQuery, vars)
+		if err != nil {
+			return nil, err
+		}
+		repository, _ := data["repository"].(map[string]any)
+		pulls, _ := repository["pullRequests"].(map[string]any)
+		if pulls == nil {
+			return nil, errors.Errorf("%w: repository %s not in PR list response", ErrNotFound, repoFullName(repo))
+		}
+		for _, node := range nodes(pulls["nodes"]) {
+			pr := listPullToSCM(node, str(repository["nameWithOwner"]))
+			if !pr.UpdatedAtProvider.IsZero() && pr.UpdatedAtProvider.Before(updatedAfter) {
+				return out, nil
+			}
+			out = append(out, pr)
+		}
+		if !pageInfoHasMore(pulls) {
+			return out, nil
+		}
+		cursor := pageInfoEndCursor(pulls)
+		if cursor == "" {
+			return nil, errors.Errorf("github scm: PR list page for %s missing end cursor", repoFullName(repo))
+		}
+		vars["after"], vars["first"] = cursor, prListPageSize
+	}
+}
+
+func listPullToSCM(pr map[string]any, baseRepo string) ports.SCMPRObservation {
+	state := str(pr["state"])
+	draft, merged, closed := boolv(pr["isDraft"]), state == "MERGED", state == "CLOSED"
+	headRepo, _ := pr["headRepository"].(map[string]any)
+	return ports.SCMPRObservation{
+		ProviderID:        str(pr["id"]),
+		URL:               str(pr["url"]),
+		Number:            int(num(pr["number"])),
+		State:             normalizePRState(draft, merged, closed),
+		Draft:             draft,
+		Merged:            merged,
+		Closed:            closed,
+		SourceBranch:      str(pr["headRefName"]),
+		HeadRepo:          str(headRepo["nameWithOwner"]),
+		BaseRepo:          baseRepo,
+		TargetBranch:      str(pr["baseRefName"]),
+		HeadSHA:           str(pr["headRefOid"]),
+		Title:             str(pr["title"]),
+		Author:            authorLogin(pr["author"]),
+		AuthorAvatarURL:   authorAvatarURL(pr["author"]),
+		BaseSHA:           str(pr["baseRefOid"]),
+		ProviderState:     state,
+		HTMLURL:           str(pr["url"]),
+		CreatedAtProvider: parseGitHubTime(str(pr["createdAt"])),
+		UpdatedAtProvider: parseGitHubTime(str(pr["updatedAt"])),
+	}
+}
+
+// ListOpenPRsByBranch lists the open pull requests whose head is branch in
+// repo itself (head=<owner>:<branch>), so PRs from forks are not returned. One
+// request: GitHub filters on the server, so a repository's other open PRs
+// are never paged through. Reading only the first page of 100 is deliberate:
+// GitHub allows one open PR per head and base, so a branch with more than 100
+// open PRs would need more than 100 base branches. The GitLab provider pages
+// because its client already has a pagination helper; this one has none.
+func (p *Provider) ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, branch string) ([]ports.SCMPRObservation, error) {
+	pulls, err := p.openPullsByHead(ctx, repo, branch, 100)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ports.SCMPRObservation, 0, len(pulls))
+	for _, pull := range pulls {
+		out = append(out, restListPullToSCM(pull))
+	}
+	return out, nil
+}
+
+// openPullsByHead lists repo's open pull requests whose head is branch in repo
+// itself. GitHub's head filter matches the head repository's current owner. A
+// transferred repository still answers under its old name through a redirect,
+// but a filter built from the old owner then matches nothing, so an empty
+// answer is asked again once under the owner GitHub reports for repo now.
+func (p *Provider) openPullsByHead(ctx context.Context, repo ports.SCMRepo, branch string, perPage int) ([]restListPull, error) {
+	list := func(owner string) ([]restListPull, error) {
 		q := url.Values{}
 		q.Set("state", "open")
-		q.Set("sort", "updated")
-		q.Set("direction", "desc")
+		q.Set("head", owner+":"+branch)
 		q.Set("per_page", strconv.Itoa(perPage))
-		q.Set("page", strconv.Itoa(page))
-		if !updatedAfter.IsZero() {
-			q.Set("since", updatedAfter.UTC().Format(time.RFC3339Nano))
-		}
 		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
 		if err != nil {
 			return nil, err
 		}
 		var pulls []restListPull
 		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-			return nil, fmt.Errorf("github scm: decode open PR list: %w", err)
+			return nil, errors.Errorf("github scm: decode branch PR list: %w", err)
 		}
-		for _, pull := range pulls {
-			out = append(out, restListPullToSCM(pull))
-		}
-		if len(pulls) < perPage {
-			return out, nil
-		}
+		return pulls, nil
 	}
+	pulls, err := list(repo.Owner)
+	if err != nil || len(pulls) > 0 {
+		return pulls, err
+	}
+	owner, ok := p.currentOwner(ctx, repo)
+	if !ok || strings.EqualFold(owner, repo.Owner) {
+		return pulls, nil
+	}
+	return list(owner)
+}
+
+// currentOwnerTTL bounds how long a repository's owner is remembered. Branch
+// lookups that find nothing, the common case for a stack parent lookup, would
+// otherwise read the repository on every call.
+const currentOwnerTTL = 10 * time.Minute
+
+// currentOwner reads the login GitHub reports as repo's owner today, following
+// the redirect a renamed or transferred repository answers with. A failed read
+// leaves the caller's first answer standing and is not remembered.
+func (p *Provider) currentOwner(ctx context.Context, repo ports.SCMRepo) (string, bool) {
+	key := strings.ToLower(repo.Owner + "/" + repo.Name)
+	now := time.Now()
+	if p.now != nil {
+		now = p.now()
+	}
+	p.ownersMu.Lock()
+	cached, ok := p.owners[key]
+	p.ownersMu.Unlock()
+	if ok && now.Before(cached.expires) {
+		return cached.login, true
+	}
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name), nil, nil)
+	if err != nil {
+		return "", false
+	}
+	var meta struct {
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+	}
+	if json.Unmarshal(resp.Body, &meta) != nil {
+		return "", false
+	}
+	login := strings.TrimSpace(meta.Owner.Login)
+	if login == "" {
+		return "", false
+	}
+	p.ownersMu.Lock()
+	if p.owners == nil {
+		p.owners = map[string]cachedOwner{}
+	}
+	p.owners[key] = cachedOwner{login: login, expires: now.Add(currentOwnerTTL)}
+	p.ownersMu.Unlock()
+	return login, true
 }
 
 // githubCheckRunsPageSize fetches the complete check-run set for a commit in a
@@ -124,14 +273,14 @@ type restCommitCheckRun struct {
 // represent all runs that contribute to the state, and paginating plus
 // fingerprinting stays correct when a commit carries more than one page of
 // runs. DefaultPRMaxAge remains the safety backstop for PR metadata changes not
-// represented by check-state guards.
+// represented by check-state guards. HEAD skips a body of about 80 KB.
 func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
 	if strings.TrimSpace(headSHA) == "" {
-		return ports.SCMGuardResult{}, fmt.Errorf("%w: empty head sha", ErrNotFound)
+		return ports.SCMGuardResult{}, errors.Errorf("%w: empty head sha", ErrNotFound)
 	}
 	q := url.Values{}
 	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, etag)
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodHead, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
@@ -140,18 +289,11 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 		// run for the overwhelmingly common single-page case.
 		return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: true}, nil
 	}
-	page, err := decodeRestCheckRunsPage(resp.Body)
-	if err != nil {
-		// Decode failure is unexpected but shouldn't block the whole repo poll.
-		// Return NotModified=false with no ETag so the observer falls back to the
-		// full GraphQL refresh path; DefaultPRMaxAge bounds staleness.
-		return ports.SCMGuardResult{}, nil //nolint:nilerr // decode failure falls back to the max-age refresh path
-	}
-	if page.TotalCount > len(page.CheckRuns) {
+	if resp.HasNextPage {
 		// The commit has more runs than one page fits; rely on a stable
 		// fingerprint over the complete set instead of a single page's ETag so a
 		// transition on a later page still invalidates the guard.
-		runs, err := p.fetchRemainingCommitCheckRuns(ctx, repo, headSHA, page)
+		runs, err := p.fetchCommitCheckRuns(ctx, repo, headSHA)
 		if err != nil {
 			return ports.SCMGuardResult{}, err
 		}
@@ -170,16 +312,15 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 func decodeRestCheckRunsPage(body []byte) (restCheckRunsPage, error) {
 	var page restCheckRunsPage
 	if err := json.Unmarshal(body, &page); err != nil {
-		return restCheckRunsPage{}, fmt.Errorf("github scm: decode check runs: %w", err)
+		return restCheckRunsPage{}, errors.Errorf("github scm: decode check runs: %w", err)
 	}
 	return page, nil
 }
 
-// fetchRemainingCommitCheckRuns gathers the check runs a commit carries beyond
-// the first page and returns every run across all pages.
-func (p *Provider) fetchRemainingCommitCheckRuns(ctx context.Context, repo ports.SCMRepo, headSHA string, page restCheckRunsPage) ([]restCommitCheckRun, error) {
-	runs := append([]restCommitCheckRun(nil), page.CheckRuns...)
-	for pageNum := 2; len(runs) < page.TotalCount && pageNum <= githubCheckRunsMaxPages; pageNum++ {
+// fetchCommitCheckRuns returns every check run of a commit across all pages.
+func (p *Provider) fetchCommitCheckRuns(ctx context.Context, repo ports.SCMRepo, headSHA string) ([]restCommitCheckRun, error) {
+	var runs []restCommitCheckRun
+	for pageNum := 1; pageNum <= githubCheckRunsMaxPages; pageNum++ {
 		q := url.Values{}
 		q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
 		q.Set("page", strconv.Itoa(pageNum))
@@ -187,12 +328,12 @@ func (p *Provider) fetchRemainingCommitCheckRuns(ctx context.Context, repo ports
 		if err != nil {
 			return nil, err
 		}
-		next, err := decodeRestCheckRunsPage(resp.Body)
+		page, err := decodeRestCheckRunsPage(resp.Body)
 		if err != nil {
 			return nil, err
 		}
-		runs = append(runs, next.CheckRuns...)
-		if len(next.CheckRuns) == 0 {
+		runs = append(runs, page.CheckRuns...)
+		if len(page.CheckRuns) == 0 || len(runs) >= page.TotalCount {
 			break
 		}
 	}
@@ -227,19 +368,27 @@ func stableCheckFingerprint(parts []string) string {
 // observer marks that ref refresh-incomplete and can log the permanent miss
 // distinctly from a transient provider failure. The observer owns chunking;
 // this method rejects larger batches so tests catch accidental over-batching.
+//
+// PR details cost far more than the rest of the query, so they are read only
+// when they can have changed. A ref with no DetailsUpdatedAt gets them in the
+// batch query itself. A ref with one gets the light fields; if the PR's
+// updatedAt has moved from it, one follow-up query reads the details of every
+// such PR in the batch, and otherwise the observation's Details stay nil.
 func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
 	if len(refs) > 25 {
-		return nil, fmt.Errorf("github scm: batch size %d exceeds 25", len(refs))
+		return nil, errors.Errorf("github scm: batch size %d exceeds 25", len(refs))
 	}
 	query, aliases := buildSCMBatchQuery(refs)
 	data, err := p.client.doGraphQL(ctx, query, nil)
-	if err != nil {
+	if err != nil && !onlyPRsNotFound(err, data, aliases) {
 		return nil, err
 	}
 	out := make([]ports.SCMObservation, len(refs))
+	details := make([]*domain.PullRequestDetails, len(refs))
+	var stale []int
 	for i, ref := range refs {
 		repoData, _ := data[aliases[i]].(map[string]any)
 		pr, _ := repoData["pullRequest"].(map[string]any)
@@ -250,7 +399,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 				Host:     ref.Repo.Host,
 				Repo:     repoFullName(ref.Repo),
 				PR:       ports.SCMPRObservation{Number: ref.Number, URL: ref.URL},
-				Error:    fmt.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
+				Error:    errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
 			}
 			continue
 		}
@@ -259,9 +408,69 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 				return nil, err
 			}
 		}
+		p.markCancelledGateFailures(ctx, ref.Repo.Owner, ref.Repo.Name, pr)
 		out[i] = scmObservationFromGraphQL(ref, pr)
+		switch {
+		case ref.DetailsUpdatedAt.IsZero():
+			details[i] = pullRequestDetailsFromGraphQL(pr)
+		case !out[i].PR.UpdatedAtProvider.Equal(ref.DetailsUpdatedAt):
+			stale = append(stale, i)
+		}
+	}
+	p.fetchPullRequestDetails(ctx, refs, stale, details)
+	for i := range out {
+		out[i].PR.Details = details[i]
+	}
+	// Details that were needed but not read stay owed until a poll stores them.
+	for _, i := range stale {
+		out[i].PR.DetailsPending = details[i] == nil
 	}
 	return out, nil
+}
+
+// onlyPRsNotFound reports whether err only says that some of the batch's
+// repositories or pull requests were not found, so data still holds the
+// others. A NOT_FOUND on a field inside a PR still fails the batch, since
+// that PR's data is incomplete.
+func onlyPRsNotFound(err error, data map[string]any, aliases []string) bool {
+	var miss *notFoundError
+	if data == nil || !errors.As(err, &miss) {
+		return false
+	}
+	for _, path := range miss.paths {
+		alias, _ := path[0].(string)
+		if !slices.Contains(aliases, alias) || len(path) > 2 || (len(path) == 2 && path[1] != "pullRequest") {
+			return false
+		}
+	}
+	return true
+}
+
+// fetchPullRequestDetails reads, in one query, the details of the PRs at the
+// stale indexes of refs into details. Details are view-only, so a failed read
+// is logged and leaves them nil: the observation still carries the PR's state
+// and CI, the stored details are kept, and the observation is marked
+// DetailsPending so the next poll reads them again.
+func (p *Provider) fetchPullRequestDetails(ctx context.Context, refs []ports.SCMPRRef, stale []int, details []*domain.PullRequestDetails) {
+	if len(stale) == 0 {
+		return
+	}
+	staleRefs := make([]ports.SCMPRRef, len(stale))
+	for j, i := range stale {
+		staleRefs[j] = refs[i]
+	}
+	query, aliases := buildSCMDetailsQuery(staleRefs)
+	data, err := p.client.doGraphQL(ctx, query, nil)
+	if err != nil {
+		p.logger.Warn("github scm: PR details read failed; keeping the stored details", "prs", len(staleRefs), "err", err)
+		return
+	}
+	for j, i := range stale {
+		repoData, _ := data[aliases[j]].(map[string]any)
+		if pr, _ := repoData["pullRequest"].(map[string]any); pr != nil {
+			details[i] = pullRequestDetailsFromGraphQL(pr)
+		}
+	}
 }
 
 // FetchFailedCheckLogTail fetches and tails a failed GitHub Actions job log.
@@ -271,7 +480,7 @@ func (p *Provider) FetchFailedCheckLogTail(ctx context.Context, repo ports.SCMRe
 	}
 	jobID, err := strconv.ParseInt(check.ProviderID, 10, 64)
 	if err != nil {
-		return "", fmt.Errorf("github scm: parse check provider id %q: %w", check.ProviderID, err)
+		return "", errors.Errorf("github scm: parse check provider id %q: %w", check.ProviderID, err)
 	}
 	if jobID <= 0 {
 		return "", nil
@@ -377,7 +586,23 @@ func restListPullToSCM(pull restListPull) ports.SCMPRObservation {
 	}
 }
 
+// buildSCMBatchQuery selects the light PR fields for every ref, plus the
+// details fields for a ref with no DetailsUpdatedAt.
 func buildSCMBatchQuery(refs []ports.SCMPRRef) (string, []string) {
+	return buildPRQuery(refs, func(ref ports.SCMPRRef) string {
+		if ref.DetailsUpdatedAt.IsZero() {
+			return scmPRFields() + scmPRDetailsFields()
+		}
+		return scmPRFields()
+	})
+}
+
+// buildSCMDetailsQuery selects only the details fields of each ref's PR.
+func buildSCMDetailsQuery(refs []ports.SCMPRRef) (string, []string) {
+	return buildPRQuery(refs, func(ports.SCMPRRef) string { return scmPRDetailsFields() })
+}
+
+func buildPRQuery(refs []ports.SCMPRRef, fields func(ports.SCMPRRef) string) (string, []string) {
 	aliases := make([]string, len(refs))
 	var b strings.Builder
 	b.WriteString("query{\n")
@@ -385,25 +610,51 @@ func buildSCMBatchQuery(refs []ports.SCMPRRef) (string, []string) {
 		alias := fmt.Sprintf("pr%d", i)
 		aliases[i] = alias
 		_, _ = fmt.Fprintf(&b, "%s: repository(owner:%s,name:%s){ pullRequest(number:%d){ %s } }\n",
-			alias, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, scmPRFields())
+			alias, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, fields(ref))
 	}
 	b.WriteString("}")
 	return b.String(), aliases
 }
 
+// scmPRFields are the state, CI and merge fields every poll reads.
 func scmPRFields() string {
 	return strings.ReplaceAll(`
 number id url state isDraft merged closed title additions deletions changedFiles
 mergeable mergeStateStatus reviewDecision headRefName headRefOid baseRefName baseRefOid
+isCrossRepository headRepository{ defaultBranchRef{ name } } isMergeQueueEnabled mergeQueueEntry{ state position estimatedTimeToMerge enqueuedAt }
 createdAt updatedAt mergedAt closedAt
 author{ login avatarUrl }
 mergeCommit{ oid }
 commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:CONTEXT_LIMIT){ nodes{
   __typename
-  ... on CheckRun { name status conclusion detailsUrl url databaseId }
-  ... on StatusContext { context state targetUrl }
+  ... on CheckRun { `+checkRunFields+` }
+  ... on StatusContext { context state targetUrl createdAt }
 } pageInfo{ hasNextPage endCursor } } } } } }
 `, "CONTEXT_LIMIT", strconv.Itoa(scmBatchCheckContextLimit))
+}
+
+// scmPRDetailsFields are the view-only details: description, labels,
+// requested reviewers, commits and conversation comments. Editing the
+// description, labels or reviewers, pushing commits and commenting all move
+// the PR's updatedAt, which is what lets a poll skip them.
+func scmPRDetailsFields() string {
+	return strings.NewReplacer(
+		"LABEL_LIMIT", strconv.Itoa(scmDetailsLabelLimit),
+		"REVIEWER_LIMIT", strconv.Itoa(scmDetailsReviewerLimit),
+		"COMMIT_LIMIT", strconv.Itoa(scmDetailsCommitLimit),
+		"CONVERSATION_LIMIT", strconv.Itoa(domain.MaxPullRequestConversationComments),
+	).Replace(`body
+labels(first:LABEL_LIMIT){ nodes{ name color } }
+reviewRequests(first:REVIEWER_LIMIT){ nodes{ requestedReviewer{
+  __typename
+  ... on User { login avatarUrl }
+  ... on Bot { login avatarUrl }
+  ... on Mannequin { login avatarUrl }
+  ... on Team { name }
+} } }
+commitList: commits(last:COMMIT_LIMIT){ totalCount nodes{ commit{ oid messageHeadline committedDate author{ name user{ login } } } } }
+conversation: comments(last:CONVERSATION_LIMIT){ nodes{ id body url createdAt author{ login __typename } } }
+`)
 }
 
 func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SCMPRRef, pr map[string]any) error {
@@ -413,22 +664,22 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 	}
 	cursor := pageInfoEndCursor(contexts)
 	if cursor == "" {
-		return fmt.Errorf("github scm: paginated check contexts for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
+		return errors.Errorf("github scm: paginated check contexts for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
 	}
 	for {
 		query := buildCheckContextsQuery(ref, cursor)
 		data, err := p.client.doGraphQL(ctx, query, nil)
 		if err != nil {
-			return fmt.Errorf("github scm: fetch remaining check contexts for %s#%d: %w", repoFullName(ref.Repo), ref.Number, err)
+			return errors.Errorf("github scm: fetch remaining check contexts for %s#%d: %w", repoFullName(ref.Repo), ref.Number, err)
 		}
 		repoData, _ := data["repo"].(map[string]any)
 		pagePR, _ := repoData["pullRequest"].(map[string]any)
 		if pagePR == nil {
-			return fmt.Errorf("%w: pull request not found in check context response", ErrNotFound)
+			return errors.Errorf("%w: pull request not found in check context response", ErrNotFound)
 		}
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil {
-			return fmt.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
+			return errors.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
 		}
 		appendStatusContextNodes(contexts, pageContexts)
 		if !pageInfoHasMore(pageContexts) {
@@ -436,7 +687,7 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 		}
 		cursor = pageInfoEndCursor(pageContexts)
 		if cursor == "" {
-			return fmt.Errorf("github scm: paginated check context page for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
+			return errors.Errorf("github scm: paginated check context page for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
 		}
 	}
 	return nil
@@ -447,11 +698,20 @@ func buildCheckContextsQuery(ref ports.SCMPRRef, cursor string) string {
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
   commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
-    ... on CheckRun { name status conclusion detailsUrl url databaseId }
-    ... on StatusContext { context state targetUrl }
+    ... on CheckRun { `+checkRunFields+` }
+    ... on StatusContext { context state targetUrl createdAt }
   } pageInfo{ hasNextPage endCursor } } } } } }
 } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, scmBatchCheckContextLimit, graphQLString(cursor))
+}
+
+// headIsDefaultBranch reports whether a PR's head branch is its head
+// repository's default branch, as in a main -> release sync PR.
+func headIsDefaultBranch(pr map[string]any) bool {
+	repo, _ := pr["headRepository"].(map[string]any)
+	ref, _ := repo["defaultBranchRef"].(map[string]any)
+	name := str(ref["name"])
+	return name != "" && name == str(pr["headRefName"])
 }
 
 func statusContexts(pr map[string]any) map[string]any {
@@ -482,8 +742,8 @@ func pageInfoEndCursor(connection map[string]any) string {
 
 func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMObservation {
 	checks := scmChecksFromGraphQL(pr)
-	failed := failedSCMChecks(checks)
-	ci := string(ciSummaryFromRollupState(pr))
+	ci := string(scmCISummary(pr))
+	failed := failedSCMChecks(checks, ci == string(domain.CIFailing))
 	prURL := firstNonEmpty(str(pr["url"]), ref.URL)
 	review := string(reviewDecisionFromGraphQL(pr))
 	providerMergeable := str(pr["mergeable"])
@@ -491,6 +751,7 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 	merged := boolv(pr["merged"])
 	closed := boolv(pr["closed"]) && !merged
 	draft := boolv(pr["isDraft"])
+	fromFork := boolv(pr["isCrossRepository"])
 	canonicalRepo := repoFullName(ref.Repo)
 	if owner, repoName, _, err := parsePRURL(prURL); err == nil {
 		canonicalRepo = owner + "/" + repoName
@@ -515,6 +776,8 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 			Closed:                   closed,
 			SourceBranch:             str(pr["headRefName"]),
 			TargetBranch:             str(pr["baseRefName"]),
+			HeadFromFork:             fromFork,
+			HeadIsDefaultBranch:      !fromFork && headIsDefaultBranch(pr),
 			HeadSHA:                  firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
 			Title:                    str(pr["title"]),
 			Additions:                int(num(pr["additions"])),
@@ -528,6 +791,8 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 			ProviderMergeable:        providerMergeable,
 			ProviderMergeStateStatus: providerMergeState,
 			HTMLURL:                  str(pr["url"]),
+			MergeQueueRequired:       boolv(pr["isMergeQueueEnabled"]),
+			MergeQueue:               mergeQueueEntryFromGraphQL(pr["mergeQueueEntry"]),
 			CreatedAtProvider:        parseGitHubTime(str(pr["createdAt"])),
 			UpdatedAtProvider:        parseGitHubTime(str(pr["updatedAt"])),
 			MergedAtProvider:         parseGitHubTime(str(pr["mergedAt"])),
@@ -554,6 +819,16 @@ func ciSummaryFromRollupState(pr map[string]any) domain.CIState {
 	return mapRollupState(str(roll["state"]))
 }
 
+// scmCISummary uses the same filtered checks as the detail projection when the
+// context list is complete. A paginated list uses GitHub's aggregate rollup
+// because unseen checks may change the verdict.
+func scmCISummary(pr map[string]any) domain.CIState {
+	if scmContextsPaginated(pr) {
+		return ciSummaryFromRollupState(pr)
+	}
+	return ciSummaryFromGraphQL(pr)
+}
+
 func scmContextsPaginated(pr map[string]any) bool {
 	return pageInfoHasMore(statusContexts(pr))
 }
@@ -561,7 +836,7 @@ func scmContextsPaginated(pr map[string]any) bool {
 func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 	roll := statusRollup(pr)
 	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := nodes(contexts["nodes"])
+	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
 	out := make([]ports.SCMCheckObservation, 0, len(rawNodes))
 	for _, n := range rawNodes {
 		typ := str(n["__typename"])
@@ -572,6 +847,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["conclusion"]))
 			ch.URL = firstNonEmpty(str(n["detailsUrl"]), str(n["url"]))
+			ch.CompletedAt = parseGitHubTime(str(n["completedAt"]))
 			if id := int64(num(n["databaseId"])); id > 0 {
 				ch.ProviderID = strconv.FormatInt(id, 10)
 			}
@@ -580,6 +856,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["state"]))
 			ch.URL = str(n["targetUrl"])
+			ch.CompletedAt = parseGitHubTime(str(n["createdAt"]))
 		default:
 			continue
 		}
@@ -591,11 +868,10 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 	return out
 }
 
-func failedSCMChecks(checks []ports.SCMCheckObservation) []ports.SCMCheckObservation {
+func failedSCMChecks(checks []ports.SCMCheckObservation, ciFailing bool) []ports.SCMCheckObservation {
 	out := make([]ports.SCMCheckObservation, 0, len(checks))
 	for _, ch := range checks {
-		status := domain.PRCheckStatus(ch.Status)
-		if status == domain.PRCheckFailed || status == domain.PRCheckCancelled {
+		if isFailingCheckStatus(domain.PRCheckStatus(ch.Status)) || (ciFailing && ch.Status == string(domain.PRCheckCancelled)) {
 			out = append(out, ch)
 		}
 	}
@@ -678,7 +954,7 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	repoData, _ := data["repo"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, nil, "", nil, fmt.Errorf("%w: pull request not found in review response", ErrNotFound)
+		return nil, nil, "", nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
 	decision := string(reviewDecisionFromGraphQL(pr))
 	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)
@@ -710,8 +986,8 @@ func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeRev
 	}
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line
-  comments(first:%d){ nodes{ id body url pullRequestReview{ databaseId } author{ login __typename } } }
+  id isResolved path line diffSide
+  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
 } pageInfo{ hasPreviousPage startCursor } } } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
 }
@@ -751,6 +1027,9 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 		Line:     int(num(th["line"])),
 		Resolved: boolv(th["isResolved"]),
 	}
+	if str(th["diffSide"]) == "LEFT" {
+		out.Side = "LEFT"
+	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])
 	allCommentsBot := len(commentNodes) > 0
@@ -762,12 +1041,13 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 			allCommentsBot = false
 		}
 		out.Comments = append(out.Comments, ports.SCMReviewCommentObservation{
-			ID:       str(cn["id"]),
-			ReviewID: decimalID(parentReview["databaseId"]),
-			Author:   str(author["login"]),
-			Body:     str(cn["body"]),
-			URL:      str(cn["url"]),
-			IsBot:    isBot,
+			ID:        str(cn["id"]),
+			ReviewID:  decimalID(parentReview["databaseId"]),
+			Author:    str(author["login"]),
+			Body:      str(cn["body"]),
+			URL:       str(cn["url"]),
+			IsBot:     isBot,
+			CreatedAt: parseGitHubTime(str(cn["createdAt"])),
 		})
 	}
 	out.IsBot = allCommentsBot

@@ -2,10 +2,13 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -32,7 +35,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 		Settings        ports.ChatTurnSettings
 	}{msg.Excerpts, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
 	if err != nil {
-		return "", fmt.Errorf("encode client message payload: %w", err)
+		return "", errors.Errorf("encode client message payload: %w", err)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(payload)), nil
 }
@@ -77,4 +80,46 @@ func legacyMessageMatches(existing domain.ConversationMessage, msg ports.ChatUse
 	}
 	canonical, err := json.Marshal(clientPayloadContent(stored))
 	return err == nil && bytes.Equal(canonical, content)
+}
+
+// sentMessageReceipt validates a retry without starting or contacting its provider.
+func sentMessageReceipt(ctx context.Context, st Store, conversationID string, msg ports.ChatUserMessage, recoverOnly bool) (domain.ConversationTurn, bool, error) {
+	if existing, found, err := st.ConversationMessageByClientID(
+		ctx, conversationID, msg.ClientMessageID,
+	); err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("recover sent message: %w", err)
+	} else if found {
+		if !recoverOnly {
+			hash, err := clientPayloadHash(msg)
+			if err != nil {
+				return domain.ConversationTurn{}, false, err
+			}
+			if existing.ClientPayloadHash != "" {
+				if existing.ClientPayloadHash != hash {
+					return domain.ConversationTurn{}, false, domain.ErrClientMessageConflict
+				}
+			} else if !legacyMessageMatches(existing, msg) {
+				return domain.ConversationTurn{}, false, domain.ErrClientMessageConflict
+			}
+		}
+		turn, err := st.TurnByID(ctx, existing.TurnID)
+		if err != nil {
+			return domain.ConversationTurn{}, false, errors.Errorf("recover sent turn: %w", err)
+		}
+		return turn, true, nil
+	}
+
+	return domain.ConversationTurn{}, false, nil
+}
+
+func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (bool, error) {
+	if msg.ClientMessageID == "" {
+		return false, nil
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false, errors.Errorf("recover sent conversation: %w", err)
+	}
+	_, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
+	return found, err
 }

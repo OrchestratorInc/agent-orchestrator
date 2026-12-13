@@ -4,11 +4,11 @@ package devimport
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	engine "github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -70,7 +70,7 @@ func (m *Manager) RunProjects(ctx context.Context, in RunInput) (engine.Report, 
 	}
 	targetDataDir, err := resolveDataDir(m.targetDataDir)
 	if err != nil {
-		return engine.Report{}, fmt.Errorf("resolve target data dir: %w", err)
+		return engine.Report{}, errors.Errorf("resolve target data dir: %w", err)
 	}
 	same, err := sameDataDir(sourceDataDir, targetDataDir)
 	if err != nil {
@@ -78,15 +78,15 @@ func (m *Manager) RunProjects(ctx context.Context, in RunInput) (engine.Report, 
 	}
 	if same {
 		return engine.Report{}, apierr.Invalid("DEV_IMPORT_SOURCE_TARGET_SAME",
-			"sourceDataDir must be different from the target AO data dir", map[string]any{"path": sourceDataDir})
+			"sourceDataDir must be different from the target Orchestrator data dir", map[string]any{"path": sourceDataDir})
 	}
 	if m.openSource == nil {
-		return engine.Report{}, fmt.Errorf("open source store: dependency is nil")
+		return engine.Report{}, errors.Errorf("open source store: dependency is nil")
 	}
 
 	source, err := m.openSource(ctx, sourceDataDir)
 	if err != nil {
-		return engine.Report{}, fmt.Errorf("open source store: %w", err)
+		return engine.Report{}, errors.Errorf("open source store: %w", err)
 	}
 	defer func() { _ = source.Close() }()
 

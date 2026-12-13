@@ -7,7 +7,7 @@ A project groups work in one repository, a multi-repository workspace, or an Orc
 
 To start, choose **Add project** in the desktop sidebar, select a repository, choose a worker agent in Project Settings, and create a small task. A worker implements the task in its own workspace. An orchestrator supervises workers. A reviewer is a separate agent run that checks a worker's pull request.
 
-Use Project Settings for interactive edits. The CLI's `set-config` command replaces the full configuration, and its project-config mirror has limits described in [Update from the CLI](#update-from-the-cli).
+Use Project Settings for interactive edits. The CLI's `set-config` command has the limits described in [Update from the CLI](#update-from-the-cli).
 
 ## Project kinds
 
@@ -54,17 +54,22 @@ ao project rm <project-id>
 | `agentRules` | Standing instructions for workers. |
 | `agentRulesFile` | Repository-relative instructions appended to worker instructions. |
 | `orchestratorRules` | Standing instructions for orchestrators. |
+| `orchestratorRulesFile` | Repository-relative instructions appended to orchestrator instructions. |
+| `reviewerRules` | Standing instructions for native reviewers. See [Reviewer rules](#reviewer-rules). |
+| `reviewerRulesFile` | Repository-relative instructions appended to reviewer instructions, read from the default branch. |
 | `reviewers` | Harnesses used for Orchestrator review runs. |
 | `trackerIntake` | Opt-in, read-only issue intake that can start workers. Also requires `AO_TRACKER_INTAKE=on` in the daemon environment. |
 | `containerReap` | Project-wide opt-out from Orchestrator's session-container cleanup. |
 
-`symlinks` and `agentRulesFile` must stay inside the repository. Orchestrator rejects absolute paths and paths that traverse outside it. Scratch projects do not support Git-only fields such as `defaultBranch` or `symlinks`.
+`symlinks`, `agentRulesFile`, `orchestratorRulesFile`, and `reviewerRulesFile` must stay inside the repository. Orchestrator rejects absolute paths and paths that traverse outside it. Scratch projects do not support Git-only fields such as `defaultBranch` or `symlinks`.
 
 ### Choose a base branch
 
-The default `defaultBranch: "auto"` resolves each repository separately. Orchestrator chooses the remote named by Git's `checkout.defaultRemote`, then `origin`, or the repository's only remote. It reads that remote's symbolic `HEAD` and fetches the advertised branch. When offline, Orchestrator can use the same remote's cached `HEAD`.
+The default `defaultBranch: "auto"` resolves each repository separately. Orchestrator chooses the remote named by Git's `checkout.defaultRemote`, then `origin`, or the repository's only remote. It reads that remote's symbolic `HEAD` and fetches the advertised branch (retrying GitHub HTTPS remotes with `gh auth git-credential` if Git has no non-interactive credential helper configured). When the remote is unreachable or unauthenticated, Orchestrator falls back to the same remote's cached `HEAD`, or—if no cached `HEAD` exists—to that remote's sole fetched tracking branch or an unambiguous `main`/`master` tracking branch.
 
-Orchestrator does not guess from the checked-out branch, `main`, or `master`. If a repository has no authoritative remote default, or its remotes are ambiguous, spawning fails with `DEFAULT_BRANCH_UNRESOLVED`.
+Orchestrator never guesses from the currently checked-out branch. If a repository has no remote or its remote tracking branches are ambiguous, spawning fails with `DEFAULT_BRANCH_UNRESOLVED`.
+
+If a new task asks for a specific branch name, that name must be unused in the project repository and its remotes. Workspace projects check every registered repository. Choose another name if a branch already exists; Orchestrator will not switch to it or silently add a suffix.
 
 For a single repository or workspace root, set `defaultBranch` explicitly. For a workspace child, configure its primary remote with `checkout.defaultRemote` when needed, then set its cached remote `HEAD` with `git remote set-head`. Orchestrator-created repositories are an exception: Orchestrator records their branch choice when it creates them and backfills the choice for older Orchestrator-created repositories on first resolution.
 
@@ -106,6 +111,16 @@ If you explicitly request Chat from an unsupported harness, spawning fails. An i
 
 Use `env`, `symlinks`, and `postCreate` for repeatable workspace setup. A failing `postCreate` command prevents the agent from starting, so keep setup commands deterministic. Symlink restrictions are described in [Configuration fields](#configuration-fields).
 
+Git projects also honor a `.worktreeinclude` file at the repository root, the same file Claude Code and the Codex app read. It uses `.gitignore` syntax. Each new session workspace gets its own copy of every file that matches it and that Git ignores, such as `.env`, so tracked files are never duplicated. Orchestrator reads the file from your source checkout, so it works even when `.worktreeinclude` itself is not committed. Copying runs after `symlinks` and before `postCreate`: a path listed in `symlinks` stays a link, existing workspace files are not overwritten, and symlinks in the source checkout are skipped.
+
+Files that the session branch does not ignore are skipped. Add those paths to that branch's `.gitignore` if they are needed for setup. Temporary copies stay excluded from Git even if Orchestrator stops during copying.
+
+```text
+.env
+.env.local
+config/secrets.json
+```
+
 Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Switching tabs keeps your edits. **Save changes** saves both lists. The scripts run automatically at their workspace lifecycle events.
 
 Setup steps run in order in separate shells. Each step has its own time limit: 30 minutes unless you set one from 1 to 120 minutes for the step in **Project settings > Scripts**. There is no separate total setup timeout. Existing session-start and request deadlines can stop setup sooner. New Chat sessions have a total start budget of 10 minutes plus the setup steps' limits, including workspace creation, setup, and agent start. A failed or cancelled step stops launch. Cancellation stops the shell and its child processes before workspace rollback.
@@ -114,7 +129,7 @@ The same command list runs on every platform. Use `sh` syntax on macOS/Linux and
 
 Cleanup steps use `preRemove`. They run in order after processes stop and before permanent worktree removal. They have no execution time limit unless you set one for a step (1 to 120 minutes); a step that runs out of time fails like any other. Daemon shutdown cancels them. A failed step preserves the worktree. Save a fix, then use **Retry cleanup** for terminated sessions. Dirty worktrees remain intact. Replacing an orchestrator is the exception: its cleanup gets 90 seconds, and Orchestrator removes the old worktree even if a step fails or runs out of time. Cleanup does not run on ordinary agent exit or app quit, and it excludes scratch workspaces.
 
-Use `agentRules` or `agentRulesFile` for worker instructions and `orchestratorRules` for supervision instructions. If both worker fields are set, Orchestrator combines the inline rules and file contents.
+For local projects, turn on **Developer mode → Project instructions** in Settings to open **Project Settings → Instructions** for editing inline worker and orchestrator rules, or configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
 
 For example, these fields link local setup files, install dependencies, and load worker rules. This is a configuration fragment; keep any other existing fields when applying it:
 
@@ -125,8 +140,6 @@ For example, these fields link local setup files, install dependencies, and load
   "agentRulesFile": "AGENTS.md"
 }
 ```
-
-For a reusable manual action, use a project **Cue**. An agent Cue sends a prompt to an eligible session or starts a worker. A command Cue runs the exact command in a fresh local terminal.
 
 ## Reviewer agents
 
@@ -150,9 +163,24 @@ ao review trigger <worker-session-id>
 ao review ls <worker-session-id>
 ```
 
+### Reviewer rules
+
+Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository (each capped at 16 KB). If both are set, Orchestrator combines them. Every configured reviewer receives the same rules. A concrete violation of a rule is reported as a finding.
+
+Reviewers never receive `agentRules` or `orchestratorRules`. Worker instructions such as "run the full build before committing" rarely suit a reviewer, so a project without reviewer rules reviews with none. To give reviewers your worker rules, point both fields at the same file.
+
+Orchestrator reads `reviewerRulesFile` for every review pass from the project's default branch, as resolved for `defaultBranch` (the remote-tracking branch when present, or the local branch fallback for local-only repositories), never from the pull request, so a change cannot edit the rules it is reviewed against. For multi-repo workspace projects, it reads the file from the workspace root repository. Orchestrator does not guarantee a fetch before reading the file, so commit edits to the default branch and fetch before reviewing; inline `reviewerRules` edits take effect immediately from the next review pass, including for a reviewer that is already running. If Orchestrator cannot read the file there, the review run fails preflight before a reviewer starts.
+
+Set reviewer rules in project config or from the CLI. **Project Settings → Instructions** does not edit them yet.
+
+```bash
+ao project set-config <project-id> --reviewer-rules-file docs/review-rules.md
+ao project set-config <project-id> --reviewer-rules "Every new API endpoint needs an end-to-end test."
+```
+
 ## Update from the CLI
 
-`ao project set-config` replaces the entire project configuration. Focused flags also build a replacement; they do not patch one field. Before using the CLI, inspect the current settings and preserve every field you need:
+Focused `ao project set-config` flags change only the fields they name; the rest of the saved configuration, including settings without a flag such as `effort` and `preRemove`, is kept. A repeatable flag such as `--env` or `--reviewer` replaces that whole map or list. Field flags refuse a degraded project, whose configuration can't be read; use `--config-json` to replace it. `--config-json` replaces the entire project configuration. Before using it, inspect the current settings and preserve every field you need:
 
 ```bash
 ao project get <project-id> --json
@@ -160,7 +188,7 @@ ao project get <project-id> --json
 
 The `--config-json` flag takes a JSON string, not a filename. The CLI silently ignores unknown keys, so a typo can replace the configuration with an empty object. The daemon API rejects unknown fields.
 
-The CLI's project-config mirror also has an `effort` limitation: `ao project get --json` cannot show the configured effort, and `set-config` drops existing effort values. Use Project Settings in the desktop app or the daemon API to view or change effort. For other full-config CLI updates, include every field you want to keep and inspect the result afterward.
+For full-config CLI updates, include every field you want to keep and inspect the result afterward.
 
 For example, this command replaces the entire configuration with one worker choice; it does not keep setup, rules, reviewers, or effort:
 
@@ -192,13 +220,13 @@ Set `canonicalRepoURL` when a numeric PR claim should use a particular upstream.
 
 Issue intake starts workers only when both the daemon has `AO_TRACKER_INTAKE=on` and the project has an enabled `trackerIntake` rule. Intake does not comment on or change issues.
 
-## Automations and Cues
+## Automations
 
 <span id="tune-automation-per-project" />
 
 Orchestrator handles CI, review feedback, and merge conflicts through built-in lifecycle rules. Project settings do not accept a `reactions` override. See [Automation reference](/configuration/lifecycle-automation) for the rules and scheduling limits.
 
-Create recurring work in **Automations**. Create reusable prompts or shell commands in project **Cues**. They are saved resources, not project-configuration fields.
+Create recurring work in **Automations**. Automations are saved resources, not project-configuration fields.
 
 ## Resume or restore a session
 
@@ -212,7 +240,7 @@ Keep the harness installed and signed in. Recovery may restore the session, work
 
 **The project does not appear in the dashboard.** Add it in the desktop app or run `ao project add --path /absolute/path/to/repo`. `ao start` opens the app; it does not register a repository. If the repository moved, remove and re-add it or relink it instead of editing `storageKey` manually.
 
-**The agent starts without environment variables.** Add `.env` or the relevant tool configuration directory to `symlinks`. Orchestrator does not copy secrets into worktrees by default.
+**The agent starts without environment variables.** List `.env` in the repository's `.worktreeinclude` to copy it into each session, or add it to `symlinks` to share one live file across sessions. Orchestrator copies nothing into worktrees unless one of these names the file.
 
 **Setup fails before the agent starts.** Check `postCreate`. A failing command stops the session before the agent launches.
 

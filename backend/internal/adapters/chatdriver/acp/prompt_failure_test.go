@@ -82,6 +82,72 @@ func TestControllerReadyReleasesActiveTurn(t *testing.T) {
 	<-done
 }
 
+func TestEmptyTurnNoticeOnlyOnSuccessfulEmptyTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		output     *ports.ChatEvent
+		stopReason acpsdk.StopReason
+		err        error
+		compaction bool
+		wantNotice bool
+	}{
+		{name: "empty", stopReason: acpsdk.StopReasonEndTurn, wantNotice: true},
+		{name: "message", output: &ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "turn-1", Delta: "hello"}, stopReason: acpsdk.StopReasonEndTurn},
+		{name: "tool only", output: &ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: "turn-1", ActivityKind: domain.ActivityKindCommand}, stopReason: acpsdk.StopReasonEndTurn},
+		{name: "reported error", output: &ports.ChatEvent{Kind: ports.ChatEventError, ProviderTurnID: "turn-1"}, stopReason: acpsdk.StopReasonEndTurn},
+		{name: "failed", stopReason: acpsdk.StopReasonEndTurn, err: errors.New("provider failed")},
+		{name: "cancelled", stopReason: acpsdk.StopReasonCancelled},
+		{name: "compaction", stopReason: acpsdk.StopReasonEndTurn, compaction: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := &conversation{
+				sessionID: "session-1", activeTurn: "turn-1", emptyTurnNotice: "Cline returned no response.",
+				events: make(chan ports.ChatEvent, 8), log: slog.New(slog.DiscardHandler),
+			}
+			if tc.compaction {
+				conv.compactingTurnID = "turn-1"
+			}
+			if tc.output != nil {
+				conv.emit(*tc.output)
+			}
+			conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: tc.stopReason}, tc.err)
+
+			var noticeCount, accountCount int
+			for len(conv.events) > 0 {
+				event := <-conv.events
+				if event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindSystem {
+					noticeCount++
+					if event.Summary != conv.emptyTurnNotice || event.ProviderTurnID != "turn-1" || event.ProviderItemID == "" {
+						t.Fatalf("notice = %#v", event)
+					}
+				}
+				if event.Kind == ports.ChatEventAccountChanged {
+					accountCount++
+				}
+			}
+			if got := noticeCount == 1; got != tc.wantNotice {
+				t.Fatalf("notice count = %d, want notice %v", noticeCount, tc.wantNotice)
+			}
+			if tc.wantNotice && accountCount != 0 {
+				t.Fatalf("empty turn emitted %d account recovery events", accountCount)
+			}
+		})
+	}
+}
+
+func TestEmptyTurnNoticeRequiresConfiguredBinding(t *testing.T) {
+	conv := &conversation{
+		sessionID: "session-1", activeTurn: "turn-1",
+		events: make(chan ports.ChatEvent, 8), log: slog.New(slog.DiscardHandler),
+	}
+	conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+	for len(conv.events) > 0 {
+		if event := <-conv.events; event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindSystem {
+			t.Fatalf("unconfigured binding emitted empty-turn notice: %#v", event)
+		}
+	}
+}
+
 func TestACPDriverPromptResponseFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -115,7 +181,7 @@ func TestACPDriverPromptResponseFailure(t *testing.T) {
 				Harness:      domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-				PromptResponseFailure: func(response acpsdk.PromptResponse) error {
+				PromptResponseFailure: func(response acpsdk.PromptResponse, _ string) error {
 					return promptResponseFailure(response.Meta)
 				},
 				OnAuthRejected: func() {
@@ -228,7 +294,7 @@ func TestPromptFailureLetsTurnSettlementCloseActiveRetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := &conversation{
 				activeTurn: "turn-1", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
-				promptResponseFailure: func(response acpsdk.PromptResponse) error { return promptResponseFailure(response.Meta) },
+				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
 			}
 			_, ok := conv.sessionFailureEvent("turn-1", "", testPromptFailureMeta(map[string]any{
 				"id": tc.incident, "severity": "warning", "title": "Retrying",
@@ -288,7 +354,7 @@ func TestRetryEpisodesKeepRecoveredDiagnosticsAndReplayIdentity(t *testing.T) {
 	for range 2 { // Replaying the same host events reconstructs the same row IDs.
 		conv := &conversation{
 			activeTurn: "turn-1", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
-			promptResponseFailure: func(response acpsdk.PromptResponse) error { return promptResponseFailure(response.Meta) },
+			promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
 		}
 		meta := testPromptFailureMeta(map[string]any{"id": "reused-incident", "severity": "warning", "title": "Retrying"})
 		first, _ := conv.sessionFailureEvent("turn-1", "host:1", meta)
@@ -315,6 +381,90 @@ func TestRetryEpisodesKeepRecoveredDiagnosticsAndReplayIdentity(t *testing.T) {
 	}
 }
 
+func TestTurnHooksSeeTheModelTheTurnStartedWith(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		turnModel string
+		want      string
+	}{
+		{name: "model changed mid-turn", turnModel: "model-A", want: "model-A"},
+		// A turn reattached after a restart has no recorded model; the current
+		// selection is not evidence of what it ran on.
+		{name: "reattached turn", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failureModel, servedSelected string
+			servedCalled := false
+			conv := &conversation{
+				sessionID: "session-1", activeTurn: "turn-1",
+				events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
+				configOptions: []ports.ChatConfigOption{{
+					ID: "model", Type: ports.ChatConfigOptionSelect,
+					// The user switched to B while the turn was still running on A.
+					Current: ports.ChatConfigOptionValue{Select: "model-B"},
+				}},
+				promptResponseFailure: func(_ acpsdk.PromptResponse, model string) error {
+					failureModel = model
+					return nil
+				},
+				servedModel: func(_ context.Context, _, selected string) (string, string) {
+					servedCalled = true
+					servedSelected = selected
+					return "", ""
+				},
+			}
+			if tc.turnModel != "" {
+				conv.turnModelID, conv.turnModel = "turn-1", tc.turnModel
+			}
+			conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+			if failureModel != tc.want {
+				t.Fatalf("promptResponseFailure model = %q, want %q", failureModel, tc.want)
+			}
+			if tc.want == "" && servedCalled {
+				t.Fatalf("servedModel called for a turn with no recorded model (selected %q)", servedSelected)
+			}
+			if tc.want != "" && servedSelected != tc.want {
+				t.Fatalf("servedModel selected = %q, want %q", servedSelected, tc.want)
+			}
+		})
+	}
+}
+
+func TestModelSwitchRefusesWhatTheBindingRejects(t *testing.T) {
+	rejected := errors.New("requires a newer CLI")
+	var checked []string
+	conv := &conversation{
+		sessionID: "session-1", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
+		configOptions: []ports.ChatConfigOption{{
+			ID: "model", Type: ports.ChatConfigOptionSelect,
+			Current: ports.ChatConfigOptionValue{Select: "model-old"},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "model-old"}, {Value: "model-new"}},
+		}},
+		validateModel: func(_ context.Context, model string) error {
+			checked = append(checked, model)
+			if model == "model-new" {
+				return rejected
+			}
+			return nil
+		},
+	}
+	ctx := context.Background()
+	_, err := conv.SetConfigOption(ctx, "model", ports.ChatConfigOptionValue{Select: "model-new"})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) || !errors.Is(err, rejected) {
+		t.Fatalf("SetConfigOption error = %v, want the binding's rejection as an invalid option", err)
+	}
+	if _, err := conv.SendTurn(ctx, ports.ChatUserMessage{Text: "hi", Settings: ports.ChatTurnSettings{Model: "model-new"}}); !errors.Is(err, rejected) {
+		t.Fatalf("SendTurn error = %v, want the binding's rejection", err)
+	}
+	// A session already on the model is not re-checked, so it still opens.
+	if err := conv.checkModelSwitch(ctx, "model-old"); err != nil {
+		t.Fatalf("current model refused: %v", err)
+	}
+	if len(checked) != 2 {
+		t.Fatalf("validated %v, want only the two switches to model-new", checked)
+	}
+}
+
 func TestACPReplayedPromptFailure(t *testing.T) {
 	meta := testPromptFailureMeta(map[string]any{
 		"id": "failure-1", "severity": "error", "title": "Provider rejected this request", "details": "Original provider details",
@@ -328,7 +478,7 @@ func TestACPReplayedPromptFailure(t *testing.T) {
 			conv := &conversation{
 				activeTurn: "durable-turn", events: make(chan ports.ChatEvent, 16),
 				log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
-				promptResponseFailure: func(response acpsdk.PromptResponse) error { return promptResponseFailure(response.Meta) },
+				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
 			}
 			if replay {
 				payload, err := json.Marshal(map[string]any{"eventId": "host:1", "result": response})
@@ -396,4 +546,109 @@ func promptResponseFailure(meta map[string]any) error {
 		}
 	}
 	return ports.NewChatProviderFailure(title, details, cause)
+}
+
+func TestClaudeUsageLimitResetFromRateLimitEvents(t *testing.T) {
+	now := time.Date(2026, 11, 8, 12, 10, 0, 0, time.UTC)
+	fiveHour := now.Add(40 * time.Minute)
+	weekly := now.Add(72 * time.Hour)
+	info := func(status, kind string, reset time.Time, extra map[string]any) map[string]any {
+		value := map[string]any{"status": status, "rateLimitType": kind}
+		if !reset.IsZero() {
+			value["resetsAt"] = float64(reset.Unix())
+		}
+		for key, item := range extra {
+			value[key] = item
+		}
+		return map[string]any{"_claude/rateLimit": value}
+	}
+	for _, tc := range []struct {
+		name   string
+		events []map[string]any
+		want   time.Time
+	}{
+		{"none", nil, time.Time{}},
+		{"allowed only", []map[string]any{info("allowed_warning", "five_hour", fiveHour, nil)}, time.Time{}},
+		{"rejected", []map[string]any{info("rejected", "five_hour", fiveHour, nil)}, fiveHour},
+		{"rejected then allowed", []map[string]any{info("rejected", "five_hour", fiveHour, nil), info("allowed", "five_hour", fiveHour, nil)}, time.Time{}},
+		{"overage allowed", []map[string]any{info("rejected", "five_hour", fiveHour, map[string]any{"overageStatus": "allowed"})}, time.Time{}},
+		{"using overage", []map[string]any{info("rejected", "five_hour", fiveHour, map[string]any{"isUsingOverage": true})}, time.Time{}},
+		{"latest of two windows", []map[string]any{info("rejected", "five_hour", fiveHour, nil), info("rejected", "seven_day", weekly, nil)}, weekly},
+		{"one window without reset", []map[string]any{info("rejected", "five_hour", fiveHour, nil), info("rejected", "seven_day", time.Time{}, nil)}, time.Time{}},
+		{"expired window dropped", []map[string]any{info("rejected", "five_hour", now.Add(-time.Minute), nil), info("rejected", "seven_day", weekly, nil)}, weekly},
+		{"beyond a month", []map[string]any{info("rejected", "seven_day", now.Add(32*24*time.Hour), nil)}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &conversation{}
+			for _, meta := range tc.events {
+				c.trackClaudeRateLimit(meta, now)
+			}
+			got, ok := c.claudeUsageLimitReset(now)
+			if ok != !tc.want.IsZero() || !got.Equal(tc.want) {
+				t.Fatalf("reset = %v, %v; want %v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantState domain.TurnState
+		wantErr   bool
+	}{
+		{
+			name:      "context canceled",
+			err:       context.Canceled,
+			wantState: domain.TurnStateInterrupted,
+		},
+		{
+			name:      "sdk request cancelled with context canceled",
+			err:       acpsdk.NewRequestCancelled(map[string]any{"error": "context canceled"}),
+			wantState: domain.TurnStateInterrupted,
+		},
+		{
+			name:      "agent request cancelled -32800",
+			err:       &acpsdk.RequestError{Code: -32800, Message: "Request cancelled"},
+			wantState: domain.TurnStateInterrupted,
+		},
+		{
+			name:      "sdk internal error with context canceled",
+			err:       acpsdk.NewInternalError(map[string]any{"error": "context canceled"}),
+			wantState: domain.TurnStateInterrupted,
+		},
+		{
+			name:      "real internal error stays failed",
+			err:       acpsdk.NewInternalError(map[string]any{"error": "provider crashed"}),
+			wantState: domain.TurnStateFailed,
+			wantErr:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := &conversation{
+				activeTurn: "turn-1",
+				events:     make(chan ports.ChatEvent, 16),
+				log:        slog.New(slog.DiscardHandler),
+			}
+			conv.finishPrompt("turn-1", acpsdk.PromptResponse{}, tc.err)
+			close(conv.events)
+			var completed *ports.ChatEvent
+			for event := range conv.events {
+				if event.Kind == ports.ChatEventTurnCompleted {
+					ev := event
+					completed = &ev
+				}
+			}
+			if completed == nil {
+				t.Fatal("missing TurnCompleted event")
+			}
+			if completed.TurnState != tc.wantState {
+				t.Fatalf("TurnState = %q, want %q (err=%v)", completed.TurnState, tc.wantState, completed.Err)
+			}
+			if (completed.Err != nil) != tc.wantErr {
+				t.Fatalf("Err = %v, wantErr = %v", completed.Err, tc.wantErr)
+			}
+		})
+	}
 }
