@@ -695,6 +695,9 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 						setPicked((current) => current.filter((item) => item !== path));
 					}}
 				/>
+			) : sources?.asking ? (
+				// A folder's card takes the question's place and its width; Back or a finished upload brings the question back.
+				<div className="w-full max-w-[35rem]">{sources.element}</div>
 			) : step ? (
 				<QuestionCard
 					question={t(SETUP_QUESTION_KEYS[step])}
@@ -708,9 +711,10 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 					footerEnd={footerEnd}
 				/>
 			) : null}
+			{sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null}
 			</div>
 			{cloning.status}
-			{sources ? sources.element : adding.elements}
+			{sources ? null : adding.elements}
 		</div>
 	);
 }

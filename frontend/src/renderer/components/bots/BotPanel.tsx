@@ -121,6 +121,9 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 	const ops = useBotOps();
 	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
 	const adding = useBotRepoAdd(bot, ops.saveRepos);
+	const cloud = ops.repoKind === "github";
+	// A cloud repo that fails to join says so where it was added (the folder's card or the GitHub picker), so the list shows only a failed removal.
+	const [removeError, setRemoveError] = useState<unknown>();
 	const addTrigger = (
 		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
 			<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
@@ -142,7 +145,10 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 							aria-label={t("bots.repos.remove", { name: repo.name })}
 							title={t("bots.repos.remove", { name: repo.name })}
 							disabled={ops.savingRepos}
-							onClick={() => void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(() => undefined)}
+							onClick={() => {
+								setRemoveError(undefined);
+								void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(setRemoveError);
+							}}
 						>
 							<X aria-hidden="true" />
 						</Button>
@@ -163,7 +169,7 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 				</li>
 			</ul>
 			{ops.repoKind === "github" ? null : adding.element}
-			<ErrorText error={ops.reposError ? apiErrorMessage(ops.reposError, t("bots.saveFailed")) : undefined} />
+			<ErrorText error={(cloud ? removeError : ops.reposError) ? apiErrorMessage(cloud ? removeError : ops.reposError, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);
 }

@@ -69,7 +69,8 @@ type FolderStep =
  * The cloud repo sources for one bot: the granted repositories, the GitHub
  * connection, and adding a folder from this computer. `onRepo` takes each
  * repository a folder becomes (its URL); `element` is the folder's card
- * (asking for access, or reviewing an upload) while one is on its way.
+ * (asking for access, or reviewing an upload) while one is on its way;
+ * `asking` says that card is open.
  * `progress` names a folder being looked at or uploaded; with `progressInRow`
  * the caller draws it (on the folder's own row) and `element` leaves it out.
  */
@@ -144,9 +145,12 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		try {
 			const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
 			await pushFolderToCreatedRepository(path, created);
+			// The new repository joins the granted ones before it is picked, so it is listed by its full name and can be saved.
+			await github.repositories.refetch();
 			await finish(createdRepositoryUrl(created));
 		} catch (err) {
-			setStep(reviewStep(path, info));
+			// Back on the review with the name and owner as they were typed, to fix and try again.
+			setStep({ kind: "review", path, info, name, owner });
 			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
 		}
 	};
@@ -180,12 +184,11 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="not-granted">
 				<p className="px-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.notGrantedTitle", { repository: step.fullName })}</p>
 				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.notGrantedHint", { folder: folderLabel(step.path), repository: step.fullName })}</p>
-				<div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2">
-					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.pickOther")}</Button>
-					<span className="flex-1" />
+				{/* The two ways to add this folder share the row. Upload a copy opens the review, whose Back leaves the card. */}
+				<div className="mt-1 flex items-center gap-2 border-t border-border px-0.5 pt-2">
 					{/* What a copy is shows on hover; the review card it opens is where the copy is decided. */}
-					<Button size="sm" variant="secondary" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
-					<Button size="sm" variant="primary" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
+					<Button size="sm" variant="secondary" className="min-w-0 flex-1" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
+					<Button size="sm" variant="primary" className="min-w-0 flex-1" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccess")}
 					</Button>
@@ -203,6 +206,10 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 					<Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">{t("bots.repoSetup.private")}</Badge>
 				</div>
 				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.reviewHint")}</p>
+				<ul className="flex flex-col gap-1 px-1 text-xs text-muted-foreground">
+					<li>{step.info.committed ? committedUploadHint(t, step.info.committed) : t("projectBots.cloudRepos.uploadsFiles")}</li>
+					{step.info.leftOut?.length ? <li>{leftOutNotice(t, step.info.leftOut)}</li> : null}
+				</ul>
 				<div className="grid grid-cols-2 items-end gap-2 px-1">
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.owner")}
@@ -218,12 +225,19 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} />
 					</label>
 				</div>
-				<ul className="flex flex-col gap-1 px-1 text-xs text-muted-foreground">
-					<li>{step.info.committed ? committedUploadHint(t, step.info.committed) : t("projectBots.cloudRepos.uploadsFiles")}</li>
-					{step.info.leftOut?.length ? <li>{leftOutNotice(t, step.info.leftOut)}</li> : null}
-				</ul>
+				{/* A failed upload says why under the fields it asks to change. */}
+				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
-					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.back")}</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => {
+							setError(undefined);
+							setStep(undefined);
+						}}
+					>
+						{t("bots.repoSetup.back")}
+					</Button>
 					<span className="flex-1" />
 					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
 						{t("projectBots.cloudRepos.createAndUpload")}
@@ -232,7 +246,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 			</div>
 		);
 	}
-	const errorElement = error ? (
+	// The review card shows its own error, under its fields.
+	const errorElement = error && step?.kind !== "review" ? (
 		<p role="alert" className="text-sm text-error" title={error.detail}>{error.message}</p>
 	) : null;
 
@@ -245,6 +260,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		openFolder: () => void openFolder(),
 		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
 		progress,
+		/** A folder's card is open (asking for access, or reviewing an upload): it stands in for the repos question. */
+		asking: step?.kind === "review" || step?.kind === "notGranted",
 		element: element || errorElement ? <div className="flex flex-col gap-2">{element}{errorElement}</div> : null,
 	};
 }
@@ -333,8 +350,8 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 					})}
 				</div>
 				{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
-				<DialogFooter className="items-center sm:justify-between">
-					<Button variant="quiet" size="sm" className="text-muted-foreground" onClick={onGiveAccess}>
+				<DialogFooter className="flex-row items-center justify-center">
+					<Button variant="secondary" size="sm" onClick={onGiveAccess}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccessMore")}
 					</Button>

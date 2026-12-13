@@ -34,6 +34,7 @@ const connected = (extra: Record<string, unknown> = {}) => ({
 	openFolder: vi.fn(),
 	busy: false,
 	progress: undefined,
+	asking: false,
 	element: null,
 	...extra,
 });
@@ -87,5 +88,24 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(within(card()).getByText("Uploading notes to GitHub…")).toHaveAttribute("role", "status");
 		expect(within(card()).getByRole("button", { name: /notes/ })).toBeDisabled();
 		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+	});
+
+	it("shows a folder's card in place of the question, and the question again once the card is gone", () => {
+		sources.current = connected({ asking: true, element: <div data-testid="folder-card">Review before uploading notes</div> });
+		const { rerender } = render(<Harness />);
+		expect(screen.getByTestId("folder-card")).toBeInTheDocument();
+		expect(screen.queryByRole("group", { name: "Which repos should I coordinate?" })).not.toBeInTheDocument();
+
+		sources.current = connected();
+		rerender(<Harness />);
+		expect(screen.queryByTestId("folder-card")).not.toBeInTheDocument();
+		expect(card()).toBeInTheDocument();
+	});
+
+	it("keeps an error under the question, at its width", () => {
+		sources.current = connected({ element: <p role="alert">That folder can't be read.</p> });
+		render(<Harness />);
+		expect(card()).toBeInTheDocument();
+		expect(screen.getByRole("alert").parentElement).toHaveClass("max-w-[35rem]");
 	});
 });

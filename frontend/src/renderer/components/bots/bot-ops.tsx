@@ -165,10 +165,15 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 					// Added first, then removed: a repo that replaces the main one
 					// joins before the main one leaves, so the project is never empty
 					// on the way.
-					const grants = granted.data ?? (await granted.refetch()).data ?? [];
+					let grants = granted.data ?? (await granted.refetch()).data ?? [];
 					for (const url of paths) {
 						if (current.some((repo) => sameRepository(sourceOf(repo), url))) continue;
-						const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						let grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						if (!grant) {
+							// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
+							grants = (await granted.refetch()).data ?? [];
+							grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						}
 						if (!grant) throw new Error(`Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
 						await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
 					}
