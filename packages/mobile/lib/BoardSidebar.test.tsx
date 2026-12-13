@@ -52,7 +52,7 @@ describe("BoardSidebar", () => {
 	it("is headed by the mascot and name, lists the pages, and keeps Settings at its foot", () => {
 		const root = render({ unread: 3 });
 		expect(root.findByProps({ accessibilityRole: "header" }).props.accessibilityLabel).toBe("Orchestrator");
-		expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual(["Pull requests", "Notifications, 3 unread", "Settings"]);
+		expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual(["Pull requests", "Artifacts", "Notifications, 3 unread", "Settings"]);
 	});
 
 	// Pull requests and notifications come from a paired machine; Settings is where pairing starts.

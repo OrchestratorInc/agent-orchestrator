@@ -2053,3 +2053,40 @@ export function shortLabel(value: string, max = MAX_LABEL): string {
 	const tail = Math.floor(keep / 2);
 	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
 }
+
+/** The files kept after their session was deleted, or its project removed: view only, until deleted one by one. */
+export type KeptArtifactSet = {
+	sessionId: string;
+	projectId?: string;
+	title: string;
+	sessionDeleted: boolean;
+	artifacts: SessionArtifact[];
+};
+
+/**
+ * Everything a machine's Artifacts page lists, as desktop's reads it: every
+ * session, orchestrators and the archive included (the board's poll asks for
+ * live workers only), and the files kept from deleted sessions. A daemon too
+ * old to keep files lists none.
+ */
+export async function getArtifactLibrary(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<{ sessions: DashboardSession[]; kept: KeptArtifactSet[] }> {
+	const [sessionsData, keptData] = await Promise.all([
+		req(cfg, `${API}/sessions`, init).then((res) => res.json()),
+		req(cfg, `${API}/kept-artifacts`, init).then((res) => res.json()).catch((cause) => {
+			if (cause instanceof ApiError && cause.status === 404) return null;
+			throw cause;
+		}),
+	]);
+	const sessions: WireSession[] = Array.isArray(sessionsData?.sessions) ? sessionsData.sessions : [];
+	const sets: Record<string, unknown>[] = Array.isArray(keptData?.sets) ? keptData.sets : [];
+	return {
+		sessions: sessions.map(mapSession),
+		kept: sets.flatMap((set) => typeof set?.sessionId === "string" ? [{
+			sessionId: set.sessionId,
+			...(typeof set.projectId === "string" && set.projectId ? { projectId: set.projectId } : {}),
+			title: typeof set.title === "string" && set.title ? set.title : set.sessionId,
+			sessionDeleted: set.sessionDeleted === true,
+			artifacts: parseArtifacts(set.artifactFiles),
+		}] : []),
+	};
+}

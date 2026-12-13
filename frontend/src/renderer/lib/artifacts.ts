@@ -7,13 +7,13 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+// The page's order and kept files' order, shared with the phone's Artifacts page.
+import { artifactNewestFirst as newestFirst, artifactSearchNeedle, artifactType, keptArtifactFiles, matchesArtifactSearch, type ArtifactType } from "../../../../packages/shared/artifacts/library";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
 import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpSharedArtifact } from "./cloud-cp/types";
-import { fileMediaKind } from "./file-media";
-import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
@@ -255,10 +255,7 @@ export function withKeptArtifacts(
 }
 
 function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): ArtifactRow[] {
-	const files = [...set.artifactFiles].sort(
-		(a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) || a.path.localeCompare(b.path),
-	);
-	return deliverableArtifacts(files).map((artifact): ArtifactRow => ({
+	return deliverableArtifacts(keptArtifactFiles(set.artifactFiles)).map((artifact): ArtifactRow => ({
 		...(artifact.id ? { id: artifact.id } : {}),
 		path: artifact.path,
 		name: artifact.name,
@@ -303,18 +300,8 @@ export function hostArtifactLocation(hostId: string): ArtifactLocation {
 	return `host:${hostId}`;
 }
 
-/** The file type the Artifacts page filters by; pages, Markdown, PDFs and other files are documents. */
-export type ArtifactType = "image" | "video" | "document";
-
-export const ARTIFACT_TYPES: readonly ArtifactType[] = ["image", "video", "document"];
-
-/** An artifact's file type, from its extension. */
-export function artifactType(row: Pick<ArtifactRow, "path">): ArtifactType {
-	const media = fileMediaKind(row.path);
-	if (media === "image" || isSvgPath(row.path)) return "image";
-	if (media === "video") return "video";
-	return "document";
-}
+// The file types the page filters by, shared with the phone's Artifacts page.
+export { ARTIFACT_TYPES, artifactType, type ArtifactType } from "../../../../packages/shared/artifacts/library";
 
 /** Where a row lives: a cloud session (a Cloud project's rows always are), a remote host, or this computer. */
 export function artifactLocation(row: Pick<ArtifactRow, "cloud" | "hostId">, group: Pick<ArtifactGroup, "cloud">): ArtifactLocation {
@@ -438,7 +425,7 @@ export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: 
 	const projectIds = filters.projectIds ?? [];
 	const types = filters.types ?? [];
 	const sharings = filters.sharings ?? [];
-	const needle = filters.query.trim().toLocaleLowerCase();
+	const needle = artifactSearchNeedle(filters.query);
 	return groups
 		.filter((group) => projectIds.length === 0 || projectIds.includes(group.id))
 		.map((group) => {
@@ -452,9 +439,7 @@ export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: 
 					&& (!filters.onlyKeys || filters.onlyKeys.has(artifactKey(row)))
 					&& (types.length === 0 || types.includes(artifactType(row)))
 					&& (sharings.length === 0 || matchesSharing(sharings, artifactSharing(row)))
-					&& (groupMatches
-						|| row.name.toLocaleLowerCase().includes(needle)
-						|| row.sessionTitle.toLocaleLowerCase().includes(needle)),
+					&& (groupMatches || matchesArtifactSearch(needle, row.name, row.sessionTitle)),
 				),
 			};
 		})
@@ -480,13 +465,4 @@ export function artifactLocationCounts(groups: readonly ArtifactGroup[], filters
 /** A sharing filter keeps only rows whose state is known and chosen. */
 function matchesSharing(sharings: readonly ArtifactSharing[], sharing: ArtifactSharing | undefined): boolean {
 	return sharing !== undefined && sharings.includes(sharing);
-}
-
-function newestFirst(left: Pick<ArtifactRow, "updatedAt">, right: Pick<ArtifactRow, "updatedAt">): number {
-	return timeOf(right.updatedAt) - timeOf(left.updatedAt);
-}
-
-function timeOf(value: string): number {
-	const time = Date.parse(value);
-	return Number.isNaN(time) ? 0 : time;
 }

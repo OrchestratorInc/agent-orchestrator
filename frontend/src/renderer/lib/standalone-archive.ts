@@ -1,3 +1,4 @@
+import { isArchivedSession as isSharedArchivedSession } from "../../../../packages/shared/artifacts/library";
 import { withoutBotSessions } from "./bots";
 import {
 	ownScratchpadWorkspaces,
@@ -13,11 +14,7 @@ import {
  * the daemon's `archive` column means.
  */
 export function isArchivedSession(session: WorkspaceSession): boolean {
-	return (
-		session.kanbanColumn === "archive" ||
-		session.isTerminated === true ||
-		session.status === "terminated"
-	);
+	return isSharedArchivedSession(session);
 }
 
 export function archivedStandaloneSessions(

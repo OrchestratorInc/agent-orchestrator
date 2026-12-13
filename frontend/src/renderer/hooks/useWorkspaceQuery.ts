@@ -1,3 +1,4 @@
+import { CLOUD_ARTIFACT_LIST_CONCURRENCY, cloudArtifactListVersion } from "../../../../packages/shared/artifacts/library";
 import { markApiError } from "../lib/reported-errors";
 import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -884,8 +885,6 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 	});
 }
 
-/** At most this many cloud artifact lists are read at once. */
-const CLOUD_ARTIFACT_LIST_CONCURRENCY = 4;
 let cloudArtifactListsRunning = 0;
 const cloudArtifactListWaiters: Array<() => void> = [];
 
@@ -902,10 +901,8 @@ async function withCloudArtifactListSlot<T>(read: () => Promise<T>): Promise<T> 
 	}
 }
 
-/** A cloud session's artifact version: its file count and newest commit time. */
-function cloudArtifactVersion(session: CloudCpSession): string {
-	return `${session.artifactCount ?? 0}:${session.artifactsUpdatedAt ?? session.updatedAt}`;
-}
+// A cloud session's artifact version, and how many lists are read at once: shared with the phone's Artifacts page.
+const cloudArtifactVersion = (session: CloudCpSession): string => cloudArtifactListVersion(session);
 
 /** Each query's data. useQueries keeps the array while no query changes. */
 function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
