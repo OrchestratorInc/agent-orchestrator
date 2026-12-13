@@ -11,7 +11,7 @@ import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
 import { refreshCloudSessionLifecycle } from "../../hooks/useWorkspaceQuery";
 import { annotationSource } from "../../lib/files-review-selection";
 import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewFileSummary, type CloudCpWorkspaceReviewScope } from "../../lib/cloud-cp";
-import { cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
+import { cloudLifecycleStage, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { startupRetryErrorText } from "../CloudSessionStartupError";
@@ -102,6 +102,11 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const siblingSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true });
 	const siblingSummaryQuery = useQuery({ ...siblingSummaryOptions });
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
+	// Files read before stay on screen while paused; with none, opening the panel wakes the session.
+	const wakeForFiles = enabled && cloudLifecycleStage(session) === "paused" && !mainSummaryQuery.data;
+	useEffect(() => {
+		if (wakeForFiles && orgId) void resumeCloudSession(client, orgId, session.id).catch(() => {});
+	}, [client, orgId, session.id, wakeForFiles]);
 	// A summary that failed too many times in a row is no longer polled: the
 	// panel says so beside its Retry.
 	const summaryPollingStopped = reviewSummaryPollingStopped(queryClient.getQueryCache().find({

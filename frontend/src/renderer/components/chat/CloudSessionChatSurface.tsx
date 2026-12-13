@@ -2480,22 +2480,19 @@ export function CloudSessionChatSurface({
 		() => modelApprovalModes(sessionApprovalModes, selectedModelApprovalModes ? { approvalModes: selectedModelApprovalModes } : undefined),
 		[sessionApprovalModes, selectedModelApprovalModes],
 	);
-	// Opening Chat wakes an idle-paused session once, the way opening its
-	// terminal does. It is not repeated while Chat stays open, so an open tab
-	// does not keep an idle session from pausing.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
-	useEffect(() => {
-		setWakeError(undefined);
-		if (!cloud || !ready || liveRef.current.connected || liveRef.current.terminated) return;
-		let active = true;
-		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
-			// A session deleted under this view says so; any other refusal leaves
-			// the session's own lifecycle state to explain itself.
-			if (active && error instanceof CloudCpError && error.code === "SESSION_TERMINATED") setWakeError(error);
+	useEffect(() => setWakeError(undefined), [session.id]);
+	const preWokeRef = useRef("");
+	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	// Opening a paused session only to read it does not wake it: typing does, once per pause.
+	const preWake = useCallback((text: string) => {
+		if (!cloud || !ready || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
+		preWokeRef.current = session.id;
+		const wakingId = session.id;
+		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
+			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && preWokeRef.current === wakingId) setWakeError(error);
 		});
-		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id]);
+	}, [client, cloud, ready, session.id]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
@@ -2563,6 +2560,11 @@ export function CloudSessionChatSurface({
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
 	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
+	const noteLeaseDraft = lease.noteDraft;
+	const onComposerInput = useCallback((text: string, caret?: number) => {
+		noteLeaseDraft(text, caret);
+		if (!readOnly) preWake(text);
+	}, [noteLeaseDraft, preWake, readOnly]);
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
 	const attachmentSource = useMemo(
@@ -3760,7 +3762,7 @@ export function CloudSessionChatSurface({
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
 				: lease.locked ? "" : undefined}
-			onComposerInput={lease.noteDraft}
+			onComposerInput={onComposerInput}
 			settingsLocked={settingsLocked}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}

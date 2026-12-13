@@ -2338,6 +2338,16 @@ describe("SessionView", () => {
 		expect(cloudResumeMock).toHaveBeenCalledTimes(1);
 	});
 
+	it("leaves an idle-paused chat session paused when it is only opened", async () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
+		render(<SessionView sessionId="sess-2" />);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(cloudResumeMock).not.toHaveBeenCalled();
+	});
+
 	it("does not ask a waking session's absent worker to prepare its workspace", async () => {
 		const checkout = cloudCpClientMock.requestWorkspaceCheckout;
 		checkout.mockClear();

@@ -1232,6 +1232,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// still asks, in case the list has not yet seen its worker connect
 		// (cloudCheckoutOnOpen, the phone's rule too).
 		const facts = cloudSessionFacts(session);
+		// A paused chat stays paused while it is only read: typing or sending wakes it.
+		if (session.mode === "chat" && cloudLifecycleStage(session) === "paused") return;
 		void requestCloudResume(Boolean(facts && cloudCheckoutOnOpen(facts))).catch(() => {
 			// Keep the paused lifecycle projection visible. A later message, shell
 			// open, or route visit can issue a fresh explicit resume intent.
