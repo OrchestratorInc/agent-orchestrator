@@ -887,6 +887,26 @@ describe("registerRemotesIpc", () => {
 			expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ hostId: "h_workbox", sessionId: "ao-7" });
 		});
 
+		it("gives the local daemon the saved credential to move a session there, and returns only what the daemon says", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file: await tempFile(),
+				requireAccount: signedIn,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				identity: async () => "h_workbox",
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: daemonAt(calls, 202, { move: { state: "moving", step: "prepare" } }),
+			});
+			const result = await ipc.invoke("remotes:startMove", "h_workbox", "web-3", { projectId: "web", stopTurn: true });
+			expect(calls).toHaveLength(1);
+			expect(calls[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/web-3/move");
+			expect(JSON.parse(String(calls[0].init.body))).toEqual({ destination: { hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", token: "old" }, projectId: "web", stopTurn: true });
+			expect(result).toEqual({ ok: true, status: 202, body: { move: { state: "moving", step: "prepare" } } });
+			await expect(ipc.invoke("remotes:startMove", "h_unknown", "web-3", { projectId: "web" })).rejects.toThrow(/not one of your remote hosts/);
+			expect(calls).toHaveLength(1);
+		});
+
 		it("refuses a host whose address now answers as another machine, before the daemon gets the credential", async () => {
 			const calls: Array<{ url: string; init: RequestInit }> = [];
 			const ipc = fakeIpc();

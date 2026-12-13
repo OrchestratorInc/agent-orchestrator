@@ -509,6 +509,30 @@ export function registerRemotesIpc(
 		if (!response.ok) throw new ExpectedIpcError(body.message || `Orchestrator could not save the computer (${response.status}).`);
 		return body;
 	}));
+	// A move to a saved host runs in the local daemon, so it finishes if the app
+	// quits. The daemon needs the credential this desktop holds for that host;
+	// it goes straight to the daemon's loopback-only route, as above.
+	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {
+		const entry = (await owned()).find((saved) => saved.hostId === hostId);
+		if (!entry?.hostId) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
+		if (!entry.password) throw new ExpectedIpcError(`Connect to ${entry.label} again before moving a session to it.`);
+		refuseSelf(entry.hostId, await requireLocalIdentity());
+		const base = localDaemonBase();
+		if (!base) throw new LocalIdentityUnavailableError();
+		const response = await daemonFetch(`${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/move`, {
+			method: "POST",
+			redirect: "error",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				destination: { hostId: entry.hostId, label: entry.label, url: entry.url, token: entry.password },
+				projectId: typeof input?.projectId === "string" ? input.projectId : "",
+				...(typeof input?.transferId === "string" && input.transferId ? { transferId: input.transferId } : {}),
+				...(input?.stopTurn === true ? { stopTurn: true } : {}),
+			}),
+			signal: AbortSignal.timeout(15_000),
+		});
+		return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as unknown };
+	});
 	const updatableHost = async (url: string) => {
 		const account = await accountID();
 		const entry = (await owned()).find((saved) => saved.url === url);

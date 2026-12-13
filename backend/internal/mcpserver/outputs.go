@@ -79,6 +79,7 @@ var toolOutputs = map[string]map[string]any{
 	"session_switch":    object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),
 	"pending_respond":   object(map[string]any{"ok": boolOut}),
 	"pr_claim":          object(map[string]any{"ok": boolOut, "sessionId": textOut, "branchChanged": boolOut, "takenOverFrom": listOut}),
+	"session_move":      object(map[string]any{"state": textOut}),
 	"review_trigger":    object(map[string]any{"created": boolOut, "reviews": listOut, "runs": listOut}),
 	"review_cancel":     object(map[string]any{"reviews": listOut}),
 	"automation_create": object(map[string]any{"automation": anyOut}),

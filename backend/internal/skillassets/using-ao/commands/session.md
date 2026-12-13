@@ -424,6 +424,41 @@ ao session switch --from claude codex --force -m "Claude is down. Take over."
 
 ---
 
+### ao session move
+
+Move a session to another machine on your Orchestrator account, with its
+branch, uncommitted work and conversation. `--to` takes a name or ID from
+`ao hosts` (needs `ao login`). The destination's project with the same
+repository is used; `-p` picks one when there are several. This machine runs
+the move, so it finishes even if the command stops.
+
+Moving the session you run in waits for your turn to end and returns at once:
+end your turn after the command. The session continues on the other machine
+as a new session, and this one stops.
+
+A move whose last step got no answer stays unfinished: run the same command
+again to finish it, or `--cancel` to keep the session here.
+
+**Syntax:**
+```
+ao session move <id> --to <machine> [flags]
+```
+
+**Flags:**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--to string` | Machine to move to, by name or ID from `ao hosts` | - |
+| `-p, --project string` | Project on that machine, when several have this repository | - |
+| `--after-turn` | Wait for a turn in progress to end, then move | - |
+| `--stop-turn` | End a turn in progress and move now | - |
+| `--no-wait` | Return once the move starts | - |
+| `--status` | Show where the last move of this session stands | - |
+| `--cancel` | Stop a move waiting for its turn, or keep an unfinished one here | - |
+| `--json` | Output as JSON | - |
+
+---
+
 ### ao session cleanup
 
 Clean up terminated sessions by reclaiming eligible workspaces. Dirty worktrees are skipped by the daemon.
