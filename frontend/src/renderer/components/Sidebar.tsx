@@ -707,7 +707,7 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 	if (asksForDecision(session)) {
 		const label = [t("displayStatus.needsInput"), session.nextStep].filter(Boolean).join(" · ");
 		return (
-			<span aria-label={label} className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5" role="img" title={label}>
+			<span aria-label={label} className="relative z-1 inline-flex shrink-0 items-center justify-center px-1.5" role="img" title={label}>
 				<SessionMarkerIcon data-session-status={session.status} data-session-unread={unread ? "" : undefined} marker="input" />
 			</span>
 		);
@@ -715,7 +715,7 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 	const translate = productUITranslator(t);
 	const workingLabel = working ? kanbanColumnGlyphLabel("building", session.nextStep, translate) : undefined;
 	return (
-		<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
+		<span className="relative z-1 inline-flex shrink-0 items-center justify-center px-1.5">
 			<span className={cn("inline-flex", popped && "session-marker-pop")} onAnimationEnd={() => setPopped(false)}>
 				{working ? (
 					<span
