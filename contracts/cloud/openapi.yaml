@@ -1946,13 +1946,18 @@ paths:
       operationId: putBrowserSignins
       tags: [Projects]
       description: >-
-        Replace the caller's browser sign-ins in the project. They are stored
-        encrypted and loaded into the agent browser of every session the caller
-        starts in the project, except sessions issue intake starts. The coding
-        agent in those sessions can read every cookie. Localhost cookies are
-        refused with 422 validation_error. The response lists the caller's live
-        sessions in the project, which load the new sign-ins when told to
-        refresh.
+        Replace the caller's browser sign-ins in the project: cookies, including
+        partitioned (CHIPS) cookies with their partition, and the localStorage
+        of chosen sites. They are stored encrypted and loaded into the agent
+        browser of every session the caller starts in the project, except
+        sessions issue intake starts. Loading replaces only what the previous
+        sign-ins set, so what the person signed in to in the Browser panel
+        stays. The coding agent in those sessions can read every cookie and
+        storage item. Localhost cookies and origins are refused with 422
+        validation_error. A control plane that predates storage and partition
+        keys answers a send carrying them with 400 invalid_request. The response
+        lists the caller's live sessions in the project, which load the new
+        sign-ins when told to refresh.
       requestBody:
         required: true
         content:
@@ -11617,6 +11622,9 @@ components:
           type: integer
         cookies:
           type: integer
+        storageOrigins:
+          type: integer
+          description: How many origins' localStorage the sign-ins hold. Absent from a control plane that predates storage.
         updatedAt:
           type: string
           format: date-time
@@ -11649,6 +11657,46 @@ components:
         expires:
           type: number
           description: Unix seconds; 0 for a session cookie.
+        partitionKey:
+          $ref: "#/components/schemas/BrowserSigninPartitionKey"
+    BrowserSigninPartitionKey:
+      type: object
+      additionalProperties: false
+      description: >-
+        The partition of a partitioned (CHIPS) cookie, which the browser keeps
+        only for pages under that top-level site. A partitioned cookie must be
+        secure.
+      required: [topLevelSite]
+      properties:
+        topLevelSite:
+          type: string
+          description: Scheme and registrable domain of the top-level page, e.g. https://example.com. Never localhost.
+        hasCrossSiteAncestor:
+          type: boolean
+    BrowserSigninOrigin:
+      type: object
+      additionalProperties: false
+      description: One origin's localStorage.
+      required: [origin, items]
+      properties:
+        origin:
+          type: string
+          description: An http or https origin with no path, e.g. https://app.example.com. Never localhost.
+        items:
+          type: array
+          minItems: 1
+          description: At most 5 MiB of keys and values.
+          items:
+            $ref: "#/components/schemas/BrowserSigninStorageItem"
+    BrowserSigninStorageItem:
+      type: object
+      additionalProperties: false
+      required: [key, value]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
     PutBrowserSigninsInput:
       type: object
       additionalProperties: false
@@ -11657,13 +11705,19 @@ components:
         sites:
           type: integer
           minimum: 1
-          description: How many sites the cookies come from, for counts in logs and the UI.
+          description: How many sites the cookies and storage come from, for counts in logs and the UI.
         cookies:
           type: array
-          minItems: 1
+          description: May be empty when storage is sent.
           maxItems: 20000
           items:
             $ref: "#/components/schemas/BrowserSigninCookie"
+        storage:
+          type: array
+          description: Sites' localStorage, by origin; at most 16 MiB in all. Cookies and storage together must not be empty.
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/BrowserSigninOrigin"
     ProjectEnvironment:
       type: object
       additionalProperties: false

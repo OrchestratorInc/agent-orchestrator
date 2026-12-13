@@ -645,5 +645,7 @@ function warningKey(code: BrowserImportWarning["code"]): MessageKey {
 		case "invalid-cookies-skipped": return "settings.browserImport.warning.invalid-cookies-skipped";
 		case "cookie-attributes-defaulted": return "settings.browserImport.warning.cookie-attributes-defaulted";
 		case "cookie-write-failed": return "settings.browserImport.warning.cookie-write-failed";
+		case "local-storage-skipped": return "settings.browserImport.warning.local-storage-skipped";
+		case "local-storage-unsupported": return "settings.browserImport.warning.local-storage-unsupported";
 	}
 }

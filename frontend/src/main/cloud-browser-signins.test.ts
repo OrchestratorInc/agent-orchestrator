@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
+import type { SigninCookie } from "./browser-profile-import";
 import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
@@ -33,7 +34,7 @@ function deps(overrides: Partial<CloudSigninsDeps> = {}) {
 	});
 	let clock = 1_000;
 	const value: CloudSigninsDeps & { tick: (ms: number) => void } = {
-		readCookies: async () => ({ cookies: COOKIES, warnings: [] }),
+		readSignins: async () => ({ cookies: COOKIES, storage: [], warnings: [] }),
 		controlPlaneUrl: async () => "https://cp.example.test/",
 		getToken: async () => "bearer-1",
 		trustedSender: () => true,
@@ -49,7 +50,7 @@ describe("browser sign-ins for Cloud", () => {
 	it("groups by site and never offers localhost", () => {
 		const sites = groupBySite(COOKIES);
 		expect([...sites.keys()].sort()).toEqual(["example.co.uk", "google.com"]);
-		expect(sites.get("google.com")).toEqual([
+		expect(sites.get("google.com")?.cookies).toEqual([
 			{ name: "SID", value: "v-SID", domain: ".google.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: 1_893_456_000 },
 			{ name: "__Host-GAPS", value: "v-__Host-GAPS", domain: "accounts.google.com", path: "/", secure: true, httpOnly: false, sameSite: "Lax", expires: 0 },
 		]);
@@ -59,11 +60,12 @@ describe("browser sign-ins for Cloud", () => {
 		const { value, calls } = deps();
 		const signins = createCloudSignins(value);
 		const prepared = await signins.prepare({ sourceId: "src", profileIds: ["Default"] });
-		expect(prepared.sites).toEqual([{ site: "example.co.uk", cookies: 1 }, { site: "google.com", cookies: 2 }]);
+		expect(prepared.sites).toEqual([{ site: "example.co.uk", cookies: 1, origins: 0 }, { site: "google.com", cookies: 2, origins: 0 }]);
 		expect(JSON.stringify(prepared)).not.toContain("v-SID");
 
 		const saved = await signins.send({ token: prepared.token, sites: ["google.com", "evil.test"], orgId: "org-1", projectId: "proj-1" });
-		expect(saved).toEqual({ sites: 2, cookies: 3, sessions: 3, failed: 1 });
+		expect(saved).toEqual({ sites: 2, cookies: 3, origins: 0, sessions: 3, failed: 1, skippedOrigins: 0, siteDataRefused: false });
+		expect(calls[0]!.body).not.toHaveProperty("storage");
 		expect(calls[0]).toMatchObject({ method: "PUT", url: "https://cp.example.test/api/cloud/v1/orgs/org-1/projects/proj-1/browser-signins", auth: "Bearer bearer-1", redirect: "error" });
 		expect((calls[0]!.body as { sites: number; cookies: Array<{ name: string }> }).sites).toBe(1);
 		expect((calls[0]!.body as { cookies: Array<{ name: string }> }).cookies.map((c) => c.name)).toEqual(["SID", "__Host-GAPS"]);
@@ -73,6 +75,53 @@ describe("browser sign-ins for Cloud", () => {
 			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s3/agent-browser/signins/refresh",
 		]);
 		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "org-1", projectId: "proj-1" })).rejects.toThrow(/again/);
+	});
+
+	it("sends site data and partitioned cookies with their site, within Cloud's limits", async () => {
+		const chip: SigninCookie = { url: "https://embed.example/", name: "chip", value: "p", secure: true, partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } };
+		const local: SigninCookie = { url: "https://embed.example/", name: "local", value: "l", secure: true, partitionKey: { topLevelSite: "http://localhost:3000", hasCrossSiteAncestor: true } };
+		const big = "x".repeat(4 * 1024 * 1024);
+		const storage = [
+			{ origin: "https://app.embed.example", items: [{ key: "token", value: "secret-value" }] },
+			{ origin: "http://localhost:3000", items: [{ key: "dev", value: "d" }] },
+			...[1, 2, 3, 4, 5].map((n) => ({ origin: `https://s${n}.big.example`, items: [{ key: "k", value: big }] })),
+		];
+		const { value, calls } = deps({ readSignins: async () => ({ cookies: [...COOKIES, chip, local], storage, warnings: [] }) });
+		const signins = createCloudSignins(value);
+		const prepared = await signins.prepare({});
+		expect(prepared.sites).toContainEqual({ site: "embed.example", cookies: 1, origins: 1 });
+		expect(prepared.sites).toContainEqual({ site: "big.example", cookies: 0, origins: 5 });
+		expect(JSON.stringify(prepared)).not.toContain("secret-value");
+
+		const saved = await signins.send({ token: prepared.token, sites: ["embed.example", "big.example"], orgId: "o", projectId: "p" });
+		const body = calls[0]!.body as { sites: number; cookies: Array<{ name: string; partitionKey?: unknown }>; storage: Array<{ origin: string }> };
+		expect(body.sites).toBe(2);
+		expect(body.cookies).toEqual([expect.objectContaining({ name: "chip", partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } })]);
+		expect(body.storage.map((origin) => origin.origin)).toEqual(["https://app.embed.example", "https://s1.big.example", "https://s2.big.example", "https://s3.big.example"]);
+		expect(saved).toMatchObject({ skippedOrigins: 2, siteDataRefused: false });
+	});
+
+	it("falls back to plain cookies when an older Cloud refuses site data, and says so", async () => {
+		const chip: SigninCookie = { url: "https://embed.example/", name: "chip", value: "p", secure: true, partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } };
+		const storage = [{ origin: "https://mail.google.com", items: [{ key: "k", value: "v" }] }, { origin: "https://only.example", items: [{ key: "k", value: "v" }] }];
+		const bodies: unknown[] = [];
+		const older = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (!String(input).endsWith("/browser-signins")) return new Response(null, { status: 204 });
+			const body = JSON.parse(String(init?.body)) as { storage?: unknown; cookies: Array<{ partitionKey?: unknown }> };
+			bodies.push(body);
+			if (body.storage || body.cookies.some((cookie) => cookie.partitionKey)) return Response.json({ message: "json: unknown field \"storage\"" }, { status: 400 });
+			return Response.json({ sites: 1, cookies: 2, sessions: [] });
+		}) as unknown as typeof fetch;
+		const { value } = deps({ fetch: older, readSignins: async () => ({ cookies: [...COOKIES, chip], storage, warnings: [] }) });
+		const signins = createCloudSignins(value);
+		const prepared = await signins.prepare({});
+
+		const saved = await signins.send({ token: prepared.token, sites: ["google.com", "embed.example"], orgId: "o", projectId: "p" });
+		expect(saved).toMatchObject({ sites: 1, cookies: 2, origins: 0, siteDataRefused: true });
+		expect(bodies[1]).toEqual({ sites: 1, cookies: [expect.objectContaining({ name: "SID" }), expect.objectContaining({ name: "__Host-GAPS" })] });
+
+		const again = await signins.prepare({});
+		await expect(signins.send({ token: again.token, sites: ["only.example"], orgId: "o", projectId: "p" })).rejects.toThrow(/unknown field/);
 	});
 
 	it("drops what it read after ten minutes, on discard, and refuses an empty pick", async () => {
@@ -111,14 +160,14 @@ describe("browser sign-ins for Cloud", () => {
 	it("keeps nothing after a discard that lands while the profile is being read, or once the hold ends", async () => {
 		vi.useFakeTimers();
 		try {
-			let finish!: (read: { cookies: CookiesSetDetails[]; warnings: [] }) => void;
+			let finish!: (read: { cookies: CookiesSetDetails[]; storage: []; warnings: [] }) => void;
 			let signal!: AbortSignal;
-			const { value } = deps({ readCookies: (_source, _profiles, readSignal) => { signal = readSignal; return new Promise((resolve) => { finish = resolve; }); } });
+			const { value } = deps({ readSignins: (_source, _profiles, readSignal) => { signal = readSignal; return new Promise((resolve) => { finish = resolve; }); } });
 			const signins = createCloudSignins(value);
 			const reading = signins.prepare({});
 			signins.discard();
 			expect(signal.aborted).toBe(true);
-			finish({ cookies: COOKIES, warnings: [] });
+			finish({ cookies: COOKIES, storage: [], warnings: [] });
 			await expect(reading).rejects.toThrow(/cancelled/);
 
 			const quick = createCloudSignins(deps().value);

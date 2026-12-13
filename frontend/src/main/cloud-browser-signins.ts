@@ -1,9 +1,10 @@
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { randomUUID } from "node:crypto";
 import { BlockList, isIP } from "node:net";
-import type { CookiesSetDetails } from "electron";
 import { getDomain } from "tldts";
 import type { BrowserImportWarning } from "../shared/browser-profile-import";
+import type { CookiePartitionKey, SigninCookie } from "./browser-profile-import";
+import { storageBytes, type LocalStorageOrigin } from "./browser-local-storage";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
@@ -14,10 +15,20 @@ export const CLOUD_SIGNINS_CLEAR_CHANNEL = "cloudSignins:clear";
 
 const HOLD_MS = 10 * 60 * 1_000;
 const ID = /^[\w-]{1,128}$/;
+const MAX_STORAGE_ORIGINS = 1_000;
+const MAX_STORAGE_BYTES = 16 * 1024 * 1024;
 
-export type CloudSigninSite = { site: string; cookies: number };
+export type CloudSigninSite = { site: string; cookies: number; origins: number };
 export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[]; warnings: BrowserImportWarning[] };
-export type CloudSigninsSaved = { sites: number; cookies: number; sessions: number; failed: number };
+export type CloudSigninsSaved = {
+	sites: number;
+	cookies: number;
+	origins: number;
+	sessions: number;
+	failed: number;
+	skippedOrigins: number;
+	siteDataRefused: boolean;
+};
 
 type WireCookie = {
 	name: string;
@@ -28,10 +39,15 @@ type WireCookie = {
 	httpOnly: boolean;
 	sameSite: "" | "Strict" | "Lax" | "None";
 	expires: number;
+	partitionKey?: CookiePartitionKey;
 };
 
+type SiteSignins = { cookies: WireCookie[]; storage: LocalStorageOrigin[] };
+
+type SigninsBody = { sites: number; cookies: WireCookie[]; storage?: LocalStorageOrigin[] };
+
 export type CloudSigninsDeps = {
-	readCookies: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }>;
+	readSignins: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<{ cookies: SigninCookie[]; storage: LocalStorageOrigin[]; warnings: BrowserImportWarning[] }>;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getToken: () => Promise<string | null>;
 	trustedSender: (sender: unknown) => boolean;
@@ -52,15 +68,23 @@ function loopback(host: string): boolean {
 	return family !== 0 && LOOPBACK.check(bare, family === 4 ? "ipv4" : "ipv6");
 }
 
-export function groupBySite(cookies: CookiesSetDetails[]): Map<string, WireCookie[]> {
-	const sites = new Map<string, WireCookie[]>();
+function siteOf(host: string): string {
+	return getDomain(host, { allowPrivateDomains: true }) ?? host;
+}
+
+export function groupBySite(cookies: SigninCookie[], storage: LocalStorageOrigin[] = []): Map<string, SiteSignins> {
+	const sites = new Map<string, SiteSignins>();
+	const entry = (site: string): SiteSignins => {
+		const found = sites.get(site) ?? { cookies: [], storage: [] };
+		sites.set(site, found);
+		return found;
+	};
 	for (const cookie of cookies) {
 		const domain = cookie.domain ?? new URL(cookie.url).hostname;
 		const host = domain.replace(/^\./, "");
 		if (!cookie.name || !host || loopback(host)) continue;
-		const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
-		const list = sites.get(site) ?? [];
-		list.push({
+		if (cookie.partitionKey && (!cookie.secure || loopback(new URL(cookie.partitionKey.topLevelSite).hostname))) continue;
+		entry(siteOf(host)).cookies.push({
 			name: cookie.name,
 			value: cookie.value ?? "",
 			domain,
@@ -69,10 +93,44 @@ export function groupBySite(cookies: CookiesSetDetails[]): Map<string, WireCooki
 			httpOnly: cookie.httpOnly === true,
 			sameSite: SAME_SITE[cookie.sameSite ?? ""] ?? "",
 			expires: cookie.expirationDate ?? 0,
+			...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
 		});
-		sites.set(site, list);
+	}
+	for (const origin of storage) {
+		const host = new URL(origin.origin).hostname;
+		if (origin.items.length === 0 || loopback(host)) continue;
+		entry(siteOf(host)).storage.push(origin);
 	}
 	return sites;
+}
+
+function signinsBody(picked: SiteSignins[]): { body: SigninsBody; skippedOrigins: number } {
+	const cookies: WireCookie[] = [];
+	const storage: LocalStorageOrigin[] = [];
+	let bytes = 0;
+	let skippedOrigins = 0;
+	let sites = 0;
+	for (const site of picked) {
+		let sent = site.cookies.length > 0;
+		cookies.push(...site.cookies);
+		for (const origin of site.storage) {
+			const size = storageBytes(origin.items);
+			if (storage.length >= MAX_STORAGE_ORIGINS || bytes + size > MAX_STORAGE_BYTES) {
+				skippedOrigins += 1;
+				continue;
+			}
+			storage.push(origin);
+			bytes += size;
+			sent = true;
+		}
+		if (sent) sites += 1;
+	}
+	return { body: { sites, cookies, ...(storage.length > 0 ? { storage } : {}) }, skippedOrigins };
+}
+
+function cookiesOnly(picked: SiteSignins[]): SigninsBody {
+	const kept = picked.map((site) => site.cookies.filter((cookie) => !cookie.partitionKey)).filter((cookies) => cookies.length > 0);
+	return { sites: kept.length, cookies: kept.flat() };
 }
 
 function target(input: unknown): { orgId: string; projectId: string } {
@@ -86,7 +144,7 @@ function target(input: unknown): { orgId: string; projectId: string } {
 export function createCloudSignins(deps: CloudSigninsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
 	const now = deps.now ?? Date.now;
-	let held: { token: string; sites: Map<string, WireCookie[]>; until: number } | undefined;
+	let held: { token: string; sites: Map<string, SiteSignins>; until: number } | undefined;
 	let reading: AbortController | undefined;
 	const drop = (): void => {
 		reading?.abort();
@@ -109,17 +167,44 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		});
 	};
 
-	const save = async (input: unknown, body?: { sites: number; cookies: WireCookie[] }): Promise<CloudSigninsSaved> => {
-		const { orgId, projectId } = target(input);
+	type Answer = { sites?: number; cookies?: number; storageOrigins?: number; sessions?: string[]; message?: string } | null;
+
+	const write = async (orgId: string, projectId: string, body?: SigninsBody): Promise<{ response: Response; answer: Answer }> => {
 		const response = await call(body ? "PUT" : "DELETE", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins`, body);
-		const answer = (await response.json().catch(() => null)) as { sites?: number; cookies?: number; sessions?: string[]; message?: string } | null;
+		return { response, answer: (await response.json().catch(() => null)) as Answer };
+	};
+
+	const save = async (input: unknown, picked?: SiteSignins[]): Promise<CloudSigninsSaved> => {
+		const { orgId, projectId } = target(input);
+		const prepared = picked ? signinsBody(picked) : undefined;
+		let { response, answer } = await write(orgId, projectId, prepared?.body);
+		let siteDataRefused = false;
+		const extended = prepared && (prepared.body.storage || prepared.body.cookies.some((cookie) => cookie.partitionKey));
+		if (response.status === 400 && picked && extended) {
+			const fallback = cookiesOnly(picked);
+			if (fallback.cookies.length > 0) {
+				const retried = await write(orgId, projectId, fallback);
+				if (retried.response.ok) {
+					({ response, answer } = retried);
+					siteDataRefused = true;
+				}
+			}
+		}
 		if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
 		if (!answer || !Array.isArray(answer.sessions ?? [])) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
 		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
 		const refreshed = await Promise.all(sessions.map((id) =>
 			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)
 				.then((reply) => reply.ok || reply.status === 409, () => false)));
-		return { sites: answer?.sites ?? 0, cookies: answer?.cookies ?? 0, sessions: sessions.length, failed: refreshed.filter((ok) => !ok).length };
+		return {
+			sites: answer?.sites ?? 0,
+			cookies: answer?.cookies ?? 0,
+			origins: answer?.storageOrigins ?? 0,
+			sessions: sessions.length,
+			failed: refreshed.filter((ok) => !ok).length,
+			skippedOrigins: siteDataRefused ? 0 : prepared?.skippedOrigins ?? 0,
+			siteDataRefused,
+		};
 	};
 
 	return {
@@ -128,10 +213,10 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			drop();
 			const controller = new AbortController();
 			reading = controller;
-			const { cookies, warnings } = await deps.readCookies(sourceId, profileIds, controller.signal);
+			const { cookies, storage, warnings } = await deps.readSignins(sourceId, profileIds, controller.signal);
 			if (controller.signal.aborted) throw new AoError("CLOUD_SIGNINS_CANCELLED", "Reading the sign-ins was cancelled.");
 			reading = undefined;
-			const sites = groupBySite(cookies);
+			const sites = groupBySite(cookies, storage);
 			const token = randomUUID();
 			held = { token, sites, until: now() + HOLD_MS };
 			setTimeout(() => {
@@ -139,7 +224,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			}, HOLD_MS).unref?.();
 			return {
 				token,
-				sites: [...sites].map(([site, cookies]) => ({ site, cookies: cookies.length })).sort((a, b) => a.site.localeCompare(b.site)),
+				sites: [...sites]
+					.map(([site, signins]) => ({ site, cookies: signins.cookies.length, origins: signins.storage.length }))
+					.sort((a, b) => a.site.localeCompare(b.site)),
 				warnings,
 			};
 		},
@@ -155,8 +242,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			}
 			const picked = Array.isArray(sites) ? [...new Set(sites.filter((site): site is string => current.sites.has(site as string)))] : [];
 			if (picked.length === 0) throw new AoError("CLOUD_SIGNINS_NONE_TICKED", "Tick at least one site.");
-			const cookies = picked.flatMap((site) => current.sites.get(site)!);
-			const saved = await save(input, { sites: picked.length, cookies });
+			const saved = await save(input, picked.map((site) => current.sites.get(site)!));
 			if (held === current) drop();
 			return saved;
 		},

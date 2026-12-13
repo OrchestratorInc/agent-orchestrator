@@ -860,7 +860,7 @@ export interface paths {
         };
         /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
         get: operations["getBrowserSignins"];
-        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        /** @description Replace the caller's browser sign-ins in the project: cookies, including partitioned (CHIPS) cookies with their partition, and the localStorage of chosen sites. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. Loading replaces only what the previous sign-ins set, so what the person signed in to in the Browser panel stays. The coding agent in those sessions can read every cookie and storage item. Localhost cookies and origins are refused with 422 validation_error. A control plane that predates storage and partition keys answers a send carrying them with 400 invalid_request. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
         put: operations["putBrowserSignins"];
         post?: never;
         /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
@@ -5624,6 +5624,8 @@ export interface components {
             saved: boolean;
             sites: number;
             cookies: number;
+            /** @description How many origins' localStorage the sign-ins hold. Absent from a control plane that predates storage. */
+            storageOrigins?: number;
             /** Format: date-time */
             updatedAt?: string;
             /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
@@ -5641,11 +5643,32 @@ export interface components {
             sameSite?: "" | "Strict" | "Lax" | "None";
             /** @description Unix seconds; 0 for a session cookie. */
             expires: number;
+            partitionKey?: components["schemas"]["BrowserSigninPartitionKey"];
+        };
+        /** @description The partition of a partitioned (CHIPS) cookie, which the browser keeps only for pages under that top-level site. A partitioned cookie must be secure. */
+        BrowserSigninPartitionKey: {
+            /** @description Scheme and registrable domain of the top-level page, e.g. https://example.com. Never localhost. */
+            topLevelSite: string;
+            hasCrossSiteAncestor?: boolean;
+        };
+        /** @description One origin's localStorage. */
+        BrowserSigninOrigin: {
+            /** @description An http or https origin with no path, e.g. https://app.example.com. Never localhost. */
+            origin: string;
+            /** @description At most 5 MiB of keys and values. */
+            items: components["schemas"]["BrowserSigninStorageItem"][];
+        };
+        BrowserSigninStorageItem: {
+            key: string;
+            value: string;
         };
         PutBrowserSigninsInput: {
-            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            /** @description How many sites the cookies and storage come from, for counts in logs and the UI. */
             sites: number;
+            /** @description May be empty when storage is sent. */
             cookies: components["schemas"]["BrowserSigninCookie"][];
+            /** @description Sites' localStorage, by origin; at most 16 MiB in all. Cookies and storage together must not be empty. */
+            storage?: components["schemas"]["BrowserSigninOrigin"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];

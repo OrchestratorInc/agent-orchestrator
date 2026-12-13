@@ -23,6 +23,7 @@ import { warningText } from "./settings/BrowserImportDialog";
 
 type Bridge = Partial<AoBridge>;
 type Prepared = Awaited<ReturnType<AoBridge["cloud"]["prepareBrowserSignins"]>>;
+type Saved = Awaited<ReturnType<AoBridge["cloud"]["sendBrowserSignins"]>>;
 
 export function bridgeErrorMessage(reason: unknown): string {
 	const raw = reason instanceof Error ? reason.message : String(reason);
@@ -55,7 +56,7 @@ export function CloudSigninsDialog({
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
 	projectId: string;
-	onSent: (sites: number, failed: number) => void;
+	onSent: (saved: Saved) => void;
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
@@ -151,12 +152,20 @@ export function CloudSigninsDialog({
 		try {
 			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
 			if (generation.current === sent) onOpenChange(false);
-			onSent(saved.sites, saved.failed);
+			onSent(saved);
 		} catch (reason) {
 			if (generation.current === sent) setError(bridgeErrorMessage(reason));
 		} finally {
 			if (generation.current === sent) setBusy("");
 		}
+	}
+
+	function contents(site: Prepared["sites"][number]): string {
+		const parts = [
+			...(site.cookies > 0 ? [t("browser.signins.cookies", { count: site.cookies })] : []),
+			...(site.origins > 0 ? [t("browser.signins.siteData")] : []),
+		];
+		return parts.join(" · ");
 	}
 
 	function toggle(site: string, on: boolean): void {
@@ -206,7 +215,7 @@ export function CloudSigninsDialog({
 										<label className="flex items-center gap-2 px-3 py-1.5 text-sm">
 											<Checkbox checked={!unticked.has(site.site)} onCheckedChange={(on) => toggle(site.site, on === true)} />
 											<span className="flex-1 truncate">{site.site}</span>
-											<span className="text-caption text-passive">{t("browser.signins.cookies", { count: site.cookies })}</span>
+											<span className="text-caption text-passive">{contents(site)}</span>
 										</label>
 									</li>
 								))}

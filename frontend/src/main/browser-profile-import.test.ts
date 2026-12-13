@@ -156,6 +156,8 @@ async function createLiveFirefoxFixture(root: string): Promise<{
 	};
 }
 
+const CHROMIUM_LOCAL_STORAGE_LOG = "mhvcNRcAAQEAAAAAAAAAAQAAAAEHVkVSU0lPTgExD7RLPC8BAQIAAAAAAAAABgAAAAEYX2h0dHA6Ly9hcHAuZXhhbXBsZQABcGFkUQFhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYgEaX2h0dHA6Ly9hcHAuZXhhbXBsZQABdG9rZW4HAWFiYzEyMwEYX2h0dHA6Ly9hcHAuZXhhbXBsZQABdW5pDwBoAOkAbABsAG8AIAATJwAZX2h0dHA6Ly9hcHAuZXhhbXBsZQABZ29uZQEdTUVUQUFDQ0VTUzpodHRwOi8vYXBwLmV4YW1wbGUJCKS+7YunovAXARdNRVRBOmh0dHA6Ly9hcHAuZXhhbXBsZQsIpL7ti6ei8BcQda79OgV+AAEIAAAAAAAAAAMAAAABGl9odHRwOi8vYXBwLmV4YW1wbGUAAXRva2VuBwFhYmM0NTYBHU1FVEFBQ0NFU1M6aHR0cDovL2FwcC5leGFtcGxlCQidnfiOp6LwFwEXTUVUQTpodHRwOi8vYXBwLmV4YW1wbGULCJ2d+I6novAXEHU=";
+
 function chromiumMicros(iso: string): number {
 	return Math.round((Date.parse(iso) / 1_000 + 11_644_473_600) * 1_000_000);
 }
@@ -673,9 +675,11 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
-	it("reads cookies for Cloud sign-ins without creating a profile or leaving staging files", async () => {
+	it("reads cookies, partitioned cookies and localStorage for Cloud sign-ins without creating a profile or leaving staging files", async () => {
 		const root = await fixtureRoot();
-		const { localAppData } = await createChromeFixture(root);
+		const { localAppData, profileRoot } = await createChromeFixture(root);
+		await mkdir(path.join(profileRoot, "Local Storage", "leveldb"), { recursive: true });
+		await writeFile(path.join(profileRoot, "Local Storage", "leveldb", "000003.log"), Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64"));
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
@@ -691,19 +695,70 @@ describe("BrowserProfileImportService", () => {
 		});
 		const source = (await service.discover()).sources[0]!;
 
-		const { cookies } = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
+		const { cookies, storage } = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
 
 		expect(cookies.map((cookie) => cookie.name)).toContain("session");
 		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");
+		expect(cookies.find((cookie) => cookie.name === "partitioned")).toMatchObject({ partitionKey: { topLevelSite: "https://top.example", hasCrossSiteAncestor: true } });
+		expect(cookies.find((cookie) => cookie.name === "session")).not.toHaveProperty("partitionKey");
 		expect(cookies.every((cookie) => !("dedupeKey" in cookie))).toBe(true);
+		expect(storage).toEqual([{ origin: "http://app.example", items: [{ key: "pad", value: "ab".repeat(40) }, { key: "token", value: "abc456" }, { key: "uni", value: "héllo ✓" }] }]);
 		expect(set).not.toHaveBeenCalled();
 		expect(profileStore.profiles).toEqual([]);
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
-		await expect(service.readCookies(source.id, ["missing"], new AbortController().signal)).rejects.toThrow("Selected browser profiles are invalid.");
+		await expect(service.readSignins(source.id, ["missing"], new AbortController().signal)).rejects.toThrow("Selected browser profiles are invalid.");
 		const cancelled = new AbortController();
 		cancelled.abort();
-		await expect(service.readCookies(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
+		await expect(service.readSignins(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+	});
+
+	it("reads Firefox partitioned cookies and localStorage for Cloud sign-ins, but no container data", async () => {
+		const root = await fixtureRoot();
+		const fixture = await createLiveFirefoxFixture(root);
+		try {
+			const profileRoot = path.join(fixture.appData, "Mozilla", "Firefox", "Profiles", "fixture.default-release");
+			const cookies = new Database(path.join(profileRoot, "cookies.sqlite"));
+			cookies.exec(`INSERT INTO moz_cookies VALUES ('embed.example', 'chip', 'p', '/', 1893456000, 1, 0, 0, '^partitionKey=%28https%2Ctop.example%29', 4, 3)`);
+			cookies.close();
+			const writeStorage = async (directory: string, rows: Array<[string, Buffer, number, number]>) => {
+				await mkdir(path.join(profileRoot, "storage", "default", directory, "ls"), { recursive: true });
+				const data = new Database(path.join(profileRoot, "storage", "default", directory, "ls", "data.sqlite"));
+				data.exec("CREATE TABLE data (key TEXT PRIMARY KEY, utf16_length INTEGER, conversion_type INTEGER, compression_type INTEGER, last_access_time INTEGER, value BLOB)");
+				const insert = data.prepare("INSERT INTO data VALUES (?, 0, ?, ?, 0, ?)");
+				for (const [key, value, conversion, compression] of rows) insert.run(key, conversion, compression, value);
+				data.close();
+			};
+			await writeStorage("https+++app.example.com", [
+				["token", Buffer.from("tok-✓"), 1, 0],
+				["packed", Buffer.from([10, 0x00, 0x61, 0x15, 0x01]), 1, 1],
+			]);
+			await writeStorage("https+++app.example.com^userContextId=2", [["token", Buffer.from("container"), 1, 0]]);
+			await writeStorage("moz-extension+++abc", [["x", Buffer.from("y"), 1, 0]]);
+			const stateDir = path.join(root, "ao-state");
+			const profileStore = new BrowserProfileStore({ stateDir });
+			await profileStore.load();
+			const service = new BrowserProfileImportService({
+				stateDir,
+				profileStore,
+				historyStore: new BrowserHistoryStore({ stateDir }),
+				platform: "win32",
+				homeDir: root,
+				env: { APPDATA: fixture.appData },
+				now: () => new Date("2026-01-01T00:00:00.000Z"),
+				fromPartition: () => ({ cookies: { set: vi.fn() }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+			});
+			const source = (await service.discover()).sources[0]!;
+
+			const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+			expect(read.cookies.map((cookie) => cookie.name).sort()).toEqual(["chip", "session"]);
+			expect(read.cookies.find((cookie) => cookie.name === "chip")?.partitionKey).toEqual({ topLevelSite: "https://top.example", hasCrossSiteAncestor: true });
+			expect(read.warnings).toContainEqual({ code: "isolated-cookies-skipped", count: 1 });
+			expect(read.storage).toEqual([{ origin: "https://app.example.com", items: [{ key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] }]);
+		} finally {
+			fixture.close();
+		}
 	});
 
 	it("retries when a Chromium SQLite backup resolves without creating its snapshot", async () => {

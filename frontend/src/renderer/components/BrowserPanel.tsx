@@ -1796,9 +1796,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{signinsTarget ? (
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
-						onSent={(sites, failed) => {
-							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
-							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
+						onSent={(saved) => {
+							const notes = [
+								t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
+								...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
+								...(saved.skippedOrigins > 0 ? [t("browser.signins.siteDataTooBig")] : []),
+								...(saved.failed > 0 ? [t("browser.signins.notReloaded", { count: saved.failed })] : []),
+							];
+							showGlobalToast(notes.join(" "), undefined, "top-center");
 						}}
 						open={signinsOpen}
 						orgId={signinsTarget.orgId}
