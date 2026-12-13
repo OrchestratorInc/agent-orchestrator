@@ -12,8 +12,8 @@ import type { SessionPRSummary } from "./useSessionScmSummary";
 const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn(), postPullRequestComment: vi.fn(), resolvePullRequestThread: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
 vi.mock("./useSendToSessionWorker", () => ({ useSendToSessionWorker: () => vi.fn() }));
-const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[] }));
-vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: "server" }) }));
+const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[], source: "server" as string | undefined, isError: false }));
+vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: offering.source, isError: offering.isError }) }));
 
 const pr = {
 	...noPRDetails(), url: "https://github.com/o/r/pull/7", number: 7, title: "Menus", state: "open", provider: "github", repo: "o/r",
@@ -88,11 +88,18 @@ describe("usePRCommentWrites in AO Cloud", () => {
 	// serve them, nor for a guest, who asks the owner from the card.
 	it("offers no writes without pull-request-actions or to a guest", () => {
 		offering.features = [];
-		expect(renderHook(() => useCloudPRAccess(cloudSession), { wrapper }).result.current).toEqual({ details: false, writes: false, unsupported: true });
+		expect(renderHook(() => useCloudPRAccess(cloudSession), { wrapper }).result.current).toEqual({ details: false, writes: false, unsupported: true, failed: false });
 		expect(renderHook(() => usePRCommentWrites(pr, cloudSession), { wrapper }).result.current.canWrite).toBe(false);
 		offering.features = ["pull-request-actions"];
 		const guest = { ...cloudSession, cloud: { orgId: "org-1", shared: true } } as WorkspaceSession;
-		expect(renderHook(() => useCloudPRAccess(guest), { wrapper }).result.current).toEqual({ details: true, writes: false, unsupported: false });
-		expect(renderHook(() => useCloudPRAccess({ id: "local-1" } as WorkspaceSession), { wrapper }).result.current).toEqual({ details: true, writes: true, unsupported: false });
+		expect(renderHook(() => useCloudPRAccess(guest), { wrapper }).result.current).toEqual({ details: true, writes: false, unsupported: false, failed: false });
+		expect(renderHook(() => useCloudPRAccess({ id: "local-1" } as WorkspaceSession), { wrapper }).result.current).toEqual({ details: true, writes: true, unsupported: false, failed: false });
+		// A read of the offering that failed is not a "no": the details are unavailable, and nothing is written.
+		Object.assign(offering, { features: [], source: undefined, isError: true });
+		expect(renderHook(() => useCloudPRAccess(cloudSession), { wrapper }).result.current).toEqual({ details: false, writes: false, unsupported: false, failed: true });
+		// Still being read: pending, neither failed nor unsupported.
+		Object.assign(offering, { isError: false });
+		expect(renderHook(() => useCloudPRAccess(cloudSession), { wrapper }).result.current).toEqual({ details: false, writes: false, unsupported: false, failed: false });
+		Object.assign(offering, { features: ["pull-request-actions"], source: "server", isError: false });
 	});
 });

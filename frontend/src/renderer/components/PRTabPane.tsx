@@ -387,7 +387,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const cloudDetails = useCloudPRDetails(session.cloud && access.details ? listed : undefined, session);
 	const pr = session.cloud ? cloudDetails.pr ?? listed : listed;
 	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
-	const detailsFailed = session.cloud ? cloudDetails.failed : localDetailsFailed;
+	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);

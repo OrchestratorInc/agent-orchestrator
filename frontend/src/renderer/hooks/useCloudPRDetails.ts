@@ -16,13 +16,18 @@ export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: str
  * only then and not as a guest, as the inspector card's actions are gated (a
  * guest asks the owner to merge from the card). Local sessions are unchanged.
  */
-export function useCloudPRAccess(session: WorkspaceSession | undefined): { details: boolean; writes: boolean; unsupported: boolean } {
+export function useCloudPRAccess(session: WorkspaceSession | undefined): { details: boolean; writes: boolean; unsupported: boolean; failed: boolean } {
 	const cloud = session?.cloud;
 	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
-	if (!cloud) return { details: true, writes: true, unsupported: false };
+	if (!cloud) return { details: true, writes: true, unsupported: false, failed: false };
 	const offered = offering.features.includes(PULL_REQUEST_ACTIONS_FEATURE);
-	// Until the offering is read, details are still coming, not unsupported.
-	return { details: offered, writes: offered && cloud.shared !== true, unsupported: offering.source !== undefined && !offered };
+	// Until the offering is read, details are still coming, not unsupported; a
+	// read that failed says the details are unavailable (a later read restores them).
+	return {
+		details: offered, writes: offered && cloud.shared !== true,
+		unsupported: offering.source !== undefined && !offered,
+		failed: offering.source === undefined && offering.isError,
+	};
 }
 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
