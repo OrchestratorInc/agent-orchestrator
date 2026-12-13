@@ -39,16 +39,16 @@ export function spawnPermissionChoices(harness: string, modes: SpawnComposerCont
  * the keyboard. Opening one puts the other away, and typing puts both away,
  * as in chat.
  */
-export function useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
+export function useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused = true }: Pick<
 	SpawnComposerControlsProps,
-	"harness" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
+	"harness" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate" | "focused"
 >) {
 	const effortSlider = useEffortSliderSwitch();
 	const permissionSlider = useEffortSliderSwitch();
 	useEffect(() => {
 		effortSlider.setOpen(false);
 		permissionSlider.setOpen(false);
-	}, [prompt, effortSlider, permissionSlider]);
+	}, [prompt, focused, effortSlider, permissionSlider]);
 
 	const latest = useRef({ approvalMode, onSelectApprovalMode });
 	latest.current = { approvalMode, onSelectApprovalMode };

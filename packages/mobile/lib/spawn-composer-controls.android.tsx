@@ -64,6 +64,7 @@ export function SpawnComposerControls({
 	fast,
 	ultracode,
 	settingsTemplate,
+	focused,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
@@ -89,7 +90,7 @@ export function SpawnComposerControls({
 	const close = () => { setOpenMenu(null); setOpenAgent(null); setOlderOpen(null); };
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);

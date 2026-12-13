@@ -27,6 +27,8 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 	return { row, choices };
 }
 
+const NO_CHOICES: PermissionChoice[] = [];
+
 export type PendingSwitchPermissions = {
 	harness: string;
 	label: string;
@@ -66,17 +68,18 @@ export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | 
 	return detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
 }
 
-export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption, pendingSwitch }: ChatTurnSettingsControlProps & { pendingSwitch?: PendingSwitchPermissions }) {
+export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption, pendingSwitch }: ChatTurnSettingsControlProps & { pendingSwitch?: PendingSwitchPermissions | null }) {
 	const chat = useMemo(() => permissionChoices(snapshot, models, options), [snapshot, models, options]);
 	const { row } = chat;
 	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
 	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
 	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
-	const choices = pending?.choices ?? chat.choices;
+	const choices = pendingSwitch === null ? NO_CHOICES : pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
 	latest.current = (value) => {
 		// With another agent picked, a mode is the switch's own, saved with it.
+		if (pendingSwitch === null) return;
 		if (pendingSwitch) {
 			const picked = pending?.choices.find((choice) => choice.value === value);
 			if (picked && !picked.disabled) pendingSwitch.onPick(value as ApprovalMode);

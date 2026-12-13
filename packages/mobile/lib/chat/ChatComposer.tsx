@@ -168,6 +168,7 @@ function Composer({
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
+	resumedSwitch,
 	discardedSend,
 	heldSendId,
 	heldSendError,
@@ -256,6 +257,8 @@ function Composer({
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	/** A Resume on the picked agent, sent from the transcript: Ultracode stays as picked for it. */
+	resumedSwitch?: { id: string; ultracode: boolean };
 	/**
 	 * A send whose delivery was uncertain, discarded from its banner: its text
 	 * comes back to the field (see `deliveryUncertain`).
@@ -544,6 +547,9 @@ function Composer({
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
 	}, [draftKey, draftLoaded, text, quotes]);
+	useEffect(() => {
+		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
+	}, [resumedSwitch]);
 	useEffect(() => {
 		if (!completedRetry) return;
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
@@ -864,6 +870,7 @@ function Composer({
 	const pendingAgent = otherAgents?.pending;
 	const pendingSwitchPermissions = useMemo(() => {
 		if (!pendingAgent || !otherAgents) return undefined;
+		if (cloud) return null;
 		const pick = otherAgents.onPick;
 		return {
 			harness: pendingAgent.harness,
@@ -872,16 +879,16 @@ function Composer({
 			modes: otherAgents.pendingPermissionModes,
 			onPick: (mode: ApprovalMode) => pick({ ...pendingAgent, approvalMode: mode }),
 		};
-	}, [pendingAgent, otherAgents]);
+	}, [pendingAgent, otherAgents, cloud]);
 	const permissions = useChatPermissions({ ...settingsProps, pendingSwitch: pendingSwitchPermissions });
 	// Busy keeps an open picker up through a save; a lock is no save, and puts them away.
 	const effortSlider = effort.slider;
 	const permissionSlider = permissions.slider;
 	useEffect(() => {
-		if (!settingsLocked) return;
+		if (!settingsLocked && chatFocused) return;
 		effortSlider.setOpen(false);
 		permissionSlider.setOpen(false);
-	}, [settingsLocked, effortSlider, permissionSlider]);
+	}, [settingsLocked, chatFocused, effortSlider, permissionSlider]);
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has

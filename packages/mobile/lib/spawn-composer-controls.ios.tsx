@@ -62,6 +62,7 @@ export function SpawnComposerControls({
 	fast,
 	ultracode,
 	settingsTemplate,
+	focused,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
@@ -80,7 +81,7 @@ export function SpawnComposerControls({
 	const { scheme } = useThemeState();
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
 	const selectedProject = projects.find((project) => project.id === projectId);

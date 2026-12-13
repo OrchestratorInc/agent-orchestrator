@@ -104,7 +104,7 @@ import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { failedSendBanner } from "./pendingSend";
-import { ULTRACODE_HARNESS } from "./ultracode";
+import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -922,6 +922,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (resumeIntent.current?.id === completedRetryId) resumeIntent.current.deliveredId = completedRetryId;
 		void acknowledgeResume(completedRetryId).catch(() => {});
 	}, [acknowledgeResume, completedRetryId]);
+	const [resumedSwitch, setResumedSwitch] = useState<{ id: string; ultracode: boolean }>();
 	const resumeTurn = useCallback(async (turnId: string) => {
 		// Already handed over and queued on the new agent. The switch has landed, so the
 		// pick is gone, and falling through would replay the prompt there as a retry. Only
@@ -946,8 +947,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
 		const intent = resumeIntent.current;
 		sentResumeIds.current.add(intent.id);
-		const id = await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: intent.id });
+		const ultracode = pendingSwitch.harness === ULTRACODE_HARNESS && Boolean(pendingSwitch.ultracode);
+		const prompt = ultracode ? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT) : RESUME_ON_PICKED_AGENT_PROMPT;
+		const id = await sendThroughPick(prompt, undefined, undefined, undefined, { turnId, id: intent.id });
 		intent.deliveredId = id;
+		setResumedSwitch({ id, ultracode });
 		// Delivered: drop its retry record, as the composer does after a send, or the next
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
@@ -1433,6 +1437,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
+					resumedSwitch={resumedSwitch}
 					discardedSend={conversation.discardedSend}
 					heldSendId={heldFailedSend?.id}
 					heldSendError={heldFailedSend?.error}

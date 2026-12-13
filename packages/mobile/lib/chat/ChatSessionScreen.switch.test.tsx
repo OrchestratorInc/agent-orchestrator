@@ -471,6 +471,20 @@ describe("Resume after a usage limit", () => {
 		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).not.toHaveBeenCalled();
 	});
 
+	it("asks for Ultracode on a Resume that picked Claude Code with it on, and keeps it for the chat", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		fixtures.agentSwitchMenu.mockReturnValue({ agents: [{ id: "codex", label: "Codex" }, { id: "claude-code", label: "Claude Code" }], models: {} });
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, harness: "codex" } } as typeof fixtures.conversation;
+		await rerender();
+		await act(async () => composer().props.otherAgents.onPick({ harness: "claude-code", ultracode: true }));
+		await act(async () => recovery().resume("turn-1"));
+		const [text, , , , providerSwitch] = send.mock.calls[0] as unknown[];
+		expect(text).toBe("Ultracode:\nThe previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.");
+		expect(providerSwitch).toMatchObject({ targetHarness: "claude-code", resumeTurnId: "turn-1", ultracode: true });
+		expect(composer().props.resumedSwitch).toEqual({ id: "resume-1", ultracode: true });
+	});
+
 	// The send's retry record would otherwise refuse the next message as unresolved.
 	it("acknowledges a delivered Resume", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");

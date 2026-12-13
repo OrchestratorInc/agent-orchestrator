@@ -21,7 +21,8 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo: () => {} }, useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 }, height: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }), useIsFocused: () => true }));
+const focus = vi.hoisted(() => ({ on: true }));
+vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }), useIsFocused: () => focus.on }));
 // The full-screen editor opens over the window, outside what these tests draw.
 vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
@@ -81,7 +82,7 @@ const props = (extra: Record<string, unknown> = {}) => ({
 } as unknown as ComponentProps<typeof ChatComposer>);
 
 let renderer: ReactTestRenderer;
-afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); });
+afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); focus.on = true; });
 
 const chip = () => renderer.root.find((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Pull request ") && typeof n.props.onPress === "function");
 const picker = () => renderer.root.findAll((n) => (n.type as unknown) === "PullRequestPickerOverlay");
@@ -140,6 +141,30 @@ it("the permission picker opening closes the list", async () => {
 	expect(picker()).toHaveLength(1);
 	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.permissions.slider.setOpen(true));
 	expect(picker()).toHaveLength(0);
+});
+
+it("a page pushed over the chat closes its pickers, so its first Back is not taken", async () => {
+	const p = await render({});
+	const control = () => renderer.root.findByType(ChatTurnSettingsControl).props;
+	act(() => control().effort.slider.setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(control().effort.slider.isOpen()).toBe(false);
+	focus.on = true;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	act(() => control().permissions.slider.setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(control().permissions.slider.isOpen()).toBe(false);
+});
+
+it("offers no permission pick for a Cloud chat's pending agent switch, which cannot carry one", async () => {
+	const otherAgents = { agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex" }, onPick: vi.fn() };
+	await render({ otherAgents });
+	expect(renderer.root.findByType(ChatTurnSettingsControl).props.permissions.choices.length).toBeGreaterThan(0);
+	act(() => renderer.unmount());
+	await render({ otherAgents, cloud: true });
+	expect(renderer.root.findByType(ChatTurnSettingsControl).props.permissions.choices).toEqual([]);
 });
 
 // Review Focus 3: the touch that closed the actions sheet is not a touch outside the list.
