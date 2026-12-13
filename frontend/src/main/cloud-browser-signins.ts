@@ -155,6 +155,12 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		reading = undefined;
 		held = undefined;
 	};
+	let changes: Promise<unknown> = Promise.resolve();
+	const inOrder = <T>(change: () => Promise<T>): Promise<T> => {
+		const next = changes.then(change, change);
+		changes = next.catch(() => undefined);
+		return next;
+	};
 
 	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
 		const configured = await deps.controlPlaneUrl();
@@ -218,6 +224,17 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		};
 	};
 
+	const setKeep = async (orgId: string, projectId: string, keep: boolean): Promise<CloudSigninsKept> => {
+		const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, { keep });
+		const answer = (await response.json().catch(() => null)) as Answer;
+		if (response.status === 404 || response.status === 405) {
+			throw new AoError("CLOUD_SIGNINS_KEEP_UNSUPPORTED", "This Orchestrator Cloud cannot keep sign-ins from sessions yet.");
+		}
+		if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+		if (answer?.keepFromSessions !== keep) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
+		return { keepFromSessions: keep, ...(await refresh(orgId, answer)) };
+	};
+
 	return {
 		async prepare(input: unknown): Promise<CloudSigninsPrepared> {
 			const { sourceId, profileIds } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
@@ -253,12 +270,12 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			}
 			const picked = Array.isArray(sites) ? [...new Set(sites.filter((site): site is string => current.sites.has(site as string)))] : [];
 			if (picked.length === 0) throw new AoError("CLOUD_SIGNINS_NONE_TICKED", "Tick at least one site.");
-			const saved = await save(input, picked.map((site) => current.sites.get(site)!));
+			const saved = await inOrder(() => save(input, picked.map((site) => current.sites.get(site)!)));
 			if (held === current) drop();
 			return saved;
 		},
 		clear(input: unknown): Promise<CloudSigninsSaved> {
-			return save(input);
+			return inOrder(() => save(input));
 		},
 		async status(input: unknown): Promise<CloudSigninsStatus> {
 			const { orgId, projectId } = target(input);
@@ -270,16 +287,10 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			const { orgId, projectId } = target(input);
 			const keep = (input as { keep?: unknown }).keep;
 			if (typeof keep !== "boolean") throw new AoError("CLOUD_SIGNINS_KEEP_INVALID", "Say whether to keep sign-ins.");
-			const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, { keep });
-			const answer = (await response.json().catch(() => null)) as Answer;
-			if (response.status === 404 || response.status === 405) {
-				throw new AoError("CLOUD_SIGNINS_KEEP_UNSUPPORTED", "This Orchestrator Cloud cannot keep sign-ins from sessions yet.");
-			}
-			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
-			if (answer?.keepFromSessions !== keep) throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the change. Try again.");
-			return { keepFromSessions: keep, ...(await refresh(orgId, answer)) };
+			return inOrder(() => setKeep(orgId, projectId, keep));
 		},
 	};
+
 }
 
 export function registerCloudSigninsIpc(
