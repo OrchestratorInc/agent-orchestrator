@@ -462,6 +462,8 @@ type Manager struct {
 	forkRetry ForkRetrier
 	// forkWorkspaces holds new forks' worktree paths until their setup runs.
 	forkWorkspaces sync.Map
+	// transferLocks serializes work on one session's move; see lockTransfer.
+	transferLocks sync.Map
 	// botHomeSyncs serializes refreshes of one bot home session's repo
 	// copies: domain.SessionID -> *sync.Mutex.
 	botHomeSyncs sync.Map
@@ -1178,9 +1180,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	} else if isBot {
 		return m.spawnBot(ctx, cfg)
 	}
-	if cfg.Transfer != nil {
+	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
 		// A moved conversation resumes in its CLI's terminal.
 		cfg.RequestedMode = domain.SessionModeTUI
+	} else if cfg.Transfer != nil && cfg.Transfer.FallbackPrompt != "" {
+		cfg.Prompt = cfg.Transfer.FallbackPrompt
 	}
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
@@ -1697,6 +1701,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project)
+		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
 		fetched(nil)
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
 		ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
@@ -1712,6 +1717,33 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
+	if cfg.Transfer != nil && cfg.Transfer.ExpectedHead != "" {
+		git, ok := m.workspace.(ports.WorkspaceTransfer)
+		var tip string
+		if ok {
+			tip, err = git.RevParse(ctx, ws.Path, "HEAD")
+		}
+		if err != nil || tip != cfg.Transfer.ExpectedHead {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, errors.Join(ports.ErrTransferBranchDiverged, err))
+		}
+	}
+	if cfg.Transfer != nil {
+		// A moved session's work goes into this worktree next. Recording it keeps
+		// the row through a daemon restart, so a retried receive ends this attempt
+		// instead of reusing its id and worktree.
+		if err := m.recordSpawnWorkspace(ctx, id, ws); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
+	}
+	if cfg.Transfer != nil && cfg.Transfer.PreservedRef != "" {
+		if err := m.workspace.ApplyPreserved(ctx, ws, cfg.Transfer.PreservedRef); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
+	}
+
 	// Per-project workspace provisioning: symlink shared files, copy the files
 	// .worktreeinclude names, then run any post-create commands (e.g.
 	// `pnpm install`) before the agent launches.
@@ -1721,6 +1753,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, err)
+	}
+
+	// Setup may change the index. Restore the source staging before launch.
+	if cfg.Transfer != nil && cfg.Transfer.PreservedRef != "" {
+		if git, ok := m.workspace.(ports.WorkspaceTransfer); ok {
+			if err := git.RestoreTransferIndex(ctx, ws, cfg.Transfer.PreservedRef); err != nil {
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+			}
+		}
 	}
 
 	// CLI agents receive the prompt as text and cannot consume inline binary
@@ -2507,6 +2549,26 @@ type defaultBranchRefreshTarget struct {
 	resolved         ports.WorkspaceDefaultBranch
 }
 
+// fetchRequestedBranchBestEffort updates origin/<branch> for a branch the
+// caller named. Without it, a branch pushed from another machine but not yet
+// fetched here is treated as new and seeded from the default branch.
+func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project domain.ProjectRecord, branch string) {
+	if strings.TrimSpace(branch) == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo || strings.TrimSpace(project.Path) == "" {
+		return
+	}
+	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
+	if !ok {
+		return
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, m.defaultBranchRefreshTimeout)
+	defer cancel()
+	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch}
+	if err := refresher.FetchDefaultBranch(fetchCtx, project.Path, target); err != nil {
+		m.logger.Debug("spawn: requested branch fetch failed; continuing with local refs",
+			"projectID", project.ID, "branch", branch, "error", err)
+	}
+}
+
 func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord) map[string]string {
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
 		return nil
@@ -2980,9 +3042,8 @@ func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.Ses
 			m.cleanupAgentWorkspace(cleanupCtx, rec, ws.Path)
 			cancel()
 		}
-		if published {
-			m.clearProvisionedWorkspace(ctx, rec.ID, ws.Path)
-		} else {
+		m.clearProvisionedWorkspace(ctx, rec.ID, ws.Path)
+		if !published {
 			m.rollbackSpawnSeedRowAfterFailure(ctx, rec.ID)
 			m.cleanupArtifactDir(rec.ID)
 		}
@@ -2995,6 +3056,16 @@ func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.Ses
 		return
 	}
 	m.markSpawnFailedTerminatedAfterFailure(ctx, rec.ID, false)
+}
+
+func (m *Manager) recordSpawnWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	rec.Metadata.Branch, rec.Metadata.WorkspacePath, rec.Metadata.WorkspaceRepoPath = ws.Branch, ws.Path, ws.RepoPath
+	rec.UpdatedAt = m.clock()
+	return m.store.UpdateSession(ctx, rec)
 }
 
 func (m *Manager) preserveFailedSpawnWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo, runtimeDestroyed bool) {
@@ -3476,6 +3547,9 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 // pointing at it.
 func (m *Manager) stopSessionController(ctx context.Context, rec domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if strings.HasPrefix(rec.ClientRequestID, "transfer-") {
+			return m.stopReceivedChat(ctx, rec.ID)
+		}
 		m.stopChatBestEffort(ctx, rec.ID)
 		return nil
 	}
@@ -3955,6 +4029,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			return nil
 		}
 	}
+	if err := m.refuseMoved(ctx, id); err != nil {
+		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
@@ -4061,6 +4138,10 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // terminal identity, and provider-native conversation remain available for an
 // exact ResumeAgentWithMode call.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return m.exitAgent(ctx, id, true)
+}
+
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4083,6 +4164,18 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrTerminated)
+	}
+	if !stopTurn && rec.Activity.State != domain.ActivityExited && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		lastInput, release := m.beginTerminalInputDrain(rec)
+		if release != nil {
+			defer release()
+		}
+		if !lastInput.IsZero() && !tuiIdleAfterInput(rec, lastInput) {
+			return domain.SessionRecord{}, ErrTransferAgentBusy
+		}
+	}
+	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
+		return domain.SessionRecord{}, ErrTransferAgentBusy
 	}
 	if rec.Activity.State == domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrAgentExited)
@@ -4371,6 +4464,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.MovedTo != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
 	}
+	if err := m.refuseMoved(ctx, id); err != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
+	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
@@ -4654,6 +4750,9 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
+	if err := m.refuseMoved(ctx, rec.ID); err != nil {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
 	// Relaunch dispatches from the currently committed persisted mode, never from
 	// a caller hint. The interface-transition coordinator changes that fact only
 	// after stopping the old controller, then reuses this ordinary restore path.
@@ -5493,6 +5592,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.statusRecoveryMu.Unlock()
 		m.startupBackgroundReconcileOnce.Do(func() { close(m.startupBackgroundReconcileDone) })
 	}()
+	m.retryTransferCleanup(ctx)
 	for _, interrupted := range m.startupTaskPreparations {
 		releaseWorkspaceGate := m.acquireWorkspaceGate(interrupted.ProjectID)
 		rec, ok, err := m.store.GetSession(ctx, interrupted.ID)
