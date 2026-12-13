@@ -93,11 +93,13 @@ type roleOverride struct {
 
 // trackerIntakeConfig mirrors domain.TrackerIntakeConfig.
 type trackerIntakeConfig struct {
-	Enabled  bool   `json:"enabled,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-	Assignee string `json:"assignee,omitempty"`
-	Label    string `json:"label,omitempty"`
+	MoveHostID    string `json:"moveHostId,omitempty"`
+	MoveProjectID string `json:"moveProjectId,omitempty"`
+	Enabled       bool   `json:"enabled,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	Repo          string `json:"repo,omitempty"`
+	Assignee      string `json:"assignee,omitempty"`
+	Label         string `json:"label,omitempty"`
 }
 
 // reviewerConfig mirrors domain.ReviewerConfig.
