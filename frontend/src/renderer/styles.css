@@ -296,8 +296,6 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-sidebar-project-header-actions: var(--size-sidebar-project-header-actions);
 	--spacing-sidebar-session-activity: var(--size-sidebar-session-activity);
 	--spacing-sidebar-project-header-actions-pinned: var(--size-sidebar-project-header-actions-pinned);
-	--spacing-sidebar-project-actions-four: var(--size-sidebar-project-actions-four);
-	--spacing-sidebar-project-actions-five: var(--size-sidebar-project-actions-five);
 	--spacing-row-md: var(--size-row-md);
 	--spacing-empty-offset-y: var(--size-empty-offset-y);
 	--spacing-kv-label: var(--size-kv-label);
@@ -1121,6 +1119,24 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 		auto-fill,
 		minmax(max(12.5rem, calc((100% - 3 * var(--space-2)) / 4)), 1fr)
 	);
+}
+
+/* Project row clearance for its hover actions: size tokens only, set by
+ * data-project-action-count (one to five actions) on the row's menu button. */
+[data-project-action-count="1"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-single);
+}
+[data-project-action-count="2"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions);
+}
+[data-project-action-count="3"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-pinned);
+}
+[data-project-action-count="4"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-four);
+}
+[data-project-action-count="5"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-five);
 }
 
 /* Sidebar chrome clearance: size tokens only — set by data-topbar-offset on the
