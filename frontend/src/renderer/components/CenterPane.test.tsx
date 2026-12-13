@@ -255,7 +255,7 @@ describe("CenterPane toolbar session label", () => {
 
 		const mainTab = screen.getByRole("tab", { name: /^do the thing/ });
 		const mainContainer = mainTab.closest("[data-terminal-tab-frame]");
-		expect(mainContainer).toHaveClass("self-stretch", "min-w-shell-tab-min", "max-w-shell-tab-max");
+		expect(mainContainer).toHaveClass("self-stretch", "min-w-shell-tab-min", "max-w-session-tab-max");
 		expect(mainContainer).not.toHaveClass("bg-surface");
 		expect(mainContainer).not.toHaveClass("session-primary-tab");
 		expect(mainContainer).not.toHaveClass("rounded-md");
@@ -460,7 +460,7 @@ describe("CenterPane toolbar session label", () => {
 
 		const reviewerTab = screen.getByRole("tab", { name: "Reviewer" });
 		expect(reviewerTab.closest("[data-terminal-tab-frame]")).toHaveClass("self-stretch", "max-w-shell-tab-max");
-		expect(reviewerTab).toHaveClass("h-full", "px-2", "cursor-pointer");
+		expect(reviewerTab).toHaveClass("h-full", "px-2");
 
 		fireEvent.click(reviewerTab);
 		expect(onSelectReviewerTerminal).toHaveBeenCalledWith({ handleId: "review-sess-1", harness: "codex" });
@@ -534,8 +534,10 @@ describe("CenterPane toolbar session label", () => {
 		expect(screen.getByRole("tablist", { name: "Open terminals" })).not.toHaveClass("flex-1");
 		expect(screen.queryByRole("toolbar", { name: "Terminal display controls" })).not.toBeInTheDocument();
 		expect(terminalRegion).toContainElement(screen.getByRole("button", { name: "Session tab action" }));
-		expect(screen.getByTestId("session-tab-action").parentElement).toHaveClass("absolute", "left-2", "top-1/2");
-		expect(screen.getByRole("tab", { name: /^do the thing/ })).toHaveClass("h-full", "flex-1");
+		expect(screen.getByTestId("session-tab-action").parentElement).toHaveClass("mr-2", "shrink-0");
+		expect(screen.getByTestId("session-tab-action").parentElement?.previousElementSibling).toBe(screen.getByRole("tab", { name: /^do the thing/ }));
+		expect(screen.getByRole("tab", { name: /^do the thing/ })).toHaveClass("h-full", "flex-1", "pl-2", "pr-1.5");
+		expect(screen.getByRole("tab", { name: /^do the thing/ }).closest("[data-terminal-tab-frame]")).toHaveClass("max-w-session-tab-max");
 		expect(terminalRegion).not.toContainElement(screen.getByTestId("session-action-region"));
 		const actionRegion = screen.getByTestId("session-action-region");
 		expect(actionRegion).not.toHaveClass("border-l");
@@ -774,6 +776,56 @@ describe("CenterPane toolbar session label", () => {
 		expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", left: 170 });
 	});
 
+	it.each(["shell", "worker"] as const)("reveals the active %s again when the tab strip narrows", (kind) => {
+		let notify: (() => void) | undefined;
+		const originalObserver = globalThis.ResizeObserver;
+		const originalFrame = window.requestAnimationFrame;
+		globalThis.ResizeObserver = class {
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		const frames: FrameRequestCallback[] = [];
+		window.requestAnimationFrame = ((callback: FrameRequestCallback) => frames.push(callback)) as typeof window.requestAnimationFrame;
+		const resize = () => {
+			notify?.();
+			for (const frame of frames.splice(0)) frame(0);
+		};
+		try {
+			const [shell] = makeShells(1);
+			renderCenterPane({
+				session: worker,
+				shellTerminals: [shell],
+				terminalTarget: kind === "worker" ? { kind: "worker" } : { generation: shell.createdAt, handleId: shell.handleId, kind: "shell", title: shell.title },
+			});
+			const scrollRegion = document.querySelector(".overflow-x-auto") as HTMLElement;
+			const shellCard = scrollRegion.querySelector<HTMLElement>(`[data-terminal-tab-key="${kind === "worker" ? "session" : "h-0"}"]`);
+			if (!shellCard) throw new Error("Expected shell terminal card");
+			const scrollTo = vi.fn();
+			let width = 400;
+			Object.defineProperties(scrollRegion, {
+				clientWidth: { configurable: true, get: () => width },
+				scrollLeft: { configurable: true, value: 0 },
+				scrollTo: { configurable: true, value: scrollTo },
+			});
+			scrollRegion.getBoundingClientRect = () => ({ left: 100, right: 100 + width }) as DOMRect;
+			shellCard.getBoundingClientRect = () => ({ left: 350, right: 450 }) as DOMRect;
+			act(resize);
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			// The inspector opens: the strip is now 200px wide and the active tab sits past its edge.
+			width = 200;
+			act(resize);
+			expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", left: 150 });
+		} finally {
+			globalThis.ResizeObserver = originalObserver;
+			window.requestAnimationFrame = originalFrame;
+		}
+	});
+
 	it("uses roving keyboard focus to select terminal tabs", () => {
 		const shells = makeShells(2);
 		const onSelectShellTerminal = vi.fn();
@@ -880,17 +932,25 @@ describe("CenterPane tab context menu", () => {
 		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
 		unmount();
 
-		renderCenterPane({ session: { ...worker, cloud: { orgId: "org-1" } } as WorkspaceSession });
+		// A Cloud worker archives like a local one.
+		const cloud = renderCenterPane({ session: { ...worker, cloud: { orgId: "org-1" } } as WorkspaceSession });
 		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
-		await screen.findByRole("menuitem", { name: "Close tab" });
+		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
+		cloud.unmount();
+
+		// A Cloud session shared from another organization is the sharer's to archive.
+		renderCenterPane({ session: { ...worker, cloud: { orgId: "org-1", shared: true } } as WorkspaceSession });
+		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
+		await screen.findByRole("menu");
 		expect(screen.queryByRole("menuitem", { name: /Archive session/ })).not.toBeInTheDocument();
 	});
 
-	it("never closes the session's own tab", async () => {
+	it("lists no Close tab for the session's own tab", async () => {
 		renderCenterPane({ session: worker, shellTerminals: shells, onCloseShellTerminal: vi.fn() });
 
 		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
 
-		expect(await screen.findByRole("menuitem", { name: "Close tab" })).toHaveAttribute("aria-disabled", "true");
+		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Close tab" })).not.toBeInTheDocument();
 	});
 });

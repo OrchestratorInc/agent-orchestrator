@@ -12,6 +12,15 @@ type Summary struct {
 	OrchestratorAgent domain.AgentHarness `json:"orchestratorAgent,omitempty"`
 	ResolveError      string              `json:"resolveError,omitempty"`
 	FolderMissing     bool                `json:"folderMissing"`
+	// AutoSpawnPauses lists the harnesses whose automatic starts (tracker
+	// intake, schedules) stopped after three identical failures in a row.
+	AutoSpawnPauses []domain.AutoSpawnPause `json:"autoSpawnPauses,omitempty"`
+	// Repo is the checkout's origin URL without credentials.
+	Repo string `json:"repo"`
+	// RepoKey identifies the repository across machines (see domain.RepositoryKey).
+	// It is empty for workspace and scratch projects.
+	RepoKey           string `json:"repoKey"`
+	IntakeMovePending bool   `json:"intakeMovePending,omitempty"`
 }
 
 // Project is the full read-model returned by GET /api/v1/projects/{id}.
@@ -31,6 +40,9 @@ type Project struct {
 	// which differs from Repo's path after a rename or transfer. Omitted for
 	// other hosts and while GitHub has not answered.
 	CanonicalRepo string `json:"canonicalRepo,omitempty"`
+	// CanonicalRepoID is GitHub's id for CanonicalRepo, which survives renames
+	// and transfers. Omitted whenever CanonicalRepo is.
+	CanonicalRepoID int64 `json:"canonicalRepoId,omitempty"`
 	// CanonicalOwnerAvatarURL is GitHub's id-based avatar for CanonicalRepo's
 	// owner. Login-based avatar URLs can answer with GitHub's placeholder.
 	CanonicalOwnerAvatarURL string `json:"canonicalOwnerAvatarUrl,omitempty"`

@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, Info, Settings2 } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, ChevronRight, Info, Settings2 } from "@/components/app-icons";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -14,6 +14,7 @@ import {
 	shareAccessQueryKey,
 	teamShareAccessQueryKey,
 	teamsUnavailable,
+	useWorkspaceMemberCount,
 } from "../hooks/useTeams";
 import type {
 	CloudCpShareAccess,
@@ -23,13 +24,13 @@ import type {
 	CloudCpTeamMemberAccess,
 } from "../lib/cloud-cp";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { AccessMenu, CapMenu } from "./share/AccessMenu";
+import { AccessMenu, CapMenu, ShareViewerOnlyContext } from "./share/AccessMenu";
+import { entryRowKey, orderEntries, widensToWrite, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 import { defaultCap, effectiveAccessText, listNames, roleLabel, type ShareModeCap, type ShareScope } from "./share/accessLabels";
 import { canCopy, CopyLinkButton } from "./share/CopyLinkButton";
 import { GeneralAccessCard } from "./share/GeneralAccessCard";
 import { LinkSettings } from "./share/LinkSettings";
 import {
-	actualLinkCap,
 	anyoneSentence,
 	DEFAULT_EXPIRY,
 	isPersonalWorkspace,
@@ -39,13 +40,17 @@ import {
 	restrictedSentence,
 	type ShareExpiry,
 	useLinkAccess,
+	workspaceDisplayName,
 } from "./share/linkAccess";
 import { UndoNotice, useUndoNotice } from "./share/UndoNotice";
+import { SETTINGS_MENU_ITEM, SETTINGS_MENU_SURFACE, SettingsMenuTrigger } from "./settings/SettingsMenuTrigger";
+import { SettingsSection } from "./settings/SettingsSection";
 import { NewTeamDialog } from "./teams/NewTeamDialog";
 import { PeopleField, recipientKey, type Recipient } from "./teams/PeopleField";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { CloseButton } from "./ui/close-button";
 import {
 	Dialog,
@@ -62,6 +67,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
 
 export type { ShareScope, ShareModeCap } from "./share/accessLabels";
+export { entryRowKey, orderEntries, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 export type { ShareExpiry } from "./share/linkAccess";
 export { shareLinkRequest, shareLinksQueryKey } from "./share/linkAccess";
 
@@ -133,16 +139,6 @@ function subjectInput(entry: CloudCpShareEntry): Subject | undefined {
 	return undefined;
 }
 
-/**
- * One row per team or person at a scope, so a row shared a moment ago and
- * the grant that replaces it are the same row (and keep focus).
- */
-export function entryRowKey(entry: Pick<CloudCpShareEntry, "subject" | "scope" | "sessionId">): string {
-	const subject = entry.subject;
-	const who = subject.kind === "team" ? `team:${subject.teamId ?? ""}` : subject.email ? `email:${subject.email.toLowerCase()}` : `user:${subject.userId ?? ""}`;
-	return `${entry.scope}:${entry.sessionId ?? ""}:${who}`;
-}
-
 function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: string): CloudCpShareEntry {
 	return {
 		grantId: `${PENDING}${recipientKey(recipient)}`,
@@ -163,25 +159,6 @@ function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: st
 
 function pendingIds(request: ShareRequest): Set<string> {
 	return new Set(request.recipients.map((recipient) => `${PENDING}${recipientKey(recipient)}`));
-}
-
-/**
- * The list with the grants the control plane made: each replaces its row in
- * place (a pending row, or the same subject's older grant), the rest go at
- * the end, and rows in `drop` that nothing replaced go away.
- */
-export function withCreatedEntries(data: CloudCpShareAccess, created: CloudCpShareEntry[], drop: ReadonlySet<string>): CloudCpShareAccess {
-	const byRow = new Map(created.map((entry) => [entryRowKey(entry), entry]));
-	const placed = new Set<string>();
-	const entries = data.entries.flatMap((entry) => {
-		const next = byRow.get(entryRowKey(entry));
-		if (next && !placed.has(next.grantId)) {
-			placed.add(next.grantId);
-			return [next];
-		}
-		return drop.has(entry.grantId) ? [] : [entry];
-	});
-	return { ...data, entries: [...entries, ...created.filter((entry) => !placed.has(entry.grantId))] };
 }
 
 function withoutGrants(data: AccessData | undefined, grantIds: ReadonlySet<string>): AccessData | undefined {
@@ -217,36 +194,28 @@ function offersRemoveJoined(confirm: LinkConfirm, links: LinkAccess): boolean {
 }
 
 /**
- * Whether a change lets anyone with the link write where they couldn't: to a
- * Can write link from a watch-only one, or from Read only agent permissions
- * to Standard. It asks first, naming the sandbox and its secrets.
+ * Everything sharing holds for one session or its whole project, the way
+ * Google Docs does it: people and teams on top (named, with what each can
+ * do), then General access, one sentence that says who else the link lets
+ * in, then Copy link. Picking someone turns it into a short confirm step that
+ * names what will happen to whom. Against a control plane from before teams,
+ * or in a build without Teams, it is General access and Copy link only.
+ * Without a session it shares the whole project only. SharePanel draws it in
+ * the share dialog and in Project settings › Sharing.
  */
-function widensToWrite(link: Pick<CloudCpShareLink, "role" | "modeCap"> | undefined, next: { role: CloudCpShareRole; modeCap: ShareModeCap }): boolean {
-	if (next.role !== "editor") return false;
-	if (link?.role !== "editor") return true;
-	return actualLinkCap(link.role, link.modeCap) === "read-only" && actualLinkCap(next.role, next.modeCap) !== "read-only";
-}
-
-/**
- * Shares this cloud session, or its whole project, the way Google Docs does:
- * people and teams on top (named, with what each can do), then General
- * access, one sentence that says who else the link lets in, then Copy link
- * beside Done. Picking someone turns the dialog into a short confirm step
- * that names what will happen to whom. Against a control plane from before
- * teams, or in a build without Teams, it is General access and Copy link only.
- */
-export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessionId, sessionName, projectName, people: teams = true }: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+function useShareController({ active: open, orgId, projectId, sessionId, teams, standaloneAgent = false, viewOnly = false }: {
+	/** Whether the surface is showing; closing it forgets everything but the shares themselves. */
+	active: boolean;
 	orgId: string;
 	projectId: string;
-	sessionId: string;
-	/** The session's title, for "Share \"<title>\"". */
-	sessionName?: string;
-	/** The project's name, for "Session in <project>". */
-	projectName?: string;
-	/** Sharing with people and teams (Teams builds); off, the dialog is links only. */
-	people?: boolean;
+	/** The session to share; without one only the whole project. */
+	sessionId?: string;
+	/** Sharing with people and teams (Teams builds); off, links only. */
+	teams: boolean;
+	/** A Cloud standalone agent: its owner's alone, so the workspace's people reach it only when added. */
+	standaloneAgent?: boolean;
+	/** An AO Cloud automation run's session: shared only to watch, with teams and by link. */
+	viewOnly?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const { client, baseUrl, ready } = useCloudCp();
@@ -256,16 +225,31 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 	// Undefined while it loads or when it couldn't be read.
 	const { org } = useCloudOrg(open);
 	const workspace = org?.id === orgId ? org : undefined;
-	const workspaceName = workspace?.displayName;
-	// A personal workspace has nobody else in it, so "people in <it>" reads oddly.
-	const personal = isPersonalWorkspace(workspace);
+	// Its name only when it reads as one: never an email.
+	const workspaceName = workspaceDisplayName(workspace?.displayName);
+	// Nobody else in a personal workspace, and nobody else in the workspace can
+	// open a standalone agent: only its owner and the people added.
+	const personal = standaloneAgent || isPersonalWorkspace(workspace);
+	// How many are in a team's workspace. With nobody but you in it, it grants
+	// nobody anything, so it reads as a personal one. Unknown (loading, or
+	// unreadable) is never alone: that would understate who can open it.
+	const memberCount = useWorkspaceMemberCount(orgId, open && teams && Boolean(workspace) && !personal);
+	const solo = personal || (memberCount.data !== undefined && memberCount.data <= 1);
 	const queryClient = useQueryClient();
-	const restoreFocusOnClose = useRestoreFocusOnClose(open);
-	const [scope, setScope] = useState<ShareScope>("session");
+	// Opened for a project rather than a session: there is no session to go back to.
+	// The same dialog can be handed a session again (the header follows the
+	// session on screen), so the scope follows it rather than its first one.
+	const projectOnly = !sessionId;
+	const [chosenScope, setScope] = useState<ShareScope>("session");
+	const scope: ShareScope = projectOnly ? "project" : chosenScope;
 	const [view, setView] = useState<"main" | "settings">("main");
 	const [staged, setStaged] = useState<Recipient[]>([]);
 	const [stagedRole, setStagedRole] = useState<CloudCpShareRole>("viewer");
 	const [stagedCap, setStagedCap] = useState<ShareModeCap>("read-only");
+	// Its whole project shares as any other; only the session itself is view-only.
+	const viewerOnly = viewOnly && scope === "session";
+	const [viewOnlyRefusal, setViewOnlyRefusal] = useState<string | null>(null);
+	useEffect(() => setViewOnlyRefusal(null), [staged, scope]);
 	const [newTeamFor, setNewTeamFor] = useState<{ people: Recipient[]; name: string } | null>(null);
 	const [expiry, setExpiry] = useState<ShareExpiry>(DEFAULT_EXPIRY);
 	const [confirm, setConfirm] = useState<LinkConfirm | null>(null);
@@ -319,7 +303,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 		[baseUrl, open, queryClient],
 	);
 	const peopleAvailable = teams && (access.data === undefined ? !knownUnavailable : access.data !== null);
-	const links = useLinkAccess({ orgId, projectId, sessionId, scope, enabled: open });
+	const links = useLinkAccess({ orgId, projectId, sessionId: sessionId ?? "", scope, enabled: open });
 	const entries = access.data?.entries ?? [];
 	const ownEntries = entries.filter((entry) => entry.scope === scope);
 	const unavailable = useMemo(() => {
@@ -518,7 +502,13 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 	}, [linkIds, view]);
 	const submitShare = () => {
 		if (!ready || staged.length === 0 || share.isPending) return;
-		const request: ShareRequest = { key: accessKey, scope, sessionId: scopeSession, recipients: staged, role: stagedRole, modeCap: stagedCap };
+		if (viewerOnly && staged.some((recipient) => recipient.kind === "person")) {
+			setViewOnlyRefusal(t("share.automationViewOnly.teamsOnly"));
+			return;
+		}
+		const request: ShareRequest = viewerOnly
+			? { key: accessKey, scope, sessionId: scopeSession, recipients: staged, role: "viewer", modeCap: "read-only" }
+			: { key: accessKey, scope, sessionId: scopeSession, recipients: staged, role: stagedRole, modeCap: stagedCap };
 		// Cleared before the request, so a second Enter has nothing to send.
 		resetStaging();
 		undoNotice.clearFailure();
@@ -552,7 +542,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 
 	// General access. Turning link access on makes a Can watch link; anything
 	// that widens it, turns it off, or replaces a link asks first.
-	const restricted = restrictedSentence(t, { scope, workspaceName, personal, people: peopleAvailable });
+	const restricted = restrictedSentence(t, { scope, workspaceKnown: Boolean(workspace), solo, people: peopleAvailable });
 	const turnOnLinks = () => {
 		undoNotice.clearFailure();
 		links.turnOn.mutate({ role: "viewer", modeCap: "read-only", expiry });
@@ -659,10 +649,75 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 	const staging = staged.length > 0;
 	const linkError = links.turnOn.error ?? links.turnOff.error ?? links.replace.error ?? links.copyNew.error ?? links.revoke.error ?? links.error;
 	const failure = share.error ?? update.error ?? stop.error ?? access.error;
-	const error = failure
+	const error = viewOnlyRefusal ?? (failure
 		? failure instanceof Error ? failure.message : String(failure)
 		: linkError ? linkErrorMessage(t, linkError)
-			: undoNotice.failed ? t("share.undoFailed") : null;
+			: undoNotice.failed ? t("share.undoFailed") : null);
+
+	// What Esc steps back out of before the surface closes: Link settings, then the confirm step.
+	const canStepBack = view === "settings" || staging;
+	const stepBack = (): boolean => {
+		if (view === "settings") {
+			closeSettings();
+			return true;
+		}
+		if (staging) {
+			cancelStaging();
+			return true;
+		}
+		return false;
+	};
+	// Where focus starts: ready to type a name. Links only: on Copy link when it
+	// can copy, else on General access; while that loads, on the first control.
+	const initialFocus = (): HTMLElement | null => (
+		peopleAvailable && fieldInputRef.current
+			? fieldInputRef.current
+			: canCopy(links) && copyButtonRef.current
+				? copyButtonRef.current
+				: contentRef.current?.querySelector<HTMLElement>("[data-general-access-menu]") ?? null
+	);
+
+	return {
+		orgId, projectId, projectOnly, standaloneAgent, viewerOnly, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack, initialFocus,
+		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale: i18n.language,
+		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
+		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
+	};
+}
+
+type ShareController = ReturnType<typeof useShareController>;
+
+/**
+ * Shares this cloud session, or its whole project, in a dialog drawn like
+ * New project: the title and Close on top, a card saying what is shared with
+ * the session/project switch, the SharePanel's settings sections (Link
+ * settings and Copy link beside General access), then Done. Link settings
+ * has no Done. Without a session it shares the whole project only.
+ */
+export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessionId, sessionName, projectName, people: teams = true, standaloneAgent = false, viewOnly = false }: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	orgId: string;
+	projectId: string;
+	/** The session to share; without one the dialog shares the whole project only. */
+	sessionId?: string;
+	/** The session's title, for "Share \"<title>\"". */
+	sessionName?: string;
+	/** The project's name, for "Session in <project>". */
+	projectName?: string;
+	/** Sharing with people and teams (Teams builds); off, the dialog is links only. */
+	people?: boolean;
+	/** A Cloud standalone agent's session: its project is the agent, so there is no whole project to share instead. */
+	standaloneAgent?: boolean;
+	/** An AO Cloud automation run's session: shared only to watch, with teams and by link. */
+	viewOnly?: boolean;
+}) {
+	const { t } = useTranslation();
+	const share = useShareController({ active: open, orgId, projectId, sessionId, teams, standaloneAgent, viewOnly });
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
+	const { scope, view, projectOnly } = share;
 	const title = scope === "project"
 		? projectName ? t("share.projectTitleNamed", { name: projectName }) : t("share.projectTitle")
 		: sessionName ? t("share.titleNamed", { name: sessionName }) : t("share.title");
@@ -670,265 +725,454 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
-				ref={contentRef}
+				ref={share.contentRef}
 				showCloseButton={false}
-				className={cn(settingsDialogContentClass, "w-[min(540px,calc(100vw-24px))]")}
+				className={cn(settingsDialogContentClass, "w-[min(560px,calc(100vw-24px))]")}
 				onClick={(event) => event.stopPropagation()}
 				// An Undo handed to the global toast keeps the dialog open when used.
 				onInteractOutside={(event) => {
 					if (event.target instanceof Element && event.target.closest("[data-global-toast]")) event.preventDefault();
 				}}
-				// Opens ready to type a name. Links only: on Copy link when it can copy,
-				// else on General access; while that loads, on the first control. Focus
-				// must never stay on the page behind, where keys would reach the terminal.
+				// Focus must never stay on the page behind, where keys would reach the terminal.
 				onOpenAutoFocus={(event) => {
-					const target = peopleAvailable && fieldInputRef.current
-						? fieldInputRef.current
-						: canCopy(links) && copyButtonRef.current
-							? copyButtonRef.current
-							: contentRef.current?.querySelector<HTMLElement>("[data-general-access-menu]");
+					const target = share.initialFocus();
 					if (!target) return;
 					event.preventDefault();
 					target.focus();
 				}}
 				onCloseAutoFocus={restoreFocusOnClose}
 				onEscapeKeyDown={(event) => {
-					// Esc steps back before it closes: out of link settings, then out of the confirm step.
-					if (view === "settings") {
-						event.preventDefault();
-						closeSettings();
-					} else if (staging) {
-						event.preventDefault();
-						cancelStaging();
-					}
+					if (share.stepBack()) event.preventDefault();
 				}}
 				data-share-session-dialog
 			>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 px-5 pt-4 pb-0")}>
+				{/* `!` beats Interface v2's 18px dialog-header padding, which left a gap under the title. */}
+				<div className={cn(settingsDialogHeaderClass, "border-b-0 px-4 pt-3 pb-3!")}>
 					<div className="flex items-center gap-1">
 						{view === "settings" ? (
-							<Button ref={backButtonRef} type="button" variant="quiet" size="icon-sm" className="-ml-1.5" aria-label={t("share.back")} onClick={closeSettings} data-share-back="">
-								<ArrowLeft className="size-3.5" aria-hidden="true" />
+							<Button ref={share.backButtonRef} type="button" variant="quiet" size="icon-sm" className="-ml-1.5" aria-label={t("share.back")} onClick={share.closeSettings} data-share-back="">
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						) : null}
 						<DialogTitle className="settings-dialog-title min-w-0 flex-1 truncate text-subtitle" title={view === "settings" ? undefined : title}>
 							{view === "settings" ? t("share.general.linkSettings") : title}
 						</DialogTitle>
-						{view === "main" && !staging ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("share.general.linkSettings")} onClick={() => openSettings("gear")} data-share-settings="">
-										<Settings2 className="size-3.5" aria-hidden="true" />
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>{t("share.general.linkSettings")}</TooltipContent>
-							</Tooltip>
-						) : null}
 						<DialogClose asChild>
 							<CloseButton size="icon-sm" aria-label={t("confirm.close")} />
 						</DialogClose>
 					</div>
-					<DialogDescription asChild>
-						<p className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs leading-5 text-muted-foreground">
-							{view === "settings" ? (
-								<span>{scope === "project" ? t("share.settings.descriptionProject") : t("share.settings.description")}</span>
-							) : (
-								<>
-									<span className="min-w-0 truncate">
-										{scope === "project"
-											? t("share.projectIncludes")
-											: projectName ? t("share.sessionIn", { project: projectName }) : t("share.sessionInProject")}
-									</span>
-									<span aria-hidden="true">·</span>
-									<Button
-										type="button"
-										variant="link"
-										className="text-xs text-muted-foreground no-underline hover:text-foreground hover:underline"
-										onClick={() => switchScope(scope === "project" ? "session" : "project")}
-										data-share-switch-scope={scope === "project" ? "session" : "project"}
-									>
-										{scope === "project" ? t("share.backToSession") : t("share.shareProjectInstead")}
-									</Button>
-								</>
-							)}
-						</p>
-					</DialogDescription>
-				</div>
-				<div className={cn(settingsDialogBodyClass, "gap-3.5 px-5 pt-4 pb-5")}>
 					{view === "settings" ? (
-						<>
-							<LinkSettings
-								scope={scope}
-								access={links}
-								expiry={expiry}
-								onExpiryChange={setExpiry}
-								onRevoke={(link, index) => void askRevoke(link, index)}
-								busy={links.revoke.isPending || checkingRevoke !== null}
-								locale={i18n.language}
-							/>
-							{error ? <p role="alert" className="text-caption leading-4 text-error">{error}</p> : null}
-						</>
-					) : (
-						<>
-							{peopleAvailable ? (
-								<>
-									<PeopleField
-										orgId={orgId}
-										value={staged}
-										inputRef={fieldInputRef}
-										onChange={(next) => {
-											setStaged(next);
-											undoNotice.clearFailure();
-											if (!share.isPending) share.reset();
-										}}
-										unavailable={unavailable}
-										workspaceHasAccess
-										placeholder={t("share.addPeopleOrTeams")}
-										ariaLabel={t("share.addPeopleOrTeams")}
-										onNewTeam={(people, typed) => {
-											// A typed email joins the new team; other text names it.
-											const email = looksLikeEmail(typed) ? typed.toLowerCase() : "";
-											const picked = people.filter((recipient) => recipient.kind === "person");
-											setNewTeamFor({
-												people: email && !picked.some((recipient) => recipient.kind === "person" && recipient.email === email) ? [...picked, { kind: "person", email }] : picked,
-												name: email ? "" : typed,
-											});
-										}}
-										onSubmit={submitShare}
-										trailing={staging ? (
-											<AccessMenu
-												role={stagedRole}
-												modeCap={stagedCap}
-												scope={scope}
-												showCap={false}
-												onChange={({ role, modeCap }) => {
-													setStagedRole(role);
-													setStagedCap(modeCap);
-												}}
-											/>
-										) : undefined}
-										invalid={Boolean(share.error)}
-									/>
-									{error ? <p role="alert" className="-mt-1.5 text-caption leading-4 text-error">{error}</p> : null}
-									{staging ? (
-										<StagedSummary
-											orgId={orgId}
-											projectId={projectId}
-											sessionId={scopeSession}
-											scope={scope}
-											staged={staged}
-											role={stagedRole}
-											modeCap={stagedCap}
-											onCapChange={setStagedCap}
-											entries={ownEntries}
-											me={myEmail}
-											locale={i18n.language}
-										/>
-									) : (
-										<AccessList
-											orgId={orgId}
-											projectId={projectId}
-											sessionId={scopeSession}
-											scope={scope}
-											access={access.data ?? undefined}
-											entries={ordered}
-											loading={access.isLoading}
-											me={myEmail}
-											workspaceName={workspaceName}
-											personal={personal}
-											onChange={(entry, next) => update.mutate({ key: accessKey, entry, ...next })}
-											onStop={stopEntry}
-											onShowProject={() => switchScope("project")}
-										/>
-									)}
-								</>
-							) : error ? <p role="alert" className="text-caption leading-4 text-error">{error}</p> : null}
-							{staging ? null : (
-								<GeneralAccessCard
-									scope={scope}
-									access={links}
-									restricted={restricted}
-									locale={i18n.language}
-									onTurnOn={turnOnLinks}
-									onTurnOff={askTurnOff}
-									onChangeRole={askChange}
-									onOpenSettings={() => openSettings("card")}
-								/>
-							)}
-						</>
-					)}
-					<UndoNotice
-						notice={undoNotice.shown}
-						onUndo={() => {
-							undoNotice.undo();
-							fieldInputRef.current?.focus();
-						}}
-						onDismiss={undoNotice.dismiss}
-					/>
-					<p className="sr-only" aria-live="polite" data-share-announcement="">{announcement}</p>
+						<DialogDescription className="text-control leading-5 text-settings-muted">
+							{scope === "project" ? t("share.settings.descriptionProject") : t("share.settings.description")}
+						</DialogDescription>
+					) : null}
 				</div>
-				<div className="flex items-start justify-between gap-2 border-t border-border px-5 py-3.5" data-share-footer="">
-					{staging ? (
-						<>
-							{/* Where "Notify people" goes once sharing sends email; for now they find it in the app. */}
-							<p className="self-center text-xs text-muted-foreground" data-share-in-app="">{t("share.inAppNotice")}</p>
-							<div className="flex shrink-0 gap-2">
-								<Button type="button" variant="secondary" onClick={cancelStaging}>
-									{t("confirm.cancel")}
-								</Button>
-								<Button type="button" variant="primary" onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
-									{share.isPending ? t("share.sharing") : t("share.shareAction")}
-								</Button>
+				<SharePanel
+					share={share}
+					layout="dialog"
+					lead={(
+						<div className="settings-grouped-rows flex flex-col" data-share-scope="">
+							<div className="settings-row-bar">
+								<DialogDescription className="min-w-0 flex-1 truncate text-sm leading-5 text-settings-label">
+									{scope === "project"
+										? t("share.projectIncludes")
+										: standaloneAgent
+											? t("share.standaloneAgent")
+											: projectName ? t("share.sessionIn", { project: projectName }) : t("share.sessionInProject")}
+								</DialogDescription>
+								{projectOnly || standaloneAgent ? null : <ShareScopeMenu scope={scope} onChange={share.switchScope} />}
 							</div>
-						</>
-					) : (
-						<>
-							{view === "main" ? (
-								<CopyLinkButton access={links} people={peopleAvailable} onCopied={announceCopy} onAsk={askCopy} buttonRef={copyButtonRef} />
-							) : <span />}
-							{view === "settings" ? (
-								<Button type="button" variant="primary" onClick={closeSettings} data-share-done="">
-									{t("share.done")}
-								</Button>
-							) : (
-								<DialogClose asChild>
-									<Button type="button" variant="primary" data-share-done="">
-										{t("share.done")}
-									</Button>
-								</DialogClose>
-							)}
-						</>
+						</div>
 					)}
-				</div>
-				{newTeamFor ? (
-					<NewTeamDialog
-						orgId={orgId}
-						open
-						initialPeople={newTeamFor.people}
-						initialName={newTeamFor.name}
-						onOpenChange={(next) => {
-							if (!next) setNewTeamFor(null);
-						}}
-						onCreated={(team) => {
-							setNewTeamFor(null);
-							setStaged((current) => [
-								...current.filter((recipient) => recipient.kind === "team"),
-								{ kind: "team", teamId: team.team.id, name: team.team.name, memberCount: team.team.memberCount },
-							]);
-						}}
-					/>
-				) : null}
-				<LinkConfirmDialog
-					confirm={confirm}
-					scope={scope}
-					links={links}
-					removeJoined={removeJoined}
-					onRemoveJoinedChange={setRemoveJoined}
-					onConfirm={runConfirm}
-					onCancel={cancelConfirm}
 				/>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/**
+ * The whole project's sharing as a page, for Project settings › Sharing:
+ * the same SharePanel the share dialog shows for the project, with nothing to
+ * close. Changes apply at once, as they do in the dialog.
+ */
+export function ProjectSharePanel({ orgId, projectId, people: teams = true }: {
+	orgId: string;
+	projectId: string;
+	/** Sharing with people and teams (Teams builds); off, links only. */
+	people?: boolean;
+}) {
+	const share = useShareController({ active: true, orgId, projectId, teams });
+	return <SharePanel share={share} layout="inline" />;
+}
+
+/**
+ * What the dialog shares, as a Settings dropdown: this session or the whole
+ * project. Picking the other one switches, as the old "Share the whole project
+ * instead" link did; picking the current one changes nothing.
+ */
+function ShareScopeMenu({ scope, onChange }: { scope: ShareScope; onChange: (next: ShareScope) => void }) {
+	const { t } = useTranslation();
+	const options: { value: ShareScope; label: string }[] = [
+		{ value: "session", label: t("share.scope.session") },
+		{ value: "project", label: t("share.scope.project") },
+	];
+	return (
+		<DropdownMenu modal={false}>
+			<DropdownMenuTrigger asChild>
+				<SettingsMenuTrigger type="button" aria-label={t("share.scope.label")} data-share-scope-menu="">
+					<span className="truncate">{scope === "project" ? t("share.scope.project") : t("share.scope.session")}</span>
+				</SettingsMenuTrigger>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className={SETTINGS_MENU_SURFACE}>
+				{options.map((option) => (
+					<DropdownMenuItem
+						key={option.value}
+						role="menuitemradio"
+						aria-checked={option.value === scope}
+						onSelect={() => {
+							if (option.value !== scope) onChange(option.value);
+						}}
+						className={cn(SETTINGS_MENU_ITEM, option.value === scope && "bg-interactive-active text-foreground")}
+						data-share-switch-scope={option.value === scope ? undefined : option.value}
+					>
+						<span className="flex-1">{option.label}</span>
+						{option.value === scope ? <Check className="text-foreground!" aria-hidden="true" /> : null}
+					</DropdownMenuItem>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/** The gear that opens Link settings. */
+function LinkSettingsButton({ onClick }: { onClick: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button type="button" variant="quiet" size="icon-sm" aria-label={t("share.general.linkSettings")} onClick={onClick} data-share-settings="">
+					<Settings2 className="size-icon-sm" aria-hidden="true" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{t("share.general.linkSettings")}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/**
+ * Sharing's controls, from useShareController, as settings sections in both
+ * layouts: the people field, People with access, then General access with
+ * Link settings and Copy link beside its heading. The dialog adds its lead
+ * (what is shared) on top and Done at the bottom, except in Link settings,
+ * which saves as it changes and returns by its back arrow; inline (Project
+ * settings › Sharing) has no Done. The confirm step and Link settings take
+ * the panel's place in both, and Esc steps back out of them.
+ */
+function SharePanel({ share: controller, layout, lead }: { share: ShareController; layout: "dialog" | "inline"; /** Above the people field in the dialog: what is shared. */ lead?: ReactNode }) {
+	const { t } = useTranslation();
+	const {
+		orgId, projectId, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack,
+		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale,
+		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
+		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
+	} = controller;
+	// A link the clipboard refused shows under General access rather than beside Copy link in its heading.
+	const [copyFallbackHost, setCopyFallbackHost] = useState<HTMLDivElement | null>(null);
+	const inline = layout === "inline";
+
+	const peopleField = (
+		<PeopleField
+			orgId={orgId}
+			value={staged}
+			inputRef={fieldInputRef}
+			onChange={(next) => {
+				setStaged(next);
+				undoNotice.clearFailure();
+				if (!share.isPending) share.reset();
+			}}
+			unavailable={unavailable}
+			workspaceHasAccess={!controller.standaloneAgent}
+			placeholder={t("share.addPeopleOrTeams")}
+			ariaLabel={t("share.addPeopleOrTeams")}
+			onNewTeam={(people, typed) => {
+				// A typed email joins the new team; other text names it.
+				const email = looksLikeEmail(typed) ? typed.toLowerCase() : "";
+				const picked = people.filter((recipient) => recipient.kind === "person");
+				setNewTeamFor({
+					people: email && !picked.some((recipient) => recipient.kind === "person" && recipient.email === email) ? [...picked, { kind: "person", email }] : picked,
+					name: email ? "" : typed,
+				});
+			}}
+			onSubmit={submitShare}
+			trailing={staging ? (
+				<AccessMenu
+					variant="ghost"
+					role={stagedRole}
+					modeCap={stagedCap}
+					scope={scope}
+					showCap={false}
+					onChange={({ role, modeCap }) => {
+						setStagedRole(role);
+						setStagedCap(modeCap);
+					}}
+				/>
+			) : undefined}
+			invalid={Boolean(share.error)}
+		/>
+	);
+	const stagedSummary = (
+		<StagedSummary
+			orgId={orgId}
+			projectId={projectId}
+			sessionId={scopeSession}
+			scope={scope}
+			staged={staged}
+			role={stagedRole}
+			modeCap={stagedCap}
+			onCapChange={setStagedCap}
+			entries={ownEntries}
+			me={myEmail}
+			locale={locale}
+			membersHaveAccess={!controller.standaloneAgent}
+		/>
+	);
+	const accessList = (
+		<AccessList
+			orgId={orgId}
+			projectId={projectId}
+			sessionId={scopeSession}
+			scope={scope}
+			access={access.data ?? undefined}
+			entries={ordered}
+			// Counted with the list, so a workspace with only you in it never shows first.
+			loading={access.isLoading || memberCount.isLoading}
+			me={myEmail}
+			myName={me?.displayName}
+			workspaceName={workspaceName}
+			memberCount={memberCount.data}
+			solo={solo}
+			label={false}
+			onChange={(entry, next) => update.mutate({ key: accessKey, entry, ...next })}
+			onStop={stopEntry}
+			onShowProject={() => switchScope("project")}
+		/>
+	);
+	const generalAccess = (
+		<GeneralAccessCard
+			scope={scope}
+			access={links}
+			restricted={restricted}
+			locale={locale}
+			label={false}
+			onTurnOn={turnOnLinks}
+			onTurnOff={askTurnOff}
+			onChangeRole={askChange}
+			onOpenSettings={() => openSettings("card")}
+		/>
+	);
+	const copyLink = (
+		<CopyLinkButton
+			access={links}
+			people={peopleAvailable}
+			onCopied={announceCopy}
+			onAsk={askCopy}
+			buttonRef={copyButtonRef}
+			size="sm"
+			fallbackHost={copyFallbackHost}
+		/>
+	);
+	const linkSettings = (
+		<LinkSettings
+			scope={scope}
+			access={links}
+			expiry={expiry}
+			onExpiryChange={setExpiry}
+			onRevoke={(link, index) => void askRevoke(link, index)}
+			busy={links.revoke.isPending || checkingRevoke !== null}
+			locale={locale}
+		/>
+	);
+	const generalSection = (
+		<SettingsSection
+			title={t("share.generalAccess")}
+			sectionId="share-general-access"
+			titleAction={<LinkSettingsButton onClick={() => openSettings("gear")} />}
+			action={copyLink}
+		>
+			{generalAccess}
+			<div ref={setCopyFallbackHost} className="contents" />
+		</SettingsSection>
+	);
+	const errorLine = (className?: string) => (error ? <p role="alert" className={cn("text-caption leading-4 text-error", className)}>{error}</p> : null);
+	// Where "Notify people" goes once sharing sends email; for now they find it in the app.
+	const inAppNotice = <p className="self-center text-xs text-muted-foreground" data-share-in-app="">{t("share.inAppNotice")}</p>;
+	const stagingActions = (
+		<div className="flex shrink-0 gap-2">
+			<Button type="button" variant="secondary" size={inline ? "sm" : "default"} onClick={cancelStaging}>
+				{t("confirm.cancel")}
+			</Button>
+			<Button type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
+				{share.isPending ? t("share.sharing") : t("share.shareAction")}
+			</Button>
+		</div>
+	);
+	const notices = (
+		<>
+			<UndoNotice
+				notice={undoNotice.shown}
+				onUndo={() => {
+					undoNotice.undo();
+					fieldInputRef.current?.focus();
+				}}
+				onDismiss={undoNotice.dismiss}
+			/>
+			<p className="sr-only" aria-live="polite" data-share-announcement="">{announcement}</p>
+		</>
+	);
+	const dialogs = (
+		<>
+			{newTeamFor ? (
+				<NewTeamDialog
+					orgId={orgId}
+					open
+					initialPeople={newTeamFor.people}
+					initialName={newTeamFor.name}
+					onOpenChange={(next) => {
+						if (!next) setNewTeamFor(null);
+					}}
+					onCreated={(team) => {
+						setNewTeamFor(null);
+						setStaged((current) => [
+							...current.filter((recipient) => recipient.kind === "team"),
+							{ kind: "team", teamId: team.team.id, name: team.team.name, memberCount: team.team.memberCount },
+						]);
+					}}
+				/>
+			) : null}
+			<LinkConfirmDialog
+				confirm={confirm}
+				scope={scope}
+				links={links}
+				removeJoined={removeJoined}
+				onRemoveJoinedChange={setRemoveJoined}
+				onConfirm={runConfirm}
+				onCancel={cancelConfirm}
+			/>
+		</>
+	);
+
+	if (inline) {
+		return (
+			<div
+				ref={contentRef}
+				className="flex flex-col gap-(--size-settings-section-gap)"
+				data-share-panel={scope}
+				data-share-layout="inline"
+				// Esc steps back out of Link settings or the confirm step before it closes Settings.
+				data-settings-inline-edit={canStepBack ? "" : undefined}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape" || event.nativeEvent.isComposing || !stepBack()) return;
+					event.preventDefault();
+					event.stopPropagation();
+				}}
+			>
+				{view === "settings" ? (
+					<section className="flex flex-col gap-(--size-settings-section-inner-gap)" aria-label={t("share.general.linkSettings")}>
+						<div className="flex items-start gap-1 px-(--settings-row-inset)">
+							<Button ref={backButtonRef} type="button" variant="quiet" size="icon-sm" className="-mt-1 -ml-2" aria-label={t("share.back")} onClick={closeSettings} data-share-back="">
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
+							</Button>
+							<div className="min-w-0 flex-1">
+								<h2 className="text-sm font-medium leading-5 text-foreground">{t("share.general.linkSettings")}</h2>
+								<p className="text-xs leading-5 text-settings-muted">{scope === "project" ? t("share.settings.descriptionProject") : t("share.settings.description")}</p>
+							</div>
+						</div>
+						{linkSettings}
+						{errorLine()}
+					</section>
+				) : (
+					<>
+						<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
+							<p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{scope === "project" ? t("share.projectIncludes") : t("share.sessionInProject")}</p>
+							{peopleAvailable ? peopleField : null}
+							{errorLine("px-(--settings-row-inset)")}
+						</div>
+						{peopleAvailable ? (
+							staging ? (
+								<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
+									{stagedSummary}
+									<div className="flex items-center justify-between gap-2 pl-(--settings-row-inset)" data-share-footer="">
+										{inAppNotice}
+										{stagingActions}
+									</div>
+								</div>
+							) : (
+								<SettingsSection title={t("share.peopleWithAccess")} sectionId="share-people">{accessList}</SettingsSection>
+							)
+						) : null}
+						{staging ? null : generalSection}
+					</>
+				)}
+				{notices}
+				{dialogs}
+			</div>
+		);
+	}
+
+	return (
+		<ShareViewerOnlyContext.Provider value={controller.viewerOnly}>
+			{/* The dialog's popover surface is the Settings card colour, so cards take the
+			    New project dialog's card fill to stand off it (`!` beats the unlayered
+			    settings-grouped-rows rule), and the dropdowns on them a translucent face,
+			    a step above the card. Inline Sharing in Settings keeps its cards. */}
+			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4 [&_[data-share-link-settings-view]]:gap-5 [&_.settings-grouped-rows]:bg-(--color-bg-import-card)! [&_.settings-grouped-rows]:[--secondary:color-mix(in_oklch,var(--foreground)_6%,transparent)]")} data-share-panel={scope} data-share-layout="dialog">
+				{controller.viewerOnly && view === "main" ? <p className="px-(--settings-row-inset) text-control leading-5 text-settings-muted" data-share-view-only="">{t("share.automationViewOnly.notice")}</p> : null}
+				{view === "settings" ? (
+					<>
+						{linkSettings}
+						{errorLine()}
+					</>
+				) : (
+					<>
+						{lead}
+						{peopleAvailable ? (
+							<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
+								{peopleField}
+								{errorLine("px-(--settings-row-inset)")}
+							</div>
+						) : errorLine()}
+						{peopleAvailable ? (
+							staging ? stagedSummary : <SettingsSection title={t("share.peopleWithAccess")} sectionId="share-people">{accessList}</SettingsSection>
+						) : null}
+						{staging ? null : generalSection}
+					</>
+				)}
+				{notices}
+			</div>
+			{/* Link settings has no Done: its changes save as they are made, and its back arrow returns. */}
+			{view === "settings" ? null : (
+				<div className="flex items-center justify-between gap-2 px-4 pb-4" data-share-footer="">
+					{staging ? (
+						<>
+							{inAppNotice}
+							{stagingActions}
+						</>
+					) : (
+						<>
+							<span />
+							<DialogClose asChild>
+								<Button type="button" variant="primary" data-share-done="">
+									{t("share.done")}
+								</Button>
+							</DialogClose>
+						</>
+					)}
+				</div>
+			)}
+			{dialogs}
+		</ShareViewerOnlyContext.Provider>
 	);
 }
 
@@ -1010,22 +1254,7 @@ function LinkConfirmDialog({ confirm, scope, links, removeJoined, onRemoveJoined
 	);
 }
 
-/**
- * Broadest to most specific, as Figma lists access: what comes from the whole
- * project, then teams, then people, then emails still waiting for sign-in.
- */
-export function orderEntries(entries: readonly CloudCpShareEntry[], scope: ShareScope): CloudCpShareEntry[] {
-	const rank = (entry: CloudCpShareEntry) =>
-		scope === "session" && entry.scope === "project" ? 0
-			: entry.subject.kind === "team" ? 1
-				: entry.subject.name ? 2
-					: 3;
-	return entries.map((entry, index) => ({ entry, index }))
-		.sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
-		.map(({ entry }) => entry);
-}
-
-function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, workspaceName, personal, onChange, onStop, onShowProject }: {
+function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string | undefined;
@@ -1035,10 +1264,16 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 	entries: CloudCpShareEntry[];
 	loading: boolean;
 	me: string | undefined;
-	/** The workspace that owns the project; its people have full access. */
+	/** The signed-in person's name, for a project's list with only them on it. */
+	myName?: string;
+	/** The name of the workspace that owns the project, when it reads as one (never an email); its people have full access. */
 	workspaceName?: string;
-	/** A personal workspace has nobody but its owner, so it gets no row of its own. */
-	personal: boolean;
+	/** How many people are in the workspace, you included; undefined while it loads or when it couldn't be read. */
+	memberCount?: number;
+	/** Nobody but you in the workspace (or a standalone agent): the workspace grants nobody anything, so it gets no row. */
+	solo: boolean;
+	/** "People with access" over the list; off where a section heading says it. */
+	label?: boolean;
 	onChange: (entry: CloudCpShareEntry, next: { role: CloudCpShareRole; modeCap: ShareModeCap }) => void;
 	onStop: (entry: CloudCpShareEntry) => void;
 	onShowProject: () => void;
@@ -1048,10 +1283,10 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 	if (loading) {
 		return (
 			<div className="flex flex-col gap-1.5" aria-busy="true">
-				<p className="text-xs text-muted-foreground">{t("share.peopleWithAccess")}</p>
-				<div className="flex flex-col gap-2 rounded-md bg-muted/40 p-3">
+				{label ? <p className="text-xs text-muted-foreground">{t("share.peopleWithAccess")}</p> : null}
+				<div className="settings-grouped-rows flex flex-col">
 					{[0, 1].map((row) => (
-						<div key={row} className="flex items-center gap-2.5">
+						<div key={row} className="settings-row-bar justify-start">
 							<Skeleton className="size-6 rounded-full" />
 							<Skeleton className="h-3 w-40 rounded" />
 						</div>
@@ -1060,37 +1295,59 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 			</div>
 		);
 	}
-	// A project has no owner of its own: it is the workspace's, which always shows.
-	const workspaceRow = !personal || (!owner && scope === "project");
+	// A project has no owner of its own: it is the workspace's. With nobody
+	// else in the workspace, the one with access is you.
+	const youRow = solo && !owner && scope === "project" && Boolean(me);
+	// The CP names someone without a profile name by their email.
+	const myShownName = myName && myName.toLowerCase() !== me ? myName : undefined;
+	const workspaceDetail = [workspaceName, memberCount === undefined ? undefined : t("share.workspaceMemberCount", { count: memberCount })]
+		.filter(Boolean)
+		.join(" \u00b7 ");
 	return (
 		<div className="flex flex-col gap-1.5">
-			<p className="text-xs text-muted-foreground">{t("share.peopleWithAccess")}</p>
-			<ul className="flex flex-col divide-y divide-border rounded-md bg-muted/40 py-0.5" data-share-access-list="">
+			{label ? <p className="text-xs text-muted-foreground">{t("share.peopleWithAccess")}</p> : null}
+			<ul className="settings-grouped-rows flex flex-col" data-share-access-list="">
 				{owner ? (
-					<li className="flex min-h-11 items-center gap-2.5 py-1.5 pr-2 pl-2.5" data-share-owner-row="">
+					<li className="settings-row-bar" data-share-owner-row="">
 						<PersonAvatar name={owner.name} email={owner.email} />
 						<div className="min-w-0 flex-1">
-							<p className="truncate text-control text-foreground">
+							<p className="truncate text-sm leading-5 text-settings-label">
 								{owner.name || owner.email}
 								{owner.email && owner.email.toLowerCase() === me ? <span className="text-muted-foreground"> {t("share.you")}</span> : null}
 							</p>
-							{owner.name && owner.email ? <p className="truncate text-xs text-muted-foreground">{owner.email}</p> : null}
+							{owner.name && owner.email ? <p className="mt-0.5 truncate text-control leading-4 text-settings-muted">{owner.email}</p> : null}
 						</div>
 						<span className="pr-1 text-control text-passive">{t("share.owner")}</span>
 					</li>
 				) : null}
-				{workspaceRow ? (
-					<li className="flex min-h-11 items-center gap-2.5 py-1.5 pr-2 pl-2.5" data-share-workspace-row="">
-						<TeamTile name={workspaceName || "W"} />
+				{youRow ? (
+					<li className="settings-row-bar" data-share-you-row="">
+						<PersonAvatar name={myShownName} email={me} />
 						<div className="min-w-0 flex-1">
-							<p className="truncate text-control text-foreground">
-								{workspaceName ? t("share.workspacePeople", { name: workspaceName }) : t("share.workspacePeopleUnnamed")}
+							<p className="truncate text-sm leading-5 text-settings-label">
+								{myShownName || me}
+								<span className="text-muted-foreground"> {t("share.you")}</span>
 							</p>
-							<p className="truncate text-xs text-muted-foreground">{t("share.workspaceMembers")}</p>
+							{myShownName && me ? <p className="mt-0.5 truncate text-control leading-4 text-settings-muted">{me}</p> : null}
 						</div>
 						<span className="pr-1 text-control text-passive">{t("teams.access.full")}</span>
 					</li>
 				) : null}
+				{solo ? null : (
+					<li className="settings-row-bar" data-share-workspace-row="">
+						<TeamTile name={workspaceName || "W"} />
+						<div className="min-w-0 flex-1">
+							<p className="truncate text-sm leading-5 text-settings-label">{t("share.workspaceEveryone")}</p>
+							{workspaceDetail ? <p className="mt-0.5 truncate text-control leading-4 text-settings-muted" data-share-workspace-detail="">{workspaceDetail}</p> : null}
+						</div>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className="pr-1 text-control text-passive" tabIndex={0} data-share-workspace-access="">{t("teams.access.full")}</span>
+							</TooltipTrigger>
+							<TooltipContent className="max-w-72 leading-normal text-pretty">{t("share.workspaceAccessHint")}</TooltipContent>
+						</Tooltip>
+					</li>
+				)}
 				{entries.map((entry) => (
 					<AccessRow
 						key={entryRowKey(entry)}
@@ -1140,12 +1397,12 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 			data-share-entry-scope={entry.scope}
 			data-share-row={entryRowKey(entry)}
 		>
-			<div className="flex min-h-11 items-center gap-2.5 py-1.5 pr-1.5 pl-2.5">
+			<div className="settings-row-bar">
 				{team ? <TeamTile name={name} /> : <PersonAvatar name={entry.subject.name} email={entry.subject.email} invited={!entry.subject.name} />}
 				<div className="min-w-0 flex-1">
-					<p className="truncate text-control text-foreground">{name}</p>
+					<p className="truncate text-sm leading-5 text-settings-label">{name}</p>
 					{/* Only the email shortens: "from the whole project" stays whole, so it can be clicked. */}
-					<p className="flex min-w-0 items-baseline text-xs whitespace-nowrap text-muted-foreground">
+					<p className="mt-0.5 flex min-w-0 items-baseline text-control leading-4 whitespace-nowrap text-settings-muted">
 						<span className="min-w-0 truncate">{sub}</span>
 						{fromProject ? (
 							<>
@@ -1160,7 +1417,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 				{fromProject ? (
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<span className="px-2 text-control whitespace-nowrap text-muted-foreground" tabIndex={0} aria-disabled="true" data-share-locked="">
+							<span className="pr-1 text-control whitespace-nowrap text-muted-foreground" tabIndex={0} aria-disabled="true" data-share-locked="">
 								{roleLabel(t, entry.role, "project")}
 							</span>
 						</TooltipTrigger>
@@ -1185,11 +1442,9 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 						onClick={() => setExpanded((value) => !value)}
 						data-share-expand=""
 					>
-						<ChevronRight className={cn("size-3.5 transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
+						<ChevronRight className={cn("size-icon-sm transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
 					</Pressable>
-				) : (
-					<span className="w-6 shrink-0" />
-				)}
+				) : null}
 			</div>
 			{team && expanded && entry.subject.teamId ? (
 				<TeamMembersAccess orgId={orgId} projectId={projectId} sessionId={sessionId} scope={scope} teamId={entry.subject.teamId} />
@@ -1214,16 +1469,16 @@ function TeamMembersAccess({ orgId, projectId, sessionId, scope, teamId }: {
 		queryFn: async () => (await client.getTeamShareAccess(orgId, projectId, sessionId, teamId)).members,
 	});
 	if (members.isLoading) {
-		return <p className="pb-2 pl-11 text-xs text-muted-foreground">{t("share.loadingMembers")}</p>;
+		return <p className="pr-(--settings-row-inset) pb-2.5 pl-13 text-xs text-muted-foreground">{t("share.loadingMembers")}</p>;
 	}
 	const list = (members.data ?? []).filter((member) => !member.member.you);
 	return (
-		<div className="flex flex-col pr-2 pb-1.5 pl-11" data-share-team-members="">
+		<div className="flex flex-col pr-(--settings-row-inset) pb-2.5 pl-13" data-share-team-members="">
 			{list.map((member) => (
 				<TeamMemberLine key={member.member.id} member={member} teamId={teamId} scope={scope} />
 			))}
 			<p className="flex items-start gap-1.5 pt-1.5 pb-0.5 text-xs leading-5 text-muted-foreground">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
+				<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
 				{t("share.highestWins")}
 			</p>
 		</div>
@@ -1239,7 +1494,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
 			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
-			<span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">{name}</span>
+			<span className="min-w-0 flex-1 truncate text-control text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}
 			</span>
@@ -1252,7 +1507,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
  * weighed against what they already have, so the line names who gains, who
  * keeps more, and who is already a workspace member.
  */
-function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeCap, onCapChange, entries, me, locale }: {
+function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeCap, onCapChange, entries, me, locale, membersHaveAccess = true }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string | undefined;
@@ -1264,6 +1519,8 @@ function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeC
 	entries: CloudCpShareEntry[];
 	me: string | undefined;
 	locale: string;
+	/** False for a Cloud standalone agent: the workspace's people get only what a share gives them. */
+	membersHaveAccess?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { client, baseUrl, ready } = useCloudCp();
@@ -1293,7 +1550,7 @@ function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeC
 				if (member.member.you || (member.member.email && member.member.email.toLowerCase() === me)) continue;
 				const key = member.member.email || member.member.id;
 				const label = member.member.name || member.member.email || t("teams.someone");
-				if (member.member.workspaceMember) add(workspace, key, label);
+				if (membersHaveAccess && member.member.workspaceMember) add(workspace, key, label);
 				else if (member.member.invited && !member.member.name) add(onSignIn, key, label);
 				else if ((ROLE_RANK[member.access.role ?? ""] ?? 0) >= ROLE_RANK[role]!) add(keeps, key, label);
 				else add(gets, key, label);
@@ -1316,21 +1573,22 @@ function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeC
 		if (workspace.length) parts.push(t("share.summary.workspace", { count: workspace.length, names: names(workspace) }));
 		if (parts.length === 0) parts.push(t("share.summary.nobody"));
 		return parts.join(" ");
-	}, [entries, locale, me, role, scope, staged, t, teamAccess]);
+	}, [entries, locale, me, membersHaveAccess, role, scope, staged, t, teamAccess]);
 
 	return (
-		<div className="flex flex-col gap-2 rounded-md bg-muted/40 px-3 py-2.5" data-share-summary="">
+		<div className="settings-grouped-rows flex flex-col" data-share-summary="">
 			{role === "editor" ? (
-				<div className="flex items-center gap-2">
-					<span className="text-control text-muted-foreground">{t("share.modeCap")}</span>
-					<span className="flex-1" />
+				<div className="settings-row-bar">
+					<span className="min-w-0 flex-1 truncate text-sm leading-5 text-settings-label">{t("share.modeCap")}</span>
 					<CapMenu value={modeCap} onChange={onCapChange} />
 				</div>
 			) : null}
-			<p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground" aria-live="polite">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
-				<span>{loading ? t("share.summary.checking") : summary}</span>
-			</p>
+			<div className="settings-row-bar justify-start">
+				<p className="flex items-start gap-1.5 text-control leading-5 text-settings-muted" aria-live="polite">
+					<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
+					<span>{loading ? t("share.summary.checking") : summary}</span>
+				</p>
+			</div>
 		</div>
 	);
 }

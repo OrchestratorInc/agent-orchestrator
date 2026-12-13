@@ -83,6 +83,15 @@ type ClonePreparationCleanupInput struct {
 // InitializeRepositoryInput is the body shape for POST /api/v1/projects/initialize.
 type InitializeRepositoryInput struct {
 	Path string `json:"path"`
+	// Create makes Path, which must not exist yet, before initializing it: a
+	// new, empty project. Missing parent folders are created too. The folder is
+	// removed again when initialization fails.
+	Create bool `json:"create,omitempty"`
+	// CreateID names one create request, so a retry after a lost response
+	// resumes the folder that request made instead of failing on PATH_EXISTS.
+	// It is recorded in the new repository's local Git config; a folder that
+	// does not carry it is never taken over.
+	CreateID string `json:"createId,omitempty" maxLength:"64"`
 }
 
 // InitializeRepositoryResult reports the repository path initialized for onboarding.
@@ -92,6 +101,9 @@ type InitializeRepositoryResult struct {
 
 // UpdateSettingsInput is the body shape for PUT /api/v1/projects/{id}. It
 // atomically replaces the user-facing display name and per-project config.
+// While an orchestrator owns an active Chat conversation, its agent and model
+// are Chat-owned: storage retains the committed selection over this snapshot.
+// Use the session provider-switch/settings APIs to change those fields.
 type UpdateSettingsInput struct {
 	DisplayName string               `json:"displayName" minLength:"1" maxLength:"100"`
 	Config      domain.ProjectConfig `json:"config"`
@@ -113,4 +125,12 @@ type RemoveResult struct {
 type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
+}
+
+// SetInstructionsInput updates one or both per-project instruction fields
+// without overwriting unrelated project configuration. Nil fields keep their
+// current stored values; an empty or whitespace-only string clears that field.
+type SetInstructionsInput struct {
+	AgentRules        *string `json:"agentRules,omitempty"`
+	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
 }

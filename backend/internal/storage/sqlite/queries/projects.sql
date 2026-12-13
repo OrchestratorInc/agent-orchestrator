@@ -29,6 +29,12 @@ FROM projects WHERE id = ?;
 SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
 FROM projects WHERE archived_at IS NULL ORDER BY id;
 
+-- Archived projects keep their session prefix: their old branches and
+-- worktrees were named after it, so a new project must not reuse it.
+-- name: ListArchivedProjects :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+FROM projects WHERE archived_at IS NOT NULL ORDER BY id;
+
 -- name: CountProjectsIncludingArchived :one
 SELECT COUNT(*) FROM projects;
 

@@ -14,13 +14,12 @@ package hooksjson
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // HookEntry is one command hook inside a matcher group.
@@ -194,19 +193,19 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 		return err
 	}
 	if strings.TrimSpace(workspacePath) == "" {
-		return fmt.Errorf("%s.GetAgentHooks: WorkspacePath is required", m.Label)
+		return errors.Errorf("%s.GetAgentHooks: WorkspacePath is required", m.Label)
 	}
 
 	hooksPath := m.Path(workspacePath)
 	topLevel, rawHooks, err := readHooksFile(hooksPath)
 	if err != nil {
-		return fmt.Errorf("%s.GetAgentHooks: %w", m.Label, err)
+		return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 	}
 
 	for event, specs := range m.groupByEvent() {
 		var groups []MatcherGroup
 		if err := m.parseEvent(rawHooks, event, &groups); err != nil {
-			return fmt.Errorf("%s.GetAgentHooks: %w", m.Label, err)
+			return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 		}
 		groups = removeManagedPrefixes(groups, m.LegacyCommandPrefixes)
 		for _, spec := range specs {
@@ -220,15 +219,15 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 			groups = reconcileHook(groups, entry, spec.Matcher)
 		}
 		if err := m.marshalEvent(rawHooks, event, groups); err != nil {
-			return fmt.Errorf("%s.GetAgentHooks: %w", m.Label, err)
+			return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 		}
 	}
 
 	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
-		return fmt.Errorf("%s.GetAgentHooks: %w", m.Label, err)
+		return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), filepath.Base(hooksPath)); err != nil {
-		return fmt.Errorf("%s.GetAgentHooks: gitignore: %w", m.Label, err)
+		return errors.Errorf("%s.GetAgentHooks: gitignore: %w", m.Label, err)
 	}
 	return nil
 }
@@ -267,7 +266,7 @@ func (m Manager) Uninstall(ctx context.Context, workspacePath string) error {
 		return err
 	}
 	if strings.TrimSpace(workspacePath) == "" {
-		return fmt.Errorf("%s.UninstallHooks: workspacePath is required", m.Label)
+		return errors.Errorf("%s.UninstallHooks: workspacePath is required", m.Label)
 	}
 
 	hooksPath := m.Path(workspacePath)
@@ -276,22 +275,22 @@ func (m Manager) Uninstall(ctx context.Context, workspacePath string) error {
 	}
 	topLevel, rawHooks, err := readHooksFile(hooksPath)
 	if err != nil {
-		return fmt.Errorf("%s.UninstallHooks: %w", m.Label, err)
+		return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 	}
 
 	for _, event := range m.managedEvents() {
 		var groups []MatcherGroup
 		if err := m.parseEvent(rawHooks, event, &groups); err != nil {
-			return fmt.Errorf("%s.UninstallHooks: %w", m.Label, err)
+			return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 		}
 		groups = removeManaged(groups, m.CommandPrefix)
 		if err := m.marshalEvent(rawHooks, event, groups); err != nil {
-			return fmt.Errorf("%s.UninstallHooks: %w", m.Label, err)
+			return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 		}
 	}
 
 	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
-		return fmt.Errorf("%s.UninstallHooks: %w", m.Label, err)
+		return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 	}
 	return nil
 }
@@ -303,7 +302,7 @@ func (m Manager) AreInstalled(ctx context.Context, workspacePath string) (bool, 
 		return false, err
 	}
 	if strings.TrimSpace(workspacePath) == "" {
-		return false, fmt.Errorf("%s.AreHooksInstalled: workspacePath is required", m.Label)
+		return false, errors.Errorf("%s.AreHooksInstalled: workspacePath is required", m.Label)
 	}
 
 	hooksPath := m.Path(workspacePath)
@@ -312,13 +311,13 @@ func (m Manager) AreInstalled(ctx context.Context, workspacePath string) (bool, 
 	}
 	_, rawHooks, err := readHooksFile(hooksPath)
 	if err != nil {
-		return false, fmt.Errorf("%s.AreHooksInstalled: %w", m.Label, err)
+		return false, errors.Errorf("%s.AreHooksInstalled: %w", m.Label, err)
 	}
 
 	for _, event := range m.managedEvents() {
 		var groups []MatcherGroup
 		if err := m.parseEvent(rawHooks, event, &groups); err != nil {
-			return false, fmt.Errorf("%s.AreHooksInstalled: %w", m.Label, err)
+			return false, errors.Errorf("%s.AreHooksInstalled: %w", m.Label, err)
 		}
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
@@ -366,17 +365,17 @@ func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 		return topLevel, rawHooks, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, rawHooks, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
 		if err := json.Unmarshal(hooksRaw, &rawHooks); err != nil {
-			return nil, nil, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
+			return nil, nil, errors.Errorf("parse hooks in %s: %w", hooksPath, err)
 		}
 	}
 	if topLevel == nil {
@@ -396,21 +395,21 @@ func writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 	} else {
 		hooksJSON, err := json.Marshal(rawHooks)
 		if err != nil {
-			return fmt.Errorf("encode hooks: %w", err)
+			return errors.Errorf("encode hooks: %w", err)
 		}
 		topLevel["hooks"] = hooksJSON
 	}
 
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
-		return fmt.Errorf("create hook dir: %w", err)
+		return errors.Errorf("create hook dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", hooksPath, err)
+		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", hooksPath, err)
+		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil
 }
@@ -423,13 +422,13 @@ func (m Manager) parseEvent(rawHooks map[string]json.RawMessage, event string, t
 	if m.Flat {
 		var entries []HookEntry
 		if err := json.Unmarshal(data, &entries); err != nil {
-			return fmt.Errorf("parse %s hooks: %w", event, err)
+			return errors.Errorf("parse %s hooks: %w", event, err)
 		}
 		*target = []MatcherGroup{{Hooks: entries}}
 		return nil
 	}
 	if err := json.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("parse %s hooks: %w", event, err)
+		return errors.Errorf("parse %s hooks: %w", event, err)
 	}
 	return nil
 }
@@ -449,7 +448,7 @@ func (m Manager) marshalEvent(rawHooks map[string]json.RawMessage, event string,
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("encode %s hooks: %w", event, err)
+		return errors.Errorf("encode %s hooks: %w", event, err)
 	}
 	rawHooks[event] = data
 	return nil

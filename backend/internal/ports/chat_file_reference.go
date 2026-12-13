@@ -1,11 +1,12 @@
 package ports
 
 import (
-	"fmt"
 	"net/url"
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ChatFileReference is user-supplied captured code, not a verified transcript excerpt.
@@ -51,19 +52,19 @@ type ChatFileReferenceLine struct {
 // ValidateChatFileReference bounds user-supplied context without reading mutable files.
 func ValidateChatFileReference(ref ChatFileReference) error {
 	if ref.ReferenceFormat != "" && ref.ReferenceFormat != "numbered-v1" {
-		return fmt.Errorf("invalid annotation reference format")
+		return errors.Errorf("invalid annotation reference format")
 	}
 	validPath := func(p string) bool {
 		return p != "" && len(p) <= 1024 && !strings.ContainsAny(p, "\\:\x00\r\n") && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../")
 	}
 	if ref.ID == "" || len(ref.ID) > 128 || ref.Order < 0 || ref.SessionID == "" || len(ref.SessionID) > 256 || len(ref.HostID) > 256 || !validPath(ref.Path) || (ref.PreviousPath != "" && !validPath(ref.PreviousPath)) {
-		return fmt.Errorf("invalid file reference identity or relative path")
+		return errors.Errorf("invalid file reference identity or relative path")
 	}
 	if ref.EndSide != "" && ref.EndSide != "file" && ref.EndSide != "old" && ref.EndSide != "new" {
-		return fmt.Errorf("invalid captured end side")
+		return errors.Errorf("invalid captured end side")
 	}
 	if ref.Side != "file" && ref.Side != "old" && ref.Side != "new" {
-		return fmt.Errorf("invalid file reference side")
+		return errors.Errorf("invalid file reference side")
 	}
 	crossSide := false
 	if len(ref.Lines) > 0 {
@@ -73,54 +74,54 @@ func ValidateChatFileReference(ref ChatFileReference) error {
 		crossSide = old(ref.Lines[0]) != old(ref.Lines[len(ref.Lines)-1])
 	}
 	if ref.Line < 1 || ref.EndLine < 1 || (!crossSide && ref.EndLine < ref.Line) || ref.Line > 10000000 || ref.EndLine > 10000000 || len(ref.Lines) == 0 || len(ref.Lines) > 8000 {
-		return fmt.Errorf("invalid file reference range")
+		return errors.Errorf("invalid file reference range")
 	}
 	if ref.Source.URL != "" {
 		u, err := url.Parse(ref.Source.URL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(ref.Source.URL) > 2048 {
-			return fmt.Errorf("invalid source URL")
+			return errors.Errorf("invalid source URL")
 		}
 	}
 	switch ref.Source.Kind {
 	case "workspace", "artifact":
 	case "pull_request":
 		if ref.Source.Number < 1 {
-			return fmt.Errorf("invalid pull request source")
+			return errors.Errorf("invalid pull request source")
 		}
 	default:
-		return fmt.Errorf("invalid file reference source")
+		return errors.Errorf("invalid file reference source")
 	}
 	if len(ref.Source.Snapshot) > 256 || len(ref.CommitSHA) > 128 || len(ref.FileFingerprint) > 256 || len(ref.WorkspaceVersion) > 256 {
-		return fmt.Errorf("file reference source is too long")
+		return errors.Errorf("file reference source is too long")
 	}
 	switch ref.Scope {
 	case "", "combined", "committed", "staged", "unstaged", "untracked", "uncommitted":
 	default:
-		return fmt.Errorf("invalid comparison scope")
+		return errors.Errorf("invalid comparison scope")
 	}
 	size := 0
 	for _, row := range ref.Lines {
 		if row.Side != "" && row.Side != "file" && row.Side != "old" && row.Side != "new" {
-			return fmt.Errorf("invalid captured row side")
+			return errors.Errorf("invalid captured row side")
 		}
 		if (row.Kind == "add" && row.Side == "old") || (row.Kind == "del" && row.Side == "new") {
-			return fmt.Errorf("captured row kind contradicts its side")
+			return errors.Errorf("captured row kind contradicts its side")
 		}
 		if row.Kind != "context" && row.Kind != "add" && row.Kind != "del" {
-			return fmt.Errorf("invalid captured row kind")
+			return errors.Errorf("invalid captured row kind")
 		}
 		if !utf8.ValidString(row.Text) || utf8.RuneCountInString(row.Text) > 700 || strings.ContainsAny(row.Text, "\r\n\x00") {
-			return fmt.Errorf("invalid captured row text")
+			return errors.Errorf("invalid captured row text")
 		}
 		for _, n := range []*int{row.OldNo, row.NewNo} {
 			if n != nil && (*n < 1 || *n > 10000000) {
-				return fmt.Errorf("invalid captured row number")
+				return errors.Errorf("invalid captured row number")
 			}
 		}
 		size += utf8.RuneCountInString(row.Text) + 1
 	}
 	if size > 8000 {
-		return fmt.Errorf("captured code exceeds 8000 characters")
+		return errors.Errorf("captured code exceeds 8000 characters")
 	}
 	return nil
 }

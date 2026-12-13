@@ -1,5 +1,4 @@
 import { Host } from "@expo/ui";
-import { Asset } from "expo-asset";
 import { Button, Divider, HStack, Image, Label, Menu, RNHostView, Section, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityIdentifier,
@@ -15,14 +14,13 @@ import {
 	tint,
 	truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { hasLogo, logoKey } from "./harnessLogo";
-import { logoFor } from "./harnessLogoAssets";
-import { EffortGaugeButton } from "./effort-gauge";
-import { EffortSliderOverlay } from "./effort-slider";
-import { useEffortSliderOpen } from "./useEffortSlider";
-import { ApprovalMenu, Choice, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { logoKey } from "./harnessLogo";
+import { hasMenuIcon } from "./harnessMenuIcons";
+import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
+import { useEffortSliderSwitch } from "./useEffortSlider";
+import { ApprovalMenu, Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { defaultModelChoice, listedModels } from "./spawnModel";
@@ -62,9 +60,12 @@ export function SpawnComposerControls({
 	onSelectEffort,
 	onChoosePhoto,
 	onChooseFile,
+	onPasteImages,
+	attachDisabled,
 	voice,
 	prompt,
 	onChangePrompt,
+	onLoadSkills,
 	placeholder,
 	attachments,
 	onSpawn,
@@ -73,10 +74,12 @@ export function SpawnComposerControls({
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const effortSlider = useEffortSliderOpen(effortChoices, busy);
-	const [composerHeight, setComposerHeight] = useState(0);
+	// Whether the effort slider is open, and the composer's height it floats
+	// above, live in its switch: opening it re-renders the gauge and the slider,
+	// not this whole form.
+	const effortSlider = useEffortSliderSwitch();
 	// Typing is a tap outside the slider that the keyboard, not the app, hears.
-	useEffect(() => { effortSlider.close(); }, [prompt, effortSlider.close]);
+	useEffect(() => { effortSlider.setOpen(false); }, [prompt, effortSlider]);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
@@ -117,15 +120,19 @@ export function SpawnComposerControls({
 			    trigger's touch target carries its own air above and below the
 			    text, so the rows need no gap. Compact and left-anchored: a
 			    max-width frame would make a Menu fill the row, which centers its
-			    popup over the whole screen. */}
-			<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.host}>
+			    popup over the whole screen. The dock rises over the keyboard by a
+			    transform, so SwiftUI places this host under the keyboard and
+			    would lift its rows by the overlap, over whatever the page shows
+			    above them (a notice, a button); it keeps out of the safe area. */}
+			<Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme} style={styles.host}>
 				<VStack alignment="leading" spacing={space.none} modifiers={[padding({ horizontal: space.xs })]}>
 					<HStack>
 						<Menu
-							label={<SelectorLabel icon={<SelectorGlyph name="laptopcomputer" />} title={hostLabel} />}
+							label={<SelectorLabel icon={<SelectorGlyph name={hostSystemImage(hosts.find((host) => host.id === hostId))} />} title={hostLabel} />}
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityLabel(`Run on ${hostLabel}`), accessibilityIdentifier("spawn-host")]}
 						>
-							{hosts.map((host) => <Choice key={host.id} label={host.label} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
+							{/* Each machine with its glyph, as each project has its folder: a computer, or Cloud's cloud. */}
+							{hosts.map((host) => <Choice key={host.id} label={host.label} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
 						</Menu>
 						<Spacer minLength={0} />
 					</HStack>
@@ -146,18 +153,20 @@ export function SpawnComposerControls({
 				</VStack>
 			</Host>
 
-			{attachments}
-
 			{/* The effort slider floats just above the composer, over the rows. */}
-			{effortSlider.open ? <EffortSliderOverlay choices={effortChoices} onChoose={onSelectEffort} bottom={composerHeight} /> : null}
+			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} />
 
-			<View onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
+			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
 					prompt={prompt}
+					attachments={attachments}
 					onChangePrompt={onChangePrompt}
+					onLoadSkills={onLoadSkills}
 					placeholder={placeholder}
 					onChoosePhoto={onChoosePhoto}
 					onChooseFile={onChooseFile}
+					onPasteImages={onPasteImages}
+					attachDisabled={attachDisabled}
 					voice={voice}
 					onSpawn={onSpawn}
 					busy={busy}
@@ -167,7 +176,7 @@ export function SpawnComposerControls({
 						// and its effort at the start beside attach, how freely at the
 						// end beside the round button; the space between gives way first.
 						<Host ignoreSafeArea="all" colorScheme={scheme} style={styles.settingsHost}>
-							<HStack spacing={space.none}>
+							<HStack spacing={space.none} modifiers={[controlsRowTypeSize()]}>
 								{/* The harness's mark and the model it runs (the harness's
 								    name only when the catalog names no default). Each agent in
 								    its menu opens one level down onto its models, so this is
@@ -200,7 +209,7 @@ export function SpawnComposerControls({
 								    opens the effort slider above the composer. */}
 								{effortChoices.length ? (
 									<RNHostView matchContents>
-										<EffortGaugeButton choices={effortChoices} open={effortSlider.open} onPress={effortSlider.toggle} disabled={busy} testID="spawn-effort" />
+										<EffortSliderGauge slider={effortSlider} choices={effortChoices} disabled={busy} testID="spawn-effort" />
 									</RNHostView>
 								) : null}
 								<Spacer minLength={0} />
@@ -239,8 +248,12 @@ function SelectorGlyph({ name, indicator = false }: { name: IOSSymbol; indicator
 	return <Image systemName={name} modifiers={[font(indicator ? { textStyle: "caption2", weight: "semibold" } : { textStyle: "body" })]} />;
 }
 
-function projectSystemImage(project?: SpawnComposerOption): "plus.bubble" | "folder" {
-	return project?.icon === "message-square-plus" ? "plus.bubble" : "folder";
+function hostSystemImage(host?: SpawnComposerOption): "cloud" | "laptopcomputer" {
+	return host?.icon === "cloud" ? "cloud" : "laptopcomputer";
+}
+
+function projectSystemImage(project?: SpawnComposerOption): "plus.bubble" | "folder.badge.plus" | "folder" {
+	return project?.icon === "message-square-plus" ? "plus.bubble" : project?.icon === "folder-plus" ? "folder.badge.plus" : "folder";
 }
 
 const styles = StyleSheet.create({
@@ -252,37 +265,19 @@ const styles = StyleSheet.create({
 
 /**
  * A harness's mark in its own colours, from the app's asset catalog: a 20pt
- * image set with its chip baked in where it needs one (see
- * scripts/generate-harness-menu-icons.mjs). Drawn by name, it keeps its size
+ * image set whose dark appearance is the brand's dark mark, where it ships one
+ * (see scripts/sync-harness-logos.mjs). Drawn by name, it keeps its size
  * wherever SwiftUI puts it, an open submenu's header included, which ignores
- * any frame. `uri` is the bundled PNG a caller may still pass; the asset wins.
+ * any frame. Only marks the installed binary's catalog has are drawn by name
+ * (see harnessMenuIcons.ts); a missing asset would draw an empty slot.
  */
-export function HarnessImage({ harness }: { uri?: string; harness: string }) {
+export function HarnessImage({ harness }: { harness: string }) {
 	// One slot for every harness, so switching to one without a mark (drawn as
 	// the terminal symbol) never resizes the row it sits in.
 	const slot = frame({ width: HARNESS_MARK, height: HARNESS_MARK });
-	if (!hasLogo(harness)) return <Image systemName="terminal" modifiers={[font({ textStyle: "subheadline" }), slot]} />;
+	if (!hasMenuIcon(harness)) return <Image systemName="terminal" modifiers={[font({ textStyle: "subheadline" }), slot]} />;
 	return <Image assetName={`HarnessLogo-${logoKey(harness)}`} modifiers={[slot]} />;
 }
 
 /** The marks' image sets are drawn at this many points. */
 const HARNESS_MARK = 20;
-
-export function useHarnessLogoUris(agents: readonly SpawnComposerOption[]) {
-	const ids = useMemo(() => agents.map((agent) => agent.id), [agents]);
-	const [uris, setUris] = useState<Record<string, string>>({});
-	useEffect(() => {
-		let cancelled = false;
-		void Promise.all(ids.map(async (id) => {
-			const source = logoFor(id);
-			if (!source) return [id, ""] as const;
-			const asset = Asset.fromModule(source);
-			await asset.downloadAsync();
-			return [id, asset.localUri ?? asset.uri] as const;
-		})).then((entries) => {
-			if (!cancelled) setUris(Object.fromEntries(entries.filter(([, uri]) => Boolean(uri))));
-		});
-		return () => { cancelled = true; };
-	}, [ids]);
-	return uris;
-}

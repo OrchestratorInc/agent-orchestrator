@@ -120,6 +120,86 @@ describe("portable leaf components", () => {
 		expect(screen.getByText("feature → main")).toHaveClass("break-words");
 	});
 
+	it("states the PR's own commit count first among its size, on both card layouts", () => {
+		const pr = { provider: "github", sourceBranch: "feature", targetBranch: "main", commitCount: 3, changedFiles: 2, additions: 4, deletions: 1 };
+		const label = (count: number, noun: string) => `${count} localized-${noun}`;
+		const { rerender } = render(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} pr={pr} />);
+		expect(screen.getByTestId("pr-commit-count")).toHaveTextContent("3 localized-commit");
+		expect(screen.getByTestId("pr-commit-count").parentElement).toHaveTextContent(/^3 localized-commit·2 localized-file·\+4·-1$/);
+
+		rerender(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} inline pr={pr} />);
+		expect(screen.getByTestId("pr-meta")).toHaveTextContent(/3 localized-commit2 localized-file\+4−1/);
+	});
+
+	it("leaves an unknown or zero commit count off the PR metadata", () => {
+		const label = (count: number, noun: string) => `${count} ${noun}`;
+		const base = { provider: "github", sourceBranch: "feature", targetBranch: "main", changedFiles: 2, additions: 4, deletions: 1 };
+		for (const commitCount of [undefined, 0, -1, Number.NaN]) {
+			for (const inline of [false, true]) {
+				const { unmount } = render(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} inline={inline} pr={{ ...base, commitCount }} />);
+				expect(screen.queryByTestId("pr-commit-count")).not.toBeInTheDocument();
+				expect(screen.queryByText(/commit/)).not.toBeInTheDocument();
+				unmount();
+			}
+		}
+	});
+
+	it("shows a PR's commit count even when it has no diff stats yet", () => {
+		render(
+			<PRSummaryMeta
+				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
+				externalLink={ExternalLink}
+				pr={{ provider: "github", commitCount: 1, changedFiles: 0, additions: 0, deletions: 0 }}
+			/>,
+		);
+		expect(screen.getByTestId("pr-commit-count")).toHaveTextContent("1 commit");
+	});
+
+	it("puts the PR view card's branches, size and author on one line", () => {
+		const { rerender } = render(
+			<PRSummaryMeta
+				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
+				externalLink={ExternalLink}
+				inline
+				pr={{ provider: "github", author: "Meraj-08", sourceBranch: "edit/cli", targetBranch: "edit/base", changedFiles: 3, additions: 89, deletions: 1 }}
+			/>,
+		);
+		const line = screen.getByTestId("pr-meta");
+		// Head, then base; files, the diff with a real minus sign, then the avatar.
+		expect(line).toHaveTextContent(/^edit\/cli.*→.*edit\/base.*3 files\+89−1/);
+		expect(line).not.toHaveClass("font-mono");
+		// The author's name is the avatar's accessible name, not text on the line.
+		expect(screen.getByRole("link", { name: "Meraj-08" })).toHaveAttribute("href", "https://github.com/Meraj-08");
+		expect(line).not.toHaveTextContent("Meraj-08");
+		expect(screen.getByText("89 added, 1 removed")).toHaveClass("sr-only");
+
+		// A long head keeps its first and last segments; screen readers hear it whole.
+		rerender(
+			<PRSummaryMeta
+				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
+				externalLink={ExternalLink}
+				inline
+				openedViaLabel="via Orchestrator"
+				pr={{
+					provider: "github",
+					author: "ao-by-untrivial[bot]",
+					openedBy: { name: "Ada Lovelace", githubLogin: "ada" },
+					sourceBranch: "ao/taskr-edit-docs/document-taskr-edit",
+					targetBranch: "edit/cli",
+					changedFiles: 165,
+					additions: 21018,
+					deletions: 664,
+				}}
+			/>,
+		);
+		expect(screen.getByText("ao/…/document-taskr-edit")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByText("ao/taskr-edit-docs/document-taskr-edit")).toHaveClass("sr-only");
+		expect(screen.getByText("+21,018")).toBeInTheDocument();
+		expect(screen.getByText("−664")).toBeInTheDocument();
+		// A PR AO's app opened names the person, and says so.
+		expect(screen.getByRole("link", { name: "ada via Orchestrator" })).toHaveAttribute("href", "https://github.com/ada");
+	});
+
 	it("renders precomputed PR presentation without controller dependencies", () => {
 		const presentation: PRCardPresentation = {
 			primary: {
@@ -170,6 +250,154 @@ describe("portable leaf components", () => {
 		expect(detail.parentElement).toHaveClass("flex", "items-baseline");
 		expect(detail.parentElement).toContainElement(screen.getByRole("button", { name: "View review details ↗" }));
 		expect(detail.closest(".grid")).toHaveClass("grid-cols-1");
+	});
+
+	it("lists each fact that decides the merge, worst first, and opens only the row with more under it", async () => {
+		const presentation: PRCardPresentation = {
+			primary: { key: "lifecycle", label: "Not mergeable yet", tone: "error", links: [] },
+			supporting: [],
+			statusRows: [{ key: "lifecycle", label: "Not mergeable yet", tone: "error", links: [] }],
+			readinessRows: [
+				{ key: "merge", label: "No conflicts", tone: "success", links: [] },
+				{ key: "ci", label: "Checks failing", href: "https://example.com/checks", tone: "error", links: [] },
+				{ key: "review", label: "No reviews yet", tone: "passive", links: [] },
+			],
+			readinessExplained: true,
+			readiness: { label: "Not mergeable yet", detail: "Failing checks block this PR.", tone: "error" },
+		};
+		render(
+			<PRCardStatusSummary
+				action={<button type="button">Merge</button>}
+				compactReadiness
+				externalLink={ExternalLink}
+				presentation={presentation}
+				readinessDetails={{ ci: <p>format</p> }}
+			/>,
+		);
+
+		const readiness = screen.getByTestId("pr-readiness");
+		expect([...readiness.querySelectorAll("[data-fact]")].map((row) => row.getAttribute("data-fact"))).toEqual(["ci", "merge"]);
+		// A passive fact decides nothing, and an explained verdict isn't said again.
+		expect(screen.queryByText("No reviews yet")).not.toBeInTheDocument();
+		expect(screen.queryByText("Not mergeable yet")).not.toBeInTheDocument();
+		expect(screen.getByText("No conflicts")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /No conflicts/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
+
+		const toggle = screen.getByRole("button", { name: /Checks failing/ });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("format")).not.toBeInTheDocument();
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(await screen.findByText("format")).toBeInTheDocument();
+	});
+
+	it("says the checks row as counts worst first, each with its own glyph, beside a quiet label", () => {
+		render(
+			<PRCardStatusSummary
+				compactReadiness
+				externalLink={ExternalLink}
+				presentation={{
+					primary: { key: "ci", label: "Checks failing", tone: "error", links: [] },
+					supporting: [],
+					readinessRows: [
+						{ key: "merge", label: "No conflicts", tone: "success", links: [] },
+						{
+							key: "ci",
+							label: "Checks failing",
+							tone: "error",
+							links: [],
+							checks: {
+								title: "Checks",
+								counts: [
+									{ state: "failed", count: 2, label: "2 failing" },
+									{ state: "running", count: 1, label: "1 running" },
+									{ state: "passed", count: 9, label: "9 passed" },
+								],
+							},
+						},
+					],
+					readinessExplained: true,
+					readiness: { label: "Can't merge yet", detail: "", tone: "error" },
+				}}
+			/>,
+		);
+		const tally = screen.getByTestId("pr-checks-tally");
+		expect(tally).toHaveTextContent("2 failing1 running9 passed");
+		// The label sits in its own muted column.
+		expect(screen.getByText("Checks", { selector: "span[aria-hidden='true']" })).toHaveClass("text-muted-foreground");
+		// The counts stand in for the verdict, so it isn't said twice.
+		expect(screen.queryByText("Checks failing")).not.toBeInTheDocument();
+		expect([...tally.querySelectorAll("[data-state]")].map((count) => count.getAttribute("data-state"))).toEqual(["failed", "running", "passed"]);
+		// A failure reads in red; settled counts stay quiet.
+		expect(tally.querySelector('[data-state="failed"]')).toHaveClass("text-error");
+		expect(tally.querySelector('[data-state="passed"]')).toHaveClass("text-muted-foreground");
+		// Each count has a shape, not only a colour; only the running one spins.
+		expect(tally.querySelector('[data-state="failed"] svg')).toHaveClass("icon-check-failed");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host]')).toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host] > svg')).not.toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="passed"] svg')).not.toHaveClass("motion-safe:animate-spin");
+		// Nothing to open, so no button.
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("shows a conflict and failing checks side by side, each opening its own list", async () => {
+		render(
+			<PRCardStatusSummary
+				compactReadiness
+				externalLink={ExternalLink}
+				presentation={{
+					primary: { key: "merge", label: "Merge conflict", tone: "error", links: [] },
+					supporting: [],
+					readinessRows: [
+						{ key: "merge", label: "Merge conflict", tone: "error", links: [] },
+						{ key: "ci", label: "Checks failing", tone: "error", links: [] },
+					],
+					readinessExplained: true,
+					readiness: { label: "Not mergeable yet", detail: "Resolve the conflict.", tone: "error" },
+				}}
+				readinessDetails={{ ci: <p>format</p>, merge: <p>src/a.ts</p> }}
+			/>,
+		);
+
+		expect(screen.getByText("Merge conflict")).toBeInTheDocument();
+		expect(screen.getByText("Checks failing")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /Checks failing/ }));
+		expect(await screen.findByText("format")).toBeInTheDocument();
+		expect(screen.queryByText("src/a.ts")).not.toBeInTheDocument();
+	});
+
+	it("keeps a row's own link when it has nothing to open", () => {
+		const presentation: PRCardPresentation = {
+			primary: { key: "merge", label: "Ready to merge", tone: "success", links: [] },
+			supporting: [],
+			readinessRows: [{ key: "ci", label: "Checks passing", href: "https://example.com/checks", tone: "success", links: [] }],
+			readinessExplained: true,
+			readiness: { label: "Mergeable", detail: "Ready.", tone: "success" },
+		};
+		render(<PRCardStatusSummary compactReadiness externalLink={ExternalLink} presentation={presentation} />);
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Checks passing/ })).toHaveAttribute("href", "https://example.com/checks");
+	});
+
+	it("says the verdict above the facts when no fact explains it", () => {
+		render(
+			<PRCardStatusSummary
+				compactReadiness
+				externalLink={ExternalLink}
+				presentation={{
+					primary: { key: "merge", label: "Merge blocked", tone: "warning", links: [] },
+					supporting: [],
+					readinessRows: [{ key: "merge", label: "No conflicts", tone: "success", links: [] }],
+					readinessExplained: false,
+					readiness: { label: "Not mergeable yet", detail: "GitHub reports this can't be merged.", tone: "error" },
+				}}
+			/>,
+		);
+
+		expect(screen.getByText("Not mergeable yet")).toBeInTheDocument();
+		expect(screen.getByText("GitHub reports this can't be merged.")).toBeInTheDocument();
+		expect(screen.getByText("No conflicts")).toBeInTheDocument();
 	});
 
 	it("computes overflow against the requested link limit", () => {

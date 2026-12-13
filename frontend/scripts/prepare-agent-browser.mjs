@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const VERSION = "0.38.1";
+const VERSION = "0.45.0";
 const RELEASE_BASE = `https://github.com/vercel-labs/agent-browser/releases/download/v${VERSION}`;
 const OUTPUT_DIR = path.resolve("agent-browser");
 const quiet = process.argv.includes("--quiet");
@@ -12,23 +12,23 @@ const DOWNLOAD_RETRY_DELAY_MS = 1000;
 const TARGETS = {
 	"darwin-arm64": {
 		asset: "agent-browser-darwin-arm64",
-		sha256: "2e61287259053ea964d39e77002c6a34af0e589e55ccff25e659efae7e892e0d",
+		sha256: "bdd665cddefcc61488e0ffe383d7aee33d47b7a6b5b36dc75ae10d1e827826f7",
 	},
 	"darwin-x64": {
 		asset: "agent-browser-darwin-x64",
-		sha256: "9187f885f7da0a6d880ff6d2e7dea58e17bea490a1fec85bbb6a36067272ea8e",
+		sha256: "4696167af4c90394c1cd1da78d461f39bd074d3e0d686ac57cf67b29e28b2171",
 	},
 	"linux-arm64": {
 		asset: "agent-browser-linux-arm64",
-		sha256: "937b315ee0761e8a62f7950ddcfef9b3d3d8e8d5eb9c9d2bf9e23e5725664511",
+		sha256: "dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224",
 	},
 	"linux-x64": {
 		asset: "agent-browser-linux-x64",
-		sha256: "5100149a1903211c889de4e545bf36d90803740cea4f99aa22651649f9205ea1",
+		sha256: "5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087",
 	},
 	"win32-x64": {
 		asset: "agent-browser-win32-x64.exe",
-		sha256: "70bd758b2a5a72b18055f60ff877d2297d036c4104e3bc94af6f7c1ceb941408",
+		sha256: "191a4a04bed6fbecc0260eb0fe73f1ab3779a9595bb74e414606b4f57a0ff120",
 	},
 };
 

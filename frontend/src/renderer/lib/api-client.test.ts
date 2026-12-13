@@ -4,6 +4,7 @@ import {
 	apiClient,
 	apiErrorDetails,
 	apiErrorMessage,
+	CLIENT_TIME_ZONE_HEADER,
 	getApiBaseUrl,
 	hasTrustedApiBaseUrl,
 	normalizeApiOperation,
@@ -34,7 +35,7 @@ describe("remote daemon reporting fetch", () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 500 }));
 		const response = await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"));
 		expect(await response.json()).toEqual(body);
-		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined);
+		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined, "private details");
 	});
 
 	it.each(["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"])("keeps remote proxy state %s out of Sentry without consuming the response", async (code) => {
@@ -46,11 +47,51 @@ describe("remote daemon reporting fetch", () => {
 		expect(captureMock).not.toHaveBeenCalled();
 	});
 
+	// The hover card's expected outcome for a page or PR its host would not
+	// return. The daemon already keeps these out of its own Sentry (AO-ELECTRON-42).
+	it.each([
+		["/api/v1/link-preview?url=https%3A%2F%2Fexample.test", "LINK_PREVIEW_FETCH_FAILED"],
+		["/api/v1/pr-preview?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1", "PR_PREVIEW_FETCH_FAILED"],
+	])("keeps an unreadable preview (%s, %s) out of Sentry", async (path, code) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code, message: "could not be read" }), { status: 502 }));
+		const response = await reportingFetch(new Request(`http://127.0.0.1:4123${path}`));
+		expect(response.status).toBe(502);
+		expect(sentryCaptureMock).not.toHaveBeenCalled();
+	});
+
 	it("preserves cancellation without reporting an error", async () => {
 		const error = new DOMException("cancelled", "AbortError");
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(error);
 		await expect(reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"))).rejects.toBe(error);
 		expect(sentryCaptureMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("client time zone header", () => {
+	afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+	it("tags writes to a remote daemon with the app's time zone", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/sessions", { method: "POST", body: "{}" }));
+		const sent = fetchSpy.mock.calls[0]?.[0] as Request;
+		expect(sent.headers.get(CLIENT_TIME_ZONE_HEADER)).toBe(zone);
+	});
+
+	it("leaves reads untagged so polling GETs need no CORS preflight", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/sessions"));
+		const sent = fetchSpy.mock.calls[0]?.[0] as Request;
+		expect(sent.headers.has(CLIENT_TIME_ZONE_HEADER)).toBe(false);
+	});
+
+	it("tags writes through the local daemon client", async () => {
+		setApiBaseUrl("http://127.0.0.1:3001");
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		await apiClient.POST("/api/v1/sessions", { body: {} as never });
+		const [input, init] = fetchSpy.mock.calls[0] ?? [];
+		const headers = input instanceof Request ? input.headers : new Headers((init as RequestInit | undefined)?.headers);
+		expect(headers.get(CLIENT_TIME_ZONE_HEADER)).toBe(zone);
 	});
 });
 

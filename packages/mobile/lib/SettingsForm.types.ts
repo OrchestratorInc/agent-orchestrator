@@ -29,7 +29,34 @@ export const settingsIcons = {
 	update: symbols.update,
 	report: { ios: "ladybug", android: "bug_report" },
 	emulateMachines: symbols.devices,
+	device: symbols.phone,
 	feature: { ios: "lightbulb", android: "lightbulb" },
+	// Orchestrator Cloud's page and its coding agents' pages.
+	organization: { ios: "building.2", android: "group" },
+	// Open a shared session, by the mark shared projects carry.
+	shared: symbols.shared,
+	// The organization's plan and its usage, on Orchestrator Cloud's page.
+	plan: { ios: "gauge.medium", android: "speed" },
+	usageWindow: { ios: "clock", android: "history" },
+	usageWeek: { ios: "calendar", android: "data_usage" },
+	runningSessions: { ios: "play.circle", android: "play_arrow" },
+	totalSessions: { ios: "square.3.layers.3d", android: "stacks" },
+	github: { ios: "chevron.left.forwardslash.chevron.right", android: "code" },
+	credential: { ios: "key", android: "verified_user" },
+	status: symbols.checkCircle,
+	waiting: symbols.history,
+	enterCode: { ios: "keyboard", android: "edit" },
+	copy: symbols.copy,
+	openExternal: symbols.openExternal,
+	refresh: symbols.refresh,
+	add: symbols.add,
+	cancel: symbols.close,
+	remove: symbols.delete,
+	// An artifact's share link: publishing it, who can open it, and a page's files.
+	share: symbols.share,
+	notPublished: symbols.globe,
+	fileSize: symbols.file,
+	pageFiles: symbols.attach,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
@@ -75,6 +102,8 @@ export type SettingsValueRowProps = RowBase & {
 	tone?: SettingsTone;
 	/** Shows the platform's spinner in place of the value. */
 	loading?: boolean;
+	/** The value in full under the label, for a message too long for one line (Android always puts it there). */
+	wraps?: boolean;
 };
 
 /** An action that runs in place: a native button row. */
@@ -104,6 +133,11 @@ export type SettingsAccountRowProps = {
 	name: string;
 	email?: string;
 	avatar: ReactElement;
+	/** In place of the email: what is wrong with the account (a session that expired). */
+	status?: { label: string; tone?: SettingsTone };
+	/** The row's own action, named at its end; the whole row does it. */
+	action?: string;
+	onPress?: () => void;
 	loading?: boolean;
 	testID?: string;
 };
@@ -111,8 +145,35 @@ export type SettingsAccountRowProps = {
 export type SettingsStatusRowProps = RowBase & {
 	status: string;
 	tone?: SettingsTone;
+	/**
+	 * Drawn in place of the row's glyph: a React Native image such as a coding
+	 * agent's logo, about the glyph column's size. Leave it out for the glyph.
+	 */
+	leading?: ReactElement;
 	onPress(): void;
 };
+
+/**
+ * A measured amount, as the desktop's usage rows show it: the label, the
+ * amount beside it, and under them the platform's own progress bar and a line
+ * such as when the limit resets. Without `fraction` it draws no bar, for a
+ * count. Nothing to tap.
+ */
+export type SettingsMeterRowProps = RowBase & {
+	value: string;
+	/** 0–1. Leave it out for a count with no bar. */
+	fraction?: number;
+	/** The bar's colour: the accent, amber from 80%, red at the limit. */
+	severity?: "normal" | "warn" | "critical";
+	/** Colours the value too, for a count at its limit. */
+	tone?: SettingsTone;
+	detail?: string;
+};
+
+/** The meter's colour, as the conversation's usage meters draw theirs. */
+export function settingsMeterColor(t: Theme, severity: SettingsMeterRowProps["severity"]): string {
+	return severity === "critical" ? t.red : severity === "warn" ? t.amber : t.accent;
+}
 
 export type SettingsToggleRowProps = RowBase & {
 	value: boolean;
@@ -146,6 +207,8 @@ export type SettingsChoiceOption<T extends string> = SettingsOption<T> & {
 export type SettingsChoiceSectionProps<T extends string> = {
 	/** Names the choice for screen readers; the page title already shows it. */
 	label: string;
+	/** Heads the choices, on a page that holds more than this one choice. */
+	title?: string;
 	options: readonly SettingsChoiceOption<T>[];
 	selectedValue: T;
 	onValueChange(next: T): void;
