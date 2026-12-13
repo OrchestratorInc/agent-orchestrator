@@ -3724,6 +3724,36 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(2));
 	});
 
+	it("pre-wakes for an edit made while the list still called a paused worker connected, if it settles soon", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const surface = (connected: boolean, workerEpoch = 1) => (
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, runtimeConnected: connected, cloud: { orgId: "org-1", workerEpoch } }} />
+			</QueryClientProvider>
+		);
+		const view = render(surface(true));
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		view.rerender(surface(false));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+
+		cloudMocks.resumeSession.mockClear();
+		view.rerender(surface(true, 2));
+		const now = Date.now();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		const later = vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+		view.rerender(surface(false, 2));
+		await act(async () => { await Promise.resolve(); });
+		later.mockRestore();
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello!", 6, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+	});
+
 	it("drops a deleted-session refusal that lands after another session is shown", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset();
