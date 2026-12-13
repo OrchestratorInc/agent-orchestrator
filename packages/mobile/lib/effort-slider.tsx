@@ -132,7 +132,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		const last = Math.max(count - 1, 0);
 		if (held.value > last) held.value = last;
 		if (shown.current > last) shown.current = last;
-		if (!dragging.value) blobX.value = END + shown.current * step.value;
+		if (!dragging.value) blobX.value = stopX(shown.current);
 	}, [laidOut, count]); // eslint-disable-line react-hooks/exhaustive-deps
 	// A level from outside (a model change, a save that failed) moves the blob;
 	// the slider's own, already there, does not snap it out of its glide.
@@ -140,7 +140,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		if (index < 0 || index === shown.current || dragging.value) return;
 		shown.current = index;
 		held.value = index;
-		blobX.value = END + index * step.value;
+		blobX.value = stopX(index);
 	}, [index]); // eslint-disable-line react-hooks/exhaustive-deps
 	// Mounted hidden ahead of its first open (useWarmAfterIdle), the slider sits
 	// in a window that holds no views yet, and a level that came in meanwhile
@@ -148,7 +148,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// it shows.
 	useEffect(() => {
 		if (!open || dragging.value) return;
-		blobX.value = END + shown.current * step.value;
+		blobX.value = stopX(shown.current);
 	}, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const onLevel = (stop: number) => {
@@ -168,7 +168,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		dragValue.current = undefined;
 		if (kept >= 0 && kept !== stop) {
 			held.value = kept;
-			blobX.value = END + kept * step.value;
+			blobX.value = stopX(kept);
 			stop = kept;
 		}
 		shown.current = stop;
@@ -306,7 +306,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 					if (next === index) return;
 					shown.current = next;
 					held.value = next;
-					blobX.value = END + next * step.value;
+					blobX.value = stopX(next);
 					pick(next);
 					// Saved at once, as a release is: the slider stays up for another step.
 					onRelease?.();
