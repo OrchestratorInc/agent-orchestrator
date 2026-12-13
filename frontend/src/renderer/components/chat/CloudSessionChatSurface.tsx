@@ -2821,13 +2821,11 @@ export function CloudSessionChatSurface({
 	useLayoutEffect(() => {
 		shownSessionRef.current = session.id;
 	}, [session.id]);
-	useLayoutEffect(() => {
-		if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
-	}, [session.id, workerConnected]);
-	// Opening a paused session only to read it does not wake it: typing does, once per pause.
+	// Typing (not opening) wakes a paused session, once per pause: a pause is the session plus its latest worker connection.
+	const pauseKey = `${session.id}:${cloud?.workerEpoch ?? ""}`;
 	const preWake = useCallback((text: string) => {
-		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
-		preWokeRef.current = session.id;
+		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === pauseKey) return;
+		preWokeRef.current = pauseKey;
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
 			if (!(error instanceof CloudCpError)) return;
@@ -2837,7 +2835,7 @@ export function CloudSessionChatSurface({
 			const pause = planPauseFromRefusal(error);
 			if (pause) setWakePlanPause({ sessionId: wakingId, pause });
 		});
-	}, [client, cloud, planHeld, ready, session.id]);
+	}, [client, cloud, planHeld, pauseKey, ready, session.id]);
 	// The refusal was this pause's: once the session is seen running again, a
 	// later pause (idle, say) is not the plan's.
 	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
