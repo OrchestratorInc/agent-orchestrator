@@ -504,6 +504,11 @@ func authFingerprint(ctx context.Context, env, paths []string) string {
 // AuthStatus reports authenticated integrations, including environment connections.
 // Keep this probe private so readiness never starts/replaces a shared service.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
+	return p.AuthStatusWithStore(ctx, nil)
+}
+
+// AuthStatusWithStore samples the migrated store before the CLI can observe a later login.
+func (p *Plugin) AuthStatusWithStore(ctx context.Context, record func(string)) (ports.AgentAuthStatus, error) {
 	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
@@ -511,6 +516,9 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	dataHome, err := DataHome(ctx)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
+	}
+	if record != nil {
+		record(AuthStoreFingerprint(ctx))
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

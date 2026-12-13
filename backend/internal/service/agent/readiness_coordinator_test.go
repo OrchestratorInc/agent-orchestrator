@@ -1556,12 +1556,16 @@ func TestOpenCodeV2DisplayAuth(t *testing.T) {
 		}
 	}
 	store := filepath.Join(data, "opencode-v2-home", "opencode")
-	if err := os.MkdirAll(store, 0o700); err != nil {
+	t.Setenv("OPENCODE_DB", filepath.Join(dir, "source.db"))
+	legacy := filepath.Join(data, "opencode")
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	write(filepath.Join(legacy, "auth.json"), "{}")
 	write(filepath.Join(dir, "opencode"), `#!/bin/sh
 if [ "$1" = --version ]; then echo 2.0.0; exit; fi
 [ "$*" = 'auth list --standalone --format json' ] || exit 99
+[ "$OPENCODE_DB" = opencode.db ] || exit 97
 echo auth >> "$HOME/count"
 case "$XDG_DATA_HOME" in
   "$HOME/data/opencode-v2-home")
@@ -1922,5 +1926,51 @@ func TestOpenCodeV2VerifyAfterMigration(t *testing.T) {
 			auth.AttemptedAt == nil || !auth.AttemptedAt.Equal(start) || auth.CheckedAt == nil || !auth.CheckedAt.Equal(time.Now()) {
 			t.Fatalf("verification after migration = %+v, %+v, %v", verified, auth, err)
 		}
+	})
+}
+
+func TestOpenCodeV2DelayedDisplay(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		openCode := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		openCode.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if openCode.authCalls.Load() == 1 {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			return ports.AgentAuthStatusUnknown, nil
+		}
+		slow := &readinessTestAgent{
+			resolve: func(context.Context) (string, error) { return "/bin/hermes", nil },
+			auth: func(context.Context) (ports.AgentAuthStatus, error) {
+				<-release
+				return ports.AgentAuthStatusAuthorized, nil
+			},
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents: []agentregistry.HarnessAgent{
+				readinessHarness("opencode-v2", "OpenCode 2", openCode),
+				readinessHarness("hermes", "Hermes", slow),
+			},
+		})
+		ids := []string{"opencode-v2"}
+		if _, err := c.Ensure(t.Context(), ids, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(6 * time.Minute)
+		go func() {
+			batch, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil || batch[1].Authentication.ReasonCode != domain.AgentReadinessReasonAuthNoConnections {
+				t.Errorf("delayed display missed logout: %+v, %v", batch, err)
+			}
+		}()
+		synctest.Wait()
+		if _, err := c.Ensure(t.Context(), ids, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		synctest.Wait()
 	})
 }
