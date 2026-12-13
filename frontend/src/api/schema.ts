@@ -7736,7 +7736,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -12288,6 +12288,7 @@ export interface components {
             agy?: string;
             claude?: string;
             codex?: string;
+            opencode?: string;
         };
         SessionArchiveSummary: {
             byProject: {
@@ -13289,7 +13290,7 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -13297,7 +13298,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -13679,7 +13680,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {

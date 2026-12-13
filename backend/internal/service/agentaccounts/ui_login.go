@@ -39,6 +39,11 @@ const setupTokenMethod = "setup_token"
 // methodKind is the kind of account a sign-in method makes, and whether the
 // provider's accounts take that method at all. An API key method of Claude
 // Code is not here: AddAPIKeyAccount saves those.
+//
+// opencode is deliberately absent: it is device-only, so its account is the
+// computer's own OpenCode login, it has no folder to sign in, and its
+// LoginArgv refuses every login. A request naming an opencode method is
+// therefore refused here rather than starting a sign-in that cannot run.
 func methodKind(p domain.AgentAccountProvider, method string) (domain.AgentAccountKind, bool) {
 	switch p {
 	case domain.AgentAccountProviderClaude:
