@@ -107,14 +107,34 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 	return out, nil
 }
 
-// UpdateAutomation edits the latest definition in one transaction. Turning
+// UpdateAutomation applies edit to the latest definition and saves it. edit
+// runs outside the write lock because schedule checks can be slow; when another
+// write changed the row meanwhile, the edit is repeated on a fresh read.
+func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
+	for {
+		cur, ok, err := s.GetAutomation(ctx, id)
+		if err != nil || !ok {
+			return false, err
+		}
+		rec, err := edit(cur)
+		if err != nil {
+			return false, err
+		}
+		saved, stale, err := s.saveAutomation(ctx, id, cur.UpdatedAt, rec)
+		if err != nil || !stale {
+			return saved, err
+		}
+	}
+}
+
+// saveAutomation writes rec when the stored row is still at readAt. Turning
 // off an automation that runs when called fails its queued calls in the same
 // transaction.
-func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
+func (s *Store) saveAutomation(ctx context.Context, id domain.AutomationID, readAt time.Time, rec domain.Automation) (saved, stale bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var rows int64
-	err := s.inTx(ctx, "update automation", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "update automation", func(q *gen.Queries) error {
 		row, err := q.GetAutomation(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -122,9 +142,9 @@ func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, ed
 		if err != nil {
 			return err
 		}
-		rec, err := edit(automationFromGen(row))
-		if err != nil {
-			return err
+		if !row.UpdatedAt.Equal(readAt) {
+			stale = true
+			return nil
 		}
 		rows, err = q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
 			DisplayName: rec.DisplayName,
@@ -161,9 +181,9 @@ func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, ed
 		return err
 	})
 	if err != nil {
-		return false, errors.Errorf("update automation %s: %w", id, err)
+		return false, false, errors.Errorf("update automation %s: %w", id, err)
 	}
-	return rows > 0, nil
+	return rows > 0, stale, nil
 }
 
 // DeleteAutomation removes a definition. Database foreign keys cascade its

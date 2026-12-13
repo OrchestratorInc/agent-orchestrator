@@ -345,6 +345,47 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	}
 }
 
+func TestAutomationUpdateRepeatsAnEditOvertakenByAnotherWrite(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	rec := domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage",
+		TemplateID: "custom", UseCase: "unknown",
+		Prompt: "Review issues", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY",
+		Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if _, err := store.CreateAutomation(ctx, rec); err != nil {
+		t.Fatalf("CreateAutomation: %v", err)
+	}
+	edits := 0
+	updated, err := store.UpdateAutomation(ctx, rec.ID, func(cur domain.Automation) (domain.Automation, error) {
+		edits++
+		if edits == 1 {
+			// Another edit is saved while this one is being prepared.
+			if _, err := store.UpdateAutomation(ctx, rec.ID, func(other domain.Automation) (domain.Automation, error) {
+				other.Prompt, other.UpdatedAt = "Review pull requests", now.Add(time.Minute)
+				return other, nil
+			}); err != nil {
+				t.Fatalf("inner UpdateAutomation: %v", err)
+			}
+		}
+		cur.DisplayName, cur.UpdatedAt = "Weekly triage", now.Add(2*time.Minute)
+		return cur, nil
+	})
+	if err != nil || !updated {
+		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
+	}
+	got, _, err := store.GetAutomation(ctx, rec.ID)
+	if err != nil {
+		t.Fatalf("GetAutomation: %v", err)
+	}
+	if edits != 2 || got.DisplayName != "Weekly triage" || got.Prompt != "Review pull requests" {
+		t.Fatalf("edits=%d name=%q prompt=%q, want 2 edits keeping both changes", edits, got.DisplayName, got.Prompt)
+	}
+}
+
 // Reversing history order or ignoring the status filter must make this test
 // fail; users and reconciliation both depend on deterministic run selection.
 func TestAutomationRunHistoryFiltersNewestFirst(t *testing.T) {
