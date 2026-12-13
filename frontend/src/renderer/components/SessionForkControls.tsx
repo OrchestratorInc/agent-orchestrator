@@ -165,9 +165,13 @@ function TurnForkButtonInner({ session, turnId, latestTurnId }: { session: Works
 	// A teammate's Cloud session is theirs to fork: its turns offer nothing,
 	// as a local session's never would. The session menu still says why.
 	if (!fork.supported || fork.refusalCode === "FORK_NOT_ALLOWED") return null;
-	// Older turns fork only where the agent can cut its copy at a turn; Cloud
-	// names them, as it keeps only a session's latest files.
-	if (!latest && !(fork.turnIds ? fork.turnIds.includes(turnId) : fork.anyTurn)) return null;
+	// Cloud names the turns it can fork (it keeps only a session's latest
+	// files), the latest among them; the latest still shows, disabled, while
+	// the whole session can't be forked, to say why. Elsewhere older turns
+	// fork only where the agent can cut its copy at a turn.
+	if (fork.turnIds) {
+		if (!fork.turnIds.includes(turnId) && !(latest && fork.refusal)) return null;
+	} else if (!latest && !fork.anyTurn) return null;
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
