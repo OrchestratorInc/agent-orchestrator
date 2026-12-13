@@ -2487,18 +2487,16 @@ export function CloudSessionChatSurface({
 	useLayoutEffect(() => {
 		shownSessionRef.current = session.id;
 	}, [session.id]);
-	useLayoutEffect(() => {
-		if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
-	}, [session.id, workerConnected]);
-	// Opening a paused session only to read it does not wake it: typing does, once per pause.
+	// Typing (not opening) wakes a paused session, once per pause: a pause is the session plus its latest worker connection.
+	const pauseKey = `${session.id}:${cloud?.workerEpoch ?? ""}`;
 	const preWake = useCallback((text: string) => {
-		if (!cloud || !ready || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
-		preWokeRef.current = session.id;
+		if (!cloud || !ready || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === pauseKey) return;
+		preWokeRef.current = pauseKey;
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
 			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
 		});
-	}, [client, cloud, ready, session.id]);
+	}, [client, cloud, pauseKey, ready, session.id]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
