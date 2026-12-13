@@ -91,9 +91,7 @@ func (s *Service) Run(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// Reconcile sends due plan requests, records finished steps, handles and
-// reports failed steps, and starts ready steps. One reconcile runs at a time,
-// so a step is never started twice.
+// Reconcile runs one pass at a time, so a step is never started twice.
 func (s *Service) Reconcile(ctx context.Context) error {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
@@ -166,8 +164,7 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 	return errors.Join(errs...)
 }
 
-// recordDone records the outcome of steps whose worker finished, so the
-// step stays done when that worker is deleted later.
+// recordDone keeps a finished step done after its worker is deleted.
 func (s *Service) recordDone(ctx context.Context, view View) error {
 	done := map[string]int{}
 	for _, step := range view.Steps {
@@ -198,9 +195,7 @@ func (s *Service) recordDone(ctx context.Context, view View) error {
 	return err
 }
 
-// reportFailures handles each failed or stuck step once per attempt,
-// pausing the goal when it pauses on failure, and tells the planner about
-// them until it was told. It answers the goal's state after.
+// reportFailures handles each failure once per attempt and returns the goal's new state.
 func (s *Service) reportFailures(ctx context.Context, view View) (domain.GoalState, error) {
 	var unseen, untold []StepView
 	for _, step := range view.Steps {
@@ -320,9 +315,6 @@ func (s *Service) orchestrator(ctx context.Context, goal domain.Goal) (domain.Se
 	return sess.ID, nil
 }
 
-// dispatch starts the step's worker, on its dependency's branch when it
-// stacks on one, and links it to the step. A start that fails is tried again
-// after the backoff, from the same branch.
 func (s *Service) dispatch(ctx context.Context, view View, step StepView) error {
 	goal := view.Goal
 	parent, _ := s.orchestrator(ctx, goal)
@@ -340,8 +332,7 @@ func (s *Service) dispatch(ctx context.Context, view View, step StepView) error 
 	if err != nil {
 		return errors.Errorf("goal %s step %s: start worker: %w", goal.ID, step.Key, err)
 	}
-	// The worker is linked even when the goal changed meanwhile; only a step
-	// retried or removed since is left without it.
+	// Only a step retried or removed meanwhile is left without its worker.
 	_, err = s.apply(ctx, goal.ID, func(current *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
 		for _, candidate := range steps {
 			if candidate.ID != step.ID || candidate.Attempt != step.Attempt || candidate.SessionID != "" {
@@ -363,8 +354,7 @@ func (s *Service) dispatch(ctx context.Context, view View, step StepView) error 
 	return err
 }
 
-// stackBase is the branch a step's worker starts from: its one dependency
-// whose PR is ready but not merged, so the work builds on that change.
+// stackBase is the branch of the one dependency whose PR is ready but not merged.
 func stackBase(view View, step StepView) string {
 	var base string
 	for _, key := range step.DependsOn {
