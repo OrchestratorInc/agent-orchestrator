@@ -530,3 +530,35 @@ func TestGoalPlanFailureBelongsToItsRequest(t *testing.T) {
 		t.Fatalf("a failed request was retried before its backoff: %v %d", err, len(sessions.sent))
 	}
 }
+
+func TestGoalFirstManualStepFollowsTheReviewSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		approval bool
+		want     domain.GoalState
+	}{{"no review", false, domain.GoalRunning}, {"review", true, domain.GoalReview}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := sqlitetest.MustOpen(t)
+			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(Deps{Store: st, Sessions: &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}}})
+			plan, approval := false, tc.approval
+			created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "By hand", Plan: &plan, RequireApproval: &approval})
+			if err != nil || created.State != domain.GoalReview {
+				t.Fatalf("created = %v %s", err, created.State)
+			}
+			view, err := svc.AddStep(ctx, created.ID, StepInput{Title: "First"})
+			if err != nil || view.State != tc.want {
+				t.Fatalf("after the first step = %v %s, want %s", err, view.State, tc.want)
+			}
+			if _, err := svc.Pause(ctx, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			if view, err = svc.AddStep(ctx, created.ID, StepInput{Title: "Second"}); err != nil || view.State != domain.GoalPaused {
+				t.Fatalf("a later step resumed a paused goal: %v %s", err, view.State)
+			}
+		})
+	}
+}

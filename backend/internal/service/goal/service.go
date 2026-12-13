@@ -447,6 +447,10 @@ func (s *Service) AddStep(ctx context.Context, id domain.GoalID, in StepInput) (
 		if err := domain.ValidateGoalPlan(append(slices.Clone(existing), step)); err != nil {
 			return domain.GoalStepChanges{}, apierr.Invalid("INVALID_PLAN", err.Error(), nil)
 		}
+		if goal.State == domain.GoalReview && goal.PlanRevision == 0 {
+			goal.State = s.afterPlan(*goal)
+			goal.PlanRevision = 1
+		}
 		return domain.GoalStepChanges{Insert: []domain.GoalStep{step}}, nil
 	})
 }
