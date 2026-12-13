@@ -1908,7 +1908,7 @@ export function useIndependentSideChats(
 	};
 
 	const tabBar = enabled ? (
-		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row side-chat__tab-row">
+		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
 			<div className="browser-panel__tab-bar">
 				<div className="browser-panel__tab-region">
 					<div

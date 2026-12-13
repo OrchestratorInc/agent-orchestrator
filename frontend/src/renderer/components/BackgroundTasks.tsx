@@ -325,26 +325,32 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 			);
 		}
 		if (!task.stoppable) return null;
+		// Above the opener's row-wide hit area. A pending Stop is disabled and lets
+		// clicks through, so this wrapper catches them instead of the opener.
 		return (
-			<Button
-				type="button"
-				variant="quiet"
-				size="icon-xs"
-				className="shrink-0"
-				aria-label={t("backgroundTasks.stop", { name: name(task) })}
-				data-task-stop=""
-				disabled={stopping.has(task.id)}
-				onClick={() => stop(task.id)}
-			>
-				<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
-			</Button>
+			<span className="relative z-10 flex shrink-0">
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-xs"
+					aria-label={t("backgroundTasks.stop", { name: name(task) })}
+					data-task-stop=""
+					disabled={stopping.has(task.id)}
+					onClick={() => stop(task.id)}
+				>
+					<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
+				</Button>
+			</span>
 		);
 	};
 
 	// The task's name and time open it in the side panel; the stop square stays its own control.
+	// Its hit area covers the whole row (icon and edges too), which is what lightens on hover.
+	// That area sits over the name, so the name's full description is its tooltip.
 	const opener = (task: BackgroundTask, content: ReactNode) => onOpenTask ? (
 		<Pressable
-			className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+			title={task.description?.trim() || name(task)}
+			className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm after:absolute after:inset-0 after:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
 			onClick={() => onOpenTask(task)}
 		>
 			{content}
@@ -372,7 +378,9 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					aria-expanded={open}
 					aria-controls={open ? listId : undefined}
 					onClick={() => setOpen((value) => !value)}
-					className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+					data-tasks-toggle=""
+					// Inset like the task rows, so it lightens as the same rounded row (styles.css).
+					className="my-0.5 flex h-7 min-w-0 items-center gap-2 rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{/* Leads the row like the queued-messages toggle above it. */}
 					<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
@@ -390,10 +398,10 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					) : null}
 				</Pressable>
 			) : null}
-			<ul key="task-rows" id={listId} role={several ? "list" : "presentation"} className={several ? "chat-composer-tasks-list" : undefined}>
+			<ul key="task-rows" id={listId} role={several ? "list" : "presentation"} className={several ? "chat-composer-tasks-list" : undefined} data-clickable={onOpenTask ? "" : undefined}>
 				{!several || open
 					? tasks.map((task) => (
-							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="flex h-8 min-w-0 items-center gap-2">
+							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="relative my-0.5 flex h-7 min-w-0 items-center gap-2">
 								{!several ? <SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /> : null}
 								{opener(task, <>
 									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={task.description?.trim() || name(task)}>
