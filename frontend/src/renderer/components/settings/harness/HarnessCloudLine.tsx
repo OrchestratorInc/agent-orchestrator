@@ -55,13 +55,13 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 				disabled={!details}
 				onClick={() => setExpanded(!expanded)}
 			>
-				<Cloud className="size-3.5" aria-hidden="true" />
+				<Cloud className="size-icon-sm" aria-hidden="true" />
 				<span>{t("settings.harness.cloud.label")}</span>
-				{details ? <ChevronDown className={cn("size-3 transition-transform duration-200 motion-reduce:transition-none", expanded && "rotate-180")} aria-hidden="true" /> : null}
+				{details ? <ChevronDown className={cn("size-icon-xs transition-transform duration-moderate motion-reduce:transition-none", expanded && "rotate-180")} aria-hidden="true" /> : null}
 			</button>
 			{details ? <MiddleTruncatedText className="whitespace-nowrap font-mono text-settings-label" text={versionLabel(details.currentVersion)} />
 				: <span className="text-settings-muted">{state.loading ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>}
-			{pending ? <span role="status" className="inline-flex items-center gap-1 text-settings-muted"><LoaderCircle className="size-3 animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</span>
+			{pending ? <span role="status" className="inline-flex items-center gap-1 text-settings-muted"><LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</span>
 				: details?.actionable ? <MiddleTruncatedText className="whitespace-nowrap font-medium text-settings-accent" text={versionLabel(details.latestVersion!)} format={(version) => t("settings.harness.versionAvailable", { version })} />
 				: null}
 			{failed ? <span className="inline-flex items-center gap-1.5 text-error"><HarnessStatusDot tone="error" />{t("settings.harness.cloud.updateFailed")}</span> : null}

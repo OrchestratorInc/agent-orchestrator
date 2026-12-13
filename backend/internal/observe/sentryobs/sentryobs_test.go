@@ -21,6 +21,7 @@ import (
 	sqlite3 "modernc.org/sqlite"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	stackerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -373,7 +374,7 @@ func TestCaptureBoundaryKeepsDiagnosticsWithoutUserNames(t *testing.T) {
 	if event.User.ID != "ins_sampled_5" || event.Release == "" || event.Environment == "" {
 		t.Fatalf("panic lost Sentry identity or build context: %+v", event)
 	}
-	if len(event.Fingerprint) != 1 || event.Fingerprint[0] != "fedcba9876543210" || event.Exception[0].Stacktrace.Frames[0].Function != panicSite.String() {
+	if len(event.Fingerprint) != 1 || event.Fingerprint[0] != "fedcba9876543210" || !strings.HasSuffix(event.Exception[0].Stacktrace.Frames[len(event.Exception[0].Stacktrace.Frames)-1].Module+"."+event.Exception[0].Stacktrace.Frames[len(event.Exception[0].Stacktrace.Frames)-1].Function, panicSite.String()) {
 		t.Fatalf("panic did not group at AO failure site: %+v", event)
 	}
 	encoded, err := event.MarshalJSON()
@@ -478,8 +479,8 @@ func TestCaptureBoundaryUsesFailureSiteAndFixedAreaLabel(t *testing.T) {
 	if len(event.Fingerprint) != 1 || event.Fingerprint[0] != wantGroup {
 		t.Fatalf("route and code fingerprint = %v, want %q", event.Fingerprint, wantGroup)
 	}
-	if event.Exception[0].Stacktrace != nil {
-		t.Fatalf("ordinary Go error acquired a synthetic stack: %+v", event.Exception[0].Stacktrace)
+	if event.Exception[0].Stacktrace == nil {
+		t.Fatal("ordinary Go error lost failure site stack")
 	}
 	encoded, err := event.MarshalJSON()
 	if err != nil || strings.Contains(string(encoded), secret) {
@@ -519,7 +520,7 @@ func TestRecoverBackgroundReportsSanitizedPanicUnderConsent(t *testing.T) {
 		if event.Message != "daemon background panic" || event.User.ID != "ins_sampled_5" || event.Tags["panic_kind"] != "string" {
 			t.Fatalf("background panic metadata = %+v", event)
 		}
-		if len(event.Fingerprint) != 1 || len(event.Exception) != 1 || len(event.Exception[0].Stacktrace.Frames) != 1 || strings.Contains(event.Exception[0].Stacktrace.Frames[0].Function, "sentryobs.RecoverBackground") {
+		if len(event.Fingerprint) != 1 || len(event.Exception) != 1 || len(event.Exception[0].Stacktrace.Frames) < 2 || strings.Contains(event.Exception[0].Stacktrace.Frames[0].Function, "sentryobs.RecoverBackground") {
 			t.Fatalf("background panic grouping or culprit = %+v", event)
 		}
 		encoded, err := event.MarshalJSON()
@@ -686,5 +687,137 @@ func TestErrorFingerprintDailyCapReportsDroppedOnNextSend(t *testing.T) {
 	}
 	if safeSentryTag("cause", "fatal: /Users/me/repo") {
 		t.Error("free-text cause passed the tag filter")
+	}
+}
+
+func TestStackPrivacyAndTypes(t *testing.T) {
+	event := &sentry.Event{Exception: []sentry.Exception{
+		{Type: "*apierr.Error", Value: "private", Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
+			{Module: "github.com/aoagents/agent-orchestrator/backend/internal/httpd", Filename: "internal/httpd/log.go", AbsPath: "/private/log.go"},
+			{Module: "net/http", Filename: "net/http/server.go", InApp: true},
+			{Filename: "/Users/alice/x.go"}, {Filename: `C:\Users\bob\x.go`}, {Filename: `\\host\x.go`},
+		}}},
+		{Type: "*pkg.T[some/path.X]"}, {Type: strings.Repeat("x", 200)}, {Type: "*fmt.wrapError"},
+	}}
+	got := scrubEvent(event)
+	if got.Exception[0].Type != "*apierr.Error" {
+		t.Fatal("lost safe type")
+	}
+	for _, ex := range got.Exception {
+		if ex.Value != "" {
+			t.Fatal("leaked message")
+		}
+	}
+	for _, ex := range got.Exception[1:] {
+		if ex.Type != got.Message {
+			t.Fatal("unsafe type")
+		}
+	}
+	frames := got.Exception[0].Stacktrace.Frames
+	if frames[0].Filename != "internal/httpd/log.go" || !frames[0].InApp || frames[1].InApp {
+		t.Fatal("lost frame attribution")
+	}
+	for _, f := range frames[2:] {
+		if f.Filename != "" || f.AbsPath != "" {
+			t.Fatal("leaked absolute path")
+		}
+	}
+}
+
+func failureStackHelper() telemetrymeta.FailureSite { return telemetrymeta.CurrentFailureSite() }
+func TestCurrentFailureSiteKeepsCallerStack(t *testing.T) {
+	frames := failureStackHelper().Frames()
+	if len(frames) < 2 || !strings.HasSuffix(frames[0].Function, ".failureStackHelper") {
+		t.Fatalf("wrong frames: %v", frames)
+	}
+}
+
+type testTypedErr struct{}
+
+func (*testTypedErr) Error() string { return "private cause" }
+
+func TestAsyncErrorChainAndRecordedStack(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 2)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	CaptureErrorAsync(context.Background(), fmt.Errorf("private outer: %w", &testTypedErr{}), map[string]string{"operation": "http_request"}, "ab1234567890abcd", telemetrymeta.SafeRoute{}, failureStackHelper())
+	select {
+	case event := <-transport.events:
+		if len(event.Exception) != 2 || event.Exception[0].Type != "*sentryobs.testTypedErr" {
+			t.Fatalf("lost chain: %+v", event.Exception)
+		}
+		for _, ex := range event.Exception {
+			if ex.Value != "" {
+				t.Fatal("leaked message")
+			}
+		}
+		stack := event.Exception[1].Stacktrace
+		if stack == nil || stack.Frames[len(stack.Frames)-1].Function != "failureStackHelper" {
+			t.Fatalf("wrong failure stack: %+v", stack)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no async event")
+	}
+	CaptureBackground(context.Background(), errors.New("private"), "chat", "chat_turn", nil)
+	select {
+	case event := <-transport.events:
+		for _, ex := range event.Exception {
+			if ex.Stacktrace != nil {
+				t.Fatalf("reporter stack escaped: %+v", ex.Stacktrace)
+			}
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no background event")
+	}
+}
+
+var initializationCaptureSentinel = stackerrors.New("private sentinel")
+
+func wrapSentinelAtFailure() error {
+	return stackerrors.Errorf("private runtime wrap: %w", initializationCaptureSentinel)
+}
+
+func TestSentinelCaptureUsesFailureStacks(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 2)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	for _, name := range []string{"direct", "wrapped"} {
+		t.Run(name, func(t *testing.T) {
+			err := initializationCaptureSentinel
+			wantFunction, wantExceptions := "failureStackHelper", 1
+			if name == "wrapped" {
+				err = wrapSentinelAtFailure()
+				wantFunction, wantExceptions = "wrapSentinelAtFailure", 2
+			}
+			CaptureErrorAsync(context.Background(), err, map[string]string{"operation": "http_request"}, telemetrymeta.Fingerprint("sentinel-stack", name), telemetrymeta.SafeRoute{}, failureStackHelper())
+			select {
+			case event := <-transport.events:
+				if len(event.Exception) != wantExceptions {
+					t.Fatalf("exception count = %d, want %d", len(event.Exception), wantExceptions)
+				}
+				for _, cause := range event.Exception[:len(event.Exception)-1] {
+					if cause.Stacktrace != nil {
+						t.Fatal("sentinel cause retained an initialization stack")
+					}
+				}
+				stack := event.Exception[len(event.Exception)-1].Stacktrace
+				if stack == nil || len(stack.Frames) == 0 || stack.Frames[len(stack.Frames)-1].Function != wantFunction {
+					t.Fatalf("outer stack does not identify %s: %+v", wantFunction, stack)
+				}
+				for _, frame := range stack.Frames {
+					if frame.Function == "init" || strings.HasPrefix(frame.Function, "init.") {
+						t.Fatal("initialization frame escaped in failure stack")
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no sentinel event")
+			}
+		})
 	}
 }

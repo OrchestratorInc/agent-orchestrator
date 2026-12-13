@@ -9,20 +9,36 @@ import { AppLink } from "./AppLink";
 import { isWebImageUrl, linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery } from "./PRImageGallery";
 import { descriptionMarkdown, descriptionMedia } from "../lib/pr-description";
+import { prDetailsStatus, prDetailsStatusMessage } from "../lib/pr-display";
 
-// Reading width and type for the whole body.
-const readingClass = cn(
-	"min-w-0 select-text break-words text-sm leading-relaxed text-foreground/85",
+// Reading type for the whole body, shared by the tab and the drawer.
+const readingBaseClass = cn(
+	"min-w-0 select-text break-words text-sm leading-relaxed",
 	"[&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-2",
-	"[&_code]:rounded [&_code]:bg-muted/60 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-foreground",
-	"[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-foreground",
-	"[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-foreground",
-	"[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:font-semibold [&_h3]:text-foreground",
+	"[&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-foreground",
 	"[&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
 	"[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-muted/40 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
 	"[&_strong]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse",
 	"[&_td]:border [&_td]:border-border [&_td]:p-2 [&_td]:align-top [&_th]:border [&_th]:border-border [&_th]:p-2 [&_th]:text-left [&_th]:font-medium [&_th]:text-foreground",
 	"[&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+);
+
+// The tab's full width carries a heading scale and a chip on each code word.
+const readingClass = cn(
+	readingBaseClass,
+	"text-foreground [&_code]:rounded [&_code]:bg-muted/60 [&_code]:px-1 [&_code]:py-0.5",
+	"[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-foreground",
+	"[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-foreground",
+	"[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:font-semibold [&_h3]:text-foreground",
+);
+
+// A narrow column reads calmer with fewer weights: headings at body size and
+// bright against a dimmer text, and code words in mono without a chip. The
+// chips' fills stacked up line after line at this width. Code blocks keep their box.
+const narrowReadingClass = cn(
+	readingBaseClass,
+	"text-foreground",
+	"[&_:is(h1,h2,h3,h4)]:mt-5 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4)]:text-foreground",
 );
 
 /**
@@ -35,7 +51,7 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
 	const name = alt?.trim() || t("pr.description.image");
 	return (
 		<button aria-label={t("pr.description.openImage", { name })} className={cn("my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
-			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-2xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
+			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
 		</button>
 	);
 }
@@ -44,10 +60,12 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
  * A PR's whole description, in its tab: the body at a readable width, images
  * full size (each opens the gallery). Says why when there is no body to show.
  */
-export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
+export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: {
 	cloud: boolean;
 	/** The one read of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** Set in a narrow column, such as the drawer beside the inspector. */
+	narrow?: boolean;
 	pr: SessionPRSummary;
 }) {
 	const { t } = useTranslation();
@@ -66,9 +84,10 @@ export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
 	}), [images]);
 
 	let empty: string | undefined;
-	if (!pr.detailsObservedAt) {
+	const detailsStatus = prDetailsStatus(pr, { cloud, failed: detailsFailed });
+	if (detailsStatus) {
 		// Only the local GitHub observer fetches details; elsewhere they never arrive.
-		empty = detailsFailed ? t("pr.description.unavailable") : pr.provider === "github" && !cloud ? t("pr.description.pending") : t("pr.description.unsupported");
+		empty = t(prDetailsStatusMessage[detailsStatus]);
 	} else if (!markdown) {
 		empty = t("pr.description.none");
 	}
@@ -76,7 +95,7 @@ export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
 	return (
 		<div data-testid="pr-description">
 			{empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
-				<div className={readingClass}>
+				<div className={narrow ? narrowReadingClass : readingClass}>
 					{/* Provider content: react-markdown never renders raw HTML. */}
 					<ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
 				</div>

@@ -197,12 +197,24 @@ func (f *fakeChatService) ReloadMCPServers(
 	return nil, nil
 }
 
-func (f *fakeChatService) SwitchProvider(context.Context, domain.SessionID, domain.ProviderSwitchRequest) error {
+func (f *fakeChatService) SignInMCPServer(context.Context, domain.SessionID, string) (chatsvc.MCPSignIn, error) {
+	return chatsvc.MCPSignIn{}, nil
+}
+
+func (f *fakeChatService) SetMCPServerEnabled(context.Context, domain.SessionID, string, bool) error {
 	return nil
 }
 
-func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
-	return domain.ConversationTurn{}, true, nil
+func (f *fakeChatService) FinishMCPSignIn(context.Context, domain.SessionID, string, string) error {
+	return nil
+}
+
+func (f *fakeChatService) SwitchProviderReport(context.Context, domain.SessionID, domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
+	return domain.ProviderSwitchResult{}, nil
+}
+
+func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
+	return chatsvc.ProviderSwitchSendResult{Switched: true}, nil
 }
 
 func (f *fakeChatService) SessionHistory(context.Context, domain.SessionID, int, int) ([]domain.HandoffTurn, int, error) {
@@ -499,12 +511,22 @@ func TestActivateConversationBranchRouteReportsMissingBranch(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusNotFound, "CHAT_BRANCH_NOT_FOUND")
 }
 
-func TestActivateConversationBranchRouteRejectsPreviousAgentProvider(t *testing.T) {
-	svc := &fakeChatService{activateErr: chatsvc.ErrBranchProviderMismatch}
-	srv := newChatTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, http.MethodPost,
-		"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
-	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_BRANCH_PROVIDER_MISMATCH")
+func TestActivateConversationBranchRouteReportsConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{chatsvc.ErrBranchProviderMismatch, "CHAT_BRANCH_PROVIDER_MISMATCH"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrSessionOpenElsewhere), "SESSION_OPEN_ELSEWHERE"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrChatResumeFailed), "CHAT_RESUME_FAILED"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			srv := newChatTestServer(t, &fakeChatService{activateErr: tc.err})
+			body, status, _ := doRequest(t, srv, http.MethodPost,
+				"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
+			assertErrorCode(t, body, status, http.StatusConflict, tc.code)
+		})
+	}
 }
 
 // Every refusal maps to a stable code and a status the client can branch on. A 500

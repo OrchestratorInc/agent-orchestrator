@@ -2,8 +2,6 @@ package auggie
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -86,21 +85,21 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	absoluteWorkspace, err := filepath.Abs(workspacePath)
 	if err != nil {
-		return fmt.Errorf("auggie.GetAgentHooks: resolve workspace path: %w", err)
+		return errors.Errorf("auggie.GetAgentHooks: resolve workspace path: %w", err)
 	}
 	executable, err := agentlaunch.Executable()
 	if err != nil {
-		return fmt.Errorf("auggie.GetAgentHooks: resolve Orchestrator executable: %w", err)
+		return errors.Errorf("auggie.GetAgentHooks: resolve Orchestrator executable: %w", err)
 	}
 	if !filepath.IsAbs(executable) {
 		executable, err = filepath.Abs(executable)
 		if err != nil {
-			return fmt.Errorf("auggie.GetAgentHooks: resolve Orchestrator executable path: %w", err)
+			return errors.Errorf("auggie.GetAgentHooks: resolve Orchestrator executable path: %w", err)
 		}
 	}
 
 	if err := installAuggieHookScripts(absoluteWorkspace, executable); err != nil {
-		return fmt.Errorf("auggie.GetAgentHooks: %w", err)
+		return errors.Errorf("auggie.GetAgentHooks: %w", err)
 	}
 	if err := auggieHooksManager(absoluteWorkspace).Install(ctx, absoluteWorkspace); err != nil {
 		return err
@@ -111,7 +110,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 func installAuggieHookScripts(workspacePath, executable string) error {
 	dir := auggieHookDir(workspacePath)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create hook directory: %w", err)
+		return errors.Errorf("create hook directory: %w", err)
 	}
 	names := make([]string, 0, len(auggieManagedHookSpecs))
 	for _, spec := range auggieManagedHookSpecs {
@@ -119,18 +118,18 @@ func installAuggieHookScripts(workspacePath, executable string) error {
 		path := filepath.Join(dir, name)
 		if data, err := os.ReadFile(path); err == nil { //nolint:gosec // AO-owned workspace path
 			if !strings.Contains(string(data), auggieHookSentinel) {
-				return fmt.Errorf("refusing to overwrite non-Orchestrator file at %s", path)
+				return errors.Errorf("refusing to overwrite non-Orchestrator file at %s", path)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("read hook script: %w", err)
+			return errors.Errorf("read hook script: %w", err)
 		}
 		if err := hookutil.AtomicWriteFile(path, []byte(auggieHookScriptSource(executable, spec.aoEvent)), 0o700); err != nil {
-			return fmt.Errorf("write %s hook: %w", spec.aoEvent, err)
+			return errors.Errorf("write %s hook: %w", spec.aoEvent, err)
 		}
 		names = append(names, name)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(dir, names...); err != nil {
-		return fmt.Errorf("gitignore hook scripts: %w", err)
+		return errors.Errorf("gitignore hook scripts: %w", err)
 	}
 	return nil
 }

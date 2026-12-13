@@ -1,7 +1,7 @@
 export type PRDisplayTone = "neutral" | "passive" | "success" | "review" | "warning" | "error";
 
 export type PRSummaryPartKey = "ci" | "review" | "merge";
-export type PRNoun = "check" | "comment" | "file" | "line" | "reason" | "reviewer";
+export type PRNoun = "check" | "comment" | "commit" | "file" | "line" | "reason" | "reviewer";
 
 export type PRStatusRow = {
 	key: PRSummaryPartKey;
@@ -39,6 +39,18 @@ export type PRCardStatus = {
 	tone: PRDisplayTone;
 	/** How the checks stand: the checks row shows these counts in place of its label. */
 	checks?: PRChecksTally;
+	/**
+	 * The same fact as the label, split the way the checks row reads: what it is
+	 * about ("Review"), then where it stands ("Required") behind a state glyph.
+	 * Both already translated.
+	 */
+	fact?: PRCardFact;
+};
+
+export type PRCardFact = {
+	title: string;
+	value: string;
+	state: PRCheckState;
 };
 
 /** Where a check stands, from worst to best. */
@@ -74,7 +86,20 @@ export type PRCardPresentation = {
 		detail: string;
 		tone: PRDisplayTone;
 	};
+	/**
+	 * Small counts at the right of the readiness line: unresolved comments, and
+	 * approvals when the repo asks for review or someone has reviewed. Absent
+	 * when there is nothing to say.
+	 */
+	readinessSignals?: PRCardSignal[];
 };
+
+/**
+ * One small count beside the readiness line; `label` says it in words, for its
+ * tooltip and screen readers. `of` turns the count into progress ("1/2"), for
+ * approvals still owed by the people asked to review.
+ */
+export type PRCardSignal = { key: "comments" | "approvals"; count: number; of?: number; tone: PRDisplayTone; label: string };
 
 /** The person behind a pull request AO opened through its GitHub App. */
 export type PROpener = {
@@ -91,6 +116,12 @@ export type PRSummaryMetadata = {
 	openedBy?: PROpener;
 	sourceBranch?: string;
 	targetBranch?: string;
+	/**
+	 * The provider's count of the PR's own commits. Hosts leave it unset until
+	 * the PR's details have been read: a PR always has a commit, so 0 means
+	 * "not known yet" and is never shown.
+	 */
+	commitCount?: number;
 	changedFiles: number;
 	additions: number;
 	deletions: number;
