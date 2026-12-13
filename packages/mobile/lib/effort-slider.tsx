@@ -114,6 +114,15 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const shown = useRef(Math.max(index, 0));
 	const midDrag = useRef(false);
 
+	// The level the finger was on when the levels changed under it (a model
+	// change mid-drag), so the release saves that level, not whatever the new
+	// list has at its index.
+	const dragValue = useRef<string>(undefined);
+	const lastKeys = useRef(keys);
+	useEffect(() => {
+		if (dragging.value && dragValue.current === undefined) dragValue.current = lastKeys.current[held.value];
+		lastKeys.current = keys;
+	}, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
 	useEffect(() => {
 		trackW.value = laidOut;
 		step.value = stepFor(laidOut);
@@ -144,6 +153,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 
 	const onLevel = (stop: number) => {
 		midDrag.current = true;
+		dragValue.current = undefined;
 		shown.current = stop;
 		show(stop);
 	};
@@ -154,6 +164,13 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const onEnd = (stop: number) => {
 		if (gone.current) return;
 		midDrag.current = false;
+		const kept = dragValue.current === undefined ? -1 : keys.indexOf(dragValue.current);
+		dragValue.current = undefined;
+		if (kept >= 0 && kept !== stop) {
+			held.value = kept;
+			blobX.value = END + kept * step.value;
+			stop = kept;
+		}
 		shown.current = stop;
 		choose(stop);
 		onRelease?.();

@@ -308,6 +308,17 @@ describe("effort slider", () => {
 		expect(onRelease).toHaveBeenCalledOnce();
 	});
 
+	// A model change under the finger: the release saves the level the finger
+	// was on, not the one the new list has at its index.
+	it("saves the level the finger was on when the levels change mid-drag", async () => {
+		const { drag, onChoose } = await render("low");
+		await act(async () => { drag.begin(20); drag.move(170); });
+		const others = [{ value: "low", label: "Low", selected: true }, { value: "xhigh", label: "Xhigh", selected: false }, { value: "max", label: "Max", selected: false }, { value: "medium", label: "Medium", selected: false }];
+		await act(async () => renderer!.update(<EffortSlider choices={others} onChoose={onChoose} />));
+		await act(async () => drag.end());
+		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["xhigh"]);
+	});
+
 	it("settles a drag once, whether it ends or the slider goes first", async () => {
 		const { drag, pan, onChoose, onRelease } = await render("low");
 		await act(async () => { drag.begin(20); drag.move(170); });
