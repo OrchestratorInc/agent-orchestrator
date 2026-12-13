@@ -935,6 +935,14 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if err := w.requireReachableRepo(repo); err != nil {
 		return reclaim, err
 	}
+	if len(info.SkippedChildren) > 0 && reclaim == ports.WorkspaceReclaimAlreadyAbsent {
+		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
+			return reclaim, err
+		}
+		// An absent root grants metadata cleanup only. A writer can recreate it
+		// at any point, so never pass this observation to a filesystem remover.
+		return reclaim, w.pruneAbsentWorkspace(ctx, repo, path)
+	}
 	// A speculative add may have left a nonempty directory before Git registered
 	// it. Never treat that as a clean worktree just because it has no registration.
 	if info.BaseSHA != "" {
@@ -961,7 +969,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, false); handled {
 		return reclaim, err
 	}
-	if len(info.SkippedChildren) > 0 && reclaim != ports.WorkspaceReclaimAlreadyAbsent {
+	if len(info.SkippedChildren) > 0 {
 		return reclaim, errors.Errorf("gitworktree: could not safely move workspace %q with skipped children", path)
 	}
 	_, removeErr := w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
@@ -1036,6 +1044,11 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 		return err
 	}
 	if len(info.SkippedChildren) > 0 {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return w.pruneAbsentWorkspace(ctx, repo, path)
+		} else if err != nil {
+			return err
+		}
 		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
 			return err
 		}
@@ -1044,9 +1057,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 		if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, true); handled {
 			return err
 		}
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			return errors.Errorf("gitworktree: cannot safely force-remove workspace with skipped children: %w", ports.ErrWorkspaceDirty)
-		}
+		return errors.Errorf("gitworktree: cannot safely force-remove workspace with skipped children: %w", ports.ErrWorkspaceDirty)
 	}
 	// Force teardown has no refusal to honour, so the move is unconditional:
 	// rename the directory out of the way, drop the registration, unlink in the
@@ -1059,8 +1070,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 		// used again; restoring lets the caller retry against the state it
 		// started from.
 		if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-			w.undiscard(discarded, path)
-			return errors.Errorf("gitworktree: worktree prune: %w", err)
+			return errors.Join(errors.Errorf("gitworktree: worktree prune: %w", err), w.undiscard(discarded, path))
 		}
 		w.removeInBackground(discarded)
 		return nil
@@ -1983,8 +1993,7 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	// background.
 	if discarded, ok := w.discard(path); ok {
 		if err := w.pruneWorktrees(ctx, repo); err != nil {
-			w.undiscard(discarded, path)
-			return err
+			return errors.Join(err, w.undiscard(discarded, path))
 		}
 		w.removeInBackground(discarded)
 		return nil
@@ -1995,6 +2004,28 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	}
 	if err := removeAllWithRetry(ctx, path); err != nil {
 		return errors.Errorf("gitworktree: force remove path %q: %w", path, err)
+	}
+	return nil
+}
+
+// pruneAbsentWorkspace never removes files: the root may be recreated after
+// any absence observation. Retain cleanup ownership if it has reappeared.
+func (w *Workspace) pruneAbsentWorkspace(ctx context.Context, repo, path string) error {
+	if err := w.pruneWorktrees(ctx, repo); err != nil {
+		return err
+	}
+	records, err := w.listRecords(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if _, registered := findWorktree(records, path); registered {
+		return errors.Errorf("gitworktree: workspace %q remains registered: %w", path, ports.ErrWorkspaceDirty)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.Errorf("gitworktree: workspace %q reappeared during metadata cleanup: %w", path, ports.ErrWorkspaceDirty)
 	}
 	return nil
 }

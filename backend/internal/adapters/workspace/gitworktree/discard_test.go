@@ -3,6 +3,7 @@ package gitworktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -290,7 +291,7 @@ func TestDestroyFallsBackToGitWhenTheMoveIsImpossible(t *testing.T) {
 	}
 	// A plain file where the discard root belongs: MkdirAll cannot create the
 	// directory, so no rename is even attempted.
-	if err := os.WriteFile(ws.discardedRoot(), []byte("not a directory"), 0o600); err != nil {
+	if err := os.WriteFile(ws.pendingDiscardRoot(), []byte("not a directory"), 0o600); err != nil {
 		t.Fatalf("block discard root: %v", err)
 	}
 
@@ -437,7 +438,7 @@ func TestForceRemovalDoesNotPromiseDeferredCleanup(t *testing.T) {
 			if err := mkdirFile(path, "stray.txt"); err != nil {
 				t.Fatalf("seed stray path: %v", err)
 			}
-			if err := os.WriteFile(ws.discardedRoot(), []byte("not a directory"), 0o600); err != nil {
+			if err := os.WriteFile(ws.pendingDiscardRoot(), []byte("not a directory"), 0o600); err != nil {
 				t.Fatalf("block discard root: %v", err)
 			}
 			shrinkRemoveAllRetry(t, 2)
@@ -497,8 +498,8 @@ func TestDirtyProbeRunsAgainstTheIsolatedDirectory(t *testing.T) {
 		if probed == info.Path {
 			t.Fatalf("dirty probe ran against the live worktree %q; anything written after it would be deleted unchecked", probed)
 		}
-		if !strings.HasPrefix(probed, ws.discardedRoot()) {
-			t.Fatalf("dirty probe ran against %q, want a path under the discard root %q", probed, ws.discardedRoot())
+		if !strings.HasPrefix(probed, ws.pendingDiscardRoot()) {
+			t.Fatalf("dirty probe ran against %q, want a path under the discard root %q", probed, ws.pendingDiscardRoot())
 		}
 	}
 	ws.waitForDiscards()
@@ -771,5 +772,147 @@ func TestForceDestroyWithSkippedChildRestoresCapturedEdits(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(restored.Path, "preserved.txt")); err != nil || string(data) != "captured edits\n" {
 		t.Fatalf("restored edits = %q, %v", data, err)
+	}
+}
+
+func TestSkippedAbsentRootNeverRemovesRecreatedFiles(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		for _, recreate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("force=%v/recreate=%v", force, recreate), func(t *testing.T) {
+				managed, repo := t.TempDir(), t.TempDir()
+				ws, err := New(Options{ManagedRoot: managed, RepoResolver: StaticRepoResolver{"proj": repo}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				root := filepath.Join(ws.managedRoot, "proj", "missing-root")
+				note := filepath.Join(root, "missing", "notes.txt")
+				ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					joined := strings.Join(args, " ")
+					if strings.Contains(joined, "worktree remove") {
+						t.Error("absent skipped root reached filesystem removal")
+					}
+					if recreate && strings.Contains(joined, "worktree prune") {
+						if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(note, []byte("new writer"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return nil, nil
+				}
+				info := ports.WorkspaceInfo{Path: root, ProjectID: "proj", SessionID: "missing-root", SkippedChildren: map[string]string{"missing": filepath.Dir(note)}}
+				if force {
+					err = ws.ForceDestroy(context.Background(), info)
+				} else {
+					err = ws.Destroy(context.Background(), info)
+				}
+				ws.waitForDiscards()
+				if recreate {
+					if !errors.Is(err, ports.ErrWorkspaceDirty) {
+						t.Fatalf("recreated root must retain cleanup ownership: %v", err)
+					}
+					if data, err := os.ReadFile(note); err != nil || string(data) != "new writer" {
+						t.Fatalf("metadata cleanup removed recreated note: %q, %v", data, err)
+					}
+				} else if err != nil {
+					t.Fatalf("absent root metadata cleanup: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestFailedDiscardRestoreSurvivesRestart(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "restore-conflict", Branch: "feature/restore-conflict"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info.Path, "protected.txt"), []byte("keep original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		if strings.Contains(strings.Join(args, " "), "status --porcelain") {
+			if err := os.MkdirAll(info.Path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(info.Path, "replacement.txt"), []byte("keep replacement"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, err
+	}
+	err = ws.Destroy(context.Background(), info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("dirty refusal = %v", err)
+	}
+	if !strings.Contains(err.Error(), "restore discarded worktree") {
+		t.Errorf("restore failure not propagated: %v", err)
+	}
+	var protected string
+	if err := filepath.WalkDir(ws.managedRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == "protected.txt" {
+			protected = path
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if protected == "" {
+		t.Fatal("protected file not retained after failed restore")
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	if data, err := os.ReadFile(protected); err != nil || string(data) != "keep original" {
+		t.Fatalf("restart swept refused teardown: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(info.Path, "replacement.txt")); err != nil || string(data) != "keep replacement" {
+		t.Fatalf("replacement root changed: %q, %v", data, err)
+	}
+}
+
+func TestUncheckedDiscardSurvivesRestart(t *testing.T) {
+	root, repo := t.TempDir(), t.TempDir()
+	opts := Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(ws.managedRoot, "proj", "unchecked")
+	if err := mkdirFile(original, "notes.txt"); err != nil {
+		t.Fatal(err)
+	}
+	moved, ok := ws.discard(original)
+	if !ok {
+		t.Fatal("move failed")
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	if _, err := os.Stat(filepath.Join(moved, "notes.txt")); err != nil {
+		t.Fatalf("restart removed unvalidated directory: %v", err)
+	}
+	ws.removeInBackground(moved)
+	ws.waitForDiscards()
+	if _, err := os.Stat(moved); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("approved removal did not finish: %v", err)
 	}
 }
