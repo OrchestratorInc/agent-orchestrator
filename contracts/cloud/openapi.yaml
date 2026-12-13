@@ -10120,7 +10120,11 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. Empty when none apply.
+            credits. pull-request-actions when the control plane reads a
+            session's pull request details and writes comments, thread
+            resolves, state changes and a chosen merge method as the person;
+            without it a client reads no details, offers none of those writes
+            and sends no merge method. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -13828,22 +13832,32 @@ components:
           minLength: 1
           maxLength: 256
     ChatInputResolveInput:
-      type: object
-      additionalProperties: false
-      required: [action]
       description: >-
         The answer to a chat.input_requested event, whose payload carries
         requestId, turnId, mode (form or url), message, and for a form the
-        requested JSON schema (schema), for a url the url to open. Its
-        chat.input_resolved event carries requestId, turnId and action.
-      properties:
-        action:
-          type: string
-          enum: [accept, decline, cancel]
-        content:
-          type: object
-          description: With accept on a form, the answers by the schema's property names.
-          additionalProperties: true
+        requested JSON schema (schema), for a url the url to open. Only accept
+        carries content (a form's answers; URL consent sends none). Its
+        chat.input_resolved event carries requestId, turnId, action and the
+        accepted content.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              const: accept
+            content:
+              type: object
+              description: The answers by the schema's property names.
+              additionalProperties: true
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              enum: [decline, cancel]
     ChatModel:
       type: object
       additionalProperties: false
@@ -19018,6 +19032,81 @@ components:
         createdAt:
           type: string
           format: date-time
+    ChatInputRequestedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The agent asked the person a question in its turn (see
+        resolveChatInput). The turn waits for the answer.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_requested
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, mode]
+          properties:
+            requestId:
+              type: string
+            turnId:
+              type: string
+            mode:
+              type: string
+              enum: [form, url]
+            message:
+              type: string
+            schema:
+              type: object
+              description: With mode form, the requested JSON schema.
+              additionalProperties: true
+            url:
+              type: string
+              description: With mode url, the https URL to open.
+        createdAt:
+          type: string
+          format: date-time
+    ChatInputResolvedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        A question was answered, declined or cancelled: by a person, or as
+        cancel by the worker once it stopped waiting.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_resolved
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, action]
+          properties:
+            requestId:
+              type: string
+            turnId:
+              type: string
+            action:
+              type: string
+              enum: [accept, decline, cancel]
+            content:
+              type: object
+              description: With accept on a form, the answers given.
+              additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
         - $ref: "#/components/schemas/UserMessageEvent"
@@ -19040,6 +19129,8 @@ components:
         - $ref: "#/components/schemas/AsideReplyEditedEvent"
         - $ref: "#/components/schemas/AsideReplyDeletedEvent"
         - $ref: "#/components/schemas/AsideDeletedEvent"
+        - $ref: "#/components/schemas/ChatInputRequestedEvent"
+        - $ref: "#/components/schemas/ChatInputResolvedEvent"
     ClientEventPage:
       type: object
       additionalProperties: false
