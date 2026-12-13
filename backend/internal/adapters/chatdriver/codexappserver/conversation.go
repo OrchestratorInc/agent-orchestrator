@@ -55,6 +55,9 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
+	shared          bool
+	workspace       string
+	shellEnv        map[string]string
 	threadID        string
 	historyParentID string
 	// launchIndexes are the launches read back from each parent thread after a
@@ -80,10 +83,11 @@ type conversation struct {
 	tierUnknown, planUnknown bool
 	fastTiers                map[string]string
 
-	mu            sync.Mutex
-	pending       map[string]*parkedRequest
-	pendingInputs map[string]*parkedInput
-	closed        bool
+	mu             sync.Mutex
+	pending        map[string]*parkedRequest
+	pendingInputs  map[string]*parkedInput
+	activeChildren map[string]bool
+	closed         bool
 	// backgroundStopping holds the terminals AO asked the app-server to
 	// terminate, so their completion reads as stopped, not failed.
 	backgroundStopping map[string]bool
@@ -258,6 +262,21 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
+		if c.shared && scope.ThreadID != "" && scope.ThreadID != c.threadID {
+			switch n.Method {
+			case codexproto.MethodTurnStarted:
+				c.mu.Lock()
+				if c.activeChildren == nil {
+					c.activeChildren = make(map[string]bool)
+				}
+				c.activeChildren[scope.ThreadID] = true
+				c.mu.Unlock()
+			case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
+				c.mu.Lock()
+				delete(c.activeChildren, scope.ThreadID)
+				c.mu.Unlock()
+			}
+		}
 		citations.observeNotification(n, c.threadID)
 		subagents.observe(n, c.threadID)
 		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.placed(scope.ThreadID) &&
@@ -482,7 +501,11 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 			ServiceTier string `json:"service_tier"`
 		} `json:"config"`
 	}
-	if err := c.conn.request(readCtx, "config/read", map[string]any{}, &resp); err != nil {
+	params := codexproto.ConfigReadParams{}
+	if c.workspace != "" {
+		params.Cwd = &c.workspace
+	}
+	if err := c.conn.request(readCtx, "config/read", params, &resp); err != nil {
 		return ""
 	}
 	return resp.Config.ServiceTier
@@ -1314,6 +1337,12 @@ func (c *conversation) Terminate() error {
 // CanHibernate reads Codex's live exec registry, since a settled turn can leave
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	c.mu.Unlock()
+	if busy {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	// Subset of Codex 0.160.1's experimental background-terminal response.
@@ -1334,7 +1363,14 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	return len(resp.Data) == 0 && (resp.NextCursor == nil || *resp.NextCursor == ""), nil
 }
 
-// Hibernate stops the app-server but leaves its native thread on disk for Resume.
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
+// The host unsubscribes this thread and exits after the last session leaves.
 func (c *conversation) Hibernate() error { return c.Terminate() }
 
 // approvalPayload is the subset of an approval request AO renders.

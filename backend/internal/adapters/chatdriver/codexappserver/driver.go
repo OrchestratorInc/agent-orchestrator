@@ -406,7 +406,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	conv, reconnected, err := d.connectSession(
-		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false,
+		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+		false, !cfg.Ephemeral && !cfg.ReadOnly && cfg.SkillSessionID == "",
 	)
 	if err != nil {
 		return nil, err
@@ -438,7 +439,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// thread/start has no top-level effort field either; carry the durable AO
 	// choice as a config override like thread/resume does, so a fresh thread
 	// does not silently fall back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := conv.threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {
@@ -506,7 +507,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	conv, reconnected, err := d.connectSession(
-		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, cfg.ReconnectOnly,
+		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+		cfg.ReconnectOnly, !cfg.ReadOnly && cfg.SkillSessionID == "",
 	)
 	if err != nil {
 		return nil, err
@@ -542,7 +544,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	// thread/resume has no top-level effort field. Codex exposes persistent
 	// reasoning effort as a config override, so carry the durable AO choice into
 	// the resumed thread instead of silently falling back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := conv.threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
 		params["config"] = config
 	}
 	// Developer instructions are launch context, not durable conversation
@@ -628,8 +630,11 @@ const aoToolTimeoutSec = 210
 // Codex gives an MCP tool call 60 s by default, under a computer-use
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
-func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
+func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
+	for key, value := range c.shellEnv {
+		config["shell_environment_policy.set."+key] = value
+	}
 	if effort != "" {
 		config["model_reasoning_effort"] = effort
 	}
@@ -694,7 +699,7 @@ func (d *Driver) connectSession(
 	env map[string]string,
 	prepareEnv func(context.Context) (map[string]string, error),
 	providerScopeID string,
-	reconnectOnly bool,
+	reconnectOnly, share bool,
 ) (*conversation, bool, error) {
 	// Injected driver tests intentionally retain the direct pipe launcher. The
 	// shipped driver uses spawnAppServer and therefore the persistent host.
@@ -725,13 +730,33 @@ func (d *Driver) connectSession(
 			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
+	share = share && sessionID != "" && env["AO_REVIEW_SESSION_ID"] == "" &&
+		env["AO_SIDE_CONVERSATION_ID"] == "" && len(codexagent.SkillRoots(dataDir, string(sessionID))) == 0
+	var shellEnv map[string]string
+	launchEnv := func(values map[string]string) []string {
+		merged := envSlice(values)
+		if !share {
+			return merged
+		}
+		var common []string
+		common, shellEnv = processenv.SplitSession(merged)
+		return common
+	}
+	launchArgs := func(values map[string]string) []string {
+		args := []string{bin}
+		if share {
+			args = append(args, "-c", "thread_unload_delay_secs=0")
+		}
+		return append(args, appServerArgs(values)...)
+	}
 	hostConfig := persistenthost.Config{
+		ShareCodex:    share,
 		SessionID:     string(sessionID),
 		ReconnectOnly: reconnectOnly,
 		DataDir:       dataDir,
 		Workdir:       workdir,
-		Env:           envSlice(env),
-		Argv:          append([]string{bin}, appServerArgs(env)...),
+		Env:           launchEnv(env),
+		Argv:          launchArgs(env),
 	}
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
@@ -740,7 +765,7 @@ func (d *Driver) connectSession(
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
 			return persistenthost.PreparedProvider{
-				Env: envSlice(preparedEnv), Argv: append([]string{bin}, appServerArgs(preparedEnv)...),
+				Env: launchEnv(preparedEnv), Argv: launchArgs(preparedEnv),
 			}, nil
 		}
 	}
@@ -773,6 +798,9 @@ func (d *Driver) connectSession(
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.workspace = workdir
+	conv.shellEnv = shellEnv
+	conv.shared = transport.SharedCodex
 	conv.backgroundObserved.SessionID = string(sessionID)
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
 	conv.backgroundObserved.Log = d.log
@@ -791,7 +819,12 @@ func (d *Driver) connectSession(
 		proc.reconnected = false
 		return conv, false, nil
 	}
-	if err := d.initialize(ctx, conv); err != nil {
+	if transport.SharedCodex {
+		_, err = initializeIfNeeded(ctx, conv.conn)
+	} else {
+		err = d.initialize(ctx, conv)
+	}
+	if err != nil {
 		_ = conv.Terminate()
 		return nil, false, err
 	}
@@ -1003,7 +1036,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
-	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
+	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1031,7 +1064,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	// Same overrides as thread/start and thread/resume: without the MCP servers
 	// a fresh fork has no AO tools until a restart resumes it.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	if config := conv.threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {

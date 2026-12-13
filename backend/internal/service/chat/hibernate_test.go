@@ -30,6 +30,7 @@ type hibernationConversation struct {
 	shutdownErr       error
 	hostShutdownErr   error
 	backgroundRunning bool
+	idleTimeout       time.Duration
 	backgroundErr     error
 	backgroundChecks  atomic.Int32
 	onBackgroundCheck func(context.Context)
@@ -65,6 +66,34 @@ func (s *hibernationSessionStore) LatestVisibleUserTurnSettled(ctx context.Conte
 		s.conversation.onEligibilityRead()
 	}
 	return settled, err
+}
+
+func (c *hibernationConversation) IdleTimeout() time.Duration { return c.idleTimeout }
+
+func TestProviderIdleTimeoutKeepsBusyChatAlive(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Activity.LastActivityAt = h.now().Add(-119 * time.Second)
+	if err = h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	conv.idleTimeout = 2 * time.Minute
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || stopped || conv.backgroundChecks.Load() != 0 {
+		t.Fatalf("early release: %v %v", stopped, err)
+	}
+	h.advance(time.Second)
+	conv.backgroundRunning = true
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || stopped || conv.backgroundChecks.Load() != 1 {
+		t.Fatalf("busy release: %v %v", stopped, err)
+	}
+	conv.backgroundRunning = false
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || !stopped {
+		t.Fatalf("idle release: %v %v", stopped, err)
+	}
 }
 
 func (c *hibernationConversation) CanHibernate(ctx context.Context) (bool, error) {
