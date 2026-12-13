@@ -114,9 +114,11 @@ export function useCloudConnectors() {
 		sending: on,
 		connectors: query.data?.connectors,
 		change,
-		/** After a local connector changed: main resends to every org this desktop sends to, after any upload in flight. */
+		/**
+		 * After a local connector changed: main resends to every org this desktop sends to (not only the active
+		 * one), after any upload in flight, and does nothing when it sends to none.
+		 */
 		resync: () => {
-			if (!on) return;
 			void aoBridge.cloud.resyncCloudConnectors()
 				.then(async (changed) => { if (changed) await queryClient.invalidateQueries({ queryKey }); })
 				.catch(() => undefined);
