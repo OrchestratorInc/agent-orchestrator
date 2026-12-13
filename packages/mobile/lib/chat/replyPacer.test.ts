@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	createReplyPacer,
 	firstShown,
-	graphemeEnd,
 	PACE_FIRST_PLAY_MAX,
 	PACE_MAX_BACKLOG,
 	receiveReplyText,
@@ -11,6 +10,7 @@ import {
 	stepReplyPacer,
 	type ReplyPacer,
 } from "./replyPacer";
+import { graphemeEnd } from "../../../shared/chat/grapheme";
 
 const FRAME_MS = 1000 / 60;
 const WORDS = "the agent reads each file and writes a short note about what changed and why it matters for the next step";
