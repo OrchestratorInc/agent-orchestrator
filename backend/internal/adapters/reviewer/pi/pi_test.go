@@ -243,6 +243,9 @@ func TestReviewCommandSeedsHostPiConfigWithoutMutatingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentDir := filepath.Join(spec.Env["HOME"], ".pi", "agent")
+	if spec.Env["PI_CODING_AGENT_DIR"] != agentDir {
+		t.Fatalf("child PI_CODING_AGENT_DIR = %q, want seeded %q", spec.Env["PI_CODING_AGENT_DIR"], agentDir)
+	}
 	for _, name := range []string{"auth.json", "models.json"} {
 		got, err := os.ReadFile(filepath.Join(agentDir, name))
 		if err != nil || string(got) != files[name] {
@@ -280,5 +283,26 @@ func TestReviewCommandWithoutHostPiConfigStillLaunches(t *testing.T) {
 	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
 	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReviewCommandExpandsTildeHostPiDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "~/custom-pi")
+	if err := os.MkdirAll(filepath.Join(home, "custom-pi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "custom-pi", "auth.json"), []byte(`{"a":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); err != nil {
+		t.Fatalf("tilde host dir not seeded: %v", err)
 	}
 }

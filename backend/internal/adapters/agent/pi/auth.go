@@ -63,6 +63,13 @@ func ConfigDir() (string, bool) { return piConfigDir() }
 
 func piConfigDir() (string, bool) {
 	if configDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); configDir != "" {
+		if configDir == "~" || strings.HasPrefix(configDir, "~/") || strings.HasPrefix(configDir, `~\`) {
+			home, err := os.UserHomeDir()
+			if err != nil || home == "" {
+				return "", false
+			}
+			configDir = filepath.Join(home, configDir[1:])
+		}
 		return configDir, true
 	}
 	home, err := os.UserHomeDir()

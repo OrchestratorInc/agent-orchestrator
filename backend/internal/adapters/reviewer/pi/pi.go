@@ -138,6 +138,9 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		argv = append(argv, inv.Prompt)
 	}
 	envVars := reviewEnv.TUIEnvironment()
+	// Pi prefers PI_CODING_AGENT_DIR over HOME; point the child at the seeded
+	// copy so an inherited host override cannot bypass reviewer isolation.
+	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
 	envVars["AO_PI_REVIEW_WORKSPACE"] = inv.WorkspacePath
 	envVars["AO_PI_REVIEW_PROMPT_ROOT"] = inv.TaskPromptRoot
 	envVars["AO_PI_REVIEW_SESSION"] = string(inv.WorkerSessionID)
