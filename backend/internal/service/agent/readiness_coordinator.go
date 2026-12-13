@@ -82,7 +82,9 @@ type readinessEntry struct {
 	checking        readinessInvalidation
 	installVersion  uint64
 	authVersion     uint64
+	authEnvironment string
 	authConfig      string
+	configVerified  bool
 	authStore       string
 	storeVerified   bool
 	preparingAuth   bool
@@ -400,11 +402,12 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
 	}
-	var config, store string
+	var environment, config, store string
 	for trackAuth {
 		version, generation, previous := entry.authVersion, entry.retryGeneration, entry.authStore
 		c.mu.Unlock()
-		config, store = opencodev2.AuthConfigFingerprint(ctx), c.storeFingerprint(ctx)
+		environment, config = opencodev2.AuthConfigFingerprint(ctx)
+		store = c.storeFingerprint(ctx)
 		if err := ctx.Err(); err != nil {
 			return domain.AgentReadinessSnapshot{}, err
 		}
@@ -413,16 +416,19 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 			break
 		}
 	}
-	storeChanged := trackAuth && !entry.preparingAuth && entry.recordAuthStore(store)
-	if trackAuth && (entry.authConfig != config || storeChanged) {
-		entry.authConfig = config
-		if entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil {
+	if trackAuth {
+		envChanged := recordAuthFingerprint(&entry.authEnvironment, environment)
+		configChanged := recordAuthFingerprint(&entry.authConfig, config)
+		storeChanged := !entry.preparingAuth && recordAuthFingerprint(&entry.authStore, store)
+		if (envChanged || configChanged || storeChanged) &&
+			(entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil) {
 			entry.invalidate(readinessInvalidateAuthentication)
 		}
 	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
 	auth := entry.snapshot.Authentication
-	if passive && config != "" && store != "" && entry.storeVerified && entry.invalidated == 0 && auth.CheckedAt != nil &&
+	if passive && config != "" && store != "" && entry.configVerified && entry.storeVerified &&
+		entry.invalidated == 0 && auth.CheckedAt != nil &&
 		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
 		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
 		needed &^= readinessInvalidateAuthentication
@@ -502,6 +508,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	}
 	c.calls[key] = call
 	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
+		entry.configVerified = config != ""
 		entry.storeVerified = store != ""
 	}
 	entry.checking = needed
@@ -610,7 +617,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if openCodeV2 {
 				entry.invalidated |= readinessInvalidateAuthentication
 			}
-			if !openCodeV2 || (entry.authConfig != "" && entry.storeVerified) {
+			if !openCodeV2 || (entry.configVerified && entry.storeVerified) {
 				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 			} else {
 				entry.snapshot.Authentication = auth
@@ -787,7 +794,7 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 			c.mu.Lock()
 			if entry.authVersion == version {
 				entry.storeVerified = store != ""
-				if entry.recordAuthStore(store) {
+				if recordAuthFingerprint(&entry.authStore, store) {
 					entry.snapshot.Authentication = uncheckedAuthentication()
 				}
 			}
@@ -848,12 +855,12 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	entry.invalidate(invalidation)
 }
 
-func (entry *readinessEntry) recordAuthStore(store string) bool {
-	if store == "" {
+func recordAuthFingerprint(previous *string, sample string) bool {
+	if sample == "" {
 		return false
 	}
-	changed := entry.authStore != "" && entry.authStore != store
-	entry.authStore = store
+	changed := *previous != "" && *previous != sample
+	*previous = sample
 	return changed
 }
 

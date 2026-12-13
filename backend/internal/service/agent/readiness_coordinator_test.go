@@ -1701,6 +1701,27 @@ esac
 	}
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	blockConfig := func() {
+		t.Helper()
+		if err := os.Rename(config, replacement); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restoreConfig := func() {
+		t.Helper()
+		if err := os.Remove(config); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blockConfig()
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	restoreConfig()
 	write(response, connected)
 	message()
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
@@ -1746,6 +1767,18 @@ esac
 	now = now.Add(5 * time.Minute)
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(19, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	blockConfig()
+	write(response, connected)
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(20, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	restoreConfig()
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(20, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	write(response, "[]")
+	now = now.Add(5 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(21, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
 }
 
 func TestOpenCodeV2AuthRetriesStop(t *testing.T) {

@@ -420,13 +420,14 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 	return info, ok, nil
 }
 
-// AuthConfigFingerprint tracks the environment and local config without starting OpenCode.
-func AuthConfigFingerprint(ctx context.Context) string {
+// AuthConfigFingerprint keeps environment changes visible when a config file cannot be read.
+func AuthConfigFingerprint(ctx context.Context) (environment, files string) {
+	environment = authFingerprint(ctx, os.Environ(), nil, 0)
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if config == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {
-			return ""
+			return environment, ""
 		}
 		config = filepath.Join(user, ".config")
 	}
@@ -438,7 +439,7 @@ func AuthConfigFingerprint(ctx context.Context) string {
 			}
 		}
 	}
-	return authFingerprint(ctx, os.Environ(), paths, 1<<20)
+	return environment, authFingerprint(ctx, nil, paths, 1<<20)
 }
 
 // AuthStoreFingerprint tracks login metadata without reading tokens or hashing session writes.
