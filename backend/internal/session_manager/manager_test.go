@@ -6784,7 +6784,7 @@ func TestRefreshDefaultBranchesUsesOneOverallFetchBudget(t *testing.T) {
 	}
 
 	started := time.Now()
-	baseRefs := m.refreshDefaultBranchesBestEffort(context.Background(), project)
+	baseRefs := m.refreshDefaultBranchesBestEffort(context.Background(), project, false)
 	elapsed := time.Since(started)
 
 	if elapsed > 250*time.Millisecond {
@@ -6870,7 +6870,7 @@ func TestRefreshDefaultBranchesSharesOneBudgetAcrossResolution(t *testing.T) {
 	}
 
 	started := time.Now()
-	baseRefs := m.refreshDefaultBranchesBestEffort(context.Background(), project)
+	baseRefs := m.refreshDefaultBranchesBestEffort(context.Background(), project, false)
 	elapsed := time.Since(started)
 
 	// Separate budgets would each get their own deadline, one after another.
@@ -6946,6 +6946,69 @@ func TestSpawn_FreshBaseIsRefreshedInBackground(t *testing.T) {
 	}
 }
 
+func TestSpawn_FreshConfiguredDefaultsDoNotWaitForFetch(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		kind         domain.ProjectKind
+		rootDefault  string
+		childDefault string
+	}{
+		{name: "single repository", kind: domain.ProjectKindSingleRepo, rootDefault: "main"},
+		{name: "workspace child", kind: domain.ProjectKindWorkspace, rootDefault: "main", childDefault: "release/2026"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _, ws := newManager()
+			config := testRoleAgents()
+			config.DefaultBranch = tc.rootDefault
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: tc.kind, Config: config}
+			targets := []struct{ path, baseRef string }{{"/repo/mer", "refs/remotes/origin/" + tc.rootDefault}}
+			if tc.childDefault != "" {
+				st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{
+					Name: "api", RelativePath: "api", DefaultBranch: tc.childDefault,
+				}}
+				targets = append(targets, struct{ path, baseRef string }{
+					filepath.Join("/repo/mer", "api"), "refs/remotes/origin/" + tc.childDefault,
+				})
+				m.recordDefaultBranchFetch("/repo/mer", targets[0].baseRef)
+			}
+			for _, target := range targets {
+				m.recordDefaultBranchFresh(target.path, target.baseRef)
+			}
+
+			release := make(chan struct{})
+			ws.fetchFunc = func(context.Context, string, ports.WorkspaceDefaultBranch) error {
+				<-release
+				return nil
+			}
+			started := time.Now()
+			done := make(chan error, 1)
+			go func() {
+				_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					close(release)
+					t.Fatal(err)
+				}
+				t.Logf("spawn returned in %s while the refresh fetch was held", time.Since(started))
+			case <-time.After(2 * time.Second):
+				close(release)
+				<-done
+				t.Fatalf("spawn waited for the fresh configured default fetch (%s)", time.Since(started))
+			}
+			close(release)
+			if err := m.WaitBackgroundWorkers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := len(ws.fetches), 1; got != want {
+				t.Fatalf("fetches = %d, want %d background refresh", got, want)
+			}
+		})
+	}
+}
+
 func TestSpawn_SlashDefaultBranchWithoutKnownRemoteFetchesFromOrigin(t *testing.T) {
 	m, st, _, ws := newManager()
 	cfg := testRoleAgents()
@@ -6982,12 +7045,15 @@ func TestSpawn_DefaultBranchFetchFailureDoesNotBlockWorkerSpawn(t *testing.T) {
 
 func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		defaultBranch string
-		advanceClock  time.Duration
+		name             string
+		defaultBranch    string
+		spawnBaseBranch  string
+		advanceClock     time.Duration
+		wantLatestRemote bool
 	}{
-		{name: "explicit base branch", defaultBranch: "main"},
-		{name: "automatic default branch past fresh window", defaultBranch: "", advanceClock: defaultBranchFreshWindow + time.Second},
+		{name: "explicit per-spawn base override", defaultBranch: "develop", spawnBaseBranch: "main", wantLatestRemote: true},
+		{name: "saved project default inside fresh window", defaultBranch: "main"},
+		{name: "automatic default past fresh window", advanceClock: defaultBranchFreshWindow + time.Second, wantLatestRemote: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -7035,7 +7101,8 @@ func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 			now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 			m.clock = func() time.Time { return now }
 
-			first, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			spawnCfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, BaseBranch: tc.spawnBaseBranch}
+			first, _, _, err := m.Spawn(ctx, spawnCfg)
 			if err != nil {
 				t.Fatalf("first spawn: %v", err)
 			}
@@ -7062,12 +7129,16 @@ func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 			}
 
 			now = now.Add(tc.advanceClock)
-			second, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			second, _, _, err := m.Spawn(ctx, spawnCfg)
 			if err != nil {
 				t.Fatalf("second spawn: %v", err)
 			}
-			if got := strings.TrimSpace(runManagerGit(t, second.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != c2 {
-				t.Fatalf("second worktree HEAD = %s, want latest remote %s (stale was %s)", got, c2, c1)
+			want := c1
+			if tc.wantLatestRemote {
+				want = c2
+			}
+			if got := strings.TrimSpace(runManagerGit(t, second.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != want {
+				t.Fatalf("second worktree HEAD = %s, want %s (latest remote %s, stale %s)", got, want, c2, c1)
 			}
 		})
 	}
