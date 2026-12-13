@@ -141,7 +141,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// which repair never writes.
 	// conversation_turn_settings_cdc_update fires only on updates OF the turn
 	// settings columns and config_options_revision, none of which repair writes.
-	const reviewed = "f0d53a9807d4fe6c665cefacf9537e3475ba71ac54330d339b44c3493459c7f4"
+	const reviewed = "6e71a8adca4da68eb88c3b125f1993497c6a99605818c7ad9498cae36dd69a91"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

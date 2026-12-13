@@ -97,6 +97,12 @@ func TestPRSummaryChangesEmitSessionNamedEvents(t *testing.T) {
 	want("a push that leaves CI as it was", func() {
 		pr.HeadSHA, pr.Additions, pr.Deletions, pr.ChangedFiles = "head-2", 9, 2, 3
 	})
+	want("a comment moves to another file after the push", func() {
+		threads[0].Path, comments[0].File = "renamed.go", "renamed.go"
+	})
+	want("a comment moves to another line after the push", func() {
+		threads[0].Line, comments[0].Line = 8, 8
+	})
 	want("a new diff size on the same head", func() { pr.Additions, pr.Deletions, pr.ChangedFiles = 14, 2, 4 })
 	want("a retargeted base", func() { pr.TargetBranch = "release" })
 	want("a renamed head branch", func() { pr.SourceBranch = "feat-2" })
