@@ -34,6 +34,7 @@ import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
+import { useWorkerSearch, WorkerSearchBar } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -194,16 +195,18 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
-	// The header's filter is the projects alone; machines are the chip row's. One
-	// project leaves nothing for it to narrow the board to.
-	const filterable = allProjects.length > 1;
-	const filterMenu = useMemo(() => filterable ? workerFilterMenu({
+	// The header's filter holds Search and the projects; machines are the chip
+	// row's. With one project, Search is all it holds.
+	const search = useWorkerSearch();
+	const startSearch = search.start;
+	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
+		onSearch: startSearch,
 		badgeColor: t.accent,
-	}) : null, [filterable, allProjects, t.accent, workerEnvironmentId, workerProjectId]);
+	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (
@@ -387,6 +390,7 @@ export default function FleetScreen() {
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				query={search.query}
 				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
@@ -441,6 +445,8 @@ export default function FleetScreen() {
 								</View>
 							}
 						/>
+					) : search.query.trim() ? (
+						<EmptyState icon="search" title="No workers found" message={`No workers match “${search.query.trim()}”.`} />
 					) : emptyView === "project" ? (
 						<EmptyState
 							icon="folder"
@@ -475,7 +481,10 @@ export default function FleetScreen() {
 				// New task is the round button beside the tab bar (see
 				// app/(tabs)/_layout), which starts it on this page's filters through
 				// `setNewTaskHandler`; the header keeps settings and alerts.
-				<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
+				<>
+					<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
+					<WorkerSearchBar search={search} />
+				</>
 			)}
 		</View>
 	);

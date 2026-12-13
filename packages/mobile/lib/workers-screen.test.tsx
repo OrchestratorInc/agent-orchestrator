@@ -158,8 +158,9 @@ function chooseMachine(name: string) {
 	if (!id) throw new Error(`No "${name}" chip`);
 	act(() => strip.props.onSelectEnvironment(id));
 }
+/** The menu's project choices, without its Search action. */
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
-	return menu.findAllByType("StackToolbarMenuAction" as never);
+	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
 }
 function choose(menu: ReactTestInstance, label: string) {
 	const action = choices(menu).find((node) => node.props.children === label);
@@ -324,13 +325,31 @@ describe("Workers filter menu", () => {
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	// Machines are filtered by the chips alone; with one project there is
-	// nothing left for the filter to narrow.
-	it("leaves the filter out with one project, however many machines", () => {
+	// Machines are filtered by the chips alone; with one project the filter
+	// holds Search alone.
+	it("holds Search alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).filter((node) => node.props.title)).toHaveLength(0);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
+	});
+
+	// Search from the filter puts the header's search on the page; what is typed
+	// filters the board, and cancelling takes the search and its query away.
+	it("opens the header search from the filter and filters the board by it", () => {
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		const searchBar = () => renderer.root.findAllByType("StackSearchBar" as never);
+		expect(searchBar()).toHaveLength(0);
+		const search = filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
+		act(() => search.props.onPress());
+		expect(searchBar()).toHaveLength(1);
+		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
+		act(() => searchBar()[0].props.onCancelButtonPress());
+		expect(searchBar()).toHaveLength(0);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
 	// A project filter can put every row on one machine while All machines stays
