@@ -20250,6 +20250,60 @@ paths:
       summary: Read a subagent's result
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/task:
+    get:
+      operationId: getTaskStatus
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'A turn id, first (a worker''s task), or latest (default): the
+          newest turn that is not a worker report delivery.'
+        in: query
+        name: turn
+        schema:
+          description: 'A turn id, first (a worker''s task), or latest (default):
+            the newest turn that is not a worker report delivery.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskStatusResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+      summary: Read whether a Chat session's task, its workers and their reports are
+        done
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/transfer:
     get:
       operationId: getSessionTransferState
@@ -38676,6 +38730,47 @@ components:
       required:
       - ready
       - requirements
+      type: object
+    TaskStatusResponse:
+      properties:
+        fix:
+          type: string
+        harness:
+          type: string
+        phase:
+          type: string
+        reason:
+          type: string
+        reply:
+          description: The orchestrator's final reply, when done.
+          type: string
+        sessionIds:
+          description: The session and the workers the task started.
+          items:
+            type: string
+          type: array
+        status:
+          enum:
+          - starting
+          - queued
+          - running
+          - needs_input
+          - failed
+          - done
+          type: string
+        taskId:
+          description: session:turn; pass it to ao task wait.
+          type: string
+        turnId:
+          type: string
+        url:
+          type: string
+      required:
+      - status
+      - taskId
+      - sessionIds
+      - reason
+      - fix
       type: object
     TelemetryIdentityResponse:
       properties:

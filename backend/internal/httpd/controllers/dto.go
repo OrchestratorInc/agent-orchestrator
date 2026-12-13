@@ -6376,3 +6376,22 @@ func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
 	n.MutedKinds = wire.MutedKinds
 	return nil
 }
+
+// TaskStatusQuery selects the task's turn.
+type TaskStatusQuery struct {
+	Turn string `query:"turn,omitempty" description:"A turn id, first (a worker's task), or latest (default): the newest turn that is not a worker report delivery."`
+}
+
+// TaskStatusResponse is one reading of a task by the `ao task wait --until done` rule.
+type TaskStatusResponse struct {
+	Status     string   `json:"status" enum:"starting,queued,running,needs_input,failed,done"`
+	TaskID     string   `json:"taskId" description:"session:turn; pass it to ao task wait."`
+	SessionIDs []string `json:"sessionIds" description:"The session and the workers the task started."`
+	Reason     string   `json:"reason"`
+	Fix        string   `json:"fix"`
+	Reply      string   `json:"reply,omitempty" description:"The orchestrator's final reply, when done."`
+	URL        string   `json:"url,omitempty"`
+	Phase      string   `json:"phase,omitempty"`
+	TurnID     string   `json:"turnId,omitempty"`
+	Harness    string   `json:"harness,omitempty"`
+}
