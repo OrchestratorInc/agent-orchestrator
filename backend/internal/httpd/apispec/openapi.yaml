@@ -1567,6 +1567,12 @@ paths:
             a project identifier, is ignored: model catalogs are cached per device,
             not per project.'
           type: string
+      - description: With catalogOnly, return only the models pickers offer.
+        in: query
+        name: runnableOnly
+        schema:
+          description: With catalogOnly, return only the models pickers offer.
+          type: boolean
       responses:
         "200":
           content:
