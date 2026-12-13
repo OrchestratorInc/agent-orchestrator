@@ -18,6 +18,7 @@ vi.mock("../lib/api-client", () => ({
 import {
 	agentReadinessQueryOptions,
 	agentReadinessQueryKey,
+	cacheAgentReadiness,
 	loadProjectAgentDefaults,
 	mergeAgentReadiness,
 	useAgentReadinessQuery,
@@ -121,6 +122,24 @@ describe("agent readiness query", () => {
 });
 
 describe("project agent defaults", () => {
+	it("checks the full host snapshot when a launch populated only one agent", async () => {
+		const client = new QueryClient();
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		const snapshot = Promise.withResolvers<{ data: unknown }>();
+		getMock.mockReturnValueOnce(snapshot.promise);
+		renderHook(() => useAgentReadinessQuery(), { wrapper: wrapper(client) });
+		cacheAgentReadiness(client, { agents: [openCode] });
+		postMock.mockResolvedValueOnce({ data: { agents: [openCode, agentReadiness("codex")] } });
+
+		const defaults = loadProjectAgentDefaults(client);
+		snapshot.resolve({ data: { agents: [openCode, agentReadiness("codex", "Codex", { authentication: "unknown" })] } });
+		await expect(defaults).resolves.toMatchObject({ workerAgent: "codex", orchestratorAgent: "codex" });
+		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2", "codex"], purpose: "display" },
+		});
+	});
+
 	it("checks unconfirmed agents before assigning both project roles", async () => {
 		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
 		const aider = agentReadiness("aider", "Aider", { authentication: "configured" });
