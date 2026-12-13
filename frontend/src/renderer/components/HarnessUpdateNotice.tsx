@@ -47,7 +47,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const startHarnessUpdate = useStartHarnessUpdate();
 	const observedJobs = useRef(new Set<string>());
 	const [dismissed, setDismissed] = useState(readDismissals);
-	// This computer's updates and AO Cloud's sit in separate cards, each its own stack.
 	const [expanded, setExpanded] = useState(false);
 	const [cloudExpanded, setCloudExpanded] = useState(false);
 	// Updates started from a notice run right here; the notice shows progress
@@ -81,7 +80,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const [cloudStarting, setCloudStarting] = useState<ReadonlySet<AgentId>>(new Set());
 	const cloudStartingRef = useRef(new Set<AgentId>());
 	const [cloudErrors, setCloudErrors] = useState<Partial<Record<AgentId, string>>>({});
-	// AO Cloud releases saved from here, by the version new Cloud sessions now run.
 	const [cloudUpdated, setCloudUpdated] = useState<ReadonlyMap<AgentId, string>>(new Map());
 	// The cloud update each failed attempt acted on, so its failure stays shown.
 	const failedCloudUpdates = useRef(new Map<AgentId, CloudHarnessDetails>());
@@ -231,7 +229,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const key = harnessUpdateNoticeKey(agentId, details.latestVersion, CLOUD_HARNESS_HOST);
 		return dismissed.has(key) ? undefined : { details, key };
 	};
-	// Most-used harnesses first, in both groups.
 	const byUsage = (left: AgentId, right: AgentId) => {
 		const a = readinessById.get(left);
 		const b = readinessById.get(right);
@@ -372,7 +369,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			</div> : null}
 		</SwipeCard>;
 	};
-	// AO Cloud's release, as its own card: a Cloud mark on the harness, its own Update.
 	const openCloudHarness = (agentId: AgentId) => openSettings("harness", { focusAgentId: agentId, harnessView: "cloud", preserveProject: true });
 	const cloudItem = ({ agentId, details, key }: (typeof cloudUpdates)[number], variant: "card" | "row") => {
 		const busy = cloudStarting.has(agentId);
@@ -389,7 +385,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				: details.actionable ? <Button size="sm" className="min-w-20" onClick={() => void startCloudUpdate(agentId, details)}>{t(error ? "settings.harness.retryUpdate" : "settings.harness.update")}</Button>
 				: <Button size="sm" variant="secondary" onClick={() => openCloudHarness(agentId)}>{t("settings.harness.viewDetails")}</Button>}
 			</div>
-			{/* The Cloud view's Installation card shows the failure's details. */}
 			{error && !busy ? <div className="mt-2 flex flex-col items-start gap-1.5">
 				<p role="alert" className="line-clamp-3 break-words text-caption text-error">{error}</p>
 				{details.actionable ? <Button type="button" size="sm" variant="secondary" onClick={() => openCloudHarness(agentId)}>{t("settings.harness.viewDetails")}</Button> : null}
@@ -456,7 +451,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	</NoticeFrame>, document.body);
 });
 
-/** A small Cloud mark on a harness's icon: the update is AO Cloud's, not this computer's. */
 function CloudBadge() {
 	return <span className="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-settings-menu text-foreground">
 		<Cloud className="size-icon-glyph" aria-hidden="true" />
@@ -470,9 +464,7 @@ function CloudAgentMark({ agentId }: { agentId: AgentId }) {
 	</span>;
 }
 
-/** An update stack's rows. Mounted while closed, so opening only animates:
- * building every row on the click would stall the first frames. The open list
- * scrolls, its lower edge fading while more rows sit below. */
+// Mounted while closed, so opening only animates instead of building every row on the click.
 function UpdateStackRows({ id, expanded, children }: { id: string; expanded: boolean; children: ReactNode }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [overflows, setOverflows] = useState(false);

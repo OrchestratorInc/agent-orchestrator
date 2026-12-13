@@ -98,7 +98,6 @@ describe("AO Cloud in the startup update notice", () => {
 		] });
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		// This computer's one update keeps its own card; Cloud's two share a stack.
 		expect(within(notice).getByRole("article", { name: "Claude Code" })).toBeInTheDocument();
 		const stack = within(notice).getByRole("group", { name: "2 Cloud agent updates" });
 		await userEvent.click(within(stack).getByRole("button", { name: "Update all" }));

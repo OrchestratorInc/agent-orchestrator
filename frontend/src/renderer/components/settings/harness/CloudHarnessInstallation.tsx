@@ -10,28 +10,17 @@ import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot } from "./harness-ui";
 
-/** AO Cloud's side of one harness, as the Cloud view shows it. */
 export interface HarnessCloudState {
-	/** Undefined while loading, or when the control plane could not say. */
 	details?: CloudHarnessDetails;
 	loading: boolean;
-	/** An update or a return to the AO-tested release is being saved. */
 	pending: boolean;
-	/** Why the last update or return failed to save. */
 	error?: string;
 }
 
-/** Whether AO Cloud's side of a harness reads as a problem the caller can act on. */
 export function cloudNeedsAttention(cloud?: HarnessCloudState): boolean {
 	return Boolean(cloud?.details?.editable && (cloud.details.failed || cloud.error));
 }
 
-/**
- * The Cloud view's Installation card for a harness whose release AO Cloud
- * manages: the release new Cloud sessions run, with its own Update for someone
- * who may change it. The AO-tested release, the Chat adapter, a failure's
- * output and the way back to the AO-tested release open beneath it on demand.
- */
 export function CloudHarnessInstallation({ state, onUpdate, onReset }: {
 	state: HarnessCloudState;
 	onUpdate: () => void;

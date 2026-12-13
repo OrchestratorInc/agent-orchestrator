@@ -37,7 +37,6 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	onInstall: (methodId: string) => void;
 	onSelectMethod: (methodId: string) => void;
 	onCopyCommand: (command: string) => void;
-	/** Updates this host's install. AO Cloud's release is updated from the Cloud view. */
 	onUpdate: () => void;
 	onLogin: () => void;
 	onLogout: () => void;

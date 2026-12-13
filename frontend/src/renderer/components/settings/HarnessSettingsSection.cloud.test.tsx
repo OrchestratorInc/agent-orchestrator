@@ -112,7 +112,6 @@ async function openHarness(agentId: string): Promise<HTMLElement> {
 	});
 }
 
-/** The Cloud view's Installation card, the one place AO Cloud's release is shown. */
 function cloudInstallation(page: HTMLElement): HTMLElement {
 	const cards = page.querySelectorAll<HTMLElement>("[data-cloud-harness-installation]");
 	expect(cards).toHaveLength(1);
@@ -139,7 +138,6 @@ describe("AO Cloud on the Local view", () => {
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] });
 		renderSection();
 		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
-		// The list's mark is this computer's update, not Cloud's.
 		expect(await within(listRow).findByRole("img", { name: "v0.167.0 available" })).toBeInTheDocument();
 
 		const page = await openHarness("codex");

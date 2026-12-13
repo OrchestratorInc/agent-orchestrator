@@ -53,8 +53,6 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 }) {
 	const { t } = useTranslation();
 	const versions = useCloudHarnessVersions();
-	// Updating AO Cloud's release only saves the one new Cloud sessions run, so
-	// it is quick; each harness tracks its own save and failure.
 	const [cloudPending, setCloudPending] = useState<ReadonlySet<AgentId>>(new Set());
 	const cloudPendingRef = useRef(new Set<AgentId>());
 	const [cloudErrors, setCloudErrors] = useState<Partial<Record<AgentId, string>>>({});
@@ -171,7 +169,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		return undefined;
 	};
 	// Laid out like the local Account tab: the version in its own Installation
-	// card, with AO Cloud's Update, then the account.
+	// card, then the account.
 	const selectedCloud = selected && selectedVersioned ? cloudState(selected) ?? { loading: versions.isPending, pending: false } : undefined;
 	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
 		{selectedCloud ? <CloudHarnessInstallation state={selectedCloud}
@@ -230,7 +228,6 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 							{/* Harnesses with no Cloud login or endpoint stay in place but recede, like uninstalled local ones. */}
 							<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !connected && "opacity-45 grayscale")} decorative provider={agentId} />
 							<span className={cn("min-w-0 flex-1 truncate text-sm", connected || current ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
-							{/* One status slot, as on the local list: saving, then an update, then a failure. */}
 							{cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{t("settings.harness.updating")}</span></span>
 								: latest ? <CircleArrowUp className="size-icon-md shrink-0 text-settings-muted" aria-label={t("settings.harness.versionAvailable", { version: versionLabel(latest) })} role="img" />
 								: cloudNeedsAttention(cloudSide) ? <HarnessStatusDot tone="error" /> : null}
