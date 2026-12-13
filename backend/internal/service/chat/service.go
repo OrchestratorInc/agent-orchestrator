@@ -3486,7 +3486,7 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 		return domain.ConversationSettings{}, err
 	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.
-	if settings != previous && !storedSettingsChanged(previous, settings) {
+	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
 	}
 	if owner.Kind == domain.ConversationOwnerSession {
