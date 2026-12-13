@@ -10,7 +10,7 @@ import { canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from ".
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
-import type { WorkspaceSession } from "../../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import { noDragStyle } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -30,7 +30,8 @@ export function ContinueInCloudButton({ session }: { session: WorkspaceSession }
 	const project = useQuery({
 		// Shares the project details cache the rest of the app reads.
 		queryKey: ["project", session.workspaceId],
-		enabled: movable,
+		// Standalone chats have no daemon project row to read.
+		enabled: movable && session.workspaceId !== STANDALONE_WORKSPACE_ID,
 		staleTime: 30_000,
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
