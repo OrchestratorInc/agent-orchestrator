@@ -6,7 +6,7 @@ import { permissionChoices as chatPermissionChoices } from "./chat/useChatPermis
 import { agentName, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
 import type { PermissionChoice } from "./permission-picker";
 import type { SpawnComposerControlsProps } from "./spawn-composer-controls.types";
-import { listedModels } from "./spawnModel";
+import { listedModels, MENU_MODEL_LIMIT } from "./spawnModel";
 import { useEffortSliderSwitch } from "./useEffortSlider";
 
 /** A new task has no provider settings to list under the wheels. */
@@ -26,7 +26,7 @@ export function spawnWheelAgents(
 		return {
 			id: agent.id,
 			label: agentName(agent.id, agent.label),
-			catalogTotal: list && list.total > listedModels(list) ? list.total : undefined,
+			catalogTotal: list && (list.total > listedModels(list) || list.total > MENU_MODEL_LIMIT || list.allowCustom) ? list.total : undefined,
 			models: [
 				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true, modelId: list?.defaultId },
 				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),

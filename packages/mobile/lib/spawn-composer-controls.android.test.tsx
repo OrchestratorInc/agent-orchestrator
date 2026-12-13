@@ -464,7 +464,7 @@ describe("Android spawn model picker (experimental)", () => {
 	// model picks the agent and the model at once.
 	it("opens the chat's model wheels from the capsule, and picks an agent and its model from them", async () => {
 		fixtures.modelPicker = true;
-		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, opencode: { models: [{ id: "grok", label: "Grok Code" }], total: 1 }, aider: { models: [], total: 0 } } });
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, opencode: { models: [{ id: "grok", label: "Grok Code" }], total: 1, allowCustom: true }, aider: { models: [], total: 0 } } });
 		const root = await render(props);
 		const wheels = () => root.findByType("ModelWheelHost" as never);
 		expect(wheels().props.slider.isOpen()).toBe(false);
@@ -476,6 +476,7 @@ describe("Android spawn model picker (experimental)", () => {
 			["aider", [["__auto__", "Default model", true]]],
 		]);
 		expect(wheels().props).toMatchObject({ chosenAgent: "codex", chosenModel: "__auto__", settings: [] });
+		expect(wheels().props.agents.map((agent: { catalogTotal?: number }) => agent.catalogTotal)).toEqual([undefined, 1, undefined]);
 		await act(async () => wheels().props.choose("opencode", "grok"));
 		expect(props.onSelectAgentModel).toHaveBeenCalledWith("opencode", "grok");
 		// The pair already in force changes nothing.

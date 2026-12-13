@@ -609,10 +609,14 @@ function SpawnPage() {
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
 	const modelPickerOn = useExperiment("modelPicker");
+	const harnessTakesCustom = modelCatalog?.agentId === harness && (modelCatalog.selectionMode === "text" || modelCatalog.allowCustom);
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
-		menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", modelPickerOn ? Number.POSITIVE_INFINITY : MENU_MODEL_LIMIT, agent.id),
-	])), [agentModelLists, agents, currentModels, harness, modelPickerOn, modelSelection]);
+		{
+			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", modelPickerOn ? Number.POSITIVE_INFINITY : MENU_MODEL_LIMIT, agent.id),
+			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
+		},
+	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelPickerOn, modelSelection]);
 	const hostNotices = selectedHostId === null && hostSelectionInitialized.current
 		? [routeHostId ? "That machine is not connected." : "No connected machines are available."]
 		: [];
