@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as agentAuth from "../../hooks/useAgentAuth";
 import * as readiness from "../../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
+import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { FirstRunOnboarding } from "./FirstRunOnboarding";
@@ -223,6 +224,45 @@ describe("FirstRunOnboarding flow", () => {
 		fireEvent.click(check);
 		await waitFor(() => expect(next).toBeEnabled());
 		expect(probe).toHaveBeenCalledWith("opencode-v2");
+	});
+
+	it("updates the Defaults picker on focus after skipping Tools", async ({ onTestFinished }) => {
+		mocks.ghReady = true;
+		window.localStorage.setItem("ao.projectDefaults", JSON.stringify({ workerAgent: "opencode-v2" }));
+		const client = queryClient();
+		const codex = agentReadiness("codex", "Codex");
+		const openCode = (signedIn: boolean) => agentReadiness("opencode-v2", "OpenCode 2", { authentication: signedIn ? "authorized" : "unknown" });
+		client.setQueryData(readiness.agentReadinessQueryKey, { agents: [codex, openCode(false)] });
+		const actual = await vi.importActual<typeof readiness>("../../hooks/useAgentReadinessQuery");
+		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockImplementation(actual.useAgentReadinessQuery);
+		const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		const ensure = vi.spyOn(apiClient, "POST")
+			.mockResolvedValueOnce({ data: { agents: [openCode(true)] } } as never)
+			.mockResolvedValueOnce({ data: { agents: [openCode(false)] } } as never);
+		onTestFinished(() => {
+			query.mockRestore();
+			focus.mockRestore();
+			ensure.mockRestore();
+		});
+		const view = renderOnboarding(client);
+		expect(await pageTitle()).toHaveTextContent("Make Orchestrator yours");
+		const picker = screen.getByRole("combobox");
+		expect(picker).toHaveTextContent("Codex");
+		focus.mockReturnValue(true);
+		fireEvent.focus(window);
+		fireEvent.focus(window);
+		await waitFor(() => expect(picker).toHaveTextContent("OpenCode 2"));
+		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2"], purpose: "display" },
+		});
+		focus.mockReturnValue(false);
+		fireEvent.blur(window);
+		focus.mockReturnValue(true);
+		fireEvent.focus(window);
+		await waitFor(() => expect(picker).toHaveTextContent("Codex"));
+		view.unmount();
+		fireEvent.focus(window);
+		expect(ensure).toHaveBeenCalledTimes(2);
 	});
 
 	it("passes over Tools when everything is ready, and offers no Back to it", async () => {
