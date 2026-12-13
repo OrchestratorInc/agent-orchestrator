@@ -131,14 +131,14 @@ export function useCloudConnectors() {
 		 * one), after any upload in flight, and does nothing when it sends to none.
 		 */
 		resync: () => {
+			const refresh = () => Promise.all([
+				queryClient.invalidateQueries({ queryKey }),
+				queryClient.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix }),
+			]);
 			void aoBridge.cloud.resyncCloudConnectors()
-				.then(async (changed) => {
-					if (!changed) return;
-					await Promise.all([
-						queryClient.invalidateQueries({ queryKey }),
-						queryClient.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix }),
-					]);
-				})
+				// A failure for one org can follow uploads that reached others, so refresh then too; main keeps
+				// retrying the failed org.
+				.then((changed) => (changed ? refresh() : undefined), () => refresh())
 				.catch(() => undefined);
 		},
 	};
