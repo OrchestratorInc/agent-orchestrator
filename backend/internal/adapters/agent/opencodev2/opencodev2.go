@@ -75,7 +75,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
+	cmd, err := command(ctx, binary, ports.LaunchConfig{
+		Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt,
+		SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile, WorkspacePath: cfg.Session.WorkspacePath, Env: cfg.Env,
+	}, nativeID)
 	return cmd, err == nil, err
 }
 
@@ -165,10 +168,10 @@ func selectsAOAgent(prompt, model string, mode ports.PermissionMode) bool {
 // highlights off whenever it types the task itself.
 const cliConfigEnv = "OPENCODE_CLI_CONFIG_CONTENT"
 
-// launchEnv reads key as the launched process will see it: cfg.Env overrides
+// launchEnv reads key as the launched process will see it: env overrides
 // the daemon's environment, and a key set to "" there is unset.
-func launchEnv(cfg ports.LaunchConfig, key string) string {
-	if value, ok := cfg.Env[key]; ok {
+func launchEnv(env map[string]string, key string) string {
+	if value, ok := env[key]; ok {
 		return value
 	}
 	return os.Getenv(key)
@@ -193,7 +196,7 @@ func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(
 // off, keeping the other settings from env (falling back to the daemon's
 // environment), as a launch that types its own task gets it.
 func CLIConfigContent(env map[string]string) (string, error) {
-	return prepareCLIConfigContent(launchEnv(ports.LaunchConfig{Env: env}, cliConfigEnv))
+	return prepareCLIConfigContent(launchEnv(env, cliConfigEnv))
 }
 
 func prepareCLIConfigContent(existing string) (string, error) {
@@ -219,19 +222,18 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if err != nil {
 		return nil, err
 	}
-	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	content, err := prepareConfigContent(launchEnv(cfg.Env, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dataHome, err := DataHome(ctx)
+	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, nativeID, cfg.Env)
 	if err != nil {
 		return nil, errors.Errorf("opencode-v2: prepare data home: %w", err)
 	}
-	var envArgs []string
-	envArgs = append(envArgs, "XDG_DATA_HOME="+dataHome)
+	envArgs := opencode.V2StoreEnv(dataHome)
 	if content != "" {
 		envArgs = append(envArgs, "OPENCODE_CONFIG_CONTENT="+content)
 	}
@@ -239,7 +241,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	// has cleared cfg.Prompt (see GetPromptDeliveryStrategy); a launch with no
 	// task looks the same and gets the same setting.
 	if content != "" && cfg.Prompt == "" && nativeID == "" {
-		cliContent, err := prepareCLIConfigContent(launchEnv(cfg, cliConfigEnv))
+		cliContent, err := prepareCLIConfigContent(launchEnv(cfg.Env, cliConfigEnv))
 		if err != nil {
 			return nil, err
 		}
@@ -426,7 +428,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
-	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	cmd.Env = append(os.Environ(), opencode.V2StoreEnv(dataHome)...)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
