@@ -1474,11 +1474,12 @@ export const SidebarV2 = memo(function SidebarV2({
 									<Pressable
 										aria-expanded={open}
 										aria-label={label}
-										className="min-w-0 flex-1 truncate rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+										className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "-ml-1.5 flex h-7 min-w-0 flex-1 items-center rounded-lg pl-1.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring")}
 										onClick={onToggle}
 										type="button"
 									>
-										{label}
+										<NavRowHighlight />
+										<span className="relative z-[1] min-w-0 truncate">{label}</span>
 									</Pressable>
 									<span className="inline-flex shrink-0 items-center [&_button]:text-muted-foreground [&_button:hover]:text-foreground">{trailing}</span>
 								</div>
@@ -2309,6 +2310,10 @@ const ProjectItem = memo(function ProjectItem({
 	// A shared project shows its ⋯ menu (the same rows as its right-click
 	// menu) only when it can be left.
 	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
+	// The Detailed Sessions density keeps a project's orchestrator and ⋯ menu
+	// shown at rest; Compact keeps them for hover.
+	const detailedDensity = useSidebarViewStore((state) => state.density === "detailed");
+	const projectActionsVisible = detailedDensity && (showOrchestratorAction || showMenuAction);
 
 
 	return (
@@ -2458,12 +2463,18 @@ const ProjectItem = memo(function ProjectItem({
 									)}
 								</SidebarMenuButton>
 								<SidebarGroupHeader
-									// Reserved only while the actions show: at rest the name has the whole row.
-									actionsReserveClassName={isPinned
+									// Detailed keeps the actions shown, so the name always stops short of them;
+									// otherwise the room is reserved only while they show.
+									/* oxlint-disable shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive */
+									actionsReserveClassName={projectActionsVisible
+										? isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions"
+										: isPinned
 										? "group-hover/group-header:pr-sidebar-project-header-actions-pinned group-focus-within/group-header:pr-sidebar-project-header-actions-pinned [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions-pinned"
 										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
+									/* oxlint-enable shadcn/no-restyle */
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
+									actionsVisible={projectActionsVisible}
 									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
 									count={sessions.length}
@@ -2644,6 +2655,7 @@ const ProjectItem = memo(function ProjectItem({
 								// last leaf, so the rail's elbow ends on it.
 								<div className={tree ? "sidebar-tree-item" : undefined} data-tree-more={tree ? "" : undefined}>
 									<ShowMoreRow
+										// oxlint-disable-next-line shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive
 										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : undefined}
 										expanded={showAllSessions}
 										label={
@@ -2940,6 +2952,7 @@ function SidebarGroupHeader({
 	children,
 	actionsReserveClassName = "pr-1",
 	actionsDisabled = false,
+	actionsVisible = false,
 	buttonClassName,
 	className,
 	...rest
@@ -2960,12 +2973,14 @@ function SidebarGroupHeader({
 	/** Room the name stops short of while the actions show (hover, focus, open menu). */
 	actionsReserveClassName?: string;
 	actionsDisabled?: boolean;
+	/** Keep the actions shown at rest, not only on hover, focus or an open menu. */
+	actionsVisible?: boolean;
 	buttonClassName?: string;
 	className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "children">) {
 	return (
 		<div className={cn("group/group-header relative flex w-full min-w-0 items-center", className)} data-group-row="" {...rest}>
-			<button
+			<Pressable
 				aria-expanded={expanded}
 				aria-label={toggleLabel}
 				className={cn(
@@ -2987,7 +3002,7 @@ function SidebarGroupHeader({
 					{count > 0 ? <span className="tabular-nums">{count}</span> : null}
 					<ChevronDown aria-hidden="true" className={cn("size-icon-sm", !expanded && "-rotate-90")} />
 				</span>
-			</button>
+			</Pressable>
 			{children ? (
 				<div
 					className={cn(
@@ -2995,11 +3010,12 @@ function SidebarGroupHeader({
 						ROW_ACTIONS_CLASS,
 						// Label-sized buttons: 20px, 14px icons.
 						"[&_button]:size-5! [&_svg]:size-icon-sm!",
-						// Shown only while the row is hovered, focused or has its menu open.
-						"opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
+						// Unless kept visible, shown only while the row is hovered, focused or has its menu open.
+						!actionsVisible && "opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
 						actionsDisabled && "pointer-events-none",
 					)}
 					data-project-actions=""
+					data-project-actions-visible={actionsVisible ? "" : undefined}
 					draggable={false}
 					onClick={(event) => event.stopPropagation()}
 					onPointerDown={(event) => event.stopPropagation()}
@@ -3464,7 +3480,7 @@ function ScratchpadSection({
 					/>
 				) : null}
 				{showArchivedRow ? (
-					<button
+					<Pressable
 						type="button"
 						data-telemetry-id="sidebar.archived_sessions"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
@@ -3472,10 +3488,11 @@ function ScratchpadSection({
 						data-scratchpad-archived-row=""
 						onClick={selection.goStandaloneBoard}
 					>
-						<Archive aria-hidden="true" className="size-icon-sm shrink-0" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
-						<span className="tabular-nums">{archivedCount}</span>
-					</button>
+						<NavRowHighlight />
+						<Archive aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
+						<span className="relative z-[1] min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
+						<span className="relative z-[1] tabular-nums">{archivedCount}</span>
+					</Pressable>
 				) : null}
 				</>)}
 			</SectionBody>
@@ -5419,7 +5436,7 @@ function ShowMoreRow({
 	// One button that relabels in place: the label flips in the same frame as
 	// the rows it reveals or hides, and keyboard focus stays on it.
 	return (
-		<button
+		<Pressable
 			aria-label={label}
 			className={cn(
 				SECTION_ROW_CLASS,
@@ -5432,7 +5449,7 @@ function ShowMoreRow({
 		>
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
-		</button>
+		</Pressable>
 	);
 }
 

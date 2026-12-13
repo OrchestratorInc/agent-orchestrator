@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -644,6 +644,24 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
+	});
+
+	it("keeps a project's orchestrator and menu shown at rest only in the Detailed density", () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
+		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;
+		const actions = () => item().querySelector<HTMLElement>("[data-project-actions]")!;
+
+		// Compact: the actions wait for hover, and the name has the whole row at rest.
+		expect(actions()).toHaveClass("opacity-0");
+		expect(actions()).not.toHaveAttribute("data-project-actions-visible");
+		expect(item().querySelector("[data-group-header]")).not.toHaveClass("pr-sidebar-project-header-actions");
+
+		act(() => useSidebarViewStore.setState({ density: "detailed" }));
+		expect(actions()).not.toHaveClass("opacity-0");
+		expect(actions()).toHaveAttribute("data-project-actions-visible");
+		expect(within(actions()).getByRole("button", { name: "Project actions for Project One" })).toBeInTheDocument();
+		expect(within(actions()).getAllByRole("button")).toHaveLength(2);
+		expect(item().querySelector("[data-group-header]")).toHaveClass("pr-sidebar-project-header-actions");
 	});
 
 	it("keeps a pinned detailed row's pin after its activity", () => {

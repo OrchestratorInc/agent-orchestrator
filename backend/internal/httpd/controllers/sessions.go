@@ -308,6 +308,22 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/transfer", c.transferState)
+	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
+	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
+	r.Put("/sessions/transfer/{transferId}/archive", c.putTransferArchive)
+	r.Post("/sessions/transfer/{transferId}/cancel", c.cancelReceive)
+	r.Post("/sessions/transfer/receive", c.receiveTransfer)
+	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
+	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)
+	r.Post("/sessions/{sessionId}/move", c.startHostMove)
+	r.Get("/sessions/{sessionId}/move", c.getHostMove)
+	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
+	r.Post("/sessions/{sessionId}/move-request", c.requestMove)
+	r.Get("/sessions/{sessionId}/move-request", c.getMoveRequest)
+	r.Delete("/sessions/{sessionId}/move-request", c.clearMoveRequest)
+	r.Post("/projects/{id}/move", c.startProjectMove)
+	r.Get("/projects/{id}/move", c.getProjectMove)
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
@@ -420,7 +436,11 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if text, token := relayed(r, in.Prompt); token {
-		in.Prompt, in.ParentSessionID = text, ""
+		in.Prompt, in.SenderSessionID = text, ""
+		// A subagent works for the session it names; any other session would start as its child.
+		if in.Kind != domain.KindSubagent {
+			in.ParentSessionID = ""
+		}
 	}
 	// displayName is optional at the API (the desktop new-task dialog omits it
 	// and the read model falls back to the session id). `ao spawn` makes it
@@ -433,6 +453,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if in.Isolation != "" && (in.Kind != domain.KindSubagent || in.Isolation != "shared" && in.Isolation != "worktree") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
+		return
 	}
 	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
@@ -452,7 +476,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -3226,10 +3250,10 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	}
 	switch kind := domain.SessionKind(q.Get("kind")); kind {
 	case "":
-	case domain.KindWorker, domain.KindOrchestrator:
+	case domain.KindWorker, domain.KindOrchestrator, domain.KindSubagent:
 		filter.Kind = kind
 	default:
-		return sessionsvc.ListFilter{}, errors.New("kind must be worker or orchestrator")
+		return sessionsvc.ListFilter{}, errors.New("kind must be worker, orchestrator or subagent")
 	}
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
