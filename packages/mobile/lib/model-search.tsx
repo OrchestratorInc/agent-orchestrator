@@ -35,7 +35,7 @@ export function matchModels(agents: readonly WheelAgent[], query: string, chosen
 			agent,
 			locked: agentHeld(agent.id, locked, chosenAgent, runningAgent),
 			data: agent.models.filter((model) => {
-				const text = `${model.label} ${model.key} ${agent.label} ${agent.id}`.toLowerCase();
+				const text = `${model.label} ${model.key} ${model.modelId ?? ""} ${agent.label} ${agent.id}`.toLowerCase();
 				return words.every((word) => text.includes(word));
 			}),
 		}))
@@ -54,7 +54,7 @@ const STAR = 13;
 const MARK = 18;
 const FIELD = 40;
 
-export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, runningAgent, agentsLocked, onPick, onClose, onDismissed }: {
+export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, runningAgent, agentsLocked, onPick, onBrowse, onClose, onDismissed }: {
 	visible: boolean;
 	agents: readonly WheelAgent[];
 	chosenAgent: string;
@@ -62,6 +62,8 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	runningAgent?: string;
 	agentsLocked: boolean;
 	onPick: (agentId: string, modelKey: string) => void;
+	/** Opens an agent's whole catalog (`WheelAgent.catalogTotal`): a row for each such agent after the matches. */
+	onBrowse?: (agentId: string) => void;
 	onClose: () => void;
 	/** The page has finished leaving (iOS); the composer can take the keys back. */
 	onDismissed?: () => void;
@@ -74,6 +76,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	// Each search starts empty.
 	useEffect(() => { if (visible) setQuery(""); }, [visible]);
 	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked, runningAgent), [agents, query, chosenAgent, agentsLocked, runningAgent]);
+	const browsable = onBrowse ? agents.filter((agent) => agent.catalogTotal !== undefined && !agentHeld(agent.id, agentsLocked, chosenAgent, runningAgent)) : [];
 	const pick = (agent: string, model: string) => { haptics.select(); onPick(agent, model); };
 	// On Android the page is a dialog window of its own: autoFocus gives its
 	// field the caret before that window has the focus, so the keys stay down.
@@ -151,6 +154,25 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 						);
 					}}
 					ListEmptyComponent={<Text style={styles.empty}>No models match “{query.trim()}”</Text>}
+					ListFooterComponent={browsable.length ? (
+						<View style={styles.browse}>
+							{browsable.map((agent) => (
+								<Pressable
+									key={agent.id}
+									onPress={() => { haptics.select(); onBrowse?.(agent.id); }}
+									accessibilityRole="button"
+									accessibilityLabel={`All ${agent.label} models, ${agent.catalogTotal}`}
+									testID={`model-search-browse-${agent.id}`}
+									style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+								>
+									<AgentLogo harness={agent.id} size={MARK} />
+									<Text style={styles.label} numberOfLines={1}>{`All ${agent.label} models`}</Text>
+									<View style={styles.spacer} />
+									<Text style={styles.headerNote}>{agent.catalogTotal?.toLocaleString()}</Text>
+								</Pressable>
+							))}
+						</View>
+					) : null}
 				/>
 			</View>
 		</Modal>
@@ -194,4 +216,5 @@ const makeStyles = (t: Theme) =>
 		labelOn: { color: t.textPrimary },
 		spacer: { flex: 1 },
 		empty: { ...type.callout, color: t.textTertiary, textAlign: "center", paddingTop: space.xxxl },
+		browse: { paddingTop: space.lg },
 	});

@@ -66,6 +66,8 @@ export type ModelWheelProps = {
 	agentsLocked: boolean;
 	choose: (agentId: string, modelKey: string) => void;
 	toggleSetting: (id: string) => void;
+	/** Opens an agent's whole catalog, offered by search for an agent with `catalogTotal`. */
+	onBrowse?: (agentId: string) => void;
 };
 
 /** Where the wheels stand: an agent and one of its models. */
@@ -119,7 +121,14 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 	}, []);
 	const refocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(refocusTimer.current), []);
-	const closeSearch = useCallback(() => {
+	const afterSearch = useRef<(() => void) | undefined>(undefined);
+	const searchGone = useCallback(() => {
+		const next = afterSearch.current;
+		afterSearch.current = undefined;
+		next?.();
+	}, []);
+	const leaveSearch = useCallback((then: () => void) => {
+		afterSearch.current = then;
 		setSearching(false);
 		// iOS says when the page has gone (onDismissed); Android has no such call.
 		if (Platform.OS === "ios") return;
@@ -130,8 +139,14 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 		// page instead, and come back up as a fresh show once it has gone.
 		Keyboard.dismiss();
 		clearTimeout(refocusTimer.current);
-		refocusTimer.current = setTimeout(refocus, SEARCH_PAGE_GONE_MS);
-	}, [refocus]);
+		refocusTimer.current = setTimeout(searchGone, SEARCH_PAGE_GONE_MS);
+	}, [searchGone]);
+	const closeSearch = useCallback(() => leaveSearch(refocus), [leaveSearch, refocus]);
+	// The whole catalog opens as a sheet of its own once the search has gone, the keys left down.
+	const browse = useCallback((agentId: string) => {
+		field.current = null;
+		leaveSearch(() => latest.current.onBrowse?.(agentId));
+	}, [leaveSearch]);
 	const warm = useWarmAfterIdle();
 	if (!wheel.agents.length) return null;
 	return (
@@ -152,8 +167,9 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 				runningAgent={wheel.runningAgent}
 				agentsLocked={wheel.agentsLocked}
 				onPick={(agent, model) => { latest.current.choose(agent, model); closeSearch(); }}
+				onBrowse={wheel.onBrowse ? browse : undefined}
 				onClose={closeSearch}
-				onDismissed={refocus}
+				onDismissed={searchGone}
 			/>
 		</>
 	);

@@ -51,6 +51,7 @@ const hostType = (node: ReactTestInstance): string => (typeof node.type === "str
 function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean } = {}) {
 	const slider = createEffortSliderSwitch();
 	const choose = vi.fn();
+	const browse = vi.fn();
 	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean }) => (
 		<ModelWheelHost
 			slider={slider}
@@ -64,6 +65,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 			agentsLocked={props.agentsLocked ?? false}
 			choose={choose}
 			toggleSetting={() => {}}
+			onBrowse={browse}
 		/>
 	);
 	act(() => { renderer = create(element(over)); });
@@ -72,6 +74,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 	return {
 		slider,
 		choose,
+		browse,
 		agentButton: (id: string) => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0],
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
@@ -234,6 +237,22 @@ describe("model wheel", () => {
 			fixtures.focused.current = null;
 			vi.useRealTimers();
 		}
+	});
+
+	// The whole catalog (the default by its id, Cursor's variants, a custom id) is a sheet of its own.
+	it("opens an agent's whole catalog from the search once the search has gone, leaving the keys down", () => {
+		const field = { focus: vi.fn() };
+		fixtures.focused.current = field;
+		const { choose, browse, openSearch, search } = render();
+		openSearch();
+		act(() => search().props.onBrowse("codex"));
+		expect(search().props.visible).toBe(false);
+		expect(browse).not.toHaveBeenCalled();
+		act(() => search().props.onDismissed());
+		expect(browse).toHaveBeenCalledExactlyOnceWith("codex");
+		expect(field.focus).not.toHaveBeenCalled();
+		expect(choose).not.toHaveBeenCalled();
+		fixtures.focused.current = null;
 	});
 
 	it("chooses nothing when the search is cancelled", () => {

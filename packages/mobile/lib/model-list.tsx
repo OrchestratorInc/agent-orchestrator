@@ -28,6 +28,8 @@ export type WheelItem = {
 	label: string;
 	/** Marked with a star after its name: the agent's default model. */
 	starred?: boolean;
+	/** The model's own id where `key` stands in for it (the default row), for search. */
+	modelId?: string;
 	/** An agent whose mark leads the name. */
 	mark?: string;
 };

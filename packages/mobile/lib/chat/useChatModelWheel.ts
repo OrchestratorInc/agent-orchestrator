@@ -22,15 +22,26 @@ export function agentName(id: string | undefined, label?: string): string {
 	return AGENT_NAMES[id] ?? id.split(/[-_]/).map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part)).join(" ");
 }
 
+/** An agent's models for the wheel and search: its whole catalog where read, else the menu's share. */
+function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string) {
+	return otherAgents?.allModels?.[agentId] ?? otherAgents?.models[agentId];
+}
+
 /** The listed model an agent runs by default, by the catalog's default label; none when it lists no such model. */
 function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): string | undefined {
-	const list = otherAgents?.models[agentId];
+	const list = modelsOf(otherAgents, agentId);
 	if (!list?.defaultLabel) return undefined;
 	return [...list.models, ...(list.older ?? [])].find((model) => model.label === list.defaultLabel)?.id;
 }
 
 /** An agent's column entry: its id, its name, and the models the model wheel lists for it. */
-export type WheelAgent = { id: string; label: string; models: WheelItem[] };
+export type WheelAgent = {
+	id: string;
+	label: string;
+	models: WheelItem[];
+	/** The catalog's size, where it holds models the wheel cannot list: the search offers the whole catalog. */
+	catalogTotal?: number;
+};
 
 /** While the agent works (`locked`), only the agent in force and the running one can be picked. */
 export function agentHeld(agentId: string, locked: boolean, chosenAgent: string, runningAgent?: string): boolean {
@@ -72,7 +83,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 			models: [...split.latest, ...split.older].map((choice) => ({ key: choice.value, label: choice.label, starred: models.find((model) => model.id === choice.value)?.default === true })),
 		};
 		const others = (otherAgents?.agents ?? []).map((agent) => {
-			const list = otherAgents?.models[agent.id];
+			const list = modelsOf(otherAgents, agent.id);
 			const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
 			// Its default starred where the catalog lists it; a "Default" row of its
 			// own only when the default is none of the models listed.
@@ -81,7 +92,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 				id: agent.id,
 				label: agentName(agent.id, agent.label),
 				models: [
-					...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true }]),
+					...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
 					...listed.map((model) => ({ key: model.id, label: model.label, starred: model.id === starredId })),
 				],
 			};
@@ -90,7 +101,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		// ranks rather than first: the row kept moving from chat to chat.
 		const all = current && own.models.length ? [own, ...others] : others;
 		return [...all].sort((a, b) => priorityOf(a.id) - priorityOf(b.id) || a.label.localeCompare(b.label));
-	}, [modelRow, models, current, otherAgents?.agents, otherAgents?.models]);
+	}, [modelRow, models, current, otherAgents?.agents, otherAgents?.models, otherAgents?.allModels]);
 
 	// Where the wheels stand: the switch picked, else the running agent's model.
 	const chosenAgent = pending?.harness ?? current;

@@ -6,6 +6,7 @@ import { permissionChoices as chatPermissionChoices } from "./chat/useChatPermis
 import { agentName, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
 import type { PermissionChoice } from "./permission-picker";
 import type { SpawnComposerControlsProps } from "./spawn-composer-controls.types";
+import { listedModels } from "./spawnModel";
 import { useEffortSliderSwitch } from "./useEffortSlider";
 
 /** A new task has no provider settings to list under the wheels. */
@@ -25,8 +26,9 @@ export function spawnWheelAgents(
 		return {
 			id: agent.id,
 			label: agentName(agent.id, agent.label),
+			catalogTotal: list && list.total > listedModels(list) ? list.total : undefined,
 			models: [
-				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true },
+				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true, modelId: list?.defaultId },
 				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),
 			],
 		};
@@ -66,9 +68,9 @@ export function spawnPermissionChoices(harness: string, modes: SpawnComposerCont
  * chat's own, over the keyboard. Opening one puts the others away, and typing
  * puts them all away, as in chat.
  */
-export function useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
+export function useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate }: Pick<
 	SpawnComposerControlsProps,
-	"agents" | "agentModels" | "harness" | "modelSelection" | "onSelectAgentModel" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
+	"agents" | "agentModels" | "harness" | "modelSelection" | "onSelectAgentModel" | "onBrowseModels" | "approvalModes" | "approvalMode" | "onSelectApprovalMode" | "prompt" | "settingsTemplate"
 >) {
 	const effortSlider = useEffortSliderSwitch();
 	const modelSlider = useEffortSliderSwitch();
@@ -80,14 +82,15 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 	}, [prompt, effortSlider, modelSlider, permissionSlider]);
 
 	const wheelAgents = useMemo(() => spawnWheelAgents(agents, agentModels), [agents, agentModels]);
-	const latest = useRef({ harness, modelSelection, onSelectAgentModel, approvalMode, onSelectApprovalMode });
-	latest.current = { harness, modelSelection, onSelectAgentModel, approvalMode, onSelectApprovalMode };
+	const latest = useRef({ harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalMode, onSelectApprovalMode });
+	latest.current = { harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalMode, onSelectApprovalMode };
 	// The wheels choose once, as they close; the pair already in force changes nothing.
 	const chooseModel = useCallback((agentId: string, modelKey: string) => {
 		const { harness: current, modelSelection: model, onSelectAgentModel: select } = latest.current;
 		if (agentId === current && modelKey === model) return;
 		select(agentId, modelKey);
 	}, []);
+	const browseModels = useCallback((agentId: string) => latest.current.onBrowseModels(agentId), []);
 	const permissionChoices = useMemo(() => spawnPermissionChoices(harness, approvalModes, approvalMode, settingsTemplate), [harness, approvalModes, approvalMode, settingsTemplate]);
 	const choosePermission = useCallback((value: string) => {
 		const { approvalMode: current, onSelectApprovalMode: select } = latest.current;
@@ -108,6 +111,7 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 			agentsLocked: false,
 			choose: chooseModel,
 			toggleSetting: noSetting,
+			onBrowse: browseModels,
 		},
 		permissions: { slider: permissionSlider, choices: permissionChoices, choose: choosePermission },
 		/** For a trigger: put the others away ("harness", the agent menu, puts all three away). */

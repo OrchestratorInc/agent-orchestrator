@@ -92,7 +92,7 @@ export function SpawnComposerControls({
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
 	const modelPickerOn = useExperiment("modelPicker");
-	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
+	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);
