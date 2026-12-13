@@ -3,7 +3,6 @@ package opencode
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -54,7 +55,7 @@ var v2LegacyDatabaseBusyTimeout = 10 * time.Second
 func V2DataHome() (string, error) {
 	parent := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
 	if parent != "" && !filepath.IsAbs(parent) {
-		return "", fmt.Errorf("opencode: XDG_DATA_HOME must be absolute, got %q", parent)
+		return "", errors.Errorf("opencode: XDG_DATA_HOME must be absolute, got %q", parent)
 	}
 	if filepath.Base(parent) == v2DataHomeDirName {
 		return filepath.Clean(parent), nil
@@ -62,10 +63,10 @@ func V2DataHome() (string, error) {
 	if parent == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("opencode: resolve absolute user data home: %w", err)
+			return "", errors.Errorf("opencode: resolve absolute user data home: %w", err)
 		}
 		if !filepath.IsAbs(home) {
-			return "", fmt.Errorf("opencode: user data home must be absolute, got %q", home)
+			return "", errors.Errorf("opencode: user data home must be absolute, got %q", home)
 		}
 		parent = filepath.Join(home, ".local", "share")
 	}
@@ -189,7 +190,7 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 		}
 		return destinationHome, nil
 	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("opencode: inspect isolated data store: %w", err)
+		return "", errors.Errorf("opencode: inspect isolated data store: %w", err)
 	}
 	_, err = os.Stat(source)
 	sourceDirMissing := os.IsNotExist(err)
@@ -205,14 +206,14 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("opencode: inspect legacy database: %w", err)
 		}
 	} else if err != nil {
-		return "", fmt.Errorf("opencode: inspect legacy data store: %w", err)
+		return "", errors.Errorf("opencode: inspect legacy data store: %w", err)
 	}
 	if err := os.MkdirAll(destinationHome, 0o700); err != nil {
-		return "", fmt.Errorf("opencode: create isolated data home: %w", err)
+		return "", errors.Errorf("opencode: create isolated data home: %w", err)
 	}
 	staging, err := os.MkdirTemp(destinationHome, ".opencode-migration-")
 	if err != nil {
-		return "", fmt.Errorf("opencode: stage legacy data migration: %w", err)
+		return "", errors.Errorf("opencode: stage legacy data migration: %w", err)
 	}
 	if sourceDirMissing {
 		err = snapshotSQLiteDatabase(ctx, databasePath, filepath.Join(staging, V2DatabaseName))
@@ -226,12 +227,12 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 	if err := os.Rename(staging, destination); err != nil {
 		if _, statErr := os.Stat(destination); statErr == nil {
 			if cleanupErr := os.RemoveAll(staging); cleanupErr != nil {
-				return "", fmt.Errorf("opencode: remove redundant migration staging: %w", cleanupErr)
+				return "", errors.Errorf("opencode: remove redundant migration staging: %w", cleanupErr)
 			}
 			return destinationHome, nil
 		}
 		cleanupErr := os.RemoveAll(staging)
-		return "", errors.Join(fmt.Errorf("opencode: activate migrated data store: %w", err), cleanupErr)
+		return "", errors.Join(errors.Errorf("opencode: activate migrated data store: %w", err), cleanupErr)
 	}
 	return destinationHome, nil
 }
@@ -244,9 +245,9 @@ const legacyToolCacheDir = "bin"
 // on. The legacy store is only ever read, so retrying is always safe.
 func legacyStoreMigrationError(ctx context.Context, source string, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("opencode: copy legacy data store timed out before it finished: %w; %s was left unchanged, so retrying is safe (quit any running OpenCode 1 process first so its database can be snapshotted)", err, source)
+		return errors.Errorf("opencode: copy legacy data store timed out before it finished: %w; %s was left unchanged, so retrying is safe (quit any running OpenCode 1 process first so its database can be snapshotted)", err, source)
 	}
-	return fmt.Errorf("opencode: copy legacy data store: %w", err)
+	return errors.Errorf("opencode: copy legacy data store: %w", err)
 }
 
 func copyTree(ctx context.Context, source, destination string) error {
@@ -294,7 +295,7 @@ func copyTree(ctx context.Context, source, destination string) error {
 			return nil
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("unsupported legacy data entry %q", path)
+			return errors.Errorf("unsupported legacy data entry %q", path)
 		}
 		input, err := sourceRoot.Open(relative)
 		if errors.Is(err, os.ErrNotExist) {
@@ -328,7 +329,7 @@ func copyTree(ctx context.Context, source, destination string) error {
 	// Every entry of a store deleted mid-walk is skipped as vanished. Don't let
 	// that near-empty copy become the permanent OpenCode 2 store.
 	if _, err := os.Stat(source); err != nil {
-		return fmt.Errorf("legacy data store vanished during migration: %w", err)
+		return errors.Errorf("legacy data store vanished during migration: %w", err)
 	}
 	if databasePath == "" {
 		return nil
@@ -339,7 +340,7 @@ func copyTree(ctx context.Context, source, destination string) error {
 		return err
 	}
 	if err := snapshotSQLiteDatabase(ctx, databasePath, filepath.Join(destination, "opencode.db")); err != nil {
-		return fmt.Errorf("snapshot legacy database: %w", err)
+		return errors.Errorf("snapshot legacy database: %w", err)
 	}
 	return nil
 }
@@ -411,7 +412,7 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 			return errors.Join(snapshotErr, db.Close())
 		}
 		if time.Since(busySince) > v2LegacyDatabaseBusyTimeout {
-			return errors.Join(fmt.Errorf("legacy database is locked by another OpenCode process for more than %s; quit OpenCode 1 and retry: %w", v2LegacyDatabaseBusyTimeout, snapshotErr), db.Close())
+			return errors.Join(errors.Errorf("legacy database is locked by another OpenCode process for more than %s; quit OpenCode 1 and retry: %w", v2LegacyDatabaseBusyTimeout, snapshotErr), db.Close())
 		}
 		if err := os.Remove(destination); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(err, db.Close())

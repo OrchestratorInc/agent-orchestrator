@@ -38,6 +38,7 @@ func (m *Manager) currentVersionPolicy() (VersionRefreshPolicy, bool) {
 // sweep. It never blocks the caller. (Account Manager moves its sessions on
 // the same signal, #6274.)
 func (m *Manager) SessionTurnEnded(rec domain.SessionRecord) {
+	m.claudeChatTurnEnded(rec.ID)
 	if rec.StaleBinary == nil || rec.StaleBinary.SwitchFailedAt != nil || rec.IsTerminated {
 		return
 	}

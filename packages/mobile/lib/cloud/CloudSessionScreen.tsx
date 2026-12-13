@@ -77,7 +77,7 @@ import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
-import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./sessionMenu";
+import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
@@ -210,18 +210,25 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const composerFieldGrowth = useSharedValue(0);
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
+	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
+	const [composerPadded, setComposerPadded] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
 	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, _drawn, measured) => {
 		setComposerHeight(padding);
-		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
-		if (measured) composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with, now or later.
+		if (!measured) return;
+		setComposerPadded(true);
+		composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const known = composerOpens.laidOut(height, composerIsCard.current);
-		if (known !== undefined) setComposerHeight(known);
+		if (known !== undefined) {
+			setComposerHeight(known);
+			setComposerPadded(true);
+		}
 		settleComposer(event);
 	}, [composerOpens, settleComposer]);
 
@@ -557,6 +564,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// A shared session lists its artifact count only where its organization has artifacts.
 	const artifactsOffered = isShared ? Boolean(session?.artifactCount) : Boolean((org?.offering ?? cloud.me?.offering)?.artifacts);
 	const artifactCount = session?.artifactCount;
+	// Share session, as the desktop offers it: only the session's own
+	// organization shares it, once Cloud offers sharing there, and not an
+	// orchestrator (whose sharing is its project's) nor an automation run
+	// (shared only to watch): both still share from the desktop.
+	const canShare = Boolean(session && orgId && !isShared && !terminated && org?.id === orgId &&
+		org.offering?.features.includes(SHARE_FEATURE) && session.kind !== "orchestrator" && !session.automationRunId);
 	const menuGroups = useMemo(() => hasSession ? cloudSessionMenuGroups({
 		terminated,
 		pinned,
@@ -566,7 +579,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		projectName: project?.displayName,
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
-	}) : undefined, [artifactCount, artifactsOffered, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
+		canShare,
+	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {
@@ -595,6 +609,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
 		shell: () => router.push({ pathname: "/cloud/terminal", params: { sessionId, kind: "workspace" } }),
 		browser: () => router.push({ pathname: "/cloud/browser", params: { sessionId } }),
+		share: () => {
+			if (!orgId || !session) return;
+			router.push({ pathname: "/cloud/share-session", params: { sessionId, orgId, projectId: session.projectId, title } });
+		},
 		agent_terminal: () => setView("agent"),
 		project: () => {
 			if (!project) return;
@@ -924,7 +942,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
-								insetsPending={composerHeight === 0}
+								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								composerDeficit={composerDeficit}

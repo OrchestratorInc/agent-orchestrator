@@ -85,6 +85,10 @@ func TestInspectFolderKinds(t *testing.T) {
 	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
 	inside := mkdir(t, filepath.Join(repo, "sub"))
 
+	spaced := mkdir(t, filepath.Join(root, "spaced   "))
+	runGit(t, spaced, "init", "-q")
+	runGit(t, spaced, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+
 	bare := filepath.Join(root, "bare.git")
 	runGit(t, root, "init", "-q", "--bare", bare)
 
@@ -106,6 +110,7 @@ func TestInspectFolderKinds(t *testing.T) {
 		{path: withIgnore, kind: FolderFiles, confirm: true, hasIgnore: true},
 		{path: unborn, kind: FolderUnborn, confirm: true},
 		{path: repo, kind: FolderRepo},
+		{path: spaced, kind: FolderRepo},
 		{path: inside, kind: FolderInsideRepo, repoRoot: repo},
 		{path: bare, kind: FolderUnsupported},
 		{path: nested, kind: FolderFiles, confirm: true, nestedRepos: []string{"child"}},

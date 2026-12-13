@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
+import { markLaunchFrameShown } from "./launchFrame";
 import { captureMobileException, setMobileSentryContext } from "./sentry";
 import { useApp } from "./store";
 import { updateIdOf } from "./telemetry/context";
@@ -88,7 +89,7 @@ export function TelemetryManager() {
 			});
 		}
 
-		const frame = requestAnimationFrame(() => markLaunchVisible());
+		const frame = requestAnimationFrame(() => { markLaunchVisible(); markLaunchFrameShown(); });
 		// Only while in front: a suspended app's first timer back is not a stall.
 		const stalls = createStallProbe({
 			intervalMs: STALL_PROBE_MS,

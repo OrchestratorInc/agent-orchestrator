@@ -51,11 +51,20 @@ export function createWindowComposition(options: {
 	options.mainWindow.contentView.addChildView(shellView, 0);
 
 	let overlayOpen = false;
+	let lastWidth = -1;
+	let lastHeight = -1;
+	let shown = false;
 	const resize = (): void => {
 		if (options.mainWindow.isDestroyed?.()) return;
 		const bounds = options.mainWindow.contentView.getBounds();
+		if (bounds.width === lastWidth && bounds.height === lastHeight && shown) return;
+		lastWidth = bounds.width;
+		lastHeight = bounds.height;
 		shellView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
-		shellView.setVisible(true);
+		if (!shown) {
+			shown = true;
+			shellView.setVisible(true);
+		}
 	};
 	options.mainWindow.contentView.on("bounds-changed", resize);
 
@@ -66,10 +75,15 @@ export function createWindowComposition(options: {
 		if (options.mainWindow.isDestroyed?.()) return;
 		const bounds = options.mainWindow.contentView.getBounds();
 		if (bounds.width <= 0 || bounds.height <= 0) return;
-		shellView.setBounds({ x: 0, y: 0, width: bounds.width, height: Math.max(1, bounds.height - 1) });
+		const nudgedHeight = Math.max(1, bounds.height - 1);
+		lastWidth = bounds.width;
+		lastHeight = nudgedHeight;
+		shellView.setBounds({ x: 0, y: 0, width: bounds.width, height: nudgedHeight });
 		setTimeout(() => {
 			if (options.mainWindow.isDestroyed?.()) return;
 			const current = options.mainWindow.contentView.getBounds();
+			lastWidth = current.width;
+			lastHeight = current.height;
 			shellView.setBounds({ x: 0, y: 0, width: current.width, height: current.height });
 		}, 0);
 	};

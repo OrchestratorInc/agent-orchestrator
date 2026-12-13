@@ -107,7 +107,7 @@ type recordingLauncher struct {
 	drained  []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -443,6 +443,27 @@ func TestReconcileLive_ChatReconnectPreservesActivity(t *testing.T) {
 	}
 	if m.lcm.(*fakeLCM).completed != 0 {
 		t.Fatal("live reconnect used the spawn lifecycle")
+	}
+}
+
+// A live reconnect adopts a provider still running with the launch Claude in
+// Chrome recorded for it; only a new provider process drops that record.
+func TestReconcileLive_ChatKeepsClaudeLaunchOnlyForALiveReconnect(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		launcher := &recordingLauncher{liveReconnect: live}
+		m, st, _ := newChatManager(t, launcher)
+		m.browserCapabilities = browsersvc.NewAuthority()
+		rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1", ProviderConversationID: "thread-1"}}
+		st.sessions[rec.ID] = rec
+		m.claudeInChrome.chats = map[domain.SessionID]claudeChatLaunch{rec.ID: {on: true}}
+		if err := m.reconcileLive(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, kept := m.claudeInChrome.chats[rec.ID]; kept != live {
+			t.Fatalf("live reconnect %v: recorded launch kept = %v, want %v", live, kept, live)
+		}
 	}
 }
 
@@ -2130,7 +2151,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
 	return "", nil
 }
 
@@ -2346,38 +2367,6 @@ func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.
 		if len(st.sessions) != 0 || runtime.created != 0 {
 			t.Fatal("unsupported effort allocated session or terminal runtime")
 		}
-	}
-}
-
-type suggestionRecordingLauncher struct {
-	*recordingLauncher
-	source domain.SessionID
-	turn   string
-}
-
-func (l *suggestionRecordingLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turn string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	l.source, l.turn = id, turn
-	return l.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-func TestRunPromptSuggestionTaskPassesForkSourceWithScratchPolicy(t *testing.T) {
-	launcher := &suggestionRecordingLauncher{recordingLauncher: &recordingLauncher{}}
-	m, st, _ := newChatManager(t, launcher)
-	m.dataDir = t.TempDir()
-	rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{WorkspacePath: "/foreground", Model: "selected-model", Permissions: ports.PermissionModeAuto}}
-	st.sessions[rec.ID] = rec
-	got, err := m.RunPromptSuggestionTask(t.Context(), rec.ID, "completed-turn", "suggestion only", "Suggest next message")
-	if err != nil || got != "Generated title" || launcher.source != rec.ID || launcher.turn != "completed-turn" || len(launcher.background) != 1 {
-		t.Fatalf("source=%q turn=%q result=%q err=%v", launcher.source, launcher.turn, got, err)
-	}
-	cfg := launcher.background[0]
-	if launcher.backgroundHarnesses[0] != rec.Harness || cfg.WorkspacePath == rec.Metadata.WorkspacePath || cfg.Model != rec.Metadata.Model || cfg.Permissions != ports.PermissionModeAcceptEdits || cfg.SystemPrompt != "suggestion only" {
-		t.Fatalf("suggestion config=%+v", cfg)
-	}
-	if _, ok := cfg.Env[EnvSessionID]; ok {
-		t.Fatal("suggestion inherited foreground hook identity")
-	}
-	if _, err := os.Stat(cfg.WorkspacePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("scratch workspace survived suggestion")
 	}
 }
 

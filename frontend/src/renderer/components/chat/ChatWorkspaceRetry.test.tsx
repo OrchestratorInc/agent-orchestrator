@@ -311,6 +311,27 @@ describe("ChatWorkspace retry", () => {
 		}
 	});
 
+	it("stops checking once the notice is hidden", () => {
+		vi.useFakeTimers();
+		try {
+			const retry = vi.fn();
+			const props = {
+				snapshot: { ...chatFixture, harness: "claude-code", controller: { state: "stopped" as const } },
+				onResumeAgent: retry,
+				resumeError: "this is open elsewhere; close it there to continue here",
+				resumeOpenElsewhere: true,
+			};
+			const { rerender } = render(<ChatWorkspace {...props} />);
+			act(() => vi.advanceTimersByTime(10_000));
+			// Archived mid-wait: only sending restores it, never the timer.
+			rerender(<ChatWorkspace {...props} savedCopy />);
+			act(() => vi.advanceTimersByTime(60_000));
+			return Promise.resolve().then(() => expect(retry).not.toHaveBeenCalled());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("offers a retry on the failed turn and reports the clicked turn", async () => {
 		const onRetryTurn = vi.fn();
 		render(<ChatWorkspace snapshot={failedSnapshot()} retryControl={{ retry: onRetryTurn }} />);

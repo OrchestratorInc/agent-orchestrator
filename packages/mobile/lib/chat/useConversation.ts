@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
@@ -50,6 +51,7 @@ import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
 const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
@@ -57,6 +59,12 @@ const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it w
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
 /** Waits before each automatic resend of a send whose connection dropped. */
 export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+/**
+ * How long a send whose connection dropped keeps going again by itself, from
+ * its first try: the desktop's SEND_ANSWER_TIMEOUT_MS, after which a send with
+ * no answer is treated as unanswered. Past it, the last delay repeats.
+ */
+export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
@@ -80,6 +88,20 @@ const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
 const NO_SKILLS: ChatSkill[] = [];
+// The read of a page saved on the phone that a chat's first render started,
+// for that chat's effect to take. One chat opens at a time.
+let startedSavedRead: { key: string; page: Promise<ConversationPage | null> } | undefined;
+
+function startSavedRead(key: string): void {
+	startedSavedRead = { key, page: loadSavedConversation(key) };
+}
+
+/** The read started for `key`, once; a later open reads the file again. */
+function savedRead(key: string): Promise<ConversationPage | null> {
+	const started = startedSavedRead;
+	startedSavedRead = undefined;
+	return started?.key === key ? started.page : loadSavedConversation(key);
+}
 
 export type PendingSend = {
 	id: string;
@@ -255,9 +277,16 @@ export function useMobileConversation(
 		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
 		[connection],
 	);
-	const [initialState] = useState(() => cacheKey
-		? cachedConversationState(conversationPageCache, cacheKey)
-		: { pages: [] as ConversationPage[], loading: true });
+	const [initialState] = useState(() => {
+		const cached = cacheKey
+			? cachedConversationState(conversationPageCache, cacheKey)
+			: { pages: [] as ConversationPage[], loading: true };
+		// Nothing in memory: the page saved on the phone is read from this first
+		// render on, not from the effect after the page's first commit, which on
+		// a launch that reopens a chat is the whole app's first render away.
+		if (cacheKey && !cached.pages.length) startSavedRead(cacheKey);
+		return cached;
+	});
 	const [pages, setPages] = useState<ConversationPage[]>(initialState.pages);
 	// The newest pages: `pages`, or ahead of it by streaming text published to
 	// `liveReplies` alone. Each read builds on these.
@@ -544,7 +573,7 @@ export function useMobileConversation(
 		// shows, read-only, until the first read answers, which replaces it.
 		if (!cacheKey || cached.pages.length) return;
 		let active = true;
-		void loadSavedConversation(cacheKey).then((saved) => {
+		void savedRead(cacheKey).then((saved) => {
 			if (!active || !saved) return;
 			savedPage.current = saved;
 			setPages((current) => current.length ? current : [saved]);
@@ -682,7 +711,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		const every = conversationPollIntervalFor(cfg);
 		if (every === null || unavailable) return;
-		const timer = setInterval(() => scheduleRefresh(), every);
+		const timer = setInterval(() => { if (isAppActive()) scheduleRefresh(); }, every);
 		return () => clearInterval(timer);
 	}, [cfg, unavailable, scheduleRefresh]);
 
@@ -780,23 +809,45 @@ export function useMobileConversation(
 				// lost signal) goes again by itself, under the same id, over the newest
 				// route. The machine keeps one message per id, so one that did arrive is
 				// not sent twice. Only an answer from the machine, or a connection that
-				// stays gone, fails it. Leaving the chat ends it, even after coming back.
+				// stays gone past LOST_SEND_RESEND_WINDOW_MS, fails it. While the machine
+				// is known down, a reconnect that finds no route is one more lost try,
+				// not an answer: it used to end the send at the first one, seconds into
+				// an outage the message had already been delivered in. Leaving the chat
+				// ends it, even after coming back.
 				const visit = pendingVisit.current;
 				const here = () => mounted.current && pendingKeyRef.current === pendingKey && pendingVisit.current === visit;
-				for (let tries = 0; ; tries++) {
+				const firstTryAt = Date.now();
+				let tries = 0;
+				for (;;) {
 					const startedAt = Date.now();
+					let lost: unknown;
 					try {
 						await attempt(route);
 						break;
 					} catch (cause) {
-						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
 						// A long upload that ran out its time is not silently redone.
-						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						lost = cause;
+					}
+					// The next try, once there is a route for it.
+					for (;;) {
+						const delay = LOST_SEND_RESEND_DELAYS_MS[Math.min(tries++, LOST_SEND_RESEND_DELAYS_MS.length - 1)];
+						if (Date.now() + delay - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
 						await new Promise((resolve) => setTimeout(resolve, delay));
-						if (!here()) throw cause;
-						route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
-						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
-						if (!here()) throw cause;
+						if (!here()) throw lost;
+						try {
+							route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						} catch (cause) {
+							// Only "no route answered" waits on; an answer (another version,
+							// another machine selected) ends the send.
+							if (!(cause instanceof MachineUnreachableError)) throw cause;
+							if (!here()) throw lost;
+							continue;
+						}
+						// The wait for a route can outlast the chat, or the window: left
+						// meanwhile, or found too late, it is not sent.
+						if (!here() || Date.now() - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
+						break;
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));

@@ -182,7 +182,7 @@ function TemplateOptionWarning({ id, startFails, children }: { id: string; start
 	// option; the section's live status says it when it appears.
 	return (
 		<p id={id} className={cn(onboardingFieldHintClass, "flex items-start gap-1.5", startFails ? "text-warning" : "text-muted-foreground")}>
-			<TriangleAlert aria-hidden="true" className="mt-1 size-3 shrink-0 text-warning" />
+			<TriangleAlert aria-hidden="true" className="mt-1 size-icon-xs shrink-0 text-warning" />
 			<span className="min-w-0">{children}</span>
 		</p>
 	);

@@ -67,7 +67,7 @@ itself. Everything it knows arrives as `ports.SCMObservation` /
 
 ## How PR Facts Enter the System
 
-Three write paths create or update `pr` rows. All of them converge on
+Four write paths create or update `pr` rows. All of them converge on
 `Store.WriteSCMObservation` / `Store.ClaimPR` (`pr_store.go`), which own
 identity resolution and alias collapse:
 
@@ -76,9 +76,20 @@ identity resolution and alias collapse:
    persists a baseline row before the first detail fetch.
 2. **Observer refresh** (the rest of `Poll`): batch GraphQL detail fetches,
    review-thread refreshes, and terminal reconciliation update existing rows.
-3. **Explicit claim** (`ao session claim-pr`, `spawn --claim-pr`, gh-wrapper
-   capture): resolves a PR ref against the project origin and claims the row
-   for a session, including takeover rules for terminated owners.
+3. **Explicit claim** (`ao session claim-pr`, `spawn --claim-pr`): resolves a
+   PR ref against the project origin and claims the row for a session,
+   including takeover rules for terminated owners.
+4. **Created-PR claim** (`Service.ClaimCreatedPRs`): when a session's own
+   `gh pr create` or `glab mr create` succeeds, the URL it printed is claimed
+   for that session without takeover, whatever branch the PR is on. This
+   covers topic branches outside the session namespace, which discovery's
+   branch-prefix match cannot attribute. `domain.CreatedPRURLs` reads the
+   command and its output; the chat controller reports them for chat sessions
+   and the `post-tool-use` hook reports them for terminal sessions. It runs
+   in the background through the same `ClaimPR`, so a PR another active
+   session owns or one outside the session's repositories is left alone. As
+   in discovery, so is a PR older than the session or authored by another
+   account.
 
 The **read model** (`ListPRSummaries`) groups rows through `pr_url_alias` so a
 PR observed under multiple URLs renders as one card, then derives the summary

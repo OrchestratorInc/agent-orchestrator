@@ -72,6 +72,7 @@ import type { CloudCpCreditLedger,
 	CloudCpBillingSummary,
 	CloudCpDailyBillingUsage,
 	CloudCpPublicFreeCloud,
+	CloudCpPublicPlans,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
 	CloudCpProjectListResponse,
@@ -88,8 +89,15 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
 	CloudCpServiceKeyList,
+	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
 	CloudCpCreatedServiceKey,
+	CloudCpCreateCustomModelConnectionRequest,
+	CloudCpCustomModelConnectionList,
+	CloudCpCustomModelConnectionResponse,
+	CloudCpUpdateCustomModelConnectionRequest,
+	CloudCpVerifyCustomModelRequest,
+	CloudCpVerifyCustomModelResponse,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -301,6 +309,17 @@ export interface CloudCpClient {
 	/** Changes an automation; any change but enabled makes the caller the person it runs as. */
 	updateAutomation(orgId: string, automationId: string, body: CloudCpUpdateAutomationRequest, options?: CloudCpRequestOptions): Promise<{ automation: CloudCpAutomation }>;
 	deleteAutomation(orgId: string, automationId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's custom model connections here (offered when offering.features lists custom-model-endpoints). */
+	listCustomModelConnections(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionList>;
+	/** Saves a connection; the answer says whether the endpoint listed its models. */
+	createCustomModelConnection(orgId: string, body: CloudCpCreateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Changes a connection; manualModels replaces the whole list. */
+	updateCustomModelConnection(orgId: string, connectionId: string, body: CloudCpUpdateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	deleteCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Lists the endpoint's models again now. */
+	refreshCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Sends the endpoint one minimal request for the model and records the outcome; costs the endpoint's owner a few tokens. */
+	verifyCustomModel(orgId: string, connectionId: string, body: CloudCpVerifyCustomModelRequest, options?: CloudCpRequestOptions): Promise<CloudCpVerifyCustomModelResponse>;
 	listAutomationRuns(orgId: string, automationId: string, query?: { limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationRunList>;
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
@@ -309,6 +328,7 @@ export interface CloudCpClient {
 	listServiceKeys(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpServiceKeyList>;
 	/** Makes a key; its secret is in this answer only. */
 	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
+	setServiceKeyComputers(orgId: string, keyId: string, body: CloudCpSetServiceKeyComputersInput, options?: CloudCpRequestOptions): Promise<void>;
 	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
 	updateProject(
 		orgId: string,
@@ -478,6 +498,8 @@ export interface CloudCpClient {
 	 * Public: it needs no sign-in (main reads it without a token).
 	 */
 	getPublicFreeCloud(options?: CloudCpRequestOptions): Promise<CloudCpPublicFreeCloud>;
+	/** The deployment's paid plans and prices. Public: it needs no sign-in (main reads it without a token). */
+	getPublicPlans(options?: CloudCpRequestOptions): Promise<CloudCpPublicPlans>;
 	/**
 	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
 	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
@@ -1257,6 +1279,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { body, signal: o?.signal }),
 		deleteAutomation: (orgId, automationId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { signal: o?.signal }),
+		listCustomModelConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/custom-model-connections`, { signal: o?.signal }),
+		createCustomModelConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections`, { body, signal: o?.signal }),
+		updateCustomModelConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { body, signal: o?.signal }),
+		deleteCustomModelConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { signal: o?.signal }),
+		refreshCustomModelConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/refresh`, { signal: o?.signal }),
+		verifyCustomModel: (orgId, connectionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/models/verify`, { body, signal: o?.signal }),
 		listAutomationRuns: (orgId, automationId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
@@ -1271,6 +1305,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
 		listServiceKeys: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/service-keys`, { signal: o?.signal }),
 		createServiceKey: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/service-keys`, { body, signal: o?.signal }),
+		setServiceKeyComputers: (orgId, keyId, body, o) =>
+			requestVoid("PUT", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}/computers`, { body, signal: o?.signal }),
 		revokeServiceKey: (orgId, keyId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
@@ -1414,6 +1450,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		setCreditOverflow: (orgId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
 		getPublicFreeCloud: (o) => requestJson("GET", "/public/free-cloud", { signal: o?.signal }),
+		getPublicPlans: (o) => requestJson("GET", "/public/plans", { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
 				// Monthly sends the plan alone, as every control plane accepts.

@@ -52,7 +52,7 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 	store.add(reportAt("need", "worker", now, now, "decision"))
 	delivery := &coordinatorDelivery{}
 	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
-	if delay, err := c.RunDue(context.Background()); err == nil || delay != time.Second {
+	if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Second {
 		t.Fatalf("no orchestrator delay = %v, err = %v", delay, err)
 	}
 	if store.reports[0].DeliveryState != domain.ReportPending {
@@ -62,6 +62,7 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 		{ID: "old", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: now},
 		{ID: "replacement", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: now.Add(time.Second)},
 	}
+	now = now.Add(time.Second)
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -957,29 +958,29 @@ func (s *coordinatorStore) ListPendingReportSchedule(context.Context, int64) ([]
 func (s *coordinatorStore) ListPendingReportsOfDoneProjects(context.Context) ([]domain.ReportRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	done := map[domain.ProjectID]bool{}
+	done := map[domain.ReportLane]bool{}
 	for _, rec := range s.reports {
 		if rec.DeliveryState == domain.ReportPending && rec.State == domain.ReportDone {
-			done[rec.ProjectID] = true
+			done[rec.Lane()] = true
 		}
 	}
 	var pending []domain.ReportRecord
 	for _, rec := range s.reports {
-		if rec.DeliveryState == domain.ReportPending && done[rec.ProjectID] {
+		if rec.DeliveryState == domain.ReportPending && done[rec.Lane()] {
 			pending = append(pending, rec)
 		}
 	}
 	sortReports(pending)
 	return pending, nil
 }
-func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
+func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, lane domain.ReportLane, token string, at time.Time) ([]domain.ReportRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Like the store: the project's earliest scheduled report names the batch,
 	// and unbatched reports join it only when that report is unbatched too.
 	var scheduled []domain.ReportRecord
 	for _, rec := range s.reports {
-		if rec.ProjectID == project && rec.DeliveryState == domain.ReportPending {
+		if rec.Lane() == lane && rec.DeliveryState == domain.ReportPending {
 			scheduled = append(scheduled, rec)
 		}
 	}
@@ -993,7 +994,7 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project do
 	}
 	var claimed []domain.ReportRecord
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportPending {
+		if s.reports[i].Lane() == lane && s.reports[i].DeliveryState == domain.ReportPending {
 			if s.reports[i].DeliveryBatchID != batchID && (s.reports[i].DeliveryBatchID != "" || scheduled[0].DeliveryBatchID != "") {
 				continue
 			}
@@ -1132,4 +1133,200 @@ func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 func (d *coordinatorDelivery) Interrupt(_ context.Context, target domain.SessionID) error {
 	d.interrupts = append(d.interrupts, target)
 	return nil
+}
+
+func childReport(id string, worker, parent domain.SessionID, state domain.ReportState, created, available time.Time, note string) domain.ReportRecord {
+	rec := reportAt(id, worker, created, available, note)
+	rec.State, rec.TargetSessionID = state, parent
+	if state == domain.ReportDone {
+		rec.SettlementDeadline = available
+	}
+	return rec
+}
+
+func TestCoordinatorDeliversChildReportsToTheSessionThatStartedThem(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+		{ID: "other", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "orch"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportNeedsInput, now, now, "kid needs a decision"))
+	store.add(childReport("from-other", "other", "", domain.ReportNeedsInput, now, now, "other needs a decision"))
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[domain.SessionID]string{}
+	for _, submission := range delivery.submitted() {
+		got[submission.target] += submission.message
+	}
+	if len(got) != 2 || !strings.Contains(got["lead"], "kid needs a decision") || strings.Contains(got["lead"], "other") ||
+		!strings.Contains(got["orch"], "other needs a decision") || strings.Contains(got["orch"], "kid") {
+		t.Fatalf("submissions by target = %#v, want the kid's report in lead and the other one in orch", got)
+	}
+}
+
+func TestCoordinatorSendsAChildReportToTheOrchestratorWhenItsParentEnded(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, IsTerminated: true},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportStuck, now, now, "kid is stuck"))
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "orch" {
+		t.Fatalf("submissions = %#v, want one to orch", submissions)
+	}
+}
+
+func TestCoordinatorFlushesAParentsDoneBatchWithoutWaitingForUnrelatedWorkers(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead", Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}},
+		{ID: "busy", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "orch", Activity: domain.Activity{State: domain.ActivityActive}},
+	}
+	store.add(childReport("kid-done", "kid", "lead", domain.ReportDone, now, now.Add(domain.ReportSettlementWindow), "kid finished"))
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	now = now.Add(domain.ReportEarlyFlushDebounce + time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "lead" {
+		t.Fatalf("submissions = %#v, want the kid's done report in lead before the settlement window ends", submissions)
+	}
+}
+
+func TestCoordinatorDeliversToALiveParentPastAReportWithNoRecipient(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "gone", ProjectID: "p", Kind: domain.KindWorker, IsTerminated: true},
+		{ID: "orphan", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "gone"},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-orphan", "orphan", "gone", domain.ReportNeedsInput, now.Add(-time.Minute), now.Add(-time.Minute), "nobody to tell"))
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportNeedsInput, now, now, "kid needs a decision"))
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, RetryDelay: time.Second, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "lead" {
+		t.Fatalf("submissions = %#v, want the kid's report in lead", submissions)
+	}
+	orphan := func() domain.ReportRecord {
+		for _, rec := range store.reports {
+			if rec.ID == "from-orphan" {
+				return rec
+			}
+		}
+		t.Fatal("orphan report missing")
+		return domain.ReportRecord{}
+	}
+	if rec := orphan(); rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("orphan report = %+v, want it pending and deferred 1s", rec)
+	}
+	now = now.Add(time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := orphan(); !rec.AvailableAt.Equal(now.Add(2 * time.Second)) {
+		t.Fatalf("orphan report = %+v, want the next deferral backed off to 2s", rec)
+	}
+}
+
+func TestCoordinatorSendsToTheOrchestratorWhenTheParentCannotTakeReports(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportNeedsInput, now, now, "kid needs a decision"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"lead": ErrReportDeliveryModeUnsupported}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "orch" {
+		t.Fatalf("submissions = %#v, want the kid's report in orch", submissions)
+	}
+}
+
+func TestCoordinatorKeepsAReportPendingPastExpiryWhileTheProjectHasNoOrchestrator(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "w", ProjectID: "p", Kind: domain.KindWorker}}
+	store.add(childReport("old", "w", "", domain.ReportDone, now.Add(-48*time.Hour), now.Add(-48*time.Hour), "done on Friday"))
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now) {
+		t.Fatalf("report = %+v, want it pending and deferred until an orchestrator starts", rec)
+	}
+}
+
+func TestCoordinatorInterruptsTheOrchestratorAFallbackStuckReportGoesTo(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportStuck, now, now, "no python3"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"lead": ErrReportDeliveryModeUnsupported}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.interrupts) != 1 || delivery.interrupts[0] != "orch" {
+		t.Fatalf("interrupts = %v, want orch", delivery.interrupts)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "orch" {
+		t.Fatalf("submissions = %#v, want the stuck report in orch", submissions)
+	}
+}
+
+func TestCoordinatorKeepsAReportPendingWhenTheParentCannotTakeItAndNoOrchestratorRuns(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportDone, now.Add(-48*time.Hour), now.Add(-48*time.Hour), "done on Friday"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"lead": ErrReportDeliveryModeUnsupported}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now) {
+		t.Fatalf("report = %+v, want it pending until an orchestrator starts", rec)
+	}
 }

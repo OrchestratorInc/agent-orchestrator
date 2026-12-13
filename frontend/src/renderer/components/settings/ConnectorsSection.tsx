@@ -86,7 +86,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				toolbar={(
 					<div className="flex shrink-0 items-center gap-2 pb-3">
 						<label className="flex h-9! min-w-0 flex-1 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3">
-							<Search aria-hidden="true" className="size-4 shrink-0 text-settings-muted" />
+							<Search aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />
 							<input
 								aria-label={t("settings.connectors.search")}
 								className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
@@ -106,7 +106,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 			>
 				{query.isLoading ? (
 					<div className="settings-row-bar text-caption text-settings-muted">
-						<span className="flex items-center gap-2"><Loader2 className="size-3 animate-spin" aria-hidden="true" /> {t("settings.connectors.loading")}</span>
+						<span className="flex items-center gap-2"><Loader2 className="size-icon-xs animate-spin" aria-hidden="true" /> {t("settings.connectors.loading")}</span>
 					</div>
 				) : query.error && query.data === undefined ? (
 					<div className="settings-row-bar text-caption text-error" role="alert">{query.error.message}</div>
@@ -148,7 +148,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<Button type="button" variant="quiet" size="icon" className="shrink-0" aria-label={t("settings.connectors.actions", { name: connector.name })}>
-												{busyId === connector.id ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-4" aria-hidden="true" />}
+												{busyId === connector.id ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-icon-md" aria-hidden="true" />}
 											</Button>
 										</DropdownMenuTrigger>
 										<DropdownMenuContent align="end" className="min-w-40">

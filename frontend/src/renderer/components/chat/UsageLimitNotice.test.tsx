@@ -89,6 +89,26 @@ describe("UsageLimitNotice", () => {
 		expect(onResume).toHaveBeenCalledOnce();
 	});
 
+	it("says the other way forward beside its controls, until a resume is scheduled or nothing is left to offer", () => {
+		const hint = <span>To keep going now, pick another agent below.</span>;
+		const view = render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onAutoResumeChange={vi.fn()} hint={hint} />);
+		const notice = screen.getByTestId("usage-limit-notice");
+		// Before the button, so a narrow chat wraps the sentence and keeps the action on the right.
+		expect(notice.firstElementChild).toHaveTextContent("To keep going now, pick another agent below.");
+		expect(screen.getByRole("button", { name: "Auto-resume at reset" })).toBeEnabled();
+
+		// The user chose to wait.
+		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: true }} onAutoResumeChange={vi.fn()} hint={hint} />);
+		expect(screen.queryByText(/pick another agent/)).not.toBeInTheDocument();
+		expect(screen.getByText(/Auto-resume is scheduled/)).toBeInTheDocument();
+
+		// The limit has reset: the notice is gone, and the sentence with it.
+		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onAutoResumeChange={vi.fn()} hint={hint} />);
+		act(() => vi.advanceTimersByTime(65_000));
+		expect(screen.queryByTestId("usage-limit-notice")).not.toBeInTheDocument();
+		expect(screen.queryByText(/pick another agent/)).not.toBeInTheDocument();
+	});
+
 	it.each([{ pending: true }, { disabled: true }])("prevents scheduling while unavailable: %j", (props) => {
 		const onResume = vi.fn();
 		const onAutoResumeChange = vi.fn();

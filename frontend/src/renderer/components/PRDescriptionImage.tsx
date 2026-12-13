@@ -47,7 +47,7 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 	if (!isWebImageUrl(src)) {
 		return (
 			<span className="inline-flex max-w-full items-center gap-1 align-middle text-passive">
-				<ImageIcon aria-hidden="true" className="size-icon-2xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{name}</span>
 			</span>
 		);
@@ -64,7 +64,7 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 				onClick={() => setOpen(true)}
 				type="button"
 			>
-				<ImageIcon aria-hidden="true" className="size-icon-2xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{name}</span>
 			</button>
 			{open ? (

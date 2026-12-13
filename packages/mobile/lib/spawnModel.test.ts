@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, menuModelName, menuModels, modelOverride, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged } from "./spawnModel";
+import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
 	it("prefers the project's worker agent when it is available", () => {
@@ -241,5 +241,74 @@ describe("claude alias model", () => {
 	it("resolves nothing for a concrete model or an unknown family", () => {
 		expect(claudeAliasModel(models, "claude-sonnet-4-5-20250929")).toBeUndefined();
 		expect(claudeAliasModel(models, "fable")).toBeUndefined();
+	});
+});
+
+// Antigravity's catalog as its CLI lists it: one entry per model and effort.
+const AGY = ([
+	["claude-opus-5-5-high", "Claude Opus 5.5 (High)"],
+	["claude-opus-5-5-low", "Claude Opus 5.5 (Low)"],
+	["claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"],
+	["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"],
+	["claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"],
+	["claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"],
+	["gemini-4-carbon-high", "Gemini 4 Carbon (High)"],
+	["gemini-4-carbon-low", "Gemini 4 Carbon (Low)"],
+	["gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"],
+	["gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"],
+	["gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"],
+	["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"],
+	["gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"],
+	["gemini-4-neon-high", "Gemini 4 Neon (High)"],
+	["gemini-4-neon-low", "Gemini 4 Neon (Low)"],
+	["gemini-4-neon-medium", "Gemini 4 Neon (Medium)"],
+	["gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"],
+	["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
+	["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
+	["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+] as const).map(([id, label]) => ({ id, label }));
+
+describe("menus of agents that list a model per effort", () => {
+	it("lists each AGY model once, none of them tucked under older", () => {
+		const menu = menuModels(AGY, "__auto__", MENU_MODEL_LIMIT, "agy");
+		expect(menu.models.map((model) => model.label)).toEqual([
+			"Opus 5.5", "Sonnet 5.5", "Gemini 4 Carbon", "Gemini 4 Hydrogen", "Gemini 4 Neon",
+			"Orchestrator (Argon)", "Orchestrator (Carbon)", "Orchestrator (Neon)",
+		]);
+		expect(menu.models[0].id).toBe("claude-opus-5-5-high");
+		expect(menu.older).toEqual([]);
+		expect(menu.total).toBe(8);
+		expect(listedModels(menu)).toBe(menu.total);
+	});
+
+	it("keeps All models for variants no control reaches, as Cursor's thinking and fast ones", () => {
+		const cursor = [
+			{ id: "claude-opus-4-7-high", label: "Claude Opus 4.7 High" },
+			{ id: "claude-opus-4-7-low", label: "Claude Opus 4.7 Low" },
+			{ id: "claude-opus-4-7-thinking-high-fast", label: "Claude Opus 4.7 High Thinking Fast" },
+		];
+		const menu = menuModels(cursor, "__auto__", MENU_MODEL_LIMIT, "cursor");
+		expect(menu.models).toHaveLength(1);
+		expect(menu.total).toBe(3);
+	});
+
+	it("keeps the picked level when moving to another model, where that model has it", () => {
+		const ids = menuModels(AGY, "gemini-4-neon-xhigh", MENU_MODEL_LIMIT, "agy").models.map((model) => model.id);
+		expect(ids).toContain("gemini-4-neon-xhigh");
+		expect(ids).toContain("gemini-4-hydrogen-xhigh");
+		// Opus has no XHigh: its own default level.
+		expect(ids).toContain("claude-opus-5-5-high");
+		expect(menuModels(AGY, "claude-sonnet-5-5-low", MENU_MODEL_LIMIT, "agy").models.map((model) => model.id).slice(0, 3))
+			.toEqual(["claude-opus-5-5-low", "claude-sonnet-5-5-low", "gemini-4-carbon-low"]);
+	});
+
+	it("offers the picked model's levels, the variant's own checked, and picks the variant", () => {
+		expect(variantEffortModel("agy", AGY, "claude-opus-5-5-medium")).toEqual({ id: "claude-opus-5-5-medium", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium" });
+		expect(variantEffortModel("agy", AGY, "gemini-4-neon-low")?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+		// One level, no control.
+		expect(variantEffortModel("agy", AGY, "gemini-pro-orchestrator")).toBeUndefined();
+		expect(variantEffortModel("codex", AGY, "claude-opus-5-5-medium")).toBeUndefined();
+		expect(modelVariantAtEffort(AGY, "claude-opus-5-5-medium", "low")).toBe("claude-opus-5-5-low");
+		expect(modelVariantAtEffort(AGY, "gemini-4-neon-high", "xhigh")).toBe("gemini-4-neon-xhigh");
 	});
 });

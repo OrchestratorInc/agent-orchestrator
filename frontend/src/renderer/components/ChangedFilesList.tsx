@@ -69,12 +69,12 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 							title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
 							type="button"
 						>
-							<WorkspaceEntryIcon className="size-icon-2xs" kind="file" name={name} />
+							<WorkspaceEntryIcon className="size-icon-xs" kind="file" name={name} />
 							<span className="flex min-w-0 flex-1">
 								<WorkspacePathSegments path={file.path} />
 							</span>
-							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-micro" />
-							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-micro font-semibold", mark.className)}>{mark.letter}</span>
+							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-caption" />
+							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-caption font-semibold", mark.className)}>{mark.letter}</span>
 							<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
 						</button>
 					</li>

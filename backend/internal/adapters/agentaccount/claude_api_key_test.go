@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // Approving a key records only its last 20 characters, as Claude Code does,
@@ -51,4 +53,8 @@ func TestApproveAPIKeyRecordsTheKeyLikeClaudeCode(t *testing.T) {
 	if !slices.Equal(got.Responses.Approved, []string{"older-key-suffix-0000", suffix}) || len(got.Responses.Rejected) != 0 {
 		t.Fatalf("customApiKeyResponses = %+v", got.Responses)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	errorstest.RequireOriginStack(t, (&Claude{}).ApproveAPIKey("", ""), "adapters/agentaccount")
 }

@@ -1,6 +1,7 @@
 import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import { can } from "./types";
 import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
+import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
 
 export type TurnSettingChoice = {
 	value: string;
@@ -270,7 +271,9 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	if ((!providerControls || !providerModel) && models.length) {
+	const variants = (!providerControls || !providerModel) && snapshot.harness === "agy" ? foldModelList(models, selectedModel, snapshot.settings.model) : undefined;
+	if (variants) rows.push(...variants);
+	else if ((!providerControls || !providerModel) && models.length) {
 		rows.push({
 			id: "model",
 			label: "Model",
@@ -321,8 +324,79 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// Nothing picked: the provider's model is the agent's own, whatever it
 	// reports running, so the choice that follows the agent is the one ticked.
 	const followsAgentModel = !sentValue(snapshot.settings.model);
-	rows.push(...options.map((option) => providerRow(option, followsAgentModel)));
+	const folded = snapshot.harness === "agy" ? foldModelVariants(options) : { options };
+	rows.push(...folded.options.map((option) => providerRow(option, followsAgentModel)));
+	if (folded.effort) rows.push(folded.effort);
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+// A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
+	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
+	if (families.length === models.length) return undefined;
+	const running = selected ? findModelVariant(families, selected.id) : undefined;
+	const effort = running?.variant.effort;
+	const rows: TurnSettingRow[] = [{
+		id: "model",
+		label: "Model",
+		value: running?.family.label ?? nativeModelLabel(selected, savedModel),
+		kind: "select",
+		choices: families.map((family) => {
+			const variant = family === running?.family ? running.variant
+				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+				: family.defaultVariant;
+			return { value: variant.id, label: family.label, selected: family === running?.family };
+		}),
+		target: { kind: "settings", key: "model" },
+	}];
+	if (!running || running.family.efforts.length < 2) return rows;
+	rows.push({
+		id: "variant-effort",
+		label: "Effort",
+		value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+		kind: "select",
+		choices: running.family.efforts.map((level) => {
+			const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+			return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === running.variant.id };
+		}),
+		target: { kind: "settings", key: "model" },
+		providerKind: "effort",
+	});
+	return rows;
+}
+
+// AGY lists a model once per effort: one choice per model plus an Effort row, as desktop's agyComposerOptions.
+function foldModelVariants(options: ChatConfigOption[]): { options: ChatConfigOption[]; effort?: TurnSettingRow } {
+	const model = options.find(isModelOption);
+	if (!model || model.type !== "select" || options.some((option) => providerTurnControlKind(option) === "effort")) return { options };
+	const families = groupModelsByVendor(collapseModelVariants(model.choices.map((choice) => ({ id: choice.value, label: choice.name }))));
+	const running = findModelVariant(families, model.currentValue);
+	if (!running || families.length === model.choices.length) return { options };
+	const byId = new Map(model.choices.map((choice) => [choice.value, choice]));
+	const effort = running.variant.effort;
+	const choices = families.map((family) => {
+		const variant = family === running.family ? running.variant
+			: effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+			: family.defaultVariant;
+		return { ...byId.get(variant.id)!, name: family.label };
+	});
+	const folded = options.map((option) => option === model ? { ...model, choices } : option);
+	if (running.family.efforts.length < 2) return { options: folded };
+	return {
+		options: folded,
+		effort: {
+			id: "variant-effort",
+			label: "Effort",
+			value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+			kind: "select",
+			choices: running.family.efforts.map((level) => {
+				const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+				return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === model.currentValue };
+			}),
+			target: { kind: "option", optionId: model.id },
+			providerKind: "effort",
+		},
+	};
 }
 
 /**
@@ -363,12 +437,12 @@ function isDefaultValue(value: string): boolean {
 }
 
 function isModelRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "model";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "model";
 	return row.providerKind === "model";
 }
 
 function isEffortRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "reasoningEffort";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "reasoningEffort";
 	return row.providerKind === "effort";
 }
 
@@ -421,7 +495,7 @@ function modelChoiceLabel(choice: ChatConfigChoice): string {
 }
 
 function controlPriority(row: TurnSettingRow): number {
-	if (row.target.kind === "option") {
+	if (row.target.kind === "option" || row.providerKind) {
 		return { fast: 0, model: 1, effort: 2, permissions: 3, other: 10 }[row.providerKind ?? "other"];
 	}
 	const key = row.id;
@@ -479,8 +553,8 @@ const SPLIT_MODEL_MENU_OVER = 6;
  * first word is its newest. The running model stays on top wherever it is
  * listed. A short menu, or one with no older versions, is left whole.
  */
-export function splitModelChoices(choices: readonly TurnSettingChoice[]): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
-	if (choices.length <= SPLIT_MODEL_MENU_OVER) return { latest: [...choices], older: [] };
+export function splitModelChoices(choices: readonly TurnSettingChoice[], harness?: string): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
+	if (choices.length <= SPLIT_MODEL_MENU_OVER || listsModelVariants(harness)) return { latest: [...choices], older: [] };
 	const families = new Set<string>();
 	const latest: TurnSettingChoice[] = [];
 	const older: TurnSettingChoice[] = [];

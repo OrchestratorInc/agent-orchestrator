@@ -13,6 +13,9 @@ UPDATE app_settings SET version_refresh = ?, updated_at = ? WHERE id = 1;
 -- name: SetComputerUse :exec
 UPDATE app_settings SET computer_use = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetClaudeInChrome :exec
+UPDATE app_settings SET claude_in_chrome = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetCommitAttribution :exec
 UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 

@@ -92,7 +92,7 @@ export function ArtifactCommentsChip({ artifact, count }: { artifact: FocusedArt
 				type="button"
 				variant="quiet"
 			>
-				<X aria-hidden="true" className="size-3" />
+				<X aria-hidden="true" className="size-icon-xs" />
 			</Button>
 		</div>
 	);

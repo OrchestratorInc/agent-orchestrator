@@ -45,7 +45,12 @@ var toolOutputs = map[string]map[string]any{
 	"session_list":                object(map[string]any{"sessions": listOf(sessionOut), "total": intOut, "nextCursor": textOut}),
 	"session_get":                 sessionOut,
 	"session_read":                object(map[string]any{"offset": intOut, "total": intOut, "turns": anyOut}),
-	"session_search":              object(map[string]any{"query": textOut, "total": intOut, "limit": intOut, "offset": intOut, "sort": textOut, "group": textOut, "results": anyOut, "coverage": anyOut}),
+	"session_search": object(map[string]any{
+		"total": intOut, "coverage": anyOut,
+		"results": listOf(object(map[string]any{
+			"sessionId": textOut, "sessionName": textOut, "projectId": textOut, "harness": textOut, "sessionState": textOut, "snippet": textOut, "createdAt": textOut, "reviewId": textOut, "messageId": textOut,
+		})),
+	}),
 	"session_wait": object(map[string]any{
 		"timedOut": boolOut,
 		"sessions": listOf(object(withField(sessionFields, "error", textOut))),
@@ -63,6 +68,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_list":   object(map[string]any{"automations": anyOut, "nextCursor": textOut}),
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
 	"session_spawn":     sessionOut,
+	"subagent_start":    object(map[string]any{"id": textOut, "title": textOut, "harness": textOut, "model": textOut, "status": textOut, "next": textOut}),
 	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut}),
 	"session_interrupt": object(map[string]any{"ok": boolOut}),
 	"session_stop": object(map[string]any{

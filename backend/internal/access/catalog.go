@@ -61,6 +61,7 @@ var catalog = []Action{
 	{ID: "session.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/sessions", Project: ProjectQuery, Key: "project"},
 	onSession("session.get", LevelRead, http.MethodGet, ""),
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
+	onSession("subagent.result", LevelRead, http.MethodGet, "/subagent-result"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
 	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
 	onSession("session.prs", LevelRead, http.MethodGet, "/pr"),
@@ -146,6 +147,8 @@ var catalog = []Action{
 	machine("webhook.test", LevelOperate, http.MethodPost, "/api/v1/webhook/test"),
 	everyProject("webhook.set", LevelManage, http.MethodPut, "/api/v1/webhook"),
 	everyProject("webhook.delete", LevelManage, http.MethodDelete, "/api/v1/webhook"),
+	everyProject("session.owner.set", LevelManage, http.MethodPut, "/api/v1/sessions/{sessionId}/owner"),
+	everyProject("session.owner.delete", LevelManage, http.MethodDelete, "/api/v1/sessions/{sessionId}/owner"),
 }
 
 // Catalog returns every action a grant can reach, in catalog order.

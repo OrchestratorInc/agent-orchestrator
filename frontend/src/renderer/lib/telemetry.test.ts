@@ -634,6 +634,58 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "cli" })).toEqual({});
 	});
 
+	it("keeps only boolean project-click preference on app lifecycle and click-target events", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: false,
+				project_id: "secret",
+			}),
+		).toEqual({ channel: "renderer", project_click_opens_orchestrator: false });
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: "false",
+			}),
+		).toEqual({ channel: "renderer" });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: true,
+				project_id: "secret",
+			}),
+		).toEqual({ project_click_opens_orchestrator: true });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: "true",
+			}),
+		).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "notice_modal",
+				project_id: "secret",
+			}),
+		).toEqual({ opens_orchestrator: false, source: "notice_modal" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "settings",
+			}),
+		).toEqual({ opens_orchestrator: true, source: "settings" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: "yes",
+				source: "cmdk",
+			}),
+		).toEqual({ source: "cmdk" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "other",
+			}),
+		).toEqual({ opens_orchestrator: true });
+	});
+
 	it("keeps only bounded session-state fallback diagnostics", async () => {
 		expect(
 			await sanitizeRendererProperties("ao.renderer.session_state_unknown", {

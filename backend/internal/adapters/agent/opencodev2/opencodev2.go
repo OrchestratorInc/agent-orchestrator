@@ -3,9 +3,10 @@
 package opencodev2
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -150,7 +151,7 @@ func systemPrompt(cfg ports.LaunchConfig) (string, error) {
 	}
 	data, err := os.ReadFile(cfg.SystemPromptFile)
 	if err != nil {
-		return "", fmt.Errorf("opencode-v2: read system prompt: %w", err)
+		return "", errors.Errorf("opencode-v2: read system prompt: %w", err)
 	}
 	return string(data), nil
 }
@@ -202,7 +203,7 @@ func prepareCLIConfigContent(existing string) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
+			return "", errors.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
 		}
 	}
 	config["highlights"] = json.RawMessage("false")
@@ -230,7 +231,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	}
 	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, cfg.Env)
 	if err != nil {
-		return nil, fmt.Errorf("opencode-v2: prepare data home: %w", err)
+		return nil, errors.Errorf("opencode-v2: prepare data home: %w", err)
 	}
 	envArgs := opencode.V2StoreEnv(dataHome)
 	if content != "" {
@@ -285,20 +286,20 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	name := aoAgentName(sessionID)
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -348,20 +349,20 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	const name = "build"
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -385,7 +386,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
-		return "", fmt.Errorf("opencode-v2: encode ACP agent config: %w", err)
+		return "", errors.Errorf("opencode-v2: encode ACP agent config: %w", err)
 	}
 	return string(data), nil
 }

@@ -94,6 +94,7 @@ type LaunchSpec struct {
 	WorkerID        domain.SessionID
 	ProjectID       domain.ProjectID
 	ProjectEnv      map[string]string
+	ReviewerRules   string
 	Harness         domain.ReviewerHarness
 	AgentConfig     domain.AgentConfig
 	WorkspacePath   string

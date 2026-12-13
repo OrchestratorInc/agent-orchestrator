@@ -2,6 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
 import { UnreachableError } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
 import type { ChatImage } from "./types";
 
 const { request, storage, stored, ApiError } = vi.hoisted(() => {
@@ -24,7 +25,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { LOST_SEND_RESEND_DELAYS_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
 import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -124,12 +125,13 @@ it("saves that an image message's files are on the machine, and says a dropped c
 	vi.useFakeTimers();
 	let failed: unknown;
 	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
-	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS + 10_000); });
 	expect(failed).toMatchObject({ deliveryUncertain: true });
 	expect(JSON.parse(stored.get(key)!)).toMatchObject({ hasAttachments: true, attachmentsStaged: true });
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
-	// Sent again by itself while the connection stayed gone, then given up on.
-	expect(posts("/messages")).toHaveLength(LOST_SEND_RESEND_DELAYS_MS.length + 1);
+	// Sent again by itself while the connection stayed gone (at 0, 1, 4, 10, then
+	// every 10 s up to the window's end at 60 s), then given up on.
+	expect(posts("/messages")).toHaveLength(9);
 });
 
 /** Each POST /messages answered in turn: a thrown error, or accepted. */
@@ -479,4 +481,100 @@ it("stops marking a first load unanswered once the machine says the chat is gone
 	await act(async () => { await conversation.refresh(); });
 	expect(conversation.unavailable).toBeTruthy();
 	expect(conversation.errorUnreachable).toBe(false);
+});
+
+/**
+ * A send whose answer is lost as the machine goes away for `outageMs`: every
+ * POST in that time reaches nothing, and with `knownDown` the app has dropped
+ * the route, so each reconnect race fails until the machine is back.
+ */
+async function sendThroughOutage(outageMs: number, knownDown: boolean) {
+	const wait = vi.fn(async () => {
+		if (Date.now() - startedAt < outageMs) throw new MachineUnreachableError("Studio Mac");
+		return config;
+	});
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < outageMs) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	if (knownDown) await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	return { outcome, wait };
+}
+
+it("keeps sending a lost message through a 30 s outage, under the same id", async () => {
+	const { outcome } = await sendThroughOutage(30_000, false);
+	await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps waiting while the machine is known down instead of failing on the first reconnect that finds nothing", async () => {
+	const { outcome, wait } = await sendThroughOutage(30_000, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+	expect(wait).toHaveBeenCalled();
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toEqual([]);
+	expect(new Set(posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId))).toEqual(new Set([outcome.id]));
+});
+
+it("says the connection dropped once a known-down machine stays away past the window", async () => {
+	const { outcome } = await sendThroughOutage(Infinity, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS - 5_000); });
+	expect(outcome.failed).toBeUndefined();
+	await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("does not send late when the wait for a route ends past the window", async () => {
+	const backAt = LOST_SEND_RESEND_WINDOW_MS + 15_000;
+	// The route wait started inside the window answers only once the machine is back.
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { setTimeout(() => resolve(config), Math.max(0, startedAt + backAt - Date.now())); }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < backAt) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	const triedInWindow = posts("/messages").length;
+	await act(async () => { await vi.advanceTimersByTimeAsync(backAt + 5_000); });
+	expect(posts("/messages")).toHaveLength(triedInWindow);
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("still fails at once when the reconnect finds an incompatible machine", async () => {
+	const wait = vi.fn(async (): Promise<ServerConfig> => { throw Object.assign(new Error("Update Orchestrator on this machine."), { code: "HOST_INCOMPATIBLE" }); });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] + 100); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(wait).toHaveBeenCalledTimes(1);
 });

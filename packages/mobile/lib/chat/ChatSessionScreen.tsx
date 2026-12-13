@@ -40,6 +40,7 @@ import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
 import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
+import { usePushSettled } from "../usePushSettled";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import { keyboardDragOffset } from "../session/keyboardInset";
@@ -161,11 +162,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
 	});
-	// When the conversation may draw during the push: an uncached one is held
-	// until the slide settles (see `awaitingConversation`), a small cached one
-	// mounts its timeline a frame after the push starts, a large cached one once
-	// the slide settles. See useChatPushTiming.
-	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(conversation.snapshot);
+	// When the conversation may draw during the push: one in memory mounts its
+	// timeline a frame after the push starts, one that arrives mid-slide is held
+	// until the slide settles (see `awaitingConversation`), and a page opened
+	// under the launch draws at once. See useChatPushTiming.
+	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(session.id, conversation.snapshot);
+	// Whether the page has finished sliding in (see `headerCover`).
+	const slidIn = usePushSettled();
 	// Opening a hibernated chat wakes it, and only the lease request says when.
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
@@ -263,19 +266,33 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer's height as drawn, lines typed and all: where a drag down the
 	// conversation takes hold of the keyboard (`dragOffset`).
 	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
+	// Whether `composerHeight` is a padding to open the conversation with: one
+	// remembered from an earlier opening, or settled once the composer worked
+	// out its pill. One settled before that is short by the pill's opening. It
+	// used to end the conversation's wait all the same, and when the measured
+	// padding then landed in the render that revealed the conversation, the list
+	// drew one frame short of its end and jumped there (44 pt, in 3 of 24
+	// launches into a chat on an iPhone 17 Pro Max, where the timeline mounts
+	// before the composer has measured).
+	const [composerPadded, setComposerPadded] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("chat"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
 	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, drawn, measured) => {
 		setComposerHeight(padding);
 		setComposerDrawnHeight(drawn);
-		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
-		if (measured) composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with, now or later.
+		if (!measured) return;
+		setComposerPadded(true);
+		composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const known = composerOpens.laidOut(height, composerIsCard.current);
-		if (known !== undefined) setComposerHeight(known);
+		if (known !== undefined) {
+			setComposerHeight(known);
+			setComposerPadded(true);
+		}
 		settleComposer(event);
 	}, [composerOpens, settleComposer]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
@@ -1101,9 +1118,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A conversation that arrives while the page is still sliding in waits for
 	// the slide to finish: mounting the timeline mid-push stalled the UI thread
 	// for hundreds of milliseconds, so the slide froze and then jumped to its
-	// end. One already cached renders the page at once and its timeline after:
-	// a frame later if small, once the slide settles if large (see
-	// useChatPushTiming).
+	// end. One already in memory renders the page at once and its timeline a
+	// frame later (see useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
@@ -1285,7 +1301,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					underHeader={headerOverlap}
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
-					insetsPending={composerHeight === 0}
+					insetsPending={!composerPadded}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
@@ -1330,6 +1346,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{CLEAR_HEADER && !SYSTEM_GLASS_HEADER ? (
 				<Frost from="top" stops={pillFrostStops(headerOverlap)} style={[styles.headerFrost, { height: headerOverlap + FROST_TAIL }]} />
 			) : null}
+			{/* iOS 27's glass blurs what is under the bar only once the page has
+			    finished sliding in. A conversation drawn before then (one held in
+			    memory, a launch back into a chat) showed sharp under the title
+			    and the status bar until the slide ended, so the page's colour
+			    covers the bar's height until it has. */}
+			{SYSTEM_GLASS_HEADER && CLEAR_HEADER && !slidIn ? <View pointerEvents="none" style={[styles.headerCover, { height: headerOverlap }]} /> : null}
 			{CLEAR_HEADER ? (
 				<View pointerEvents="box-none" style={[styles.floatingBanners, { top: headerOverlap }]} onLayout={(event) => setBannersHeight(event.nativeEvent.layout.height)}>
 					{banners}
@@ -1516,6 +1538,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	switchingLine: { paddingHorizontal: space.xl },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
+	headerCover: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: t.bgBase },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.
 	startupLoading: { flex: 1, backgroundColor: t.bgBase, paddingHorizontal: space.xl, paddingTop: space.md },
 });

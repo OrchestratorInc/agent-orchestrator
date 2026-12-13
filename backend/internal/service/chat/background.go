@@ -71,7 +71,10 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 		}
 	}
 
-	var answer string
+	// The answer is the message the agent started last, with its latest text: an
+	// earlier message that reopens can complete after it.
+	order := map[string]int{}
+	texts := map[string]string{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -84,9 +87,16 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				continue
 			}
 			switch event.Kind {
+			case ports.ChatEventMessageDelta:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 			case ports.ChatEventMessageCompleted:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 				if text := strings.TrimSpace(event.Text); text != "" {
-					answer = text
+					texts[event.ProviderItemID] = text
 				}
 			case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
 				return "", errors.New("background task requested user interaction")
@@ -98,6 +108,12 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted {
 					return "", errors.Errorf("background task ended with %s", event.TurnState)
+				}
+				answer, last := "", -1
+				for item, text := range texts {
+					if order[item] > last {
+						answer, last = text, order[item]
+					}
 				}
 				if answer == "" {
 					return "", errors.New("background task returned no text")

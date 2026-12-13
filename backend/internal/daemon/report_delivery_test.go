@@ -134,3 +134,16 @@ func TestReportSemanticDeliveryMarksPromptSubmissionUnobservedAsUnacknowledged(t
 		t.Fatalf("Submit error = %v, want ErrUnacknowledgedDelivery wrapping ErrPromptSubmissionUnobserved", err)
 	}
 }
+
+func TestReportSemanticDeliveryMarksAHarnessWithoutAcceptanceAsUnsupported(t *testing.T) {
+	sessions := &reportDeliverySession{sendErr: sessionmanager.ErrSemanticAcceptanceUnsupported}
+	delivery := reportSemanticDelivery{sessions: sessions}
+	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); !errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
+		t.Fatalf("Submit error = %v, want ErrReportDeliveryModeUnsupported", err)
+	}
+
+	sessions.sendErr = fmt.Errorf("%w: %w", sessionmanager.ErrSemanticAcceptanceUnsupported, sessionmanager.ErrPromptSubmissionUnobserved)
+	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
+		t.Fatalf("Submit error = %v, want an unobserved prompt left as unacknowledged", err)
+	}
+}

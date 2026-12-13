@@ -197,6 +197,7 @@ type AppSetting struct {
 	SkillSharing         bool
 	BotsExperience       bool
 	Canvas               bool
+	ClaudeInChrome       string
 }
 
 type Automation struct {
@@ -498,6 +499,7 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
+	ProviderSwitchJson    string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -730,6 +732,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	TargetSessionID        string
 }
 
 type ReportOutput struct {
@@ -894,6 +897,8 @@ type Session struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 type SessionAgentAccount struct {

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../../i18n";
 import type { CloudCpAgentAccount } from "../../../lib/cloud-cp";
 import { TooltipProvider } from "../../ui/tooltip";
@@ -12,6 +12,7 @@ const cloud = vi.hoisted(() => ({
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
 	listUserProviderConnections: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 
 vi.mock("../../../lib/bridge", () => ({
@@ -42,6 +43,10 @@ describe("CloudAgentAccountsPanel", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		cloud.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
+			windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 21, durationMinutes: 10080, resetsAt: "2099-12-03T09:00:00Z" }],
+		}] });
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 			account({ id: "a-1", email: "work@example.com", plan: "pro", isDefault: true }),
 			account({ id: "a-2", name: "Personal", email: "me@example.com" }),
@@ -59,8 +64,48 @@ describe("CloudAgentAccountsPanel", () => {
 		// A subscription login can be redone in the browser; a working key has nothing to sign in again.
 		expect(within(row("a-1")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
 		expect(within(row("a-3")).queryByRole("button", { name: "Sign in again" })).toBeNull();
+		// Each subscription login shows its plan usage, as the local Accounts card does.
+		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
+		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
+		// A reading from days ago says so, as Usage → Cloud does.
+		expect(within(row("a-1")).getByText(/Checked .* · May be out of date/)).toHaveClass("text-warning");
+		// Refresh asks the vendors for fresh readings and plans, then reloads the accounts.
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
-		await waitFor(() => expect(cloud.listAgentAccounts).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
+		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
+	});
+
+	it("shows no plan usage on a signed-out login, whatever its last reading", async () => {
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
+			{ accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
+				windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 21, durationMinutes: 10080 }] },
+			{ accountId: "a-4", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
+				windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 64, durationMinutes: 10080 }] },
+		] });
+		renderPanel();
+		await screen.findByText("work@example.com");
+		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
+		expect(within(row("a-4")).queryByRole("progressbar")).toBeNull();
+	});
+
+	describe("a refresh that never answers", () => {
+		afterEach(() => vi.useRealTimers());
+
+		it("gives up after 30 seconds, says so, and frees the panel", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			cloud.listAgentAccountLimits.mockImplementation((params?: { refresh?: boolean }, options?: { signal?: AbortSignal }) => params?.refresh
+				? new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason)))
+				: Promise.resolve({ agentAccountLimits: [] }));
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			renderPanel();
+			await screen.findByText("work@example.com");
+			const refresh = screen.getByRole("button", { name: "Refresh" });
+			await user.click(refresh);
+			await waitFor(() => expect(refresh).toBeDisabled());
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(await screen.findByRole("alert")).toHaveTextContent("AO Cloud took too long to report its limits. Try refreshing again.");
+			await waitFor(() => expect(refresh).toBeEnabled());
+		});
 	});
 
 	it("leaves the login closed when the agent already has an account", async () => {
