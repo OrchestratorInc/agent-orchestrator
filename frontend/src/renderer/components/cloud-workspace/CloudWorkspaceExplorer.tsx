@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Columns2, Maximize2, Minimize2, Rows3, Search } from "@/components/app-icons";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
+import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, cloudWorkspaceReviewTreeQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../../hooks/useFilesReviewSelection";
 import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
@@ -41,11 +41,12 @@ type CloudWorkspaceExplorerProps = {
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
 	split?: boolean;
+	visible?: boolean;
 };
 
 const noAnnotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: () => undefined, draftFor: () => "", statusFor: () => "idle", setDraft: () => undefined, cancel: () => undefined, submit: async () => undefined };
 
-export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit }: CloudWorkspaceExplorerProps) {
+export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit, visible = true }: CloudWorkspaceExplorerProps) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp();
 	const orgId = session.cloud?.orgId;
@@ -102,11 +103,6 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const siblingSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true });
 	const siblingSummaryQuery = useQuery({ ...siblingSummaryOptions });
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
-	// Files read before stay on screen while paused; with none, opening the panel wakes the session.
-	const wakeForFiles = enabled && cloudLifecycleStage(session) === "paused" && !mainSummaryQuery.data;
-	useEffect(() => {
-		if (wakeForFiles && orgId) void resumeCloudSession(client, orgId, session.id).catch(() => {});
-	}, [client, orgId, session.id, wakeForFiles]);
 	// A summary that failed too many times in a row is no longer polled: the
 	// panel says so beside its Retry.
 	const summaryPollingStopped = reviewSummaryPollingStopped(queryClient.getQueryCache().find({
@@ -140,6 +136,17 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	}, [mainSummaryQuery.data, repository, activeRepository, session.id, setRepository]);
 	// The tree shows the worktree, so another branch or a PR is only reviewed.
 	const showChanges = storedShowChanges || viewing;
+	// Files read before stay on screen while paused; a shown view with none wakes the session.
+	const treeCached = queryClient.getQueryData(cloudWorkspaceReviewTreeQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id }).queryKey) !== undefined;
+	const paused = cloudLifecycleStage(session) === "paused";
+	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || (!showChanges && !treeCached));
+	const wokeForFilesRef = useRef("");
+	if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
+	useEffect(() => {
+		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
+		wokeForFilesRef.current = session.id;
+		void resumeCloudSession(client, orgId, session.id).catch(() => {});
+	}, [client, orgId, session.id, wakeForFiles]);
 	const changedFiles = useMemo(() => {
 		const data = summaryQuery.data;
 		if (!data) return [];

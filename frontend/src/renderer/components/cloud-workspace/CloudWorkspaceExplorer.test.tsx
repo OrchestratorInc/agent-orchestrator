@@ -291,6 +291,32 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(retrySessionStartup).not.toHaveBeenCalled();
 	});
 
+	it("wakes a paused session only for a shown Files view with nothing read before", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const explorer = (visible: boolean) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={paused} visible={visible} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer(false));
+		await act(async () => { await Promise.resolve(); });
+		expect(resumeSession).not.toHaveBeenCalled();
+		view.rerender(explorer(true));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+		view.unmount();
+
+		resumeSession.mockClear();
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], mixedReview());
+		const cached = render(explorer(true));
+		await act(async () => { await Promise.resolve(); });
+		expect(resumeSession).not.toHaveBeenCalled();
+		act(() => useUiStore.getState().setCloudReviewUi(session.id, "", { showChanges: false }));
+		cached.rerender(explorer(true));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
 	it("offers no Retry for a parked session that was then deleted", () => {
 		renderExplorer({
 			...session, runtimeConnected: false, isTerminated: true,
