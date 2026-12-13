@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cloudUnavailableReason, localAddress } from "./useCloudConnectors";
+import { QueryClient } from "@tanstack/react-query";
+import { cloudSessionConnectorsQueryKey, cloudSessionConnectorsQueryPrefix, cloudUnavailableReason, localAddress } from "./useCloudConnectors";
 
 describe("cloud connector availability", () => {
 	it("treats the same addresses as local as the control plane does", () => {
@@ -22,5 +23,15 @@ describe("cloud connector availability", () => {
 		expect(cloudUnavailableReason({ ...base, auth: "none", signedIn: false, projectIds: ["a", "b"] })).toBe("project_scoped");
 		expect(cloudUnavailableReason({ ...base, auth: "none", signedIn: false, excludedProjectIds: ["a"] })).toBe("project_scoped");
 		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false }, [{ key: "linear", name: "Linear", transport: "http", available: true }])).toBeUndefined();
+	});
+
+	it("refreshes every chat's session connectors when sending changes", async () => {
+		const client = new QueryClient();
+		const key = cloudSessionConnectorsQueryKey("https://cp.example.test", "user-a", "org-1", "session-1");
+		client.setQueryData(key, { connectors: [] });
+		client.setQueryData(["cloud-connectors", "https://cp.example.test", "user-a", "org-1"], { saved: true, connectors: [] });
+		await client.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix });
+		expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		expect(client.getQueryState(["cloud-connectors", "https://cp.example.test", "user-a", "org-1"])?.isInvalidated).toBe(false);
 	});
 });

@@ -8,6 +8,12 @@ import { useCloudOrg } from "./useCloudOrg";
 
 export const cloudConnectorsQueryKey = ["cloud-connectors"] as const;
 
+/** Prefix of every Cloud session's connectors query (the chat menu): refreshed after a send, stop or resend. */
+export const cloudSessionConnectorsQueryPrefix = ["cloud-connectors", "session"] as const;
+
+export const cloudSessionConnectorsQueryKey = (baseUrl: string, userId: string, orgId: string, sessionId: string) =>
+	[...cloudSessionConnectorsQueryPrefix, baseUrl, userId, orgId, sessionId] as const;
+
 export type CloudUnavailableReason = NonNullable<CloudCpConnector["unavailableReason"]>;
 
 const SANDBOX_RUNNERS = new Set(["npx"]);
@@ -105,6 +111,7 @@ export function useCloudConnectors() {
 		onSuccess: (data, on) => {
 			queryClient.setQueryData(queryKey, data);
 			queryClient.setQueryData(sendingKey, { sending: on, removalPending: false });
+			void queryClient.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix });
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey: sendingKey }),
 	});
@@ -125,7 +132,13 @@ export function useCloudConnectors() {
 		 */
 		resync: () => {
 			void aoBridge.cloud.resyncCloudConnectors()
-				.then(async (changed) => { if (changed) await queryClient.invalidateQueries({ queryKey }); })
+				.then(async (changed) => {
+					if (!changed) return;
+					await Promise.all([
+						queryClient.invalidateQueries({ queryKey }),
+						queryClient.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix }),
+					]);
+				})
 				.catch(() => undefined);
 		},
 	};

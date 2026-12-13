@@ -3,13 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { cloudSessionConnectorsQueryKey } from "../../hooks/useCloudConnectors";
 import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { CHAT_MENU_CLASS, TRIGGER_CLASS } from "./TurnSettingsBar";
-
-export const cloudSessionConnectorsQueryKey = (baseUrl: string, userId: string, orgId: string, sessionId: string) =>
-	["cloud-connectors", "session", baseUrl, userId, orgId, sessionId] as const;
 
 export function CloudChatConnectorsMenu({ orgId, sessionId, owned }: { orgId: string; sessionId: string; owned: boolean }) {
 	const { t } = useTranslation();
