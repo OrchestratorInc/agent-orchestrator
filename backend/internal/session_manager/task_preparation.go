@@ -136,6 +136,8 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 			if ws.Path != "" {
 				m.clearProvisionedWorkspace(recordCtx, prep.record.ID, ws.Path)
 			}
+			_, recordErr := m.store.DeleteTaskPreparation(recordCtx, prep.record.ID)
+			err = errors.Join(err, recordErr)
 			ws = ports.WorkspaceInfo{}
 			workspaceProject = nil
 		} else {

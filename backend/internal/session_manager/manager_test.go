@@ -450,6 +450,7 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	}
 	delete(f.sessions, id)
 	delete(f.worktrees, id)
+	delete(f.skippedChildren, id)
 	return true, nil
 }
 

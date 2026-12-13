@@ -432,6 +432,9 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.RecordTaskPreparationSkippedChild(ctx, created.ID, "api", "/managed/api"); err != nil {
+		t.Fatal(err)
+	}
 	before, err := s.LatestSeq(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -441,6 +444,9 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	}
 	if _, ok, err := s.GetSession(ctx, created.ID); err != nil || ok {
 		t.Fatalf("get deleted preparation = %v, %v", ok, err)
+	}
+	if skipped, err := s.ListTaskPreparationSkippedChildren(ctx, created.ID); err != nil || len(skipped) != 0 {
+		t.Fatalf("skipped children after deleting preparation = %v, %v", skipped, err)
 	}
 	// A preparation is never listed, so its delete asks no client to refetch.
 	if events, err := s.EventsAfter(ctx, before, 10); err != nil || len(events) != 0 {
