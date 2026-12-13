@@ -52,6 +52,7 @@ const (
 	readinessInvalidateInstallation readinessInvalidation = 1 << iota
 	readinessInvalidateAuthentication
 	readinessRecheckAuthentication
+	readinessForce
 	readinessInvalidateAll = readinessInvalidateInstallation | readinessInvalidateAuthentication
 )
 
@@ -230,20 +231,7 @@ func (c *readinessCoordinator) EnsureInstallation(ctx context.Context, agentIDs 
 // reserved for explicit refresh actions; ordinary callers should use Ensure so
 // they benefit from the coordinator's freshness policy.
 func (c *readinessCoordinator) Force(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) ([]domain.AgentReadinessSnapshot, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !purpose.Valid() {
-		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
-	}
-	ids, err := c.normalizeIDs(agentIDs)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		c.Invalidate(id, readinessInvalidateAll)
-	}
-	return c.ensure(ctx, ids, purpose, readinessInvalidateAll)
+	return c.ensure(ctx, agentIDs, purpose, readinessInvalidateAll|readinessForce)
 }
 
 // FindInstalled returns as soon as one bounded installation-only ensure
@@ -357,6 +345,9 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 	semaphore := make(chan struct{}, c.workers)
 	for index, id := range ids {
 		go func(index int, id string) {
+			if requested&readinessForce != 0 {
+				c.invalidate(ctx, id, readinessInvalidateAll)
+			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
@@ -364,7 +355,7 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 				results <- result{index: index, err: ctx.Err()}
 				return
 			}
-			passive := len(agentIDs) == 0 && purpose == domain.AgentReadinessPurposeDisplay
+			passive := len(agentIDs) == 0 && purpose == domain.AgentReadinessPurposeDisplay && requested&readinessForce == 0
 			item, err := c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
 			for err == nil && id == string(domain.HarnessOpenCodeV2) && requested&readinessRecheckAuthentication != 0 {
 				c.mu.Lock()
@@ -884,10 +875,14 @@ func (c *readinessCoordinator) invalidate(ctx context.Context, agentID string, i
 		c.mu.Unlock()
 		return
 	}
-	if agentID == string(domain.HarnessOpenCodeV2) && invalidation == readinessRecheckAuthentication {
+	if agentID == string(domain.HarnessOpenCodeV2) && (invalidation == readinessRecheckAuthentication || invalidation == readinessInvalidateAll) {
 		call := c.calls[readinessCallKey{id: agentID}]
 		if call != nil && call.authVersion == entry.authVersion && call.checks&readinessInvalidateAuthentication != 0 {
-			share := entry.preparingAuth || call.checks&readinessRecheckAuthentication != 0
+			share := entry.preparingAuth || (invalidation == readinessRecheckAuthentication && call.checks&readinessRecheckAuthentication != 0)
+			if invalidation == readinessInvalidateAll {
+				entry.invalidate(readinessInvalidateInstallation)
+				invalidation = readinessRecheckAuthentication
+			}
 			c.mu.Unlock()
 			if share {
 				return

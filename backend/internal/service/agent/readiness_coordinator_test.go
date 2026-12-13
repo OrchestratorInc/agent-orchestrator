@@ -1616,6 +1616,8 @@ esac
 	prepared, resume := make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	refreshCtx, cancelRefresh := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRefresh()
 	var samples atomic.Int32
 	svc.readiness.storeFingerprint = func(ctx context.Context) string {
 		switch samples.Add(1) {
@@ -1624,6 +1626,8 @@ esac
 			<-resume
 		case 3:
 			cancel()
+		case 4:
+			cancelRefresh()
 		}
 		return opencodev2.AuthStoreFingerprint(ctx)
 	}
@@ -1638,6 +1642,7 @@ esac
 		t.Fatalf("install recheck skipped migration: %v", err)
 	}
 	_, probeErr := svc.Probe(ctx, ids[0])
+	_, refreshErr := svc.Refresh(refreshCtx)
 	close(resume)
 	if err := <-rechecked; err != nil {
 		t.Fatal(err)
@@ -1646,7 +1651,11 @@ esac
 	if !errors.Is(probeErr, context.Canceled) {
 		t.Fatalf("verify during migration returned %v", probeErr)
 	}
+	if !errors.Is(refreshErr, context.Canceled) || svc.readiness.Snapshot()[0].Installation.Freshness != domain.AgentReadinessStale {
+		t.Fatalf("refresh during migration = %v, snapshot = %+v", refreshErr, svc.readiness.Snapshot())
+	}
 	check(1, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	for range 9 {
 		now = now.Add(6 * time.Minute)
 		ensure(nil, domain.AgentReadinessPurposeDisplay)
