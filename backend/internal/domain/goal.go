@@ -180,7 +180,16 @@ func ValidateGoalPlan(steps []GoalStep) error {
 		return errors.Errorf("a plan can have at most %d steps", GoalMaxSteps)
 	}
 	keys := make(map[string]int, len(steps))
+	ids := make(map[string]int, len(steps))
 	for i, step := range steps {
+		if step.ID != "" {
+			ids[step.ID] = i
+		}
+	}
+	for i, step := range steps {
+		if j, ok := ids[step.Key]; ok && j != i {
+			return errors.Errorf("step key %q is another step's ID", step.Key)
+		}
 		if !ValidGoalStepKey(step.Key) {
 			return errors.Errorf("step %d: key %q must be lowercase letters, digits, '.', '_' or '-'", i+1, step.Key)
 		}

@@ -786,10 +786,11 @@ func uniqueKey(base string, steps []domain.GoalStep) string {
 
 func findStep(steps []domain.GoalStep, ref string) (int, error) {
 	ref = strings.TrimSpace(ref)
-	for i, step := range steps {
-		if step.ID == ref || strings.EqualFold(step.Key, ref) {
-			return i, nil
-		}
+	if i := slices.IndexFunc(steps, func(step domain.GoalStep) bool { return step.ID == ref }); i >= 0 {
+		return i, nil
+	}
+	if i := slices.IndexFunc(steps, func(step domain.GoalStep) bool { return strings.EqualFold(step.Key, ref) }); i >= 0 {
+		return i, nil
 	}
 	return -1, apierr.NotFound("GOAL_STEP_NOT_FOUND", "Unknown step")
 }

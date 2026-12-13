@@ -439,3 +439,20 @@ func TestGoalDispatchHonoursALimitLoweredMidPass(t *testing.T) {
 		})
 	}
 }
+
+func TestGoalStepIDsWinOverKeys(t *testing.T) {
+	steps := []domain.GoalStep{{ID: "step_a", Key: "step_b", Title: "A"}, {ID: "step_b", Key: "b", Title: "B"}}
+	if err := domain.ValidateGoalPlan(steps); err == nil {
+		t.Fatal("accepted a key naming another step's ID")
+	}
+	if i, err := findStep(steps, "step_b"); err != nil || i != 1 {
+		t.Fatalf("lookup by ID = %d %v", i, err)
+	}
+	if i, err := findStep(steps, " B "); err != nil || i != 1 {
+		t.Fatalf("lookup by key = %d %v", i, err)
+	}
+	steps[0].Key = "step_a"
+	if err := domain.ValidateGoalPlan(steps); err != nil {
+		t.Fatalf("a step's key may be its own ID: %v", err)
+	}
+}
