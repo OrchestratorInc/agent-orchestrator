@@ -109,12 +109,21 @@ export function parseBoard(raw: string | null, machine: string, now = Date.now()
  * writing finishes before the board is deleted: none can put it back after.
  */
 const forgottenEpochs = new Map<string, number>();
+const activeForgets = new Map<string, number>();
 
 export async function forgetBoard(machine: string): Promise<void> {
+	activeForgets.set(machine, (activeForgets.get(machine) ?? 0) + 1);
 	forgottenEpochs.set(machine, (forgottenEpochs.get(machine) ?? 0) + 1);
-	await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
-	removeSyncItem(boardKey(machine));
-	await AsyncStorage.removeItem(boardKey(machine));
+	try {
+		await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
+		await AsyncStorage.removeItem(boardKey(machine));
+		removeSyncItem(boardKey(machine));
+	} finally {
+		forgottenEpochs.set(machine, (forgottenEpochs.get(machine) ?? 0) + 1);
+		const remaining = (activeForgets.get(machine) ?? 1) - 1;
+		if (remaining <= 0) activeForgets.delete(machine);
+		else activeForgets.set(machine, remaining);
+	}
 }
 
 type BoardSaver = { forget(machine: string): Promise<void> };
@@ -122,18 +131,20 @@ type BoardSaver = { forget(machine: string): Promise<void> };
 const boardSavers = new Set<BoardSaver>();
 
 export function loadBoardSync(machine: string): SavedBoard | null {
+	if (activeForgets.has(machine)) return null;
 	const raw = getSyncItem(boardKey(machine));
 	if (raw === undefined || raw === null) return null;
 	return parseBoard(raw, machine);
 }
 
 export async function loadBoard(machine: string): Promise<SavedBoard | null> {
+	if (activeForgets.has(machine)) return null;
 	const syncRaw = getSyncItem(boardKey(machine));
 	if (syncRaw != null) return parseBoard(syncRaw, machine);
 	const epoch = forgottenEpochs.get(machine) ?? 0;
 	try {
 		const raw = await AsyncStorage.getItem(boardKey(machine));
-		if ((forgottenEpochs.get(machine) ?? 0) !== epoch) return null;
+		if (activeForgets.has(machine) || (forgottenEpochs.get(machine) ?? 0) !== epoch) return null;
 		if (raw != null) setSyncItem(boardKey(machine), raw);
 		return parseBoard(raw, machine);
 	} catch {
