@@ -11,7 +11,7 @@ import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, u
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
-import { useHeldModel } from "./useHeldModel";
+import { useHeldSettings } from "./useHeldSettings";
 import { useKeysWithPickers } from "../useKeysWithPickers";
 import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast";
 import { turnSettingsParts } from "./turnSettingsModel";
@@ -836,9 +836,9 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
-	// A model picked here shows at once, ahead of the agent reporting it (useHeldModel).
-	const heldModel = useHeldModel(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
-	const settingsProps = { snapshot: heldModel.snapshot, models, options: heldModel.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldModel.onSettings, onOption: heldModel.onOption };
+	// A setting picked here shows at once and rides along with later saves (useHeldSettings).
+	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
+	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
 	// Ultracode has no field on the daemon: it is kept per conversation here.
 	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
 	// Claude's Fast, learned for New task: the model this chat runs offers it,
