@@ -320,3 +320,42 @@ func TestResolvingAThreadWithoutAThreadRowEmitsSessionNamedEvent(t *testing.T) {
 		}
 	}
 }
+
+// A job that fails again on the same commit keeps its status but gets a new
+// run link, which the PR summary shows; the rerun must name the session.
+func TestCheckRerunWithANewLinkEmitsCheckEvent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "pk")
+	r, _ := s.CreateSession(ctx, sampleRecord("pk"))
+	now := time.Now().UTC().Truncate(time.Second)
+	pr := domain.PullRequest{
+		URL: "https://github.com/acme/repo/pull/13", SessionID: r.ID, Number: 13, HeadSHA: "head-13",
+		CI: domain.CIFailing, Review: domain.ReviewNone, Mergeability: domain.MergeMergeable,
+		Provider: "github", Host: "github.com", Repo: "acme/repo", UpdatedAt: now, StateChangedAt: now, ObservedAt: now,
+	}
+	check := domain.PullRequestCheck{Name: "test", CommitHash: "head-13", Status: domain.PRCheckFailed, URL: "https://github.com/acme/repo/actions/runs/1", CreatedAt: now}
+	write := func() []cdc.Event {
+		t.Helper()
+		base, err := s.LatestSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteSCMObservation(ctx, pr, []domain.PullRequestCheck{check}, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.EventsAfter(ctx, base, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	write()
+	check.URL = "https://github.com/acme/repo/actions/runs/2"
+	if got := write(); len(got) != 1 || got[0].Type != cdc.EventPRCheckRecorded || got[0].SessionID != string(r.ID) {
+		t.Fatalf("rerun with a new link: events = %+v, want one pr_check_recorded naming %s", got, r.ID)
+	}
+	if got := write(); len(got) != 0 {
+		t.Fatalf("same run again: events = %+v, want none", got)
+	}
+}
