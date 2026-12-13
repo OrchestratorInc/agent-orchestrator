@@ -160,7 +160,10 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	runtimeEnv         RuntimeEnvAugmenter
-	botHomeSync        BotHomeSync
+	// switchEnvBases is each chat's own env preparation, before any switch
+	// wrapped it with a target's runtime env.
+	switchEnvBases map[domain.ConversationOwner]func(context.Context, domain.SessionControllerOwner) (map[string]string, error)
+	botHomeSync    BotHomeSync
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -885,21 +886,52 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 }
 
 // augmentTargetEnv adds the target agent's runtime environment to a switch's
-// start env, and to each env the controller prepares at launch.
+// start env, and to each env the controller prepares at launch. The saved start
+// config keeps the wrapped preparation, so a later switch finds the original
+// again (in switchEnvBases) and wraps that, not the previous target's wrapper.
 func (s *Service) augmentTargetEnv(cfg *StartConfig) {
 	if s.runtimeEnv == nil {
 		return
 	}
 	harness := cfg.Harness
 	s.runtimeEnv.AugmentAgentRuntimeEnv(harness, cfg.Env)
-	if prepare := cfg.PrepareControllerEnv; prepare != nil {
-		cfg.PrepareControllerEnv = func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
-			env, err := prepare(ctx, owner)
-			if err != nil {
-				return nil, err
-			}
-			s.runtimeEnv.AugmentAgentRuntimeEnv(harness, env)
-			return env, nil
-		}
+	if cfg.PrepareControllerEnv == nil {
+		return
 	}
+	owner := conversationOwner(*cfg)
+	base := cfg.PrepareControllerEnv
+	s.mu.Lock()
+	if s.switchEnvBases == nil {
+		s.switchEnvBases = make(map[domain.ConversationOwner]func(context.Context, domain.SessionControllerOwner) (map[string]string, error))
+	}
+	if isSwitchEnvWrapper(base) {
+		base = s.switchEnvBases[owner]
+	} else {
+		s.switchEnvBases[owner] = base
+	}
+	s.mu.Unlock()
+	if base == nil {
+		return
+	}
+	cfg.PrepareControllerEnv = switchEnvWrapper(base, func(env map[string]string) {
+		s.runtimeEnv.AugmentAgentRuntimeEnv(harness, env)
+	})
+}
+
+func switchEnvWrapper(base func(context.Context, domain.SessionControllerOwner) (map[string]string, error), augment func(map[string]string)) func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
+	return func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
+		env, err := base(ctx, owner)
+		if err != nil {
+			return nil, err
+		}
+		augment(env)
+		return env, nil
+	}
+}
+
+// isSwitchEnvWrapper reports whether prepare was built by switchEnvWrapper:
+// every closure of one function literal shares its code pointer.
+func isSwitchEnvWrapper(prepare func(context.Context, domain.SessionControllerOwner) (map[string]string, error)) bool {
+	probe := switchEnvWrapper(nil, nil)
+	return reflect.ValueOf(prepare).Pointer() == reflect.ValueOf(probe).Pointer()
 }
