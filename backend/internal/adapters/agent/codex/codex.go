@@ -566,7 +566,8 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, loginShellLookupTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, shell, "-l", "-c", "command -v codex") //nolint:gosec // the user's own login shell, fixed arguments
+	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", "command -v codex")
+	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, _ := cmd.Output()
 	if err := ctx.Err(); err != nil {
