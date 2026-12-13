@@ -501,6 +501,10 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 			return domain.AgentReadinessSnapshot{}, ctx.Err()
 		}
 	}
+	if !presenceOnly && requested&readinessInvalidateAuthentication != 0 && needed&readinessInvalidateInstallation != 0 &&
+		entry.snapshot.Installation.State != domain.AgentInstallationInstalled {
+		needed |= readinessInvalidateAuthentication
+	}
 	call := &readinessCall{
 		key:            key,
 		done:           make(chan struct{}),
@@ -510,13 +514,14 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	}
 	c.calls[key] = call
 	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
+		entry.preparingAuth = true
 		entry.configVerified = config != ""
 		entry.storeVerified = store != ""
 	}
 	entry.checking = needed
 	started := c.now()
 	c.mu.Unlock()
-	go c.runCheck(id, purpose, needed, presenceOnly, requested&readinessInvalidateAuthentication != 0, call, started)
+	go c.runCheck(id, purpose, needed, presenceOnly, call, started)
 
 	select {
 	case <-call.done:
@@ -552,19 +557,13 @@ func isReadinessFailureCode(code string) bool {
 	}
 }
 
-func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadinessPurpose, needed readinessInvalidation, presenceOnly, includeAuthentication bool, call *readinessCall, started time.Time) {
+func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadinessPurpose, needed readinessInvalidation, presenceOnly bool, call *readinessCall, started time.Time) {
 	item, ok := c.freshAgent(id)
 	openCodeV2 := id == string(domain.HarnessOpenCodeV2)
 	install := domain.AgentInstallationObservation{}
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
-	previousInstallState := domain.AgentInstallationUnknown
-	if needed&readinessInvalidateInstallation != 0 {
-		c.mu.Lock()
-		previousInstallState = c.entries[id].snapshot.Installation.State
-		c.mu.Unlock()
-	}
 	if !ok {
 		now := c.now()
 		install = failedInstallation(now, domain.AgentReadinessReasonInstallCheckFailed, "Installation check failed.")
@@ -572,9 +571,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
 			install, installFailed = c.checkInstallation(item, presenceOnly)
-			if includeAuthentication && !presenceOnly && !installFailed && install.State == domain.AgentInstallationInstalled && previousInstallState != domain.AgentInstallationInstalled {
-				needed |= readinessInvalidateAuthentication
-			}
 		}
 		if !installFailed {
 			state := install.State
@@ -788,10 +784,15 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 	var status ports.AgentAuthStatus
 	var account domain.AgentAccountIdentity
 	var err error
-	if plugin, ok := checker.(*opencodev2.Plugin); ok {
+	plugin, usesStore := checker.(*opencodev2.Plugin)
+	if item.Harness == domain.HarnessOpenCodeV2 && !usesStore {
+		c.mu.Lock()
+		c.entries[string(item.Harness)].preparingAuth = false
+		c.mu.Unlock()
+	}
+	if usesStore {
 		c.mu.Lock()
 		entry := c.entries[string(item.Harness)]
-		entry.preparingAuth = true
 		version := entry.authVersion
 		c.mu.Unlock()
 		status, err = plugin.AuthStatusWithStore(ctx, func() {

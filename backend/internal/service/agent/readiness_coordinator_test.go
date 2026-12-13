@@ -1600,6 +1600,19 @@ esac
 			t.Fatal(err)
 		}
 	}
+	installed := svc.readiness.factory
+	svc.readiness.factory = func() []agentregistry.HarnessAgent {
+		missing := &readinessTestAgent{resolve: func(context.Context) (string, error) {
+			return "", ports.ErrAgentBinaryNotFound
+		}}
+		return []agentregistry.HarnessAgent{readinessHarness(ids[0], "OpenCode 2", missing)}
+	}
+	<-svc.WarmReadiness()
+	if got := svc.readiness.Snapshot()[0]; got.Authentication.ReasonCode != domain.AgentReadinessReasonAuthSkippedNotInstalled {
+		t.Fatalf("before install = %+v", got)
+	}
+	svc.readiness.factory = installed
+	svc.InvalidateAgentInstallation(ids[0])
 	prepared, resume := make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -1614,15 +1627,21 @@ esac
 		}
 		return opencodev2.AuthStoreFingerprint(ctx)
 	}
-	warm := svc.WarmReadiness()
+	rechecked := make(chan error, 1)
+	go func() {
+		_, err := svc.EnsureReadiness(t.Context(), ids, domain.AgentReadinessPurposeDisplay)
+		rechecked <- err
+	}()
 	select {
 	case <-prepared:
-	case <-warm:
-		t.Fatal("warm-up did not reach the pre-command store read")
+	case err := <-rechecked:
+		t.Fatalf("install recheck skipped migration: %v", err)
 	}
 	_, probeErr := svc.Probe(ctx, ids[0])
 	close(resume)
-	<-warm
+	if err := <-rechecked; err != nil {
+		t.Fatal(err)
+	}
 	svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
 	if !errors.Is(probeErr, context.Canceled) {
 		t.Fatalf("verify during migration returned %v", probeErr)
