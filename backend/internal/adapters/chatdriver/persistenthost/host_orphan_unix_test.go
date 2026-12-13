@@ -3,6 +3,7 @@
 package persistenthost
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"path/filepath"
@@ -181,6 +182,37 @@ func TestShutdownKeepsFailingWhileAProviderOutlivesTheWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitGone(t, host)
+}
+
+func TestSharedPoolHostSurvivesLosingItsOwnDescriptor(t *testing.T) {
+	withoutOrphanGrace(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := Config{ShareCodex: true, DataDir: t.TempDir(), Workdir: t.TempDir(),
+		Env: append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"), Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}}
+	open := func(id string) *Transport {
+		cfg.SessionID = id
+		tr, err := ConnectOrStart(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), cfg.DataDir, id) })
+		return tr
+	}
+	a := open("chat-a")
+	sendFrame(t, a, `{"id":1,"method":"thread/resume","params":{"threadId":"a"}}`)
+	readFrame(t, a.Stdout.(*bufio.Reader))
+	provider := requestProviderPID(t, a, 2, "pid")
+
+	// Chat A still reaches the pool's host through its own descriptor, so the
+	// pool's descriptor going missing must not make the host an orphan.
+	if err := os.RemoveAll(filepath.Join(cfg.DataDir, "codex-servers", "chat-hosts")); err != nil {
+		t.Fatal(err)
+	}
+	open("chat-b")
+	if got := requestProviderPID(t, a, 3, "pid"); got != provider {
+		t.Fatalf("chat A's provider changed from %d to %d", provider, got)
+	}
 }
 
 func TestAwaitProvidersExitWaitsForTheProviderToExit(t *testing.T) {

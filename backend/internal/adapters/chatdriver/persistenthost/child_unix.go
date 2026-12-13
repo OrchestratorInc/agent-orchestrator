@@ -100,12 +100,12 @@ func stopHostTree(h hostProcess) error {
 			groups[pgid] = struct{}{}
 		}
 	}
-	// Freeze the host before stopping its providers: a host whose provider
-	// exits removes the session's descriptor and lock by name, and those may
-	// now belong to the session's live host. A frozen host also stays in the
-	// process table, so if a provider outlives the wait below, the next sweep
-	// finds the host again and fails again, instead of starting a second
-	// provider beside the first.
+	// Freeze the host before stopping its providers: a host from an older build
+	// whose provider exits removes the session's descriptor and lock by name,
+	// and those may now belong to the session's live host. A frozen host also
+	// stays in the process table, so if a provider outlives the wait below, the
+	// next sweep finds the host again and fails again, instead of starting a
+	// second provider beside the first.
 	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}

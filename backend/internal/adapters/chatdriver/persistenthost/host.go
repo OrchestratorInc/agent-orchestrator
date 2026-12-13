@@ -428,8 +428,12 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	// A host that lost its descriptor still holds the session's provider: a
 	// Codex app-server keeps its thread's writer, so a second host cannot resume
 	// the thread. Nothing can attach to it, so stop it before starting another.
-	if err := stopOrphanHosts(cfg.DataDir, cfg.SessionID); err != nil {
-		return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, err)
+	// A shared pool's host is also reached through each pooled chat's own
+	// descriptor, so its own missing descriptor does not make it unreachable.
+	if cfg.newSession == nil {
+		if err := stopOrphanHosts(cfg.DataDir, cfg.SessionID); err != nil {
+			return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, err)
+		}
 	}
 	share := cfg.ShareCodex
 	if cfg.Prepare != nil {
