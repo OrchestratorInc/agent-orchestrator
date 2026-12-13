@@ -191,8 +191,6 @@ func TestDetectAsksASingleStyleHarnessOnce(t *testing.T) {
 	}
 }
 
-// A base URL copied with an empty query or fragment marker still lists models
-// under its path, for both harnesses, instead of in the query or fragment.
 func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
 	var requested string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

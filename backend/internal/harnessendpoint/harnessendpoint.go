@@ -849,10 +849,7 @@ func secureEndpoint(baseURL string) bool {
 	return false
 }
 
-// canonicalBaseURL drops trailing slashes and the empty query or fragment
-// marker a copied URL can end with ("…/v1?", "…/v1#"). Request paths are
-// appended to the base URL as text, so a kept marker would turn "/models" into
-// the query or fragment instead of the path. Non-empty components are kept.
+// A trailing empty "?" or "#" would turn appended request paths into the query or fragment.
 func canonicalBaseURL(baseURL string) string {
 	for {
 		trimmed := strings.TrimRight(baseURL, "/")
