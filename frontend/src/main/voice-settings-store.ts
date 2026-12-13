@@ -8,6 +8,8 @@ import { coerceVoiceSettings, DEFAULT_VOICE_SETTINGS, type VoiceSettings } from 
  * to the defaults rather than throwing, so opening Settings never blocks on it.
  */
 export class VoiceSettingsStore {
+	private pendingWrite: Promise<void> = Promise.resolve();
+
 	constructor(private readonly file: string) {}
 
 	async read(): Promise<VoiceSettings> {
@@ -19,7 +21,13 @@ export class VoiceSettingsStore {
 	}
 
 	/** Merges a partial change over what is stored and returns the result. */
-	async write(patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
+	write(patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
+		const result = this.pendingWrite.then(() => this.persist(patch));
+		this.pendingWrite = result.then(() => undefined, () => undefined);
+		return result;
+	}
+
+	private async persist(patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
 		const next = coerceVoiceSettings({ ...(await this.read()), ...patch });
 		await mkdir(path.dirname(this.file), { recursive: true });
 		const temporary = `${this.file}.tmp`;

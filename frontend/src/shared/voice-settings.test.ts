@@ -95,6 +95,23 @@ describe("model cache", () => {
 });
 
 describe("VoiceSettingsStore", () => {
+	it("preserves overlapping changes after a failed write", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-voice-settings-"));
+		try {
+			const file = path.join(dir, "voice-settings.json");
+			const store = new VoiceSettingsStore(file);
+			await mkdir(file);
+			await expect(store.write({ microphoneId: "usb" })).rejects.toThrow();
+			await rm(file, { recursive: true });
+
+			const [, latest] = await Promise.all([store.write({ modelId: "small" }), store.write({ language: "de-DE" })]);
+			expect(latest).toEqual({ ...DEFAULT_VOICE_SETTINGS, modelId: "small", language: "de-DE" });
+			expect(await store.read()).toEqual(latest);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("merges partial writes and falls back to defaults on a corrupt file", async () => {
 		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-voice-settings-"));
 		try {
