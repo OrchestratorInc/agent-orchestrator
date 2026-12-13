@@ -3554,7 +3554,7 @@ func (s *Service) relayChatTurn(
 	options ports.MessageDeliveryOptions,
 ) (string, error) {
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
-		Text: text, ClientMessageID: clientMessageID,
+		Text: text, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,

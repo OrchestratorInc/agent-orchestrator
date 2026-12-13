@@ -226,6 +226,8 @@ type Automation struct {
 	HookFilters         string
 	HookDedupeKey       string
 	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 }
 
 type AutomationRun struct {

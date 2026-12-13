@@ -1037,6 +1037,29 @@ describe("registerRemotesIpc", () => {
 		});
 	});
 
+	it("gives the local daemon the saved credential to move a session there, and returns only what the daemon says", async () => {
+		const calls: Array<{ url: string; init: RequestInit }> = [];
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file: await tempFile(),
+			requireAccount: signedIn,
+			registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+			identity: async () => "h_workbox",
+			localDaemonBase: () => "http://127.0.0.1:3001",
+			daemonFetch: (async (url: string | URL | Request, init?: RequestInit) => {
+				calls.push({ url: String(url), init: init ?? {} });
+				return Response.json({ move: { state: "moving", step: "prepare" } }, { status: 202 });
+			}) as typeof fetch,
+		});
+		const result = await ipc.invoke("remotes:startMove", "h_workbox", "web-3", { projectId: "web", stopTurn: true });
+		expect(calls).toHaveLength(1);
+		expect(calls[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/web-3/move");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ destination: { hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", token: "old" }, projectId: "web", stopTurn: true });
+		expect(result).toEqual({ ok: true, status: 202, body: { move: { state: "moving", step: "prepare" } } });
+		await expect(ipc.invoke("remotes:startMove", "h_unknown", "web-3", { projectId: "web" })).rejects.toThrow(/not one of your remote hosts/);
+		expect(calls).toHaveLength(1);
+	});
+
 	describe("a carried-over computer-use target", () => {
 		const daemonWithTarget = (calls: Array<{ url: string; init: RequestInit }>, hostId: string) =>
 			(async (url: string | URL | Request, init?: RequestInit) => {
