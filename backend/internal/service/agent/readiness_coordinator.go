@@ -578,13 +578,20 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else if openCodeV2 && entry.authVersion != call.authVersion {
 		authFailed = false
 	} else if auth.ReasonCode != "" {
-		if authFailed && !openCodeV2 {
-			preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
+		if authFailed {
+			if openCodeV2 {
+				entry.invalidated |= readinessInvalidateAuthentication
+			}
+			if !openCodeV2 || (entry.authConfig != "" && entry.authStore != "") {
+				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
+			} else {
+				entry.snapshot.Authentication = auth
+			}
 		} else {
 			recovered = entry.snapshot.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 				(auth.State == domain.AgentAuthenticationAuthorized || auth.State == domain.AgentAuthenticationConfigured)
 			entry.snapshot.Authentication = auth
-			if !authFailed && entry.authVersion == call.authVersion {
+			if entry.authVersion == call.authVersion {
 				entry.invalidated &^= readinessInvalidateAuthentication
 			}
 		}
@@ -801,7 +808,9 @@ func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 		entry.authVersion++
 		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) {
 			entry.authFailures = 0
-			entry.snapshot.Authentication = domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet."}
+			if invalidation == readinessInvalidateAuthentication {
+				entry.snapshot.Authentication = domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet."}
+			}
 		}
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}

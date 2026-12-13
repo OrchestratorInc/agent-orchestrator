@@ -1692,6 +1692,14 @@ esac
 	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	ensure(ids, domain.AgentReadinessPurposeLaunch)
 	check(13, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	write(response, "invalid")
+	if _, err := svc.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(14, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	write(response, "[]")
+	ensure(ids, domain.AgentReadinessPurposeLaunch)
+	check(15, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
 }
 
 func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
@@ -1774,6 +1782,47 @@ func TestOpenCodeV2AuthInvalidationDuringProbe(t *testing.T) {
 		synctest.Wait()
 		if calls != 2 {
 			t.Fatalf("probes = %d, want one per account", calls)
+		}
+	})
+}
+
+func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load()%2 == 0 {
+				return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+			}
+			return ports.AgentAuthStatusAuthorized, nil
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
+		})
+		<-c.Warm()
+		fallback := c.Snapshot()[0]
+		fallback.ID = string(domain.HarnessAider)
+		time.Sleep(31 * time.Second)
+		got, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeLaunch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth := got[0].Authentication
+		if auth.CheckedAt == nil || !auth.CheckedAt.Equal(*fallback.Authentication.CheckedAt) || auth.Freshness != domain.AgentReadinessStale ||
+			domain.PreferredInstalledProjectAgent(append(got, fallback)) != domain.HarnessOpenCodeV2 {
+			t.Fatalf("timeout lost the previous login: %+v", auth)
+		}
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if a.authCalls.Load() != 3 || c.Snapshot()[0].Authentication.Freshness != domain.AgentReadinessFresh {
+			t.Fatal("authentication did not recover during the display interval")
+		}
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		got, err = c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+		if err != nil || got[0].Authentication.State != domain.AgentAuthenticationUnknown || got[0].Authentication.CheckedAt != nil {
+			t.Fatalf("timeout reused a different login: %+v, %v", got, err)
 		}
 	})
 }
