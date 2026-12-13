@@ -5,6 +5,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
+import { daemonSideChatBackend } from "./sideChatBackend";
 import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
@@ -332,6 +333,41 @@ describe("side delivery draft ownership", () => {
 		expect(post).not.toHaveBeenCalled();
 		expect(hook.result.current.error).toBeDefined();
 		await waitFor(() => expect(put.mock.calls.some(([, options]) => JSON.parse(options.body.contentJson).text === "what is this?")).toBe(true));
+	});
+
+	describe("with a backend that caps files per message", () => {
+		const capped = { ...daemonSideChatBackend, maxAttachments: 3 };
+		const file = (name: string) => new File([name], name, { type: "text/plain" });
+		const renderCapped = (stage: (items: unknown[]) => Promise<string[]>) =>
+			renderHook(() => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, capped));
+
+		it("refuses files beyond the cap, counting uploads still in flight", async () => {
+			let staged!: (paths: string[]) => void;
+			const stage = vi.fn(() => new Promise<string[]>((resolve) => { staged = resolve; }));
+			const hook = renderCapped(stage);
+			await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+			let first!: Promise<void>;
+			act(() => {
+				first = hook.result.current.attachFiles("side", [file("a.txt"), file("b.txt")]);
+				void hook.result.current.attachFiles("side", [file("c.txt"), file("d.txt")]);
+			});
+			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+			await waitFor(() => expect(hook.result.current.error).toBeDefined());
+			await act(async () => { staged(["/scratch/a.txt", "/scratch/b.txt"]); await first; });
+			await act(async () => { await hook.result.current.attachFiles("side", [file("e.txt"), file("f.txt")]); });
+			expect(stage).toHaveBeenCalledOnce();
+		});
+
+		it("keeps a restored draft over the cap unsent", async () => {
+			const restored = { version: 1, text: "four files", references: [], attachments: ["a", "b", "c", "d"].map((name) => ({ id: name, path: `/scratch/${name}`, name, mimeType: "text/plain", bytes: 1 })) };
+			const list = get.getMockImplementation()!;
+			get.mockImplementation(async (path: string) => path.endsWith("/draft") ? { data: { contentJson: JSON.stringify(restored) } } : list(path));
+			const hook = renderCapped(vi.fn(async () => []));
+			await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+			act(() => { void hook.result.current.send("side", "four files"); });
+			await waitFor(() => expect(hook.result.current.error).toBeDefined(), { timeout: 3000 });
+			expect(post).not.toHaveBeenCalled();
+		});
 	});
 
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {

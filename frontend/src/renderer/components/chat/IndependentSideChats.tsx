@@ -35,6 +35,7 @@ import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -409,6 +410,10 @@ async function sideImagePayloads(sessionId: string, staged: ChatDraftAttachment[
 
 function sameSides(previous: Side[], next: Side[]) {
 	return previous.length === next.length && previous.every((side, index) => side === next[index] || JSON.stringify(side) === JSON.stringify(next[index]));
+}
+
+function tooManyAttachments(max: number) {
+	return new AoError("SIDE_CHAT_TOO_MANY_ATTACHMENTS", appI18n.t("sideChat.tooManyAttachments", { max }));
 }
 
 export function useIndependentSideChats(
@@ -1172,6 +1177,7 @@ export function useIndependentSideChats(
 
 	// Uploads still staging per side; a send waits for them so pasted files join the question.
 	const stagingRef = useRef(new Map<string, Set<Promise<boolean>>>());
+	const stagingFiles = useRef(new Map<string, number>());
 	const settleStaging = useCallback(async (sideId: string) => {
 		const pending = [...(stagingRef.current.get(sideId) ?? [])];
 		return (await Promise.all(pending)).every(Boolean);
@@ -1179,14 +1185,28 @@ export function useIndependentSideChats(
 	const stageFiles = useCallback(
 		async (sideId: string, files: File[]): Promise<boolean> => {
 			const available = operationCurrent(sideId);
+			// Count uploads already in flight so concurrent pastes cannot overfill the message.
+			const ahead = stagingFiles.current.get(sideId) ?? 0;
+			stagingFiles.current.set(sideId, ahead + files.length);
+			let held = true;
+			const release = () => {
+				if (!held) return;
+				held = false;
+				const left = (stagingFiles.current.get(sideId) ?? 0) - files.length;
+				if (left > 0) stagingFiles.current.set(sideId, left);
+				else stagingFiles.current.delete(sideId);
+			};
 			try {
 				await loadDraft(sideId);
 				if (!available()) return false;
+				const max = backend.maxAttachments;
+				if (max !== undefined && (draftsRef.current[sideId]?.attachments.length ?? 0) + ahead + files.length > max) throw tooManyAttachments(max);
 				const payloads = await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })));
 				if (!available()) return false;
 				const paths = await stageAttachments(payloads);
 				if (!available()) return false;
 				if (paths.length !== files.length) throw new Error("Could not stage every attached file.");
+				release();
 				setDrafts((current) => ({
 					...current,
 					[sideId]: {
@@ -1211,9 +1231,11 @@ export function useIndependentSideChats(
 			} catch (cause) {
 				if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause) });
 				return false;
+			} finally {
+				release();
 			}
 		},
-		[stageAttachments, operationCurrent, loadDraft],
+		[stageAttachments, operationCurrent, loadDraft, backend],
 	);
 	const attachFiles = useCallback(
 		async (sideId: string, files: File[]) => {
@@ -1315,7 +1337,7 @@ export function useIndependentSideChats(
 		): Promise<void> => {
 			// Pasted or picked files still uploading belong to this question; a failed upload keeps it unsent.
 			if (!preparedReceipt && !(await settleStaging(sideId))) {
-				if (propagateError) throw new Error("Could not stage every attached file.");
+				if (propagateError) throw new AoError("SIDE_CHAT_STAGING_FAILED", "Could not stage every attached file.");
 				return;
 			}
 			if (!preparedReceipt && draftsRef.current[sideId]?.pendingCommand?.cancelRequested) { await cancelHandoff(sideId); return; }
@@ -1352,6 +1374,7 @@ export function useIndependentSideChats(
 					if (draft.pendingDelivery || (command && text && text !== command.receipt.submitted.text))
 						throw new Error("Retry the original handoff before sending another question.");
 					if (!command) {
+						if (backend.maxAttachments !== undefined && draft.attachments.length + extraAttachments.length > backend.maxAttachments) throw tooManyAttachments(backend.maxAttachments);
 						const submitted = { text, attachments: [...draft.attachments], references: fitExcerptContext((overrideReferences ?? draft.references).map(upgradeExcerpt), text, LOCAL_CHAT_MESSAGE_BYTES) };
 						const parentId = sides.find((side) => side.id === sideId)?.mainConversationId;
 						if (submitted.references.some((ref) => ref.conversationId !== parentId))
@@ -1492,6 +1515,7 @@ export function useIndependentSideChats(
 					throw new Error("This side chat has a different pending delivery.");
 				const files = attachments[sideId] ?? [];
 				if (!receipt) {
+					if (backend.maxAttachments !== undefined && draft.attachments.length + extraAttachments.length > backend.maxAttachments) throw tooManyAttachments(backend.maxAttachments);
 					const imagePayloads = [
 						...extraAttachments,
 						...nativeImages ? await sideImagePayloads(sessionId, draft.attachments, files) : [],

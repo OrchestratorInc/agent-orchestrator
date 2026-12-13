@@ -6,6 +6,7 @@ import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference"
 import type { CloudCpClient } from "./cloud-cp/client";
 import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpSideChat, CloudCpSideChatEvent, CloudCpSideChatMessageRequest } from "./cloud-cp/types";
+import { appI18n } from "../i18n";
 
 type SideTurn = SideChatSnapshot["turns"][number];
 type SideMessage = SideChatSnapshot["messages"][number];
@@ -198,6 +199,9 @@ async function attempt<T>(run: () => Promise<T>): Promise<SideChatResult<T>> {
 	}
 }
 
+/** `SideChatMessageInput.attachmentIds` maxItems in the Cloud contract. */
+export const CLOUD_SIDE_CHAT_MAX_ATTACHMENTS = 10;
+
 const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new AoError("CLOUD_SIDE_CHAT_UNSUPPORTED", "Cloud side chats do not offer this yet.") });
 
 export interface CloudSideChatBackendOptions {
@@ -272,7 +276,10 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 			return { side };
 		}),
 		send: (sessionId, sideId, body) => attempt(async () => {
-			const { turn } = await client.sendSideChatMessage(orgId, sessionId, sideId, toMessage(body), { idempotencyKey: body.clientMessageId });
+			const message = toMessage(body);
+			if ((message.attachmentIds?.length ?? 0) > CLOUD_SIDE_CHAT_MAX_ATTACHMENTS)
+				throw new AoError("CLOUD_SIDE_CHAT_TOO_MANY_ATTACHMENTS", appI18n.t("sideChat.tooManyAttachments", { max: CLOUD_SIDE_CHAT_MAX_ATTACHMENTS }));
+			const { turn } = await client.sendSideChatMessage(orgId, sessionId, sideId, message, { idempotencyKey: body.clientMessageId });
 			return { turn: { id: turn.id, sideId, clientMessageId: turn.clientMessageId ?? body.clientMessageId, text: body.text, state: turn.state, createdAt: turn.createdAt } };
 		}),
 		interrupt: (sessionId, sideId) => attempt(() => client.interruptSideChat(orgId, sessionId, sideId)),
@@ -325,5 +332,6 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		},
 		onConnectionChanged: () => () => undefined,
 		supports: { compact: false, retry: false, recover: false, editQueued: false },
+		maxAttachments: CLOUD_SIDE_CHAT_MAX_ATTACHMENTS,
 	};
 }

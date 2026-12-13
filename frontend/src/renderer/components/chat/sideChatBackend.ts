@@ -52,6 +52,8 @@ export interface SideChatBackend {
 	onConnectionChanged(listener: () => void): () => void;
 	/** The actions this backend offers besides create, send, stop, approve, rename and close. */
 	supports: { compact: boolean; retry: boolean; recover: boolean; editQueued: boolean };
+	/** Most files one message may carry; unset when the backend sets no count limit. */
+	maxAttachments?: number;
 }
 
 export const daemonSideChatBackend: SideChatBackend = {

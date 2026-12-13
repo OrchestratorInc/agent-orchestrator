@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpSideChat, CloudCpSideChatEvent } from "./cloud-cp/types";
-import { cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
+import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
 
 const sideChat: CloudCpSideChat = {
 	id: "side-1", sessionId: "session-1", label: "Side chat 1", manualLabel: false, state: "ready", contextMode: "reconstructed",
@@ -94,6 +94,16 @@ describe("cloudSideChatBackend", () => {
 		const result = await backend.send("session-1", "side-1", { text: "hello", clientMessageId: "client-1" });
 		expect(cp.sendSideChatMessage).toHaveBeenCalledWith("org", "session-1", "side-1", { text: "agent: hello" }, { idempotencyKey: "client-1" });
 		expect(result.data?.turn).toMatchObject({ id: "turn-1", clientMessageId: "client-1" });
+	});
+
+	it("refuses a message carrying more files than the Cloud contract allows, before calling the control plane", async () => {
+		const cp = client();
+		const tooMany = Array.from({ length: CLOUD_SIDE_CHAT_MAX_ATTACHMENTS + 1 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+		const backend = cloudSideChatBackend({ client: cp, orgId: "org", toMessage: (request) => ({ text: request.text, attachmentIds: tooMany }) });
+		expect(backend.maxAttachments).toBe(CLOUD_SIDE_CHAT_MAX_ATTACHMENTS);
+		const result = await backend.send("session-1", "side-1", { text: "hello", clientMessageId: "client-1" });
+		expect((result.error as Error).message).toBe("A side chat message can carry up to 10 files.");
+		expect(cp.sendSideChatMessage).not.toHaveBeenCalled();
 	});
 
 	it("reads only the events after the last one it holds", async () => {
