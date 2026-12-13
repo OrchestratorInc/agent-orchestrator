@@ -2301,15 +2301,20 @@ const ProjectItem = memo(function ProjectItem({
 		// The graph button brings the lanes and Gantt buttons.
 		2 * Number(clickOpensOrchestrator) +
 		Number(showMenuAction);
-	// At most five: pin, lanes, graph, Gantt and the menu.
-	const projectActionsPaddingClass = [
-		undefined,
-		"pr-sidebar-project-actions-single",
-		"pr-sidebar-project-actions",
-		"pr-sidebar-project-actions-pinned",
-		"pr-sidebar-project-actions-four",
-		"pr-sidebar-project-actions-five",
-	][actionCount];
+	// At most five: pin, lanes, graph, Gantt and the menu. Literal class
+	// names, so the design lint can read them.
+	const projectActionsPaddingClass =
+		actionCount >= 5
+			? "pr-sidebar-project-actions-five"
+			: actionCount === 4
+				? "pr-sidebar-project-actions-four"
+				: actionCount === 3
+					? "pr-sidebar-project-actions-pinned"
+					: actionCount === 2
+						? "pr-sidebar-project-actions"
+						: actionCount === 1
+							? "pr-sidebar-project-actions-single"
+							: undefined;
 
 	return (
 		<ContextMenu>
