@@ -40,7 +40,7 @@ export function nextQueuedSteerDeadline(events: readonly CloudClientEvent[], aft
 	return deadlines.length ? Math.min(...deadlines) : undefined;
 }
 
-export type QueuedSteerOutcome ={ kind: "steered" } | { kind: "failed"; message: string };
+export type QueuedSteerOutcome = { kind: "steered" } | { kind: "failed"; message: string };
 
 export function queuedSteerOutcome(event: CloudClientEvent, queuedTurnId: string): QueuedSteerOutcome | undefined {
 	const payload = payloadOf(event);

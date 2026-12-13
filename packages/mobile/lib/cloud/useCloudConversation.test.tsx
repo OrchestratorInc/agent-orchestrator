@@ -910,9 +910,8 @@ describe("queued messages", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 		(client.listChatEvents as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}));
 		let failure: unknown;
-		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
-		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000); });
-		await act(async () => { await deleting; });
+		void chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 50); });
 		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
 	});
 

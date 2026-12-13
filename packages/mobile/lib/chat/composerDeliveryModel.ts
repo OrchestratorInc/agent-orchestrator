@@ -4,9 +4,12 @@ export function composerDeliveryRoute(intent: ComposerDeliveryIntent, steerEligi
 	return intent === "steer" && steerEligible ? "steer" : "queue";
 }
 
-export function composerDeliveryPresentation(state: { active: boolean; idlePlaceholder?: string }) {
+export function composerDeliveryPresentation(state: { active: boolean; canSteer: boolean; canSteerQueued: boolean; hasDraft: boolean; hasAttachments: boolean; idlePlaceholder?: string }) {
 	return {
 		placeholder: state.active ? "Send after this…" : state.idlePlaceholder ?? "Message this worker…",
+		// A turn is steered from its queued messages; the draft keeps its own
+		// Steer only where those can't, whatever is queued.
+		showSteerAction: state.active && state.canSteer && !state.canSteerQueued && state.hasDraft && !state.hasAttachments,
 	};
 }
 

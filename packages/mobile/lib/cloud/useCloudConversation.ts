@@ -787,7 +787,7 @@ export function useCloudConversation(input: {
 				const outcome = outcomeOf(event);
 				if (outcome !== undefined) return outcome;
 			}
-			await pause(QUEUED_OUTCOME_POLL_MS, signal);
+			await pause(Math.min(QUEUED_OUTCOME_POLL_MS, Math.max(0, deadline - Date.now())), signal);
 		}
 		// A chat closed during the last pause ends the wait as closed, not as unconfirmed.
 		if (signal.aborted) throw chatClosed();
