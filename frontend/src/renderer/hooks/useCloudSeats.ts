@@ -4,6 +4,7 @@ import { aoBridge } from "../lib/bridge";
 import { cloudBillingQueryKey } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 
 /** The offering feature a control plane that sells collaborator seats lists. */
 export const SEATS_FEATURE = "seats";
@@ -39,7 +40,7 @@ export function useCloudSeats(orgId: string | undefined, options: { onCheckoutOp
 		void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
 	};
 	const managed = () => {
-		if (!enabled) throw new Error("Collaborator seats are not available to manage here.");
+		if (!enabled) throw new AoError("SEATS_NOT_MANAGEABLE", "Collaborator seats are not available to manage here.");
 	};
 	const assign = useMutation({
 		mutationFn: (input: CloudCpSeatAssignInput) => {
