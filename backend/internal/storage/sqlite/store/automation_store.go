@@ -107,15 +107,25 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 	return out, nil
 }
 
-// UpdateAutomation persists a complete validated mutable definition. Turning
+// UpdateAutomation edits the latest definition in one transaction. Turning
 // off an automation that runs when called fails its queued calls in the same
 // transaction.
-func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bool, error) {
+func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var rows int64
 	err := s.inTx(ctx, "update automation", func(q *gen.Queries) error {
-		var err error
+		row, err := q.GetAutomation(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rec, err := edit(automationFromGen(row))
+		if err != nil {
+			return err
+		}
 		rows, err = q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
 			DisplayName: rec.DisplayName,
 			Prompt:      rec.Prompt,
@@ -131,7 +141,7 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 			NextRunAt:   rec.NextRunAt,
 			LastRunAt:   timePtrToNullTime(rec.LastRunAt),
 			UpdatedAt:   rec.UpdatedAt,
-			ID:          rec.ID,
+			ID:          id,
 
 			HookSecret:          rec.HookSecret,
 			HookSignatureHeader: rec.HookSignatureHeader,
@@ -146,12 +156,12 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 		}
 		_, err = q.FailPendingAutomationRuns(ctx, gen.FailPendingAutomationRunsParams{
 			FinishedAt: timePtrToNullTime(&rec.UpdatedAt), ErrorMessage: nullableString("The automation was paused before this call ran"),
-			UpdatedAt: rec.UpdatedAt, AutomationID: rec.ID,
+			UpdatedAt: rec.UpdatedAt, AutomationID: id,
 		})
 		return err
 	})
 	if err != nil {
-		return false, errors.Errorf("update automation %s: %w", rec.ID, err)
+		return false, errors.Errorf("update automation %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -344,6 +354,10 @@ func (s *Store) InsertCalledAutomationRun(ctx context.Context, run domain.Automa
 	status := domain.AutomationCallAccepted
 	err := s.inTx(ctx, "insert called automation run", func(q *gen.Queries) error {
 		a, err := q.GetAutomation(ctx, run.AutomationID)
+		if errors.Is(err, sql.ErrNoRows) {
+			status = domain.AutomationCallMissing
+			return nil
+		}
 		if err != nil {
 			return err
 		}
