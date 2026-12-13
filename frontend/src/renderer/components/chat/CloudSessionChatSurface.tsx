@@ -104,6 +104,8 @@ type EventPayload = {
 	attempt?: unknown;
 	/** chat.user_message: the failed turn a retry sends again. */
 	retryOfTurnId?: unknown;
+	/** chat.user_message from a parked agent's own background work, which a retry cannot send again. */
+	agentWake?: unknown;
 	/** chat.turn_started: the epoch of the worker that took the turn. */
 	workerEpoch?: unknown;
 	/** worker.connected and worker.ready: the epoch of the worker that connected. */
@@ -1251,8 +1253,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			compactedAt = event.createdAt;
 			items.push({
 				kind: "activity", id: `cloud-compaction-${event.sequence}`, sequence: event.sequence, revision: 1,
-				activityKind: "system", status: "completed", summary: "Compacted the conversation history",
-				detail: { event: "compaction" }, createdAt: event.createdAt,
+				activityKind: "system", status: "completed", summary: "Compacted: the agent restarts from a summary",
+				detail: { event: "compaction", restartsFromSummary: true }, createdAt: event.createdAt,
 			});
 			continue;
 		}
@@ -1300,6 +1302,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const retryOf = eventPayload(event).retryOfTurnId;
 			if (typeof retryOf === "string") turns.get(turnID)!.retryOfTurnId = retryOf;
 			if (eventPayload(event).origin !== "automation") turns.get(turnID)!.hasHumanPrompt = true;
+			else if (!eventPayload(event).agentWake) turns.get(turnID)!.hasEventPrompt = true;
 		}
 		if (event.type === "worker.connected" || event.type === "worker.ready") {
 			const epoch = eventPayload(event).epoch;
@@ -2496,7 +2499,8 @@ export function CloudSessionChatSurface({
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider) &&
 		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
-		const projected = toSnapshot(session, eventsQuery.data ?? fallbackEvents ?? [], me, {
+		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : eventsQuery.data ?? fallbackEvents ?? [], me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
@@ -2506,7 +2510,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.editable, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -3096,6 +3100,8 @@ export function CloudSessionChatSurface({
 					? cancelQueued.error
 			: eventsQuery.error instanceof Error
 					? eventsQuery.error
+				: chatControls.branchesFailed
+					? new Error(appI18n.t("cloud.chat.branchesFailed"))
 				: send.error instanceof Error
 					? send.error
 					: undefined;
@@ -3117,7 +3123,7 @@ export function CloudSessionChatSurface({
 			// worker may start with its task, and a woken session has history: both
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
-			historyPending={Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew}
+			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
 			hasOlder={history?.hasOlder}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
@@ -3166,6 +3172,7 @@ export function CloudSessionChatSurface({
 			onCompact={chatControls.onCompact}
 			compacting={chatControls.compacting}
 			compactUnavailable={chatControls.compactUnavailable}
+			compactNote={chatControls.onCompact ? appI18n.t("cloud.chat.compactNote") : undefined}
 			showApprovalMode={sessionApprovalModes.length > 0}
 			approvalModes={approvalModes}
 			approvalModeLimits={approvalModeLimits}

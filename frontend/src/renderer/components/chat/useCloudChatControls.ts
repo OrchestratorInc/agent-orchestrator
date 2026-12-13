@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { CloudCpClient } from "../../lib/cloud-cp/client";
 import type { CloudCpClientEvent } from "../../lib/cloud-cp";
@@ -25,6 +25,10 @@ export interface CloudChatControlsInput {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : undefined);
 
+/** A chat no edit has branched: every turn is shown. */
+const UNBRANCHED: CloudChatBranchView = { hiddenTurnIds: new Set(), branchPoints: [], activeBranchId: "main" };
+const BRANCHES_RETRY_MS = 5_000;
+
 /** Turns a refusal the control plane gave a reason for into the edit's own outcome. */
 function editRefusal(error: unknown): ChatEditOutcome | undefined {
 	if (error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
@@ -44,16 +48,20 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 	);
 	const branchesQuery = useQuery<CloudCpChatBranches>({
 		queryKey: ["cloud-chat-branches", orgId ?? "", sessionId, lastActivation],
-		enabled: rerunOffered,
+		enabled: rerunOffered && lastActivation > 0,
 		staleTime: Number.POSITIVE_INFINITY,
+		refetchInterval: (query) => (query.state.status === "error" ? BRANCHES_RETRY_MS : false),
 		placeholderData: (previous) => previous,
 		queryFn: ({ signal }) => client.getChatBranches(orgId as string, sessionId, { signal }),
 	});
 	const branches = useMemo<CloudChatBranchView | undefined>(() => {
 		const data = branchesQuery.data;
-		if (!data) return undefined;
+		if (!data) return rerunOffered && lastActivation === 0 ? UNBRANCHED : undefined;
 		return { hiddenTurnIds: new Set(data.hiddenTurnIds), branchPoints: data.branchPoints, activeBranchId: data.activeBranchId };
-	}, [branchesQuery.data]);
+	}, [branchesQuery.data, lastActivation, rerunOffered]);
+	// An edit branched the chat, but which turns its shown branch holds is not known yet (or could not be read):
+	// the conversation waits for it rather than showing every branch's turns together.
+	const branchesUnknown = rerunOffered && branches === undefined;
 	const retry = useMutation({
 		mutationFn: (turnId: string) => client.retryTurn(orgId as string, sessionId, turnId, { composerEpoch: composerEpoch() }),
 		onSettled: refresh,
@@ -72,16 +80,24 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		mutationFn: () => client.compactChat(orgId as string, sessionId),
 		onSettled: refresh,
 	});
-	const retryControl: ChatRetryControl | undefined = retryOffered ? {
+	const retryControl: ChatRetryControl | undefined = retryOffered && !branchesUnknown ? {
 		retry: (turnId) => retry.mutateAsync(turnId),
 		pending: retry.isPending,
 		error: errorText(retry.error),
 		turnId: retry.variables,
 	} : undefined;
+	// A refusal (a turn running, nothing yet to compact) holds until the chat moves on.
+	const latestSequence = events?.at(-1)?.sequence ?? 0;
+	const resetCompact = compact.reset;
+	useEffect(() => {
+		resetCompact();
+	}, [latestSequence, resetCompact]);
 	const compactCode = compact.error instanceof CloudCpError ? compact.error.code : undefined;
-	const editable = rerunOffered && !disabled;
+	const editable = rerunOffered && !disabled && !branchesUnknown;
 	return {
 		branches,
+		branchesUnknown,
+		branchesFailed: branchesUnknown && branchesQuery.isError,
 		editable,
 		retryControl,
 		onEditMessage: editable ? async (turnId: string, text: string, clientMessageId?: string): Promise<ChatEditOutcome> => {
@@ -100,7 +116,7 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		activateBranchPending: activate.isPending,
 		activateBranchTarget: activate.variables,
 		activateBranchError: errorText(activate.error),
-		onCompact: compactOffered ? () => { compact.mutate(); } : undefined,
+		onCompact: compactOffered ? () => compact.mutateAsync() : undefined,
 		compacting: compact.isPending,
 		compactUnavailable: compactCode === "SESSION_BUSY"
 			? "Stop the current turn before compacting"

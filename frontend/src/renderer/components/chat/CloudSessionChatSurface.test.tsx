@@ -828,6 +828,14 @@ describe("CloudSessionChatSurface", () => {
 			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.retryOfTurnId).toBe("t-1");
 		});
 
+		it("offers Retry on a failed automation turn, but not on a parked agent's wake", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted", { origin: "automation", authorUserId: undefined }),
+				...turn(4, "t-2", "chat.turn_aborted", { origin: "automation", authorUserId: undefined, agentWake: "w-1" })]);
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")).toMatchObject({ hasEventPrompt: true });
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")?.hasHumanPrompt).toBeUndefined();
+			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.hasEventPrompt).toBeUndefined();
+		});
+
 		it("leaves a branch not shown out, and offers Edit only on the viewer's own messages when re-running is offered", () => {
 			const events = [...turn(1, "t-1", "chat.turn_completed"), ...turn(4, "t-2", "chat.turn_completed", { authorUserId: "someone" }),
 				{ sessionId: session.id, sequence: 7, type: "chat.branch_activated", payload: { branchId: "b-1", reason: "edit", sourceTurnId: "t-2" }, createdAt: at },
@@ -852,7 +860,7 @@ describe("CloudSessionChatSurface", () => {
 			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_completed"),
 				{ sessionId: session.id, sequence: 4, type: "chat.compacted", payload: { byUserId: "me" }, createdAt: "2026-12-10T10:00:00.000Z" }] as CloudCpClientEvent[]);
 			const compaction = snapshot.items.find((item) => item.kind === "activity" && item.detail?.event === "compaction");
-			expect(compaction).toMatchObject({ status: "completed", sequence: 4 });
+			expect(compaction).toMatchObject({ status: "completed", sequence: 4, detail: { restartsFromSummary: true } });
 			expect(snapshot.compactedAt).toBe("2026-12-10T10:00:00.000Z");
 		});
 	});
