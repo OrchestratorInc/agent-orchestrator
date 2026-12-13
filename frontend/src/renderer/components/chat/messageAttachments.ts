@@ -136,7 +136,7 @@ export const ATTACHMENT_TILE_OVERLAY_PILL_CLASS = `pointer-events-none absolute 
 
 export type AttachmentPreviewKind = "video" | "pdf" | "text";
 
-const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
+const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|ps1|bat|cmd|py|go|rs|diff|patch|csv|tsv)$/i;
 
 /** How a file tile can preview this path, if it can. HTML keeps its name card: rendering it needs an isolated origin. */
 export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	attachmentPreviewKind,
 	attachmentTypeLabel,
 	formatAttachmentSize,
 	labelInlineImages,
@@ -21,6 +22,11 @@ describe("file chip details", () => {
 		expect(attachmentTypeLabel("report.final.pdf")).toBe("PDF");
 		expect(attachmentTypeLabel("Makefile")).toBeUndefined();
 		expect(attachmentTypeLabel("notes.not-an-extension")).toBeUndefined();
+	});
+
+	it("previews shell and Windows scripts as text", () => {
+		for (const path of ["deploy.sh", "setup.ps1", "build.bat", "run.CMD"]) expect(attachmentPreviewKind(path)).toBe("text");
+		expect(attachmentPreviewKind("tool.exe")).toBeUndefined();
 	});
 
 	it("scales a size to the unit that reads best", () => {
