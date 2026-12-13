@@ -58,8 +58,8 @@ func TestInterruptTurnDoesNotStopALaterTurn(t *testing.T) {
 	}
 }
 
-// Stop pressed again after the first one landed answers success, not "nothing
-// to stop", and does not reach the provider a second time.
+// Stop pressed again after the first one landed answers "already stopped", not
+// "nothing to stop", and does not reach the provider a second time.
 func TestInterruptTurnAlreadyStoppedIsIdempotent(t *testing.T) {
 	conv := newInterruptRecorder()
 	h := newHarnessWithConversation(t, conv)
@@ -77,8 +77,8 @@ func TestInterruptTurnAlreadyStoppedIsIdempotent(t *testing.T) {
 		return turnStateByText(t, s)["long job"] == domain.TurnStateInterrupted
 	})
 
-	if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); err != nil {
-		t.Fatalf("repeated Stop for a stopped turn = %v, want nil", err)
+	if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrTurnAlreadyStopped) {
+		t.Fatalf("repeated Stop for a stopped turn = %v, want ErrTurnAlreadyStopped", err)
 	}
 	if got := conv.attemptCount(); got != 1 {
 		t.Fatalf("provider interrupt attempts = %d, want 1", got)
