@@ -1207,9 +1207,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	if sess.Mode == "tui" {
 		unsupported = usageError{fmt.Errorf("--until done needs a chat session; %s is a terminal session", id.session)}
 	}
-	var reply string
+	var reply, pending string
 	if strict && (eval.status == taskStatusRunning || eval.status == taskStatusDone) {
-		followed, followedReply, recorded, err := c.followReports(ctx, sess, conv, eval)
+		followed, followedReply, followedPending, recorded, err := c.followReports(ctx, sess, conv, eval)
 		switch {
 		case err != nil:
 			return taskObservation{
@@ -1222,7 +1222,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			strict = false
 			unsupported = errors.New("this Orchestrator host does not record which turn a worker report was delivered into; update it to use --until done")
 		default:
-			eval, reply = followed, followedReply
+			eval, reply, pending = followed, followedReply, followedPending
 		}
 	}
 	res := taskResult{
@@ -1245,6 +1245,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
 	}
+	if res.Status == taskStatusDone && pending != "" {
+		res.Status, res.Reason = taskStatusRunning, pending
+	}
 	if strict && res.Status == taskStatusDone {
 		busy, err := c.busyBackgroundTask(ctx, append([]string{id.session}, eval.spawned...))
 		if err != nil {
@@ -1265,7 +1268,7 @@ type taskReport struct {
 	DeliveredTurnID string `json:"deliveredTurnId"`
 }
 
-func (c *commandContext) followReports(ctx context.Context, sess taskSession, conv *taskConversation, eval taskEvaluation) (followed taskEvaluation, reply string, recorded bool, err error) {
+func (c *commandContext) followReports(ctx context.Context, sess taskSession, conv *taskConversation, eval taskEvaluation) (followed taskEvaluation, reply, pending string, recorded bool, err error) {
 	task := map[string]bool{eval.turnID: true}
 	var answers []taskEvaluation
 	var reports []taskReport
@@ -1279,12 +1282,12 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 		if err := c.getJSON(ctx, "reports?"+query.Encode(), &got); err != nil {
 			var apiErr apiResponseError
 			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
-				return eval, "", false, nil
+				return eval, "", "", false, nil
 			}
-			return eval, "", true, err
+			return eval, "", "", true, err
 		}
 		if !got.RecordsDeliveredTurn {
-			return eval, "", false, nil
+			return eval, "", "", false, nil
 		}
 		reports = got.Reports
 		for _, r := range reports {
@@ -1293,7 +1296,7 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 			}
 			i := conv.findTurn(r.DeliveredTurnID)
 			if i < 0 {
-				eval.status, eval.reason = taskStatusRunning, fmt.Sprintf("the orchestrator turn that received worker %s's report is not visible yet", r.SessionID)
+				pending = cmp.Or(pending, fmt.Sprintf("the orchestrator turn that received worker %s's report is not visible yet", r.SessionID))
 				continue
 			}
 			if task[conv.Turns[i].ID] {
@@ -1316,28 +1319,26 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 		switch answer.status {
 		case taskStatusNeedsInput:
 			answer.spawned, answer.spawnedNow = eval.spawned, eval.spawnedNow
-			return answer, "", true, nil
+			return answer, "", "", true, nil
 		case taskStatusDone, taskStatusFailed:
 		default:
-			if eval.status == taskStatusDone {
-				eval.status, eval.reason = taskStatusRunning, "the orchestrator is answering its workers' reports"
-			}
+			pending = cmp.Or(pending, "the orchestrator is answering its workers' reports")
 		}
 		if conv.findTurn(answer.turnID) > conv.findTurn(last.turnID) {
 			last = answer
 		}
 	}
-	if eval.status == taskStatusDone {
-		for _, r := range reports {
-			if r.DeliveryState == "pending" || r.DeliveryState == "claimed" {
-				eval.status, eval.reason = taskStatusRunning, fmt.Sprintf("a report from worker %s has not reached the orchestrator yet", r.SessionID)
-				break
-			}
+	for _, r := range reports {
+		if r.DeliveryState == "pending" || r.DeliveryState == "claimed" {
+			pending = cmp.Or(pending, fmt.Sprintf("a report from worker %s has not reached the orchestrator yet", r.SessionID))
 		}
+	}
+	if pending != "" {
+		return eval, "", pending, true, nil
 	}
 	if eval.status == taskStatusDone && last.status == taskStatusFailed {
 		last.spawned, last.spawnedNow = eval.spawned, eval.spawnedNow
-		return last, "", true, nil
+		return last, "", "", true, nil
 	}
 	if eval.status == taskStatusDone {
 		for i := len(conv.Turns) - 1; i >= 0; i-- {
@@ -1347,7 +1348,7 @@ func (c *commandContext) followReports(ctx context.Context, sess taskSession, co
 			}
 		}
 	}
-	return eval, reply, true, nil
+	return eval, reply, "", true, nil
 }
 
 func (conv *taskConversation) finalReply(turnID string) string {

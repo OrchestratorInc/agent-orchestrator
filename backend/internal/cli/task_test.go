@@ -2818,6 +2818,16 @@ func TestTaskDoneRule(t *testing.T) {
 	}
 }
 
+func TestTaskFailedWorkerFailsWhileAReportIsPending(t *testing.T) {
+	spawned := spawnedW1 + `,{"turnId":"t1","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-w2"}}`
+	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawned, "", `{"sessionId":"repo-w1","deliveryState":"pending"}`)
+	d.set("GET /api/v1/sessions/repo-w2/conversation", 200, `{"turns":[{"id":"w2t","state":"failed","errorMessage":"boom"}]}`)
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); got.Status != taskStatusFailed || !strings.Contains(got.Reason, "repo-w2") {
+		t.Fatalf("status = %+v, want failed naming repo-w2", got)
+	}
+}
+
 func TestTaskWaitUntilDoneFollowsReportDelivery(t *testing.T) {
 	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawnedW1, "", `{"sessionId":"repo-w1","deliveryState":"pending"}`)
 	polls := 0
