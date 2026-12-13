@@ -50,7 +50,7 @@ function debugIdsByAsset(): Map<string, string> {
 function safeRendererFrames(error: unknown, event?: ErrorEvent, skipFrames = 0): RendererFrame[] {
 	const frames: RendererFrame[] = [];
 	const debugIds = debugIdsByAsset();
-	const stack = (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
+	const stack = typeof error === "string" ? error : (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
 	const lines = stack.split("\n");
 	const firstFrame = lines.findIndex((line) => /^\s*at\s/.test(line));
 	for (const line of firstFrame < 0 ? [] : lines.slice(firstFrame + skipFrames)) {
@@ -83,8 +83,14 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent, skipFrames = 0):
 	return frames.reverse();
 }
 
+function currentStack(): string {
+	const site: { stack?: string } = {};
+	(Error as { captureStackTrace?: (target: object, omitAbove?: unknown) => void }).captureStackTrace?.(site, currentStack);
+	return site.stack ?? "";
+}
+
 function callerException(): { type: string; frames: RendererFrame[] } {
-	return { type: "Error", frames: safeRendererFrames(new Error(), undefined, 2) };
+	return { type: "Error", frames: safeRendererFrames(currentStack(), undefined, 2) };
 }
 
 export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {}, event?: ErrorEvent): void {

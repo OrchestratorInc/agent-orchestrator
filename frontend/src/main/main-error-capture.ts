@@ -84,7 +84,9 @@ export function setMainErrorSink(next: Sink | null): void {
 }
 
 export function captureMainError(capture: MainErrorCapture): void {
-	const safe = sanitizeMainErrorCapture({ ...capture, callSite: new Error().stack });
+	const site: { stack?: string } = {};
+	Error.captureStackTrace(site);
+	const safe = sanitizeMainErrorCapture({ ...capture, callSite: site.stack });
 	if (!safe) return;
 	if (safe.error instanceof ExpectedIpcError) return;
 	if (safe.error && typeof safe.error === "object") {

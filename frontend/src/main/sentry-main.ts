@@ -491,7 +491,9 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 			const code = sentryErrorCode(safe.error);
 			const values = mainExceptionValues(safe.error);
 			if (!values.some((value) => value.stacktrace?.frames.some((frame) => frame.in_app !== false))) {
-				const frames = Sentry.defaultStackParser(safe.callSite ?? new Error().stack ?? "", 0, 1);
+				const site: { stack?: string } = {};
+				Error.captureStackTrace(site);
+				const frames = Sentry.defaultStackParser(safe.callSite ?? site.stack ?? "", 0, 1);
 				if (frames.length) values[values.length - 1] = { ...values[values.length - 1], stacktrace: { frames } };
 			}
 			Sentry.captureEvent({
