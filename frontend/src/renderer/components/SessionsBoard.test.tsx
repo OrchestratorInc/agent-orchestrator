@@ -1040,7 +1040,7 @@ describe("SessionsBoard", () => {
 		["validating", "validating"],
 		["needs_review", "needs_review"],
 		["ready", "ready"],
-		[undefined, "needs_review"],
+		[undefined, "validating"],
 	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
