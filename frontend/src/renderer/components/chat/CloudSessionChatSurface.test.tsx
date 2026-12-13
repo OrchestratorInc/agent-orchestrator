@@ -1105,6 +1105,13 @@ describe("CloudSessionChatSurface", () => {
 			at(8, "chat.turn_started", { turnId: "turn-b", attempt: 1 }),
 			at(9, "chat.turn_completed", { turnId: "turn-b", attempt: 1 }),
 		], undefined, { partial: true }).continueTurnId).toBe("");
+		// A steer of A that failed after B ran does not make A the latest turn again.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+			at(8, "chat.turn_steer_failed", { turnId: "turn-run", clientMessageId: "steer-1", code: "TURN_ENDED" }),
+		]).continueTurnId).toBe("");
 	});
 
 	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
