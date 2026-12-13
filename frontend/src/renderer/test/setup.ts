@@ -540,6 +540,7 @@ if (typeof window !== "undefined") {
 			usage: async () => ({ sessions: [] }),
 			delete: async () => ({}),
 			setDefault: async () => undefined,
+			hasSiteData: async () => true,
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
