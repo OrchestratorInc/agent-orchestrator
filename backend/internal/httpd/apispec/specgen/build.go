@@ -181,6 +181,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationFindResponse":                  "ConversationFindResponse",
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
 	"ControllersBackgroundTaskResponse":                    "BackgroundTaskResponse",
+	"ControllersTaskStatusResponse":                        "TaskStatusResponse",
 	"ControllersBackgroundTasksResponse":                   "BackgroundTasksResponse",
 	"ControllersBackgroundTaskOutputResponse":              "BackgroundTaskOutputResponse",
 	"ControllersListBackgroundTasksResponse":               "ListBackgroundTasksResponse",
@@ -2331,6 +2332,18 @@ func shellTerminalOperations() []operation {
 			summary:    "List native background work for attached session controllers",
 			pathParams: []any{controllers.ListUsageSessionsQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.ListBackgroundTasksResponse{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task", id: "getTaskStatus", tag: "conversations",
+			summary:    "Read whether a Chat session's task, its workers and their reports are done",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.TaskStatusQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.TaskStatusResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusBadGateway, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",

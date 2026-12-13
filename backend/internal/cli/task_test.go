@@ -232,6 +232,9 @@ type taskDaemon struct {
 	bodies     map[string]string
 	// routes maps "METHOD /path" to a status and body.
 	routes map[string]func() (int, string)
+	// taskRoute serves GET /sessions/{id}/task with the daemon's evaluator.
+	taskRoute bool
+	handler   http.Handler
 }
 
 func newTaskDaemon(t *testing.T) *taskDaemon {
@@ -248,7 +251,7 @@ func newTaskDaemon(t *testing.T) *taskDaemon {
 		},
 	}}
 	cfg := setConfigEnv(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	d.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Method + " " + r.URL.Path
 		body, _ := io.ReadAll(r.Body)
 		d.mu.Lock()
@@ -258,9 +261,13 @@ func newTaskDaemon(t *testing.T) *taskDaemon {
 		}
 		d.lastQuery = r.URL.RawQuery
 		d.allQueries = append(d.allQueries, r.URL.RawQuery)
-		route := d.routes[key]
+		route, taskRoute := d.routes[key], d.taskRoute
 		d.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if session, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/"), "/task"); ok && taskRoute && route == nil {
+			serveTaskRoute(w, r, d.handler, session)
+			return
+		}
 		if route == nil {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not_found","code":"NOT_FOUND","message":`+jsonQuote("no route "+key)+`}`)
@@ -277,7 +284,8 @@ func newTaskDaemon(t *testing.T) *taskDaemon {
 		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, out)
-	}))
+	})
+	srv := httptest.NewServer(d.handler)
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 	return d
