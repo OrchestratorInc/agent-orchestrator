@@ -4298,7 +4298,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return c.applyMCPServers(ctx, event.MCPServers)
 
 	case ports.ChatEventConfigOptions:
-		return c.NoteConfigOptionsChanged(ctx, now)
+		if err := c.NoteConfigOptionsChanged(ctx, now); err != nil {
+			c.log.Warn("config options refresh hint not recorded", "session", c.sessionID, "error", err)
+		}
+		return nil
 
 	case ports.ChatEventCompacted:
 		// A fact about the conversation, emitted from a provider-owned turn that AO
