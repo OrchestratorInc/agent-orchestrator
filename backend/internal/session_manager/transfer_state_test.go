@@ -1,9 +1,11 @@
 package sessionmanager
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -220,6 +222,53 @@ func TestPrepareTransferWithoutAConversationCarriesTheWork(t *testing.T) {
 	transfer, err := m.PrepareTransfer(ctx, "mer-1", "trfirst00", toB, false)
 	if err != nil || transfer.Native != nil || !transfer.Bundle || transfer.Archive == nil {
 		t.Fatalf("prepare = %+v, %v; want the bundle alone", transfer, err)
+	}
+}
+
+// A Codex session carries its rollout, in the form a move to Orchestrator
+// Cloud does, which receive places for Codex to resume.
+func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
+	const codexID = "019a9b1e-1c0a-7c41-9f3e-5d7a2b8c4e61"
+	m, store, _, _ := newMoveManager(t)
+	home := t.TempDir()
+	m.agents = singleAgent{agent: transcriptAgent{dir: home}}
+	rec := store.sessions["mer-1"]
+	rec.Harness, rec.Metadata.AgentSessionID = domain.HarnessCodex, codexID
+	store.sessions["mer-1"] = rec
+	rollout := filepath.Join(home, "sessions", "2026", "12", "07", "rollout-2026-12-07T10-00-00-"+codexID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"2026-12-07T10:00:00.000Z","type":"session_meta","payload":{"id":"` + codexID + `","timestamp":"2026-12-07T10:00:00.000Z","cwd":"/ws/mer-1"}}` + "\n"
+	if err := os.WriteFile(rollout, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	transfer, err := m.PrepareTransfer(ctx, "mer-1", "trcodex00", toB, false)
+	if err != nil || transfer.Native == nil || transfer.Native.NativeID != codexID {
+		t.Fatalf("prepare = %+v, %v; want the Codex conversation", transfer, err)
+	}
+	path, err := m.TransferArchivePath("mer-1", "trcodex00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var got []byte
+	for r := tar.NewReader(f); ; {
+		hdr, err := r.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Name == transferConversationName {
+			got, _ = io.ReadAll(r)
+		}
+	}
+	if strings.Contains(string(got), "/ws/mer-1") || !strings.Contains(string(got), codexID) {
+		t.Fatalf("carried rollout = %q; want it with the working folder replaced", got)
 	}
 }
 
@@ -472,6 +521,63 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 		if !slices.Contains(ws.calls, "ForceDestroy:mer-1") {
 			t.Fatalf("resumed=%v: the kept folder was not removed: %v", resumed, ws.calls)
 		}
+	}
+}
+
+// An orchestrator moves without its branch: it starts on the destination's own
+// orchestrator branch, and only when that project has no live orchestrator.
+func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	ws.head = strings.Repeat("b", 40)
+	rec := store.sessions["mer-1"]
+	rec.Kind = domain.KindOrchestrator
+	store.sessions["mer-1"] = rec
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Kind != domain.KindOrchestrator || tr.Branch != "" || tr.Bundle || tr.PreservedRef != "" || tr.HeadSHA != ws.head {
+		t.Fatalf("orchestrator transfer = kind %q branch %q bundle %v preserved %q head %q", tr.Kind, tr.Branch, tr.Bundle, tr.PreservedRef, tr.HeadSHA)
+	}
+	done := toB
+	done.SessionID = "web-2"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trorch001", done); err != nil {
+		t.Fatal(err)
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") || len(ws.released) > 0 {
+		t.Fatalf("destroyed %d, calls %v, released %v", ws.destroyed, ws.calls, ws.released)
+	}
+
+	dest, destStore, _, _ := newMoveManager(t)
+	dest.agents = singleAgent{agent: &recordingAgent{}}
+	chat := &recordingLauncher{}
+	dest.chat = chat
+	origin := "https://github.com/o/r"
+	destStore.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+	destStore.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindOrchestrator}
+	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin),
+		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, HandoffNote: "NOTE"}
+	withRef := arriving
+	withRef.PreservedRef = "refs/ao/preserved/web-7"
+	if _, err := dest.ReceiveTransfer(ctx, "web", withRef, "resume"); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("orchestrator with git work err = %v, want ErrTransferUnsupported", err)
+	}
+	if _, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume"); !errors.Is(err, ErrTransferOrchestratorExists) {
+		t.Fatalf("second orchestrator err = %v, want ErrTransferOrchestratorExists", err)
+	}
+	old := destStore.sessions["web-1"]
+	old.IsTerminated = true
+	destStore.sessions["web-1"] = old
+	got, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != domain.KindOrchestrator {
+		t.Fatalf("received kind %q; want an orchestrator", got.Kind)
+	}
+	// No conversation came, so Chat starts from the handoff note.
+	if !slices.Contains(chat.turns, "NOTE") {
+		t.Fatalf("chat turns = %q; want the handoff note", chat.turns)
 	}
 }
 
