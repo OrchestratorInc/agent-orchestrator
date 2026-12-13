@@ -28,6 +28,7 @@ type fakeSessions struct {
 	failed   map[domain.SessionID]bool
 	gone     map[domain.SessionID]bool
 	onSpawn  func()
+	onSend   func()
 }
 
 func (f *fakeSessions) create(kind domain.SessionKind) domain.SessionID {
@@ -83,6 +84,9 @@ func (f *fakeSessions) SpawnOrchestrator(context.Context, domain.ProjectID, bool
 }
 
 func (f *fakeSessions) Send(_ context.Context, _ domain.SessionID, message string, _ *ports.SpawnAttachment) error {
+	if f.onSend != nil {
+		f.onSend()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sendErr != nil {
@@ -488,5 +492,41 @@ func TestGoalStepWaitsForAReportedPR(t *testing.T) {
 		if got := domain.DeriveGoalStepStatus(step, domain.GoalRunning, true, &tc.facts); got != tc.want {
 			t.Fatalf("%+v = %s, want %s", tc.facts, got, tc.want)
 		}
+	}
+}
+
+func TestGoalPlanFailureBelongsToItsRequest(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}, sendErr: errors.New("orchestrator busy")}
+	svc := New(Deps{Store: st, Sessions: sessions})
+	created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Faster search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions.onSend = func() {
+		sessions.onSend = nil
+		if _, err := svc.Replan(ctx, created.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	_ = svc.Reconcile(ctx)
+	view, _ := svc.Get(ctx, created.ID)
+	if view.PlanRequest != 1 || view.PlanError != "" {
+		t.Fatalf("request %d shows %q, want request 1 with no error", view.PlanRequest, view.PlanError)
+	}
+	_ = svc.Reconcile(ctx)
+	view, _ = svc.Get(ctx, created.ID)
+	if view.PlanError == "" {
+		t.Fatal("request 1 waited on request 0's backoff instead of being sent")
+	}
+	sessions.mu.Lock()
+	sessions.sendErr = nil
+	sessions.mu.Unlock()
+	if err := svc.Reconcile(ctx); err != nil || len(sessions.sent) != 0 {
+		t.Fatalf("a failed request was retried before its backoff: %v %d", err, len(sessions.sent))
 	}
 }

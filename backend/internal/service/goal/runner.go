@@ -40,20 +40,25 @@ func (s *Service) settle(key string, err error) {
 	s.retryAt[key] = s.now().Add(retryBackoff)
 }
 
-func (s *Service) setPlanError(id domain.GoalID, err error) {
+func (s *Service) setPlanError(goal domain.Goal, err error) {
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
 	if err == nil {
-		delete(s.planErrors, id)
+		if s.planErrors[goal.ID].request == goal.PlanRequest {
+			delete(s.planErrors, goal.ID)
+		}
 		return
 	}
-	s.planErrors[id] = strings.TrimPrefix(err.Error(), "goal "+string(id)+": ")
+	s.planErrors[goal.ID] = planFailure{request: goal.PlanRequest, reason: strings.TrimPrefix(err.Error(), "goal "+string(goal.ID)+": ")}
 }
 
-func (s *Service) planError(id domain.GoalID) string {
+func (s *Service) planError(goal domain.Goal) string {
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
-	return s.planErrors[id]
+	if failure, ok := s.planErrors[goal.ID]; ok && failure.request == goal.PlanRequest {
+		return failure.reason
+	}
+	return ""
 }
 
 // Kick asks the runner to reconcile soon.
@@ -101,11 +106,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, goal := range planning {
-		key := "plan:" + string(goal.ID)
+		key := fmt.Sprintf("plan:%s:%d", goal.ID, goal.PlanRequest)
 		if goal.PlannerSessionID == "" && s.due(key) {
 			err := s.requestPlan(ctx, goal)
 			s.settle(key, err)
-			s.setPlanError(goal.ID, err)
+			s.setPlanError(goal, err)
 			errs = append(errs, err)
 		}
 	}

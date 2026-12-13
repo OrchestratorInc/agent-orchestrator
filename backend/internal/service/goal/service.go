@@ -50,6 +50,11 @@ type Deps struct {
 	NewID    func(prefix string) string
 }
 
+type planFailure struct {
+	request int
+	reason  string
+}
+
 // Service owns goals, their plans and the runner that serves them.
 type Service struct {
 	store    Store
@@ -68,8 +73,8 @@ type Service struct {
 	// tried again, so an orchestrator that cannot start is not asked on every
 	// event.
 	retryAt map[string]time.Time
-	// planErrors is why the last plan request for a goal failed, until one succeeds.
-	planErrors map[domain.GoalID]string
+	// planErrors is why a goal's plan request failed, until it succeeds.
+	planErrors map[domain.GoalID]planFailure
 }
 
 // New constructs a goal Service.
@@ -83,7 +88,7 @@ func New(d Deps) *Service {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, sessions: d.Sessions, log: d.Logger, now: d.Now, newID: d.NewID, kick: make(chan struct{}, 1), retryAt: map[string]time.Time{}, planErrors: map[domain.GoalID]string{}}
+	return &Service{store: d.Store, sessions: d.Sessions, log: d.Logger, now: d.Now, newID: d.NewID, kick: make(chan struct{}, 1), retryAt: map[string]time.Time{}, planErrors: map[domain.GoalID]planFailure{}}
 }
 
 // StepInput is one step as a planner or person writes it.
@@ -674,7 +679,7 @@ func (s *Service) view(ctx context.Context, goal domain.Goal) (View, error) {
 	}
 	view := View{Goal: goal, Steps: make([]StepView, len(steps)), Counts: map[domain.GoalStepStatus]int{}}
 	if goal.State == domain.GoalPlanning && goal.PlannerSessionID == "" {
-		view.PlanError = s.planError(goal.ID)
+		view.PlanError = s.planError(goal)
 	}
 	all := make([]domain.GoalStepStatus, len(steps))
 	for i, step := range steps {
