@@ -81,7 +81,7 @@ vi.mock("./GlobalSettingsForm", () => ({
 		<>
 			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
 			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
-			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
+			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span><button type="button">Toggle copy on select</button></div> : null}
 		</>
 	),
 }));
@@ -108,6 +108,16 @@ vi.mock("./ShareSessionDialog", () => ({
 vi.mock("./ProjectScriptsSettings", () => ({
 	ProjectScriptsSettings: ({ projectId }: { projectId: string }) => <div data-testid="project-scripts-settings">{projectId}</div>,
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
+}));
+
+vi.mock("./ProjectInstructionsSettings", () => ({
+	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
+		<div data-testid="project-instructions-settings">
+			{projectId}
+			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
+			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
+		</div>
+	),
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
@@ -272,6 +282,14 @@ describe("SettingsDialog", () => {
 		expect(putMock).not.toHaveBeenCalled();
 	});
 
+	it("shows General for a page this project does not offer, as an in-app link to Sharing on a local project asks", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "sharing" });
+		renderSettingsDialog();
+		await screen.findByRole("dialog");
+		expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("button", { name: "Sharing" })).toBeNull();
+	});
+
 	it.each(["Start request with invalid draft", "Start saving invalid draft"])("blocks swipes for %s", async (saveAction) => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -292,6 +310,28 @@ describe("SettingsDialog", () => {
 		expect(screen.getByTestId("project-scripts-settings")).toHaveTextContent("proj-1");
 		expect(screen.queryByRole("button", { name: "Workspace setup" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Workspace cleanup" })).not.toBeInTheDocument();
+	});
+
+	it("gates the local Instructions page behind Developer mode and the Project instructions flag", async () => {
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
+		renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Scripts" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+
+		act(() => useUiStore.setState({ developerMode: true, projectInstructions: true }));
+		expect(await screen.findByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+
+		// Unsaved drafts stay mounted if the flag is disabled from global settings until saved/cleared.
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions dirty" }));
+		act(() => useUiStore.setState({ projectInstructions: false }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions clean" }));
+		expect(screen.queryByTestId("project-instructions-settings")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		act(() => useUiStore.setState({ developerMode: false, projectInstructions: false }));
 	});
 
 	it("does not dismiss project settings while a save is pending", async () => {
@@ -415,12 +455,15 @@ describe("SettingsDialog", () => {
 	});
 
 	it("does not offer local environment or workspace scripts for a remote project", async () => {
+		useUiStore.setState({ developerMode: true, projectInstructions: true });
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 
 	it("opens the requested global settings page", async () => {
@@ -446,6 +489,51 @@ describe("SettingsDialog", () => {
 		} finally {
 			Element.prototype.scrollIntoView = original;
 		}
+	});
+
+	it("searches settings from the rail, opens a hit's page on its row, and clears on the first Escape", async () => {
+		useUiStore.getState().openGlobalSettings("mobile");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel");
+		expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+		const hit = within(screen.getByRole("listbox", { name: "Matching settings" })).getAllByRole("option")[0];
+		expect(hit).toHaveTextContent("Copy on selectGeneral");
+		expect(field).toHaveAttribute("aria-activedescendant", hit.id);
+
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
+		await vi.waitFor(() => expect(screen.getByTestId("copy-on-select-row")).toHaveClass("settings-focus-target"));
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeInTheDocument();
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+		// The hit was a visit, so Back returns to the page the search started on.
+		await swipeSettings("back");
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("mobile");
+
+		await userEvent.type(field, "zzzz");
+		expect(screen.getByRole("status")).toHaveTextContent("No matching settings");
+	});
+
+	it("clears a rail search query on Escape from a page control before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel{Enter}");
+		screen.getByRole("button", { name: "Toggle copy on select" }).focus();
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		await userEvent.keyboard("{Escape}");
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {

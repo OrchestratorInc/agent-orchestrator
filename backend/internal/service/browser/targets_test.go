@@ -161,9 +161,10 @@ func TestLifecycleDestroysBothRuntimesAndForgetsTarget(t *testing.T) {
 	}
 	panel := &destroyRecorder{}
 	chrome := &destroyRecorder{err: errors.New("chrome gone")}
-	err = Lifecycle{Panel: panel, Chrome: chrome, Targets: store}.DestroySession(context.Background(), "s1")
-	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 {
-		t.Fatalf("err=%v panel=%v chrome=%v", err, panel.destroyed, chrome.destroyed)
+	lender := &destroyRecorder{}
+	err = Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: store}.DestroySession(context.Background(), "s1")
+	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 || len(lender.destroyed) != 1 {
+		t.Fatalf("err=%v panel=%v chrome=%v lender=%v", err, panel.destroyed, chrome.destroyed, lender.destroyed)
 	}
 	if store.Get("s1") != TargetPanel {
 		t.Fatal("destroyed session kept its target")

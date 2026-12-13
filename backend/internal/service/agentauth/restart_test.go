@@ -45,7 +45,7 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 	}
 	// Reopen the actual database and rebuild both services, keeping only the
 	// runtime and app-run identity as Electron does across a daemon restart.
-	reopened, err := sqlite.Open(dataDir)
+	reopened, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

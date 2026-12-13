@@ -5,12 +5,14 @@ import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
+import { markLaunchFrameShown } from "./launchFrame";
 import { captureMobileException, setMobileSentryContext } from "./sentry";
 import { useApp } from "./store";
 import { updateIdOf } from "./telemetry/context";
 import {
 	initMobileTelemetry,
 	loadMobileOptOut,
+	mobileErrorReportingEnabled,
 	markLaunchBackgrounded,
 	markLaunchUsable,
 	markLaunchVisible,
@@ -77,7 +79,7 @@ export function TelemetryManager() {
 		void loadMobileOptOut().then(() => mobileTelemetry()?.active(telemetryActiveStorage));
 		// The telemetry preference and authenticated desktop identity govern
 		// Sentry through the same runtime callbacks.
-		if (mobileTelemetry()) {
+		if (mobileErrorReportingEnabled()) {
 			// Forward uncaught JS errors, preserving RN's own handler.
 			const errorUtils = (globalThis as unknown as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
 			const prev = errorUtils?.getGlobalHandler?.();
@@ -87,7 +89,7 @@ export function TelemetryManager() {
 			});
 		}
 
-		const frame = requestAnimationFrame(() => markLaunchVisible());
+		const frame = requestAnimationFrame(() => { markLaunchVisible(); markLaunchFrameShown(); });
 		// Only while in front: a suspended app's first timer back is not a stall.
 		const stalls = createStallProbe({
 			intervalMs: STALL_PROBE_MS,

@@ -22,8 +22,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -296,6 +298,11 @@ type cliUsageErrorRequest struct {
 	Error       string `json:"error"`
 }
 
+type mcpToolCalledRequest struct {
+	Tool    string `json:"tool"`
+	Outcome string `json:"outcome"`
+}
+
 func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
@@ -329,8 +336,13 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "COMMAND_PATH_REQUIRED", "commandPath is required", nil)
 			return
 		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		commandPath := telemetrymeta.NormalizeCommandPath(body.CommandPath)
-		actorType := telemetrymeta.CLIActorType(body.ActorType, commandPath)
+		callerKind, actorType := telemetryCaller(req.Context(), body.ActorType)
+		actorType = telemetrymeta.CLIActorType(actorType, commandPath)
 		if actorType == "system" {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -340,7 +352,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			return
 		}
 
-		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType, commandPath) {
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, commandPath) {
 			sink.Emit(req.Context(), ports.TelemetryEvent{
 				Name:       "ao.cli.invoked",
 				Source:     "cli",
@@ -351,6 +363,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 					"command":      body.Command,
 					"command_path": commandPath,
 					"actor_type":   actorType,
+					"caller":       callerKind,
 				},
 			})
 		}
@@ -415,6 +428,52 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 				"fingerprint":  telemetrymeta.Fingerprint("cli", "command_parse", body.CommandPath, "usage"),
 			},
 		})
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r.Post("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "forbidden",
+				"service": daemonmeta.ServiceName,
+			})
+			return
+		}
+
+		var body mcpToolCalledRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
+			return
+		}
+		if body.Outcome != "ok" && body.Outcome != "error" {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "OUTCOME_INVALID", "outcome must be ok or error", nil)
+			return
+		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		tool := body.Tool
+		if !mcpserver.IsFixedTool(tool) && !computeruse.OfferedTool(tool) {
+			tool = "other"
+		}
+		callerKind, actorType := telemetryCaller(req.Context(), "user")
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, "mcp "+tool+" "+body.Outcome) {
+			sink.Emit(req.Context(), ports.TelemetryEvent{
+				Name:       "ao.mcp_tools.called",
+				Source:     "mcp",
+				OccurredAt: now.UTC(),
+				Level:      ports.TelemetryLevelInfo,
+				RequestID:  middleware.GetReqID(req.Context()),
+				Payload: map[string]any{
+					"tool":       tool,
+					"outcome":    body.Outcome,
+					"actor_type": actorType,
+					"caller":     callerKind,
+				},
+			})
+		}
 		w.WriteHeader(http.StatusAccepted)
 	})
 }

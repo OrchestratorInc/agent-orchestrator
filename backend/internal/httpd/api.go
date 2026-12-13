@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
@@ -52,6 +55,7 @@ type APIDeps struct {
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
 	PRRefresh          controllers.PRRefresher
+	CreatedPRs         controllers.CreatedPRClaimer
 	NativeSessions     ports.AgentNativeSessionResolver
 	TerminalReplies    ports.AgentResolver // Stop replies from native history; nil disables
 	UsageHooks         controllers.UsageHookRecorder
@@ -62,6 +66,7 @@ type APIDeps struct {
 	UsagePrices        controllers.UsagePriceService
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
+	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	Notifications      controllers.NotificationService
@@ -70,6 +75,7 @@ type APIDeps struct {
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
 	Attention      controllers.AttentionReporter
+	Webhook        controllers.WebhookService
 	Import         controllers.ImportService
 	SessionImport  controllers.SessionImportService
 	Directories    controllers.DirectoryBrowserService
@@ -83,11 +89,13 @@ type APIDeps struct {
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
-	Settings  controllers.SettingsService
-	DevImport controllers.DevImportService
-	CDC       cdc.Source
-	Events    cdcSubscriber
-	Telemetry ports.EventSink
+	Settings controllers.SettingsService
+	// ClaudeInChrome reports the Claude in Chrome settings page; nil answers 501.
+	ClaudeInChrome controllers.ClaudeInChromeStatusSource
+	DevImport      controllers.DevImportService
+	CDC            cdc.Source
+	Events         cdcSubscriber
+	Telemetry      ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
 	TelemetryIdentity ports.TelemetryIdentityStore
@@ -126,6 +134,7 @@ type APIDeps struct {
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
+	AgentMCP    controllers.AgentMCPService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -205,6 +214,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	push          *controllers.PushController
+	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
@@ -230,6 +240,7 @@ type API struct {
 	computerUse   *controllers.ComputerUseController
 	approvals     *controllers.ApprovalsController
 	agentAuth     *controllers.AgentAuthController
+	agentMCP      *controllers.AgentMCPController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -266,6 +277,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
+			CreatedPRs:               deps.CreatedPRs,
 			NativeSessions:           deps.NativeSessions,
 			TerminalReplies:          deps.TerminalReplies,
 			DataDir:                  cfg.DataDir,
@@ -275,12 +287,14 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
+			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
 			HostID:                   deps.HostID,
+			LatestMessages:           deps.LatestMessages,
 		},
-		automations:   &controllers.AutomationsController{Svc: deps.Automations},
+		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
 		prs:           &controllers.PRsController{Svc: deps.PRs},
@@ -288,6 +302,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
+		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
@@ -298,7 +313,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
-		settings:      &controllers.SettingsController{Svc: deps.Settings},
+		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
@@ -314,6 +329,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
+		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -412,6 +428,16 @@ func (a *API) Register(root chi.Router) {
 						clone.ServeHTTP(w, req)
 						return
 					}
+					// Moving a session pushes, fetches, copies its conversation and
+					// starts the agent inside one request.
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/transfer/receive" {
+						serveWithSetupBudget(next, w, req, max(timeout, 10*time.Minute))
+						return
+					}
+					if transferRoute(req) {
+						upload.ServeHTTP(w, req)
+						return
+					}
 					// A run_steps batch may run for the driver's full 60 s before
 					// its step report and closing window read, and an action is
 					// followed by its own read: either outlasts the REST budget.
@@ -458,8 +484,9 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
-					// An import scan reads every local history.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) {
+					// An import scan reads every local history. Preparing an artifact
+					// snapshot copies and hashes a file of up to 2 GiB within the request.
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -474,9 +501,13 @@ func (a *API) Register(root chi.Router) {
 					// streams, and the agent browser its stream socket: both stay open
 					// as long as the page does. A file upload streams to disk for as
 					// long as its bytes keep coming; the handler ends one that stalls.
+					// A served file streams for as long as its player keeps reading.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
 						pattern == "/api/v1/attachment-uploads" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/hub/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/open" {
 						next.ServeHTTP(w, req)
@@ -501,6 +532,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.push.Register(r)
+			a.webhook.Register(r)
 			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
@@ -526,6 +558,7 @@ func (a *API) Register(root chi.Router) {
 			a.computerUse.Register(r)
 			a.approvals.Register(r)
 			a.agentAuth.Register(r)
+			a.agentMCP.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
@@ -546,6 +579,19 @@ func (a *API) Register(root chi.Router) {
 // sessionImportRoute covers the scan and the import: both read every chosen history.
 func sessionImportRoute(req *http.Request) bool {
 	return chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/session-import"
+}
+
+// artifactSnapshotWorkRoute is a request that copies or hashes a whole
+// artifact snapshot before it answers.
+func artifactSnapshotWorkRoute(req *http.Request) bool {
+	if req.Method != http.MethodPost {
+		return false
+	}
+	switch chi.RouteContext(req.Context()).RoutePattern() {
+	case "/api/v1/sessions/{sessionId}/artifact-snapshots", "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes":
+		return true
+	}
+	return false
 }
 
 func attachmentUploadRoute(req *http.Request) bool {
@@ -629,6 +675,17 @@ func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	return recorder
 }
 
+func transferRoute(req *http.Request) bool {
+	switch chi.RouteContext(req.Context()).RoutePattern() {
+	case "/api/v1/sessions/{sessionId}/transfer/prepare",
+		"/api/v1/sessions/{sessionId}/transfer/{transferId}/archive",
+		"/api/v1/sessions/transfer/{transferId}/archive",
+		"/api/v1/sessions/{sessionId}/transfer/commit":
+		return true
+	}
+	return false
+}
+
 // deviceCommandBudget covers the device provider's own limits: two minutes for
 // an install, a launch or a button press through the agent driver, and up to
 // three for a shutdown through the hub, after the lease's driver release.
@@ -661,4 +718,18 @@ func accessDeviceName(devices *mobilebridge.AccessDevices) func(id string) (stri
 		}
 		return "", false
 	}
+}
+
+// artifactSnapshots keeps the snapshots of artifacts a phone publishes under
+// the data dir; none without one.
+func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
+}
+
+func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
+	owners, _ := sessions.(controllers.SessionOwners)
+	return owners
 }

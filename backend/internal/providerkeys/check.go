@@ -3,12 +3,13 @@ package providerkeys
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Check statuses. A key is "unverified" when AO has no reviewed endpoint for

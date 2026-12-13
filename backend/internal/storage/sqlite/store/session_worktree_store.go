@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -44,7 +43,7 @@ func (s *Store) GetSessionWorktree(ctx context.Context, sessionID domain.Session
 		return domain.SessionWorktreeRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionWorktreeRecord{}, false, fmt.Errorf("get session worktree %s/%s: %w", sessionID, repoName, err)
+		return domain.SessionWorktreeRecord{}, false, errors.Errorf("get session worktree %s/%s: %w", sessionID, repoName, err)
 	}
 	return sessionWorktreeFromGen(row), true, nil
 }
@@ -53,7 +52,7 @@ func (s *Store) GetSessionWorktree(ctx context.Context, sessionID domain.Session
 func (s *Store) ListSessionWorktrees(ctx context.Context, sessionID domain.SessionID) ([]domain.SessionWorktreeRecord, error) {
 	rows, err := s.qr.ListSessionWorktrees(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list session worktrees for %s: %w", sessionID, err)
+		return nil, errors.Errorf("list session worktrees for %s: %w", sessionID, err)
 	}
 	out := make([]domain.SessionWorktreeRecord, 0, len(rows))
 	for _, row := range rows {

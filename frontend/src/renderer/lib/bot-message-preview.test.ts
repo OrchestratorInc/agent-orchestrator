@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { latestBotMessagePreview, type PreviewableMessage } from "./bot-message-preview";
 

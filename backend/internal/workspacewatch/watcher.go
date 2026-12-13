@@ -247,7 +247,8 @@ func discoverGitWorkspace(ctx context.Context, root string) gitWorkspace {
 	// while naming the same directory. Compare the strings first (folding
 	// case on Windows, where the filesystem is case-insensitive), then fall
 	// back to filesystem identity for symlinked roots.
-	toplevel := filepath.Clean(filepath.FromSlash(strings.TrimSpace(string(topRaw))))
+	// Trim only git's one "\n": a folder name may end in whitespace.
+	toplevel := filepath.Clean(filepath.FromSlash(strings.TrimSuffix(string(topRaw), "\n")))
 	samePath := toplevel == root || (runtime.GOOS == "windows" && strings.EqualFold(toplevel, root))
 	if !samePath {
 		topInfo, topErr := os.Stat(toplevel)

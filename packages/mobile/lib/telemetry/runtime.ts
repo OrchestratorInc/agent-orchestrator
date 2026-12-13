@@ -15,6 +15,7 @@ import {
 	MOBILE_DISABLED_EVENTS,
 	MOBILE_POSTHOG_HOST,
 	MOBILE_POSTHOG_KEY,
+	MOBILE_OFFICIAL_BUILD,
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
@@ -89,11 +90,16 @@ function allowEvent(name: string): boolean {
 	return allowed;
 }
 
+// Preserve the existing crash reporting gate independently of PostHog eligibility.
+export function mobileErrorReportingEnabled(): boolean {
+	return !__DEV__ && !MOBILE_TELEMETRY_DISABLED;
+}
+
 export function initMobileTelemetry(): MobileTelemetry | null {
 	if (telemetry) return telemetry;
 	// Dev gate: a dev client (npm start / Expo Go) must never send to the
 	// production project. Desktop constructs no client unless packaged.
-	if (__DEV__ || MOBILE_TELEMETRY_DISABLED) return null;
+	if (!mobileErrorReportingEnabled() || !MOBILE_POSTHOG_KEY || !MOBILE_OFFICIAL_BUILD || !Device.isDevice) return null;
 
 	const client = new PostHog(MOBILE_POSTHOG_KEY, {
 		host: MOBILE_POSTHOG_HOST,
@@ -109,6 +115,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		"unknown";
 
 	const context = buildMobileContext({
+		officialBuild: MOBILE_OFFICIAL_BUILD,
 		platformOS: Platform.OS,
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
@@ -164,6 +171,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 // The desktop's opt-out is sticky on the phone: it survives unpairing and only a
 // paired desktop that is opted in lifts it.
 const OPT_OUT_STORAGE_KEY = "ao.telemetry.optedOut";
+let receivedDesktopConsent = false;
 const PHONE_IDENTITY_MIGRATION_KEY = "ao.telemetry.phoneIdentity.v2";
 
 /** Restores the persisted opt-out and releases capture. Awaited before the first heartbeat. */
@@ -189,7 +197,8 @@ export async function loadMobileOptOut(): Promise<void> {
 	} catch {
 		/* unreadable storage: stay opted in rather than guess */
 	}
-	telemetry?.restoreOptOut(stored);
+	if (telemetry) telemetry.restoreOptOut(stored);
+	else if (mobileErrorReportingEnabled() && !receivedDesktopConsent) setMobileSentryConsent(!stored);
 	// After the preference, so an opted-out phone never sends a saved window.
 	await restoreUiUsage();
 	preferenceLoaded();
@@ -199,7 +208,15 @@ export async function loadMobileOptOut(): Promise<void> {
 const desktopIdentitySync = createDesktopIdentitySync(
 	getTelemetryIdentity,
 	(identity) => {
-		telemetry?.adoptDesktopIdentity(identity);
+		if (telemetry) telemetry.adoptDesktopIdentity(identity);
+		else if (identity && mobileErrorReportingEnabled()) {
+			receivedDesktopConsent = true;
+			setMobileSentryConsent(!identity.optedOut);
+			void (identity.optedOut
+				? AsyncStorage.setItem(OPT_OUT_STORAGE_KEY, "1")
+				: AsyncStorage.removeItem(OPT_OUT_STORAGE_KEY)
+			).catch(() => {});
+		}
 		setMobileSentryPairedInstallId(identity && !identity.optedOut ? identity.installId ?? null : null);
 	},
 	setMobileDaemonVersions,

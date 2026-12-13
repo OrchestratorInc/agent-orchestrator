@@ -37,16 +37,22 @@ type cloudFake struct {
 	projects  []map[string]any
 	providers string
 	files     map[string]string
+	keys      []map[string]any
 	refresh   string
 	access    string
 	refreshes int
 	reject401 int
+	forward   bool
 	requests  []cloudFakeRequest
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
 	t.Helper()
 	setConfigEnv(t)
+	for _, name := range []string{cloudKeyEnv, "AO_CLOUD_CONTROL_PLANE_URL"} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
 	f := &cloudFake{
 		me:        `{"organizations":[{"id":"org_personal","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b"}}]}`,
 		sessions:  map[string]map[string]any{},
@@ -102,7 +108,8 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, content)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+f.access {
+	byKey := r.Header.Get("Authorization") == "Bearer aok_test"
+	if !byKey && r.Header.Get("Authorization") != "Bearer "+f.access {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -126,6 +133,20 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, f.providers)
 	case !inOrg:
 		w.WriteHeader(http.StatusForbidden)
+	case byKey && (parts[0] == "service-keys" || r.Method != http.MethodGet):
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"SERVICE_KEY_FORBIDDEN","message":"This key cannot do that."}`)
+	case r.Method == http.MethodGet && orgPath == "/service-keys":
+		write(map[string]any{"keys": f.keys})
+	case r.Method == http.MethodPost && orgPath == "/service-keys":
+		write(map[string]any{"key": map[string]any{"id": "k2", "name": req.body["name"], "level": req.body["level"], "last4": "new1", "createdAt": "2026-12-05T10:00:00Z", "expiresAt": nil}, "secret": "aok_new"})
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "service-keys":
+		for _, key := range f.keys {
+			if key["id"] == parts[1] && key["revokedAt"] == nil {
+				key["revokedAt"] = "2026-12-05T11:00:00Z"
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && orgPath == "/projects":
 		write(map[string]any{"items": f.projects, "page": map[string]any{"hasMore": false}})
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
@@ -200,7 +221,7 @@ func (f *cloudFake) chatEvents(session string, q url.Values) map[string]any {
 			matched = append(matched, e)
 		}
 	}
-	if before := q.Get("before"); before != "" {
+	if before := q.Get("before"); before != "" && !f.forward {
 		limitSeq, _ := strconv.ParseInt(before, 10, 64)
 		var below []cloudFakeEvent
 		for _, e := range matched {
@@ -380,6 +401,9 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	if s.Activity.State != "active" || s.Model != "gpt-5.5" || s.Effort != "high" || s.ProvisionState != "ready" ||
 		s.Activity.LastActivityAt.Format("15:04") != "09:40" || len(s.ArtifactFiles) != 1 || s.ArtifactFiles[0].Size != 12 {
 		t.Fatalf("session = %+v", s)
+	}
+	if s.URL != "https://orchestrator.inc/open/session/p1/s1?host=cloud&org=org_team" {
+		t.Fatalf("url = %q", s.URL)
 	}
 
 	out, err = f.run(t, "session", "get", "s3")
@@ -769,6 +793,39 @@ func TestCloudSendAndWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "s1: idle")
+	f.events["s1"] = append(f.events["s1"],
+		cloudFakeEvent{3, "chat.user_message", map[string]any{"turnId": "t2", "text": "again"}, "2026-12-05T09:00:03Z"},
+		cloudFakeEvent{4, "chat.turn_aborted", map[string]any{"turnId": "t2", "error": "model refused"}, "2026-12-05T09:00:04Z"},
+		cloudFakeEvent{5, "chat.turn_interrupted", map[string]any{"turnId": "t3", "reason": "deleted"}, "2026-12-05T09:00:05Z"})
+	if out, err = f.run(t, "session", "wait", "s1"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "failed: model refused") {
+		t.Fatalf("a failed turn: exit %d, out %q, err %v", ExitCode(err), out, err)
+	}
+	wantOutput(t, out, "s1: turn_failed")
+	var got sessionResponse
+	if out, err = f.run(t, "session", "get", "s1", "--json"); err != nil || json.Unmarshal([]byte(out), &got) != nil ||
+		got.Session.LastTurnError != "model refused" || got.Session.Activity.LastActivityAt.Format("15:04:05") != "09:00:04" {
+		t.Fatalf("the failure must carry its own time, not the withdrawn turn's: %v %s", err, out)
+	}
+	f.forward = true
+	for seq := int64(6); seq <= 23; seq++ {
+		e := cloudFakeEvent{seq, "chat.turn_completed", map[string]any{"turnId": "t" + strconv.FormatInt(seq, 10)}, "2026-12-05T09:01:00Z"}
+		if seq == 22 {
+			e.Type, e.Payload["error"] = "chat.turn_aborted", "an older failure"
+		}
+		f.events["s1"] = append(f.events["s1"], e)
+	}
+	if out, err = f.run(t, "session", "wait", "s1"); err != nil {
+		t.Fatalf("a control plane that reads forward ends its first page on an older failure: %v %q", err, out)
+	}
+	wantOutput(t, out, "s1: idle")
+	f.sessions["s2"] = cloudSessionJSON("s2", "p1", "worker", nil)
+	f.events["s2"] = []cloudFakeEvent{
+		{1, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{2, "chat.turn_aborted", map[string]any{"turnId": "t1", "error": "quota"}, "2026-12-05T09:00:02Z"},
+	}
+	if out, err = f.run(t, "session", "wait", "s2"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "failed: quota") {
+		t.Fatalf("a complete forward page still shows its failure: exit %d, out %q, err %v", ExitCode(err), out, err)
+	}
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {

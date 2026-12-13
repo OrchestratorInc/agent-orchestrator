@@ -85,6 +85,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 				<p role="alert" className="text-sm text-error">{folderError}</p>
 			) : null}
 			<CloneRepositoryDialog
+				backdrop
 				open={cloneOpen}
 				disabled={activity !== null}
 				cloning={activity === "cloning"}

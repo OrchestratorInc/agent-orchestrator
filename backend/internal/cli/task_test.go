@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"reflect"
@@ -336,21 +337,15 @@ func decodeTaskResult(t *testing.T, out string) map[string]any {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 	}
-	keys := make([]string, 0, len(res))
-	for k := range res {
-		keys = append(keys, k)
-	}
 	for _, want := range []string{"status", "taskId", "sessionIds", "reason", "fix"} {
 		if _, ok := res[want]; !ok {
 			t.Fatalf("JSON missing %q: %s", want, out)
 		}
 	}
-	want := 5
-	if _, ok := res["url"]; ok {
-		want++
-	}
-	if len(res) != want {
-		t.Fatalf("JSON has extra keys %v: %s", keys, out)
+	for k := range res {
+		if !slices.Contains([]string{"status", "taskId", "sessionIds", "url", "reason", "fix", "agent", "model", "effort"}, k) {
+			t.Fatalf("JSON has extra key %q: %s", k, out)
+		}
 	}
 	return res
 }
@@ -997,6 +992,9 @@ func TestTaskStartTerminalDeliveryUnconfirmedPointsAtTheTerminal(t *testing.T) {
 		res["url"] != "https://orchestrator.inc/open/session/repo/repo-1" {
 		t.Fatalf("result = %v", res)
 	}
+	if want := map[string]any{"value": "claude-code", "source": ""}; !reflect.DeepEqual(res["agent"], want) || res["model"] == nil || res["effort"] == nil {
+		t.Fatalf("agent, model and effort = %v, %v, %v; want agent %v and model and effort present", res["agent"], res["model"], res["effort"], want)
+	}
 
 	// With --wait the same instructions come back at once: a wait would only
 	// replace them, and waiting does not submit the brief.
@@ -1453,7 +1451,7 @@ func TestTaskWaitCancelledDuringTheFinalReadIsInterrupted(t *testing.T) {
 	})
 
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, 5*time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, 5*time.Second, false)
 	if !res.waitInterrupted || res.waitTimedOut || res.Status != taskStatusQueued || res.TaskID != "repo-orchestrator:t2" || !strings.Contains(res.Reason, "do not start it again") {
 		t.Fatalf("result = %+v; want an interrupted wait for the known task id, not exit 4 from a stale reading", res)
 	}
@@ -1552,7 +1550,7 @@ func TestTaskWaitCancelledDuringSleepIsInterrupted(t *testing.T) {
 	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"provisioning"}}`)
 
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, time.Second, false)
 	if !res.waitInterrupted || !strings.Contains(res.Reason, "the wait was interrupted") || res.TaskID != "repo-1" {
 		t.Fatalf("result = %+v; want an interrupted wait, not a timeout", res)
 	}
@@ -2003,7 +2001,7 @@ func TestTaskWaitCancelAfterTheLastPollIsInterrupted(t *testing.T) {
 		return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"provisioning"}}`
 	})
 	c := &commandContext{deps: deps.withDefaults()}
-	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, 5*time.Second)
+	res := c.waitTask(ctx, taskResult{TaskID: "repo-1"}, 5*time.Second, false)
 	if !res.waitInterrupted || strings.Contains(res.Reason, "workspace setup had not finished") {
 		t.Fatalf("result = %+v; want an interrupted wait", res)
 	}
@@ -2100,6 +2098,67 @@ func TestTaskStartWaitAllReadsFailedSaysUnknown(t *testing.T) {
 	res := decodeTaskResult(t, out)
 	if res["taskId"] != "repo-1" || !strings.Contains(res["reason"].(string), "state could not be confirmed") {
 		t.Fatalf("result = %v", res)
+	}
+}
+
+func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-1","projectId":"repo"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 202, `{"turnId":"t1","state":"queued"}`)
+	for _, args := range [][]string{{"--json"}, {"--wait", "--timeout", "5s", "--json"}} {
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			if reads++; reads == 1 {
+				return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`
+			}
+			return 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`
+		})
+		out, _, _ := executeCLI(t, fakeClockDeps(), append([]string{"task", "start", "fix calc", "-p", "repo"}, args...)...)
+		if res := decodeTaskResult(t, out); res["taskId"] != "repo-1:t1" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 400, `{"error":"bad_request","code":"INVALID_REQUEST","message":"refused"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--json")
+	if res := decodeTaskResult(t, out); ExitCode(err) != 1 || res["status"] != "failed" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+		t.Fatalf("failed send: exit = %d, result = %v", ExitCode(err), res)
+	}
+}
+
+func TestTaskStartWaitKeepsTheLatestSessionRead(t *testing.T) {
+	pending := `{"session":{"id":"repo-1","harness":"memcode","modelPending":true,"mode":"chat","provisionState":"provisioning"}}`
+	resolved := `{"session":{"id":"repo-1","harness":"memcode","model":"mem-1","mode":"chat","provisionState":"ready"}}`
+	for _, tc := range []struct {
+		name, conv     string
+		convCode, gone int
+		exit           int
+	}{
+		{"conversation reads fail until the deadline", `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`, 503, 0, 4},
+		{"a later session read fails for good", `{"turns":[{"id":"t1","state":"queued"}]}`, 200, 3, 1},
+	} {
+		d := newTaskDaemon(t)
+		d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+		d.set("GET /api/v1/sessions/repo-1/conversation", tc.convCode, tc.conv)
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			reads++
+			switch {
+			case reads == 1:
+				return 200, pending
+			case tc.gone > 0 && reads >= tc.gone:
+				return 404, `{"error":"not_found","code":"SESSION_NOT_FOUND","message":"gone"}`
+			}
+			return 200, resolved
+		})
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--wait", "--timeout", "5s", "--json")
+		if got := ExitCode(err); got != tc.exit {
+			t.Fatalf("%s: exit = %d (%v), want %d", tc.name, got, err, tc.exit)
+		}
+		if res := decodeTaskResult(t, out); !reflect.DeepEqual(res["model"], map[string]any{"value": "mem-1", "source": ""}) {
+			t.Fatalf("%s: model = %v, want mem-1 from the last session read", tc.name, res["model"])
+		}
 	}
 }
 
@@ -2504,7 +2563,7 @@ func TestTaskWaitKeepsTheStartReadingsPhaseWhenReadsFail(t *testing.T) {
 		TaskID: "repo-2", SessionIDs: []string{"repo-2"}, Status: taskStatusStarting,
 		Reason: "the agent is back at its prompt and its reply to the task has not been recorded yet (terminal session)",
 		phase:  taskPhaseTerminalStopped,
-	}, 10*time.Second)
+	}, 10*time.Second, false)
 	if !res.waitTimedOut || !strings.Contains(res.Reason, "without a recorded reply") || strings.Contains(res.Reason, "has not started yet") {
 		t.Fatalf("result = %+v", res)
 	}
@@ -2613,11 +2672,21 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	}
 	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
 
-	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--json")
 	if err != nil {
 		t.Fatalf("exit = %d: %v", ExitCode(err), err)
 	}
-	decodeTaskResult(t, out)
+	res := decodeTaskResult(t, out)
+	wantPicks := map[string]any{
+		"agent":  map[string]any{"value": "claude-code", "source": "project worker agent"},
+		"model":  map[string]any{"value": "opus", "source": "project worker model"},
+		"effort": map[string]any{"value": "high", "source": "project effort"},
+	}
+	for k, want := range wantPicks {
+		if !reflect.DeepEqual(res[k], want) {
+			t.Errorf("JSON %s = %v, want %v", k, res[k], want)
+		}
+	}
 
 	cfg := &projectConfig{
 		AgentConfig:  agentConfig{Model: "sonnet"},
@@ -2643,8 +2712,198 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 			[]string{"agent: memcode", "model: pending", "effort: agent default"}},
 	}
 	for _, tc := range cases {
-		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
+		agent, model, effort := taskPicks(tc.sess, tc.cfg, tc.opts)
+		if got := []string{"agent: " + agent.String(), "model: " + model.String(), "effort: " + effort.String()}; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+}
+
+const (
+	doneOrchestrator = `{"session":{"id":"repo-orch","projectId":"repo","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`
+	doneWorker       = `{"session":{"id":"repo-w%s","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`
+	spawnedW1        = `{"turnId":"t1","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-w1"}}`
+)
+
+func doneTaskDaemon(t *testing.T, turns, activities, messages, reports string) *taskDaemon {
+	t.Helper()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orch", 200, doneOrchestrator)
+	d.set("GET /api/v1/sessions/repo-orch/conversation", 200, `{"turns":[`+turns+`],"activities":[`+activities+`],"messages":[`+messages+`]}`)
+	for _, w := range []string{"1", "2"} {
+		d.set("GET /api/v1/sessions/repo-w"+w, 200, strings.ReplaceAll(doneWorker, "%s", w))
+		d.set("GET /api/v1/sessions/repo-w"+w+"/conversation", 200, `{"turns":[{"id":"w`+w+`t","state":"completed"}]}`)
+	}
+	d.setFunc("GET /api/v1/reports", func() (int, string) {
+		var all, kept []map[string]any
+		if err := json.Unmarshal([]byte("["+reports+"]"), &all); err != nil {
+			t.Errorf("reports %q: %v", reports, err)
+		}
+		q, _ := url.ParseQuery(d.queries()[len(d.queries())-1])
+		for _, r := range all {
+			if slices.Contains(q["sessionId"], r["sessionId"].(string)) {
+				kept = append(kept, r)
+			}
+		}
+		out, _ := json.Marshal(map[string]any{"recordsDeliveredTurn": true, "reports": kept})
+		return 200, string(out)
+	})
+	return d
+}
+
+func taskJSON(t *testing.T, out string) taskResult {
+	t.Helper()
+	var res taskResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	return res
+}
+
+func TestTaskDoneRule(t *testing.T) {
+	task := `{"id":"t1","state":"completed"}`
+	reply := `{"id":"m1","turnId":"t1","sequence":3,"role":"assistant","text":"started a worker"}`
+	answerReply := `{"id":"m2","turnId":"tD","sequence":9,"role":"assistant","text":"all done: tests pass"}`
+	for _, tc := range []struct {
+		name, turns, activities, messages, reports string
+		want, wantReason, wantReply                string
+	}{
+		{
+			name: "pending report", turns: task, activities: spawnedW1, messages: reply,
+			reports: `{"sessionId":"repo-w1","deliveryState":"pending"}`,
+			want:    taskStatusRunning, wantReason: "has not reached the orchestrator",
+		},
+		{
+			name: "report delivered into a running turn", turns: task + `,{"id":"tD","state":"running"}`, activities: spawnedW1, messages: reply,
+			reports: `{"sessionId":"repo-w1","deliveryState":"acknowledged","deliveredTurnId":"tD"}`,
+			want:    taskStatusRunning, wantReason: "answering its workers' reports",
+		},
+		{
+			name: "delivered turn done", turns: task + `,{"id":"tD","state":"completed"}`, activities: spawnedW1, messages: reply + "," + answerReply,
+			reports: `{"sessionId":"repo-w1","deliveryState":"acknowledged","deliveredTurnId":"tD"}`,
+			want:    taskStatusDone, wantReply: "all done: tests pass",
+		},
+		{
+			name: "worker started by the delivered turn", turns: task + `,{"id":"tD","state":"completed"}`,
+			activities: spawnedW1 + `,{"turnId":"tD","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-w2"}}`,
+			messages:   reply + "," + answerReply,
+			reports:    `{"sessionId":"repo-w1","deliveryState":"acknowledged","deliveredTurnId":"tD"},{"sessionId":"repo-w2","deliveryState":"claimed"}`,
+			want:       taskStatusRunning, wantReason: "repo-w2",
+		},
+		{
+			name: "delivered turn not visible yet", turns: task, activities: spawnedW1, messages: reply,
+			reports: `{"sessionId":"repo-w1","deliveryState":"acknowledged","deliveredTurnId":"tD"}`,
+			want:    taskStatusRunning, wantReason: "not visible yet",
+		},
+		{
+			name: "abandoned report", turns: task, activities: spawnedW1, messages: reply,
+			reports: `{"sessionId":"repo-w1","deliveryState":"abandoned"}`,
+			want:    taskStatusDone, wantReply: "started a worker",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doneTaskDaemon(t, tc.turns, tc.activities, tc.messages, tc.reports)
+			out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+			if got := taskJSON(t, out); got.Status != tc.want || !strings.Contains(got.Reason, tc.wantReason) {
+				t.Fatalf("status = %+v, want %s (%q)", got, tc.want, tc.wantReason)
+			}
+			if tc.want != taskStatusDone {
+				return
+			}
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done", "--json")
+			if got := taskJSON(t, out); err != nil || got.Status != taskStatusDone || got.Reply != tc.wantReply {
+				t.Fatalf("wait = %+v, %v; want done with reply %q", got, err, tc.wantReply)
+			}
+		})
+	}
+}
+
+func TestTaskFailedWorkerFailsWhileAReportIsPending(t *testing.T) {
+	spawned := spawnedW1 + `,{"turnId":"t1","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-w2"}}`
+	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawned, "", `{"sessionId":"repo-w1","deliveryState":"pending"}`)
+	d.set("GET /api/v1/sessions/repo-w2/conversation", 200, `{"turns":[{"id":"w2t","state":"failed","errorMessage":"boom"}]}`)
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); got.Status != taskStatusFailed || !strings.Contains(got.Reason, "repo-w2") {
+		t.Fatalf("status = %+v, want failed naming repo-w2", got)
+	}
+}
+
+func TestTaskWaitUntilDoneFollowsReportDelivery(t *testing.T) {
+	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawnedW1, "", `{"sessionId":"repo-w1","deliveryState":"pending"}`)
+	polls := 0
+	d.setFunc("GET /api/v1/reports", func() (int, string) {
+		polls++
+		if polls < 3 {
+			return 200, `{"recordsDeliveredTurn":true,"reports":[{"sessionId":"repo-w1","deliveryState":"claimed"}]}`
+		}
+		d.set("GET /api/v1/sessions/repo-orch/conversation", 200, `{"turns":[{"id":"t1","state":"completed"},{"id":"tD","state":"completed"}],"activities":[`+spawnedW1+`],"messages":[{"id":"m2","turnId":"tD","sequence":9,"role":"assistant","text":"\u001b[1mmerged\u001b[0m"}]}`)
+		return 200, `{"recordsDeliveredTurn":true,"reports":[{"sessionId":"repo-w1","deliveryState":"acknowledged","deliveredTurnId":"tD"}]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done")
+	if err != nil || !strings.Contains(out, "task repo-orch:t1: done") || !strings.HasSuffix(out, "\nmerged\n") {
+		t.Fatalf("wait = %q, %v", out, err)
+	}
+	if !strings.Contains(strings.Join(d.queries(), " "), "sessionId=repo-w1") {
+		t.Fatalf("reports were not read for the worker: %v", d.queries())
+	}
+}
+
+func TestTaskDoneWaitsForBackgroundTasks(t *testing.T) {
+	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawnedW1, "", "")
+	d.set("GET /api/v1/sessions/repo-w1/background-tasks", 200, `{"tasks":[{"description":"npm test","state":"running"}]}`)
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); got.Status != taskStatusRunning || !strings.Contains(got.Reason, "npm test") {
+		t.Fatalf("status = %+v", got)
+	}
+	d.set("GET /api/v1/sessions/repo-w1/background-tasks", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"no catalog entry"}`)
+	out, _, _ = executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); got.Status != taskStatusDone {
+		t.Fatalf("status when an older host refuses the background-task read = %+v", got)
+	}
+}
+
+func TestTaskWaitWithoutUntilDoneReadsNoReports(t *testing.T) {
+	d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawnedW1, "", `{"sessionId":"repo-w1","deliveryState":"pending"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--json")
+	if got := taskJSON(t, out); err != nil || got.Status != taskStatusDone {
+		t.Fatalf("wait = %+v, %v", got, err)
+	}
+	if d.saw("GET /api/v1/reports") {
+		t.Fatal("plain wait read the reports")
+	}
+}
+
+func TestTaskWaitUntilDoneRefusals(t *testing.T) {
+	t.Run("old host", func(t *testing.T) {
+		d := doneTaskDaemon(t, `{"id":"t1","state":"completed"}`, spawnedW1, "", "")
+		d.set("GET /api/v1/reports", 200, `{"reports":[{"sessionId":"repo-w1"}]}`)
+		_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done")
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "update it") {
+			t.Fatalf("err = %v", err)
+		}
+		out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orch:t1", "--json")
+		if got := taskJSON(t, out); got.Status != taskStatusDone {
+			t.Fatalf("status on an old host = %+v, want main's rule", got)
+		}
+	})
+	t.Run("terminal task", func(t *testing.T) {
+		_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:tui-1800000000000", "--until", "done")
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "chat session") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("terminal session", func(t *testing.T) {
+		d := newTaskDaemon(t)
+		d.set("GET /api/v1/sessions/repo-t", 200, `{"session":{"id":"repo-t","projectId":"repo","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"active"}}}`)
+		_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-t", "--until", "done")
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "chat session") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("cloud", func(t *testing.T) {
+		_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done", "--host", "cloud")
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "Cloud") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
@@ -215,4 +216,13 @@ func TestBugTriageSkillLeavesAProjectsOwnSkill(t *testing.T) {
 	if data, err := os.ReadFile(own); err != nil || string(data) != "project skill" {
 		t.Fatalf("project skill changed: data=%q err=%v", data, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := EnsureWorkspaceGitignore(dir)
+	errorstest.RequireOriginStack(t, err, "adapters/agent/hookutil")
 }

@@ -290,7 +290,7 @@ describe("jump to latest", () => {
 	});
 	// iOS ends the list's own scrolls with onMomentumScrollEnd; that must not stop the follow.
 	it("lets only a drag stop following the newest message", () => {
-		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);");
+		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);");
 	});
 	// A follow is queued a frame ahead. Output that arrived just before a drag
 	// queued one that then ran mid-fling, carried the list back to its end, and
@@ -308,7 +308,7 @@ describe("jump to latest", () => {
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
 	it("follows again only once the person comes to rest right at the end", () => {
-		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 	});
 	// Android reports momentum after every touch-up, even a still one, so output
 	// that lands between letting go at the end and the momentum's end is not
@@ -329,7 +329,7 @@ describe("jump to latest", () => {
 	// and with different slops per path it showed on settle and hid on the next
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
-		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
 		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
@@ -338,7 +338,14 @@ describe("jump to latest", () => {
 	it("moves its own content with the keyboard under a floating composer", () => {
 		expect(source).toContain('keyboardLiftBehavior="always"');
 		expect(source).toContain("return { transform: [{ translateY: hold - growth }] };");
-		expect(source).toContain("const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);");
+	});
+	// Lines typed into the composer are scroll room, not a lift of the whole
+	// list: lifted, the conversation's start went under the header, out of reach.
+	it("gives the composer's typed lines scroll room, so the conversation's start stays reachable", () => {
+		expect(source).toContain("extraContentPadding={composerGrowth}");
+		expect(source).toContain("const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;");
+		expect(source).toContain("keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));");
+		expect(source).toContain("const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);");
 	});
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {

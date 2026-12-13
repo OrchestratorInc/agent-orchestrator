@@ -11,6 +11,7 @@ import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { KeyboardPreloader } from "../lib/KeyboardPreloader";
 import { KeyboardResumeResync } from "../lib/KeyboardResumeResync";
 import { OnboardingGate } from "../lib/OnboardingGate";
 import { RouteRestorer } from "../lib/RouteRestorer";
@@ -25,7 +26,8 @@ import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
-import { AppProvider } from "../lib/store";
+import { AppProvider, startLaunchConnect } from "../lib/store";
+import { warmMainQueueModules } from "../lib/warmMainQueueModules";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
@@ -33,6 +35,7 @@ import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
 import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
+import { WindowOverlayHost } from "../lib/WindowOverlay";
 
 // Sheet routes, and how tall each is allowed to be.
 //
@@ -95,6 +98,10 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 // an empty root. The tree draws nothing without the family, and the splash is the
 // only thing that can cover that gap.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// The machine is asked for while the fonts load and the app first renders.
+startLaunchConnect();
+// Set up before the first frame keeps the main thread busy (see warmMainQueueModules).
+warmMainQueueModules();
 
 export default function RootLayout() {
 	// The app's family (DM Sans), loaded before anything else
@@ -139,7 +146,10 @@ export default function RootLayout() {
 			    reports the IME frame-by-frame, which the platform listeners cannot:
 			    Android only fires `keyboardDidShow` once the keyboard has finished
 			    animating, so every dock and composer arrived a beat late. */}
-			<KeyboardProvider>
+			{/* The provider would load the system keyboard as it mounts, on the main
+			    thread in the middle of the launch; KeyboardPreloader does it after. */}
+			<KeyboardProvider preload={false}>
+				<KeyboardPreloader />
 				<KeyboardResumeResync />
 				<SafeAreaProvider>
 					<ThemeProvider initial={themeSettings}>
@@ -200,6 +210,9 @@ function Shell() {
 			    navigator's defaults they are white — the edge that appeared around
 			    the page mid-transition — so the theme carries our palette into the
 			    native layer instead. */}
+			{/* Over every page: the composer's full-screen draft opens here, covering
+			    the conversation and its header without a page of its own. */}
+			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
 			<Stack screenOptions={stackScreenOptions(t)}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
@@ -228,6 +241,9 @@ function Shell() {
 				{/* An Orchestrator Cloud session's sandbox shell, the cloud's worktree shell. */}
 				<Stack.Screen name="cloud/terminal" options={{ title: "Shell", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="cloud/browser" options={{ title: "Browser", ...GLASS_HEADER_OPTIONS }} />
+				{/* Sharing a Cloud session of one's own: people, teams and link access. */}
+				<Stack.Screen name="cloud/share-session" options={{ title: "Share", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="cloud/new-team" options={{ title: "New team", ...GLASS_HEADER_OPTIONS }} />
 				{/* A share link opened from outside the app redeems over whatever is on
 				    screen, with nothing of its own to show, so the session it opens is
 				    the first thing that moves. The paste page is an ordinary page. */}
@@ -241,6 +257,7 @@ function Shell() {
 				<Stack.Screen name="device/[id]" options={{ title: "Device", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifacts/[sessionId]" options={{ title: "Artifacts", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact/[sessionId]" options={{ title: "Artifact", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="artifact-share/[sessionId]" options={{ title: "Share", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="shared-artifact" options={{ title: "Shared artifact", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact-version/[sessionId]" options={{ title: "Version", ...GLASS_HEADER_OPTIONS }} />
 				{/* The conversation's "⋯", a bottom sheet over the chat. iOS opens it
@@ -370,6 +387,7 @@ function Shell() {
 				/>
 			</Stack>
 			</NavigationThemeProvider>
+			</WindowOverlayHost>
 		</View>
 	);
 }

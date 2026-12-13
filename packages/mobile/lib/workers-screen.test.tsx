@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
-import type { HostedProject } from "./hostedRows";
+import { hostedProjectKey, type HostedProject } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
 
 const fixtures = vi.hoisted(() => {
@@ -142,9 +142,9 @@ let renderer: ReactTestRenderer;
 function toolbar(placement: "left" | "right"): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("StackToolbar" as never).find((node) => node.props.placement === placement);
 }
-/** The filter menu: leading on iOS, the first trailing item on Android. */
+/** The filter menu: it leads the bar on both platforms. */
 function filterMenu(): ReactTestInstance {
-	const bar = fixtures.platform === "ios" ? toolbar("left")! : toolbar("right")!;
+	const bar = toolbar("left")!;
 	// Depth first, so the root menu comes before the submenus inside it.
 	return bar.findAllByType("StackToolbarMenu" as never)[0];
 }
@@ -312,12 +312,12 @@ describe("Workers filter menu", () => {
 	});
 
 	// Android's top app bar has no leading actions, and badges a filtered board.
-	it("heads the Android bar's trailing actions and badges a project-filtered board", () => {
+	it("leads the Android bar, across from its actions, and badges a project-filtered board", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("left")).toBeUndefined();
-		expect(toolbar("right")!.props.children[0].props.accessibilityLabel).toBe("Filter workers");
+		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers");
+		expect(toolbar("right")!.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
 		choose(filterMenu(), "AO");
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(1);
@@ -445,6 +445,24 @@ describe("Workers spawn action", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
+	});
+
+	it("narrows the orchestrator strip to the filtered project, and shows it for that one square", () => {
+		fixtures.hostStates = [
+			snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO" }, { id: "web", name: "Web" }] as never }),
+			snapshot({ hostId: "windows", name: "Windows", ...CONNECTED, error: null, projects: [{ id: "game", name: "Game" }] as never }),
+		];
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; minRows: number; selectedProjectKey?: string };
+		expect(strip().rows.map((row) => row.project.id).sort()).toEqual(["ao", "game", "web"]);
+		expect(strip().minRows).toBe(2);
+		choose(filterMenu(), "Game · Windows");
+		expect(strip().rows.map((row) => row.project.id)).toEqual(["game"]);
+		expect(strip().minRows).toBe(1);
+		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
+		choose(filterMenu(), "All projects");
+		expect(strip().rows).toHaveLength(3);
 	});
 
 	it("carries the project filter into the spawn sheet", () => {

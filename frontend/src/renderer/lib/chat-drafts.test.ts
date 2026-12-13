@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { captureFileReference } from "../../shared/chat-file-reference";
 import { writeChatFileReferences } from "./chat-drafts";
 import { describe, expect, it, vi } from "vitest";

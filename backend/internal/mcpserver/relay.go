@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -68,7 +70,30 @@ type relay struct {
 }
 
 // Run serves Orchestrator's tools, or relays to the HTTP tool server the environment names.
+//
+// A runtime failure or panic also leaves a helper record for the daemon to
+// report, since ao-mcp has no Sentry client of its own.
 func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
+	_, dataDir, _, pathErr := config.ResolvePaths()
+	if pathErr != nil {
+		dataDir = ""
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			helpererrors.WritePanic(dataDir, helpererrors.ProcessMCP, recovered)
+			panic(recovered)
+		}
+	}()
+	err := run(ctx, in, out, version)
+	// A daemon that is down or restarting is expected, not an ao-mcp fault.
+	var netErr *net.OpError
+	if !errors.As(err, &netErr) {
+		helpererrors.WriteError(dataDir, helpererrors.ProcessMCP, err)
+	}
+	return err
+}
+
+func run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
 	authorization := os.Getenv(EnvRelayAuthorization)
 	if token := os.Getenv(EnvConnectorToken); authorization == "" && token != "" {
 		authorization = "Bearer " + token
@@ -79,7 +104,12 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 	if target := os.Getenv(EnvRelayURL); target != "" {
 		return Relay(ctx, in, out, target, authorization)
 	}
-	return Serve(ctx, in, out, NewDaemonClient(), version)
+	daemon := NewDaemonClient()
+	s := newServer(daemon, version)
+	var reports sync.WaitGroup
+	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
+	defer reports.Wait()
+	return s.serve(ctx, in, out)
 }
 
 // Launch asks the daemon at target for the command of a connector and runs it on the given streams.

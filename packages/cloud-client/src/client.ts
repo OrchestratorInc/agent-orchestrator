@@ -1,4 +1,8 @@
 import type {
+  CreatedServiceKey,
+  CreateServiceKeyInput,
+  ServiceKeyList,
+  SetServiceKeyComputersInput,
   AgentProfile,
   ClientEvent,
   ClientEventPage,
@@ -297,6 +301,28 @@ export class CloudClient {
 
   async deleteAutomation(orgId: string, automationId: string, options: RequestOptions = {}): Promise<void> {
     await this.request<unknown>(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  listServiceKeys(orgId: string, options: RequestOptions = {}): Promise<ServiceKeyList> {
+    return this.request(this.orgPath(orgId, "/service-keys"), options);
+  }
+
+  createServiceKey(orgId: string, input: CreateServiceKeyInput, options: RequestOptions = {}): Promise<CreatedServiceKey> {
+    return this.request(this.orgPath(orgId, "/service-keys"), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  async setServiceKeyComputers(orgId: string, keyId: string, input: SetServiceKeyComputersInput, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}/computers`), {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  async revokeServiceKey(orgId: string, keyId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}`), {
       method: "DELETE", signal: options.signal,
     });
   }
@@ -1141,7 +1167,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(

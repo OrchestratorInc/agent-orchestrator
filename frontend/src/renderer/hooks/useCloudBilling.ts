@@ -2,9 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { isPaidBillingSummary } from "../../shared/cloud-plan";
 import { noteBillingEntitlement } from "../lib/cloud-free";
-import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
+import { withQueryFields } from "../lib/query-result";
+import type { CloudCpBillingSummary, CloudCpPublicPlans } from "../lib/cloud-cp/types";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudGate } from "./useCloudGate";
 import { cloudBillingQueryKey } from "../lib/cloud-offering";
 import { useCloudOffering } from "./useCloudOffering";
 import { refreshCloudSessionLifecycle } from "./useWorkspaceQuery";
@@ -48,7 +50,28 @@ export function useCloudBilling(options: { pollUntil?: number; refreshMs?: numbe
 		if (!summary || orgId === "") return;
 		noteBillingEntitlement(orgId, summary, () => void refreshCloudSessionLifecycle(queryClient));
 	}, [orgId, queryClient, summary]);
-	return { ...query, orgId, offering };
+	return withQueryFields(query, { orgId, offering });
+}
+
+/** Query key of the signed-out plans read; the control plane's URL follows it. */
+export const publicPlansQueryKey = ["cloud-public-plans"] as const;
+
+/**
+ * The deployment's plans and prices for someone not signed in (GET
+ * /public/plans, which needs no token). It names no org: once signed in,
+ * useCloudBilling's summary decides what the org can buy.
+ */
+export function usePublicPlans(enabled: boolean) {
+	const { client, baseUrl } = useCloudCp();
+	const { cloudEnabled } = useCloudGate();
+	return useQuery<CloudCpPublicPlans>({
+		queryKey: [...publicPlansQueryKey, baseUrl],
+		enabled: enabled && cloudEnabled && baseUrl !== "",
+		queryFn: ({ signal }) => client.getPublicPlans({ signal }),
+		staleTime: 5 * 60_000,
+		retry: false,
+		refetchOnWindowFocus: false,
+	});
 }
 
 /** The paid plan to show beside the user's name, or null for none. */

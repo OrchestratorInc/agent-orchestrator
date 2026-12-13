@@ -3,7 +3,6 @@ package agyacp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -110,7 +110,7 @@ func (b authBootstrap) bootstrap(
 	authCtx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 	if err := authenticate(authCtx, oauthPersonal); err != nil {
-		return fmt.Errorf("authenticate %s: %w", oauthPersonal, err)
+		return errors.Errorf("authenticate %s: %w", oauthPersonal, err)
 	}
 	return nil
 }

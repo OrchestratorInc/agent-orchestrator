@@ -439,7 +439,7 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		// current repo.
 		reconcileErr := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos())
 		// REPOS.md next, so it is current even when a stale copy was kept.
-		if err := m.writeBotReposFile(src); err != nil {
+		if err := m.writeBotHomeFiles(src); err != nil {
 			return SessionSource{}, errors.Join(err, reconcileErr)
 		}
 		if reconcileErr != nil {
@@ -781,6 +781,39 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	return nil
 }
 
+// WriteBotHomeFiles rewrites a home session's REPOS.md and OBJECTIVE.md from
+// its bot as it is now, running or not, when its folder is there. Unlike
+// SyncBotHome it leaves the repo copies alone, so a change to the bot's
+// objective reaches the home at once without refreshing every copy. A missing
+// folder is left missing: the next start makes it and writes both files.
+func (m *Manager) WriteBotHomeFiles(ctx context.Context, id domain.SessionID) error {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || rec.Kind != domain.KindBot || !m.isBotSession(rec) || rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	defer m.lockBotHome(id)()
+	if _, err := os.Stat(rec.Metadata.WorkspacePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
+		return errors.Errorf("write bot home files %s: session folder %s is not where its bot keeps it", id, rec.Metadata.WorkspacePath)
+	}
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if err := m.writeBotHomeFiles(src); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	return nil
+}
+
 // rewriteStoppedBotReposFile rewrites a stopped home session's REPOS.md when
 // its folder is still there, so the file is never stale on disk. A missing
 // folder is left missing: the next start makes it.
@@ -806,7 +839,7 @@ func (m *Manager) rewriteStoppedBotReposFile(ctx context.Context, rec domain.Ses
 	if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
 		m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
 	}
-	if err := m.writeBotReposFile(src); err != nil {
+	if err := m.writeBotHomeFiles(src); err != nil {
 		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
 	}
 	return nil

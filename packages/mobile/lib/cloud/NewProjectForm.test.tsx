@@ -8,7 +8,7 @@ import type { NewCloudProject } from "./useNewCloudProject";
 // host elements (see nativeFormTestDoubles), from a hand-made model, so each
 // state's rows can be read and pressed without a native runtime.
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }) }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy<Record<string, string>>({}, { get: () => "#000000" }) }));
 
 function host(name: string) {
 	return function NativeView({ children, ...props }: { children?: ReactNode }) {
@@ -240,6 +240,18 @@ describe("New cloud project form, Android", () => {
 		const busy = render(<android.NewProjectBar canCreate busy onCancel={vi.fn()} onCreate={vi.fn()} />);
 		expect(busy.findAll((node) => is(node, "StackToolbarButton"))).toHaveLength(0);
 		expect(busy.findAll((node) => is(node, "Spinner"))).toHaveLength(1);
+	});
+
+	// The bar's tint covers the Compose button's disabled colour, so a check that
+	// can't create yet has to dim itself or it reads as one that can.
+	it("dims the check while it can't create, and leaves the bar's tint once it can", () => {
+		const ready = render(<android.NewProjectBar canCreate busy={false} onCancel={vi.fn()} onCreate={vi.fn()} />)
+			.find((node) => is(node, "StackToolbarButton") && node.props.accessibilityLabel === "Create project");
+		expect(ready.props.tintColor).toBeUndefined();
+		const waiting = render(<android.NewProjectBar canCreate={false} busy={false} onCancel={vi.fn()} onCreate={vi.fn()} />)
+			.find((node) => is(node, "StackToolbarButton") && node.props.accessibilityLabel === "Create project");
+		expect(waiting.props.disabled).toBe(true);
+		expect(waiting.props.tintColor).toBe(fixtures.theme.textTertiary);
 	});
 
 	it("lists matches under the search field and picks one on a tap", () => {

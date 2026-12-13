@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -460,7 +461,7 @@ type terminatedSessionDeleter interface {
 // `ao session cleanup` does it, never forced. The delete holds the session's
 // operation guard, so a restore cannot run between the checks and the delete.
 // Branches and PRs are not touched, and the store keeps the session's spend in
-// the agent account usage totals.
+// the agent account usage totals. Its subagents go with it.
 func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanup bool) error {
 	deleter, ok := m.store.(terminatedSessionDeleter)
 	if !ok {
@@ -517,6 +518,9 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 			}
 		}
 	}
+	if err := m.deleteSubagents(ctx, rec, cleanup); err != nil {
+		return errors.Errorf("delete %s: %w", id, err)
+	}
 	deleted, err := deleter.DeleteTerminatedSession(ctx, id)
 	if err != nil {
 		return errors.Errorf("delete %s: %w", id, err)
@@ -529,7 +533,49 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	m.cleanupChatHost(ctx, id)
 	return nil
+}
+
+func (m *Manager) deleteSubagents(ctx context.Context, rec domain.SessionRecord, cleanup bool) error {
+	if err := m.EndSubagents(ctx, rec.ID); err != nil {
+		return err
+	}
+	subagents, err := m.subagentsOf(ctx, rec)
+	if err != nil {
+		return err
+	}
+	for _, subagent := range subagents {
+		if err := m.DeleteSession(ctx, subagent.ID, cleanup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cleanupChatHost shuts down and removes a deleted session's persistent chat
+// host directory, including its background-task start times. The session record
+// is already gone, so nothing can resume the host or read the file again.
+func (m *Manager) cleanupChatHost(ctx context.Context, id domain.SessionID) {
+	if m.dataDir == "" || id == "" {
+		return
+	}
+	dir := filepath.Join(m.dataDir, "chat-hosts", string(id))
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(id)); err != nil {
+		m.logger.Warn("chat host shutdown failed", "sessionID", id, "error", err)
+		// Retain host.json / host.lock while the host may still be running so AO
+		// can still track and stop it; only drop the persisted task records.
+		if rmErr := os.Remove(filepath.Join(dir, "background-tasks.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logger.Warn("background task file cleanup failed", "sessionID", id, "error", rmErr)
+		}
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("chat host cleanup failed", "sessionID", id, "path", dir, "error", err)
+	}
 }
 
 // cleanupBeforeDelete releases a terminated session's worktree the way Cleanup

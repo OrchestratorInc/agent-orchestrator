@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -78,7 +77,7 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 func (s *Store) ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error) {
 	rows, err := s.qr.ListWorkspaceRepos(ctx, domain.ProjectID(projectID))
 	if err != nil {
-		return nil, fmt.Errorf("list workspace repos for %s: %w", projectID, err)
+		return nil, errors.Errorf("list workspace repos for %s: %w", projectID, err)
 	}
 	out := make([]domain.WorkspaceRepoRecord, 0, len(rows))
 	for _, row := range rows {
@@ -131,7 +130,7 @@ func importProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 			}}
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check imported project id conflict: %w", err)
+		return errors.Errorf("check imported project id conflict: %w", err)
 	}
 
 	existingByPath, err := q.FindProjectByPath(ctx, r.Path)
@@ -146,7 +145,7 @@ func importProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 			}}
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check imported project path conflict: %w", err)
+		return errors.Errorf("check imported project path conflict: %w", err)
 	}
 
 	kind := r.Kind.WithDefault()
@@ -169,7 +168,7 @@ func (s *Store) GetProject(ctx context.Context, id string) (domain.ProjectRecord
 		return domain.ProjectRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.ProjectRecord{}, false, fmt.Errorf("get project %s: %w", id, err)
+		return domain.ProjectRecord{}, false, errors.Errorf("get project %s: %w", id, err)
 	}
 	return projectRowFromGen(p), true, nil
 }
@@ -181,7 +180,7 @@ func (s *Store) FindProjectByPath(ctx context.Context, path string) (domain.Proj
 		return domain.ProjectRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.ProjectRecord{}, false, fmt.Errorf("find project by path %s: %w", path, err)
+		return domain.ProjectRecord{}, false, errors.Errorf("find project by path %s: %w", path, err)
 	}
 	return projectRowFromGen(p), true, nil
 }
@@ -190,7 +189,7 @@ func (s *Store) FindProjectByPath(ctx context.Context, path string) (domain.Proj
 func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
+		return nil, errors.Errorf("list projects: %w", err)
 	}
 	out := make([]domain.ProjectRecord, 0, len(rows))
 	for _, p := range rows {
@@ -205,7 +204,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error
 func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListArchivedProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list archived projects: %w", err)
+		return nil, errors.Errorf("list archived projects: %w", err)
 	}
 	out := make([]domain.ProjectRecord, 0, len(rows))
 	for _, p := range rows {
@@ -276,7 +275,7 @@ func (s *Store) FillProjectRoleAgents(ctx context.Context, id string, agent doma
 func (s *Store) CountProjectsIncludingArchived(ctx context.Context) (int, error) {
 	count, err := s.qr.CountProjectsIncludingArchived(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("count projects including archived: %w", err)
+		return 0, errors.Errorf("count projects including archived: %w", err)
 	}
 	return int(count), nil
 }
@@ -320,7 +319,7 @@ func marshalProjectConfig(cfg domain.ProjectConfig) (sql.NullString, error) {
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
-		return sql.NullString{}, fmt.Errorf("marshal project config: %w", err)
+		return sql.NullString{}, errors.Errorf("marshal project config: %w", err)
 	}
 	return sql.NullString{String: string(data), Valid: true}, nil
 }
@@ -339,6 +338,19 @@ func unmarshalProjectConfig(s sql.NullString) domain.ProjectConfig {
 		return domain.ProjectConfig{}
 	}
 	return cfg
+}
+
+// unmarshalProjectConfigStrict decodes stored config for read-modify-write paths
+// that must fail rather than overwrite damaged JSON with a zero config.
+func unmarshalProjectConfigStrict(s sql.NullString) (domain.ProjectConfig, error) {
+	if !s.Valid || s.String == "" {
+		return domain.ProjectConfig{}, nil
+	}
+	var cfg domain.ProjectConfig
+	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
+		return domain.ProjectConfig{}, errors.Errorf("decode stored project config: %w", err)
+	}
+	return cfg, nil
 }
 
 func nullTime(t time.Time) sql.NullTime {
@@ -389,6 +401,47 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		row.Config.AgentConfig.Permissions = permissions
 		row.Config.Worker.AgentConfig.Permissions = ""
 		row.Config.Orchestrator.AgentConfig.Permissions = ""
+		config, err := marshalProjectConfig(row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		updated = rows > 0
+		return err
+	})
+	return row, updated, err
+}
+
+// SetProjectInstructions serializes a focused read-modify-write of worker
+// and/or orchestrator instructions so concurrent config updates are preserved.
+func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row domain.ProjectRecord
+	var updated bool
+	err := s.inTx(ctx, "set project instructions", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() {
+			return nil
+		}
+		cfg, err := unmarshalProjectConfigStrict(stored.Config)
+		if err != nil {
+			return err
+		}
+		row.Config = cfg
+		if agentRules != nil {
+			row.Config.AgentRules = *agentRules
+		}
+		if orchestratorRules != nil {
+			row.Config.OrchestratorRules = *orchestratorRules
+		}
 		config, err := marshalProjectConfig(row.Config)
 		if err != nil {
 			return err

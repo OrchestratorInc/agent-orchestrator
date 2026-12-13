@@ -30,10 +30,16 @@ import (
 // installed agents, so it is generous.
 const defaultServeReadyTimeout = 2 * time.Minute
 
-// servePostHogKey is the public PostHog project key the desktop app stamps on
-// the daemons it starts. Keep it equal to DEFAULT_POSTHOG_PROJECT_KEY in
-// frontend/src/shared/posthog-config.ts (serve_test.go checks this).
-const servePostHogKey = "phc_uXAqS8nokL2QLSGBZSEMHTUNVXsFeXu3SrcWG7fjEyVH"
+// servePostHogKey stays empty in source and is injected by release builds.
+// The desktop source default is also empty (serve_test.go checks this).
+var servePostHogKey = ""
+
+// officialBuild is stamped only by release tooling.
+var officialBuild = ""
+
+func init() {
+	telemetryadapter.OfficialBuild = officialBuild == "true"
+}
 
 // serveStatus values are part of the `ao serve --json` contract.
 const (
@@ -112,7 +118,7 @@ func newServeCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&opts.port, "port", 0, "Loopback port for a new daemon (default: AO_PORT, else 3001)")
 	cmd.Flags().BoolVar(&opts.foreground, "foreground", false, "Run (or watch) the daemon in this process until no daemon is left")
 	cmd.Flags().BoolVar(&opts.background, "background", false, "Start the daemon in the background and return once it is ready (the default)")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultServeReadyTimeout, "How long to wait for a background or booting daemon to become ready (a --foreground in-process daemon starts without a deadline)")
 	return cmd
 }
@@ -678,9 +684,14 @@ func newServeResult(st daemonStatus, reused bool) serveResult {
 // telemetryOptedOut reports whether the user turned off "Share usage
 // analytics" in the desktop app, which leaves a marker in the data dir.
 func telemetryOptedOut(dataDir string) bool {
-	_, err := os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
-	// Only a marker known to be absent means "not opted out"; a permission or
-	// I/O error fails closed.
+	info, err := os.Stat(dataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil || !info.IsDir() {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
@@ -719,7 +730,7 @@ func serveEnv(base []string, port int, optedOut bool, version string) []string {
 	remote := "posthog"
 	// Unreleased builds never export, matching the app's dev builds, so a dev
 	// loop or CI run does not count as an install.
-	if optedOut || doNotTrack(env["DO_NOT_TRACK"]) || version == "" || version == "dev" {
+	if optedOut || doNotTrack(env["DO_NOT_TRACK"]) || version == "" || version == "dev" || strings.TrimSpace(servePostHogKey) == "" || telemetryadapter.RemoteEnvironmentSuppressed() {
 		remote = "off"
 	}
 	if optedOut || doNotTrack(env["DO_NOT_TRACK"]) {

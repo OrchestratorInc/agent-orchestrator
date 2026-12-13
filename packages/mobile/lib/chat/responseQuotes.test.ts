@@ -12,6 +12,10 @@ describe("selected response quotes", () => {
 		expect(responseReplyText("", quotes)).toBe("Use the attached 1 chat excerpt(s) as context");
 		expect(responseExcerpts([...quotes, { id: "second", text: "Another excerpt", source }])).toHaveLength(2);
 	});
+	it("sends any number of selections in one reply", () => {
+		const many = Array.from({ length: 12 }, (_, index) => ({ id: `quote-${index}`, text: `Selection ${index}`, source }));
+		expect(responseExcerpts(many)).toHaveLength(12);
+	});
 	it("requires reselecting legacy quotes rather than silently sending unverified context", () => {
 		expect(() => responseExcerpts([{ id: "old", text: "Legacy selection" }])).toThrow("Reselect");
 	});

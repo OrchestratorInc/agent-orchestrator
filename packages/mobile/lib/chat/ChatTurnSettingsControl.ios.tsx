@@ -4,12 +4,12 @@ import { accessibilityIdentifier, disabled as disabledModifier, pickerStyle, tag
 import { useState } from "react";
 import { StyleSheet } from "react-native";
 import { haptics } from "../haptics";
-import { approvalSymbol } from "../approvalSymbol";
-import { EffortGaugeButton } from "../effort-gauge";
-import { ApprovalMenu, Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "../model-controls.ios";
+import { EffortSliderGauge } from "../effort-slider-host";
+import { PermissionPickerButton } from "../permission-picker";
+import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "../model-controls.ios";
 import { HarnessImage } from "../spawn-composer-controls.ios";
 import { defaultModelChoice } from "../spawnModel";
-import { AUTOMATIC_MODEL } from "../agentSwitch";
+import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
 import type { IOSSymbol } from "../symbols";
 import { useThemeState } from "../ThemeProvider";
 import { space, touchTarget } from "../tokens";
@@ -29,7 +29,7 @@ const topicSymbols: Partial<Record<NonNullable<ReturnType<typeof turnSettingTopi
  * models as the new task's lists each agent's, then any other setting the
  * provider offers, such as Fast mode.
  */
-export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, otherAgents }: ChatTurnSettingsControlProps) {
+export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, otherAgents }: ChatTurnSettingsControlProps) {
 	const { scheme } = useThemeState();
 	const rows = turnSettingsRows(snapshot, models, options);
 	const select = (topic: string) => rows.find((row) => row.kind === "select" && turnSettingTopic(row) === topic);
@@ -37,7 +37,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const effortRow = select("effort");
 	const approvalRow = select("permissions");
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? []);
+	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 	// A SwiftUI menu keeps showing the choice it was given when the save fails
@@ -93,11 +93,13 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 										key={model.id}
 										label={model.label}
 										selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id}
-										onChoose={() => otherAgents.onPick({
+										// Another model of the agent already picked keeps what was
+										// turned on for it (see repickedSwitch).
+										onChoose={() => otherAgents.onPick(repickedSwitch({
 											harness: agent.id,
 											model: model.id === AUTOMATIC_MODEL ? undefined : model.id,
 											modelLabel: model.id === AUTOMATIC_MODEL ? list?.defaultLabel ?? "Default model" : model.label,
-										})}
+										}, pending, otherAgents.fast))}
 									/>
 								);
 								return (
@@ -121,20 +123,18 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 				</Menu>
 				{/* The effort as a speedometer lit to the chosen level; a tap
 				    opens the slider over the composer. */}
-				{effort?.choices.length ? (
+				{effort && (effort.choices.length || effort.toggles) ? (
 					<RNHostView matchContents>
-						<EffortGaugeButton choices={effort.choices} open={effort.open} onPress={effort.onToggle} disabled={off} testID="chat-effort" />
+						<EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} disabled={off} onPress={() => permissions?.slider.setOpen(false)} testID="chat-effort" />
 					</RNHostView>
 				) : null}
 				<Spacer minLength={0} />
-				{approvalRow ? (
-					<ApprovalMenu
-						key={`approval-${generation}`}
-						choices={approvalRow.choices.map((choice) => ({ value: choice.value, label: choice.label, symbol: approvalSymbol(choice.permissionMode, snapshot.harness), selected: choice.selected }))}
-						onChoose={(value) => choose(approvalRow, value)}
-						disabled={off}
-						id="chat-approval"
-					/>
+				{/* The permission mode as its own icon; a tap opens the picker over
+				    the composer, as the effort's does. */}
+				{permissions?.choices.length ? (
+					<RNHostView matchContents>
+						<PermissionPickerButton slider={permissions.slider} choices={permissions.choices} disabled={off} onPress={() => effort?.slider.setOpen(false)} testID="chat-approval" />
+					</RNHostView>
 				) : null}
 			</HStack>
 		</Host>

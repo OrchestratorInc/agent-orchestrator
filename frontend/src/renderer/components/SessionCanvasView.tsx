@@ -26,6 +26,7 @@ import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, fram
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
 import {
+	areaOnFrame,
 	boundsOf,
 	type Camera,
 	camerasEqual,
@@ -34,17 +35,21 @@ import {
 	fitCamera,
 	MAX_CANVAS_ZOOM,
 	type Point,
+	type Rect,
 	steppedCanvasZoom,
 	wheelPanDelta,
 	zoomAt,
 	zoomTo,
 } from "../lib/canvas-camera";
+import { usePendingCanvasDraws } from "../hooks/usePendingCanvasDraws";
+import type { PendingCanvasFrame } from "../lib/canvas-pending-draws";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
 const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
+
 /** How long a frame's page has to answer what is under a point. */
 /** How long after the last design change it is saved into the frame. */
 const DESIGN_SAVE_MS = 450;
@@ -61,8 +66,8 @@ type ViewMemory = { camera: Camera; follow: boolean };
 type ElementMark = { frameId: string; element: PickedElement };
 /** A comment being written, pinned at a point of a frame. */
 type CommentDraft = { frameId: string; x: number; y: number; width?: number; height?: number; element: PickedElement | null };
-/** An area being dragged out on a frame in annotate mode, in that frame's pixels. */
-type Sketch = { frameId: string; x0: number; y0: number; x1: number; y1: number };
+/** An area being dragged out, in board pixels: it may start off any frame. */
+type Sketch = { x0: number; y0: number; x1: number; y1: number };
 /** A drag shorter than this, in frame pixels, is a click on an element rather than an area. */
 const MIN_AREA_PX = 6;
 
@@ -74,6 +79,8 @@ function sketchRect(sketch: Sketch) {
 		height: Math.abs(sketch.y1 - sketch.y0),
 	};
 }
+const BOARD_ORIGIN = { x: 0, y: 0 };
+
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
 
@@ -124,6 +131,7 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
@@ -136,6 +144,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const queryClient = useQueryClient();
 	const frames = canvas?.frames ?? EMPTY_FRAMES;
 	const comments = canvas?.comments ?? EMPTY_COMMENTS;
+	const { pendingFrames, editingFrameIds } = usePendingCanvasDraws(sessionId, hostId, frames);
+	const layoutRects = useMemo<readonly Rect[]>(() => (pendingFrames.length > 0 ? [...frames, ...pendingFrames] : frames), [frames, pendingFrames]);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const worldRef = useRef<HTMLDivElement>(null);
 	const zoomLabelRef = useRef<HTMLSpanElement>(null);
@@ -146,6 +156,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const framesRef = useRef(frames);
 	framesRef.current = frames;
+	const layoutRectsRef = useRef(layoutRects);
+	layoutRectsRef.current = layoutRects;
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [selectedMark, setSelectedMark] = useState<ElementMark | null>(null);
 	const [hoverMark, setHoverMark] = useState<ElementMark | null>(null);
@@ -153,6 +165,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const [commenting, setCommenting] = useState(false);
 	const [draft, setDraft] = useState<CommentDraft | null>(null);
 	const [sketch, setSketch] = useState<Sketch | null>(null);
+	// What the open draft card holds, so a drag never throws away a comment being written.
+	const draftText = useRef("");
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
 	const selectedRef = useRef(selectedId);
@@ -222,7 +236,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		return { x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 };
 	}, [viewportSize]);
 
-	const fitTo = useCallback((rects: readonly CanvasFrame[], maxZoom: number, animate: boolean) => {
+	const fitTo = useCallback((rects: readonly Rect[], maxZoom: number, animate: boolean) => {
 		const bounds = boundsOf(rects);
 		const size = viewportSize();
 		if (!bounds || !size) return;
@@ -234,7 +248,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		followRef.current = true;
 		// Remember follow mode even when the view already fits and nothing moves.
 		viewMemory.set(sessionId, { camera: cameraRef.current, follow: true });
-		fitTo(framesRef.current, 1, animate);
+		fitTo(layoutRectsRef.current, 1, animate);
 	}, [fitTo, sessionId]);
 	const zoomToFrame = useCallback((frameId: string | null) => {
 		const frame = framesRef.current.find((entry) => entry.id === frameId);
@@ -258,18 +272,18 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// The first paint shows the remembered view, or fits the frames.
 	useLayoutEffect(() => {
 		apply(cameraRef.current);
-		if (followRef.current) fitTo(framesRef.current, 1, false);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, false);
 	}, [apply, fitTo]);
 
 	// Follow the agent: while the user has not moved the view, a frame added,
 	// moved or resized brings the whole canvas back into sight.
-	const layoutKey = frames.map((frame) => `${frame.id}:${frame.x},${frame.y},${frame.width},${frame.height}`).join("|");
+	const layoutKey = layoutRects.map((rect, index) => `${index}:${rect.x},${rect.y},${rect.width},${rect.height}`).join("|");
 	const lastLayoutKey = useRef(layoutKey);
 	useEffect(() => {
 		if (lastLayoutKey.current === layoutKey) return;
 		const hadFrames = lastLayoutKey.current !== "";
 		lastLayoutKey.current = layoutKey;
-		if (followRef.current) fitTo(framesRef.current, 1, hadFrames);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, hadFrames);
 	}, [fitTo, layoutKey]);
 
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
@@ -435,6 +449,11 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			x: Math.min(frame.width, Math.max(0, (clientX - rect.left - camera.x) / camera.zoom - frame.x)),
 			y: Math.min(frame.height, Math.max(0, (clientY - rect.top - camera.y) / camera.zoom - frame.y)),
 		};
+	}, []);
+	const boardPoint = useCallback((clientX: number, clientY: number, camera = cameraRef.current): Point | null => {
+		const rect = viewportRef.current?.getBoundingClientRect();
+		if (!rect) return null;
+		return { x: (clientX - rect.left - camera.x) / camera.zoom, y: (clientY - rect.top - camera.y) / camera.zoom };
 	}, []);
 
 	// While Cmd is held or comment mode is on, the element under the pointer is
@@ -611,9 +630,22 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const target = frameTarget(event.target);
 		event.preventDefault();
 		viewportRef.current?.focus({ preventScroll: true });
-		// In annotate mode a drag that starts on a page draws an area; anywhere
-		// else, with Space held or the middle button, it pans as usual.
-		const area = commenting && event.button === 0 && !spaceHeld && Boolean(target.id) && !target.title;
+		// A plain drag draws an area to comment on, from anywhere on the board;
+		// Cmd (Ctrl), Space or the middle button pans instead.
+		const area = event.button === 0 && !spaceHeld && !modOf(event);
+		// A press during an animated zoom or fit stops the view where it is on
+		// screen, so the drag starts from what the user sees, not the target.
+		const world = worldRef.current;
+		// Only while a transition runs: the transition style stays set after one
+		// ends, and the computed transform is rounded, so snapping then would
+		// read as a zoom change and flash the titles and pins.
+		if (world && typeof world.getAnimations === "function" && world.getAnimations().length > 0 && typeof DOMMatrixReadOnly !== "undefined") {
+			const shown = getComputedStyle(world).transform;
+			if (shown && shown !== "none") {
+				const matrix = new DOMMatrixReadOnly(shown);
+				apply({ x: matrix.e, y: matrix.f, zoom: matrix.a });
+			}
+		}
 		drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current, moved: false, frameId: target.id, title: target.title, mod: modOf(event), area };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	};
@@ -626,12 +658,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (!current || current.pointerId !== event.pointerId) return;
 		const dx = event.clientX - current.startX;
 		const dy = event.clientY - current.startY;
-		if (current.area && current.frameId) {
+		if (current.area) {
 			if (!current.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
 			current.moved = true;
-			const start = framePoint(current.frameId, current.startX, current.startY);
-			const end = framePoint(current.frameId, event.clientX, event.clientY);
-			if (start && end) setSketch({ frameId: current.frameId, x0: start.x, y0: start.y, x1: end.x, y1: end.y });
+			// The start stays where it was pressed, even if the wheel pans mid-drag.
+			const start = boardPoint(current.startX, current.startY, current.camera);
+			const end = boardPoint(event.clientX, event.clientY);
+			if (start && end) setSketch({ x0: start.x, y0: start.y, x1: end.x, y1: end.y });
 			return;
 		}
 		if (!current.moved) {
@@ -652,11 +685,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			const drawn = sketch;
 			setSketch(null);
 			if (!drawn || event.type === "pointercancel") return;
-			const rect = sketchRect(drawn);
+			const landed = areaOnFrame(framesRef.current, sketchRect(drawn));
+			if (!landed || (draft && draftText.current.trim())) return;
+			const { frame, rect } = landed;
 			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
-				setSelectedId(drawn.frameId);
+				setSelectedId(frame.id);
 				setSelectedMark(null);
-				setDraft({ frameId: drawn.frameId, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), element: null });
+				// Rounds the edges, not the size, so the area never pokes past the frame.
+				const left = Math.round(rect.x);
+				const top = Math.round(rect.y);
+				setDraft({ frameId: frame.id, x: left, y: top, width: Math.round(rect.x + rect.width) - left, height: Math.round(rect.y + rect.height) - top, element: null });
 			}
 			return;
 		}
@@ -776,7 +814,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 	const shortcut = (keys: string) => <DropdownMenuShortcut>{keys}</DropdownMenuShortcut>;
 	const cursor = panning ? "grabbing" : spaceHeld ? "grab" : commenting ? "crosshair" : undefined;
-	const sketchFrame = sketch ? frames.find((frame) => frame.id === sketch.frameId) : undefined;
 	const setTool = (annotate: boolean) => {
 		setDraft(null);
 		setSketch(null);
@@ -851,6 +888,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
 						{frames.map((frame) => (
 							<CanvasFrameView
+								editing={editingFrameIds.has(frame.id)}
 								frame={frame}
 								key={frame.id}
 								onComment={commentAtMenuPoint}
@@ -863,13 +901,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								sessionId={sessionId}
 							/>
 						))}
+						{pendingFrames.map((pending) => (
+							<PendingCanvasFrameView frame={pending} key={pending.id} />
+						))}
 						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
 						{selectedMark ? (
 						<ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} onComment={draft ? undefined : commentOnSelection} selected />
 					) : null}
 					{!draft && !selectedMark && selectedId ? <FrameSelectionBar frame={frameById.get(selectedId)} onComment={commentOnSelection} /> : null}
 						{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
-						{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
+						{sketch ? <AreaOutline frame={BOARD_ORIGIN} rect={sketchRect(sketch)} /> : null}
 						{draft && draftFrame && draft.width && draft.height ? (
 							<AreaOutline frame={draftFrame} rect={{ x: draft.x, y: draft.y, width: draft.width, height: draft.height }} />
 						) : null}
@@ -893,6 +934,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								offset={draftCardOffset(draftFrame, draft, cameraRef.current, viewportSize())}
 								key={`${draft.frameId}:${draft.x},${draft.y}`}
 								number={comments.length + 1}
+								onTextChange={(text) => {
+									draftText.current = text;
+								}}
 								onCancel={() => {
 									setDraft(null);
 									viewportRef.current?.focus({ preventScroll: true });
@@ -902,9 +946,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						) : null}
 					</div>
 
-					{canvas && frames.length === 0 ? (
+					{canvas && frames.length === 0 && pendingFrames.length === 0 ? (
 						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-							<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+							<FrameIcon className="size-icon-display text-muted-foreground" aria-hidden="true" />
 							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
 							<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
 						</div>
@@ -980,7 +1024,7 @@ function ToolButton({ active, icon, keys, label, onClick }: { active: boolean; i
 }
 
 /** A blue box over an area of a frame: one being drawn, or one a comment marks. */
-function AreaOutline({ frame, rect, faint = false }: { frame: CanvasFrame; rect: { x: number; y: number; width: number; height: number }; faint?: boolean }) {
+function AreaOutline({ frame, rect, faint = false }: { frame: Point; rect: Rect; faint?: boolean }) {
 	return (
 		<div
 			aria-hidden="true"
@@ -1013,6 +1057,25 @@ function sameMark(mark: ElementMark | null, frameId: string, element: PickedElem
 
 const counterScale: CSSProperties = { transform: "scale(calc(1 / var(--canvas-zoom)))" };
 
+const PendingCanvasFrameView = memo(function PendingCanvasFrameView({ frame }: { frame: PendingCanvasFrame }) {
+	const { t } = useTranslation();
+	return (
+		<div
+			className="pointer-events-none absolute"
+			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, "--frame-w": `${frame.width}px` } as CSSProperties}
+		>
+			<div
+				className="absolute bottom-full left-0 origin-bottom-left truncate pb-1 text-caption leading-none text-(--color-brand-logo-text)"
+				data-canvas-overlay=""
+				style={{ ...counterScale, maxWidth: "calc(var(--frame-w) * var(--canvas-zoom))" }}
+			>
+				{frame.title ?? t("canvas.pendingFrame")}
+			</div>
+			<div className="canvas-frame-skeleton absolute inset-0 overflow-hidden [box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]" />
+		</div>
+	);
+});
+
 /**
  * One frame: its name above it at a constant screen size, as in Figma, and
  * its page, drawn in this page (CanvasFrameDocument). Hovering or selecting a
@@ -1022,6 +1085,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
+	editing,
 	quiet,
 	onSelect,
 	onZoomTo,
@@ -1032,6 +1096,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	editing: boolean;
 	/** The revision is the canvas's own design save, already shown live: keep the page, no reload or flash. */
 	quiet: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
@@ -1052,7 +1117,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 		return () => clearTimeout(timer);
 	}, [frame.revision, quiet]);
 
-	const highlighted = selected || writing;
+	const highlighted = selected || writing || editing;
 
 	return (
 		<ContextMenu>
@@ -1081,11 +1146,11 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						<CanvasFrameDocument frame={frame} quiet={quiet} sessionId={sessionId} />
+						<CanvasFrameDocument editing={editing} frame={frame} quiet={quiet} sessionId={sessionId} />
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
-							<div className="mt-1.5 origin-top whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground) tabular-nums" style={counterScale}>
+							<div className="mt-1.5 origin-top whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-caption leading-none text-(--color-brand-logo-foreground) tabular-nums" style={counterScale}>
 								{`${frame.width} × ${frame.height}`}
 							</div>
 						</div>
@@ -1115,9 +1180,10 @@ const CanvasFrameView = memo(function CanvasFrameView({
  * edits never flash it blank. A revision from the canvas's own design save is
  * already on screen (previewed in place), so it is not redrawn.
  */
-function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; frame: CanvasFrame; quiet: boolean }) {
+function CanvasFrameDocument({ sessionId, frame, editing, quiet }: { sessionId: string; frame: CanvasFrame; editing: boolean; quiet: boolean }) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const drawn = useRef(false);
+	const [ready, setReady] = useState(false);
 	const { data: html } = useQuery({
 		queryKey: ["session-canvas-frame-source", sessionId, frame.id, frame.revision],
 		queryFn: () => readCanvasFrameSource(sessionId, frame.id),
@@ -1130,9 +1196,23 @@ function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; f
 		const host = hostRef.current;
 		if (!host || html === undefined || (quiet && drawn.current)) return;
 		drawn.current = true;
-		void renderFrameDocument(host, html, baseUrl);
+		// It resolves false when a later render took over, and that one marks
+		// the page ready. A quiet design save does not redraw, so the first
+		// render must still mark it ready after the revision changes.
+		void renderFrameDocument(host, html, baseUrl).then((rendered) => {
+			if (rendered) setReady(true);
+		});
 	}, [baseUrl, html, quiet]);
-	return <div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />;
+	return (
+		<>
+			<div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />
+			{!ready ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton pointer-events-none absolute inset-0" />
+			) : editing ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton canvas-frame-skeleton--overlay pointer-events-none absolute inset-0" />
+			) : null}
+		</>
+	);
 }
 
 /** The selection's Comment action, a chip like its size and tag labels. */
@@ -1148,7 +1228,7 @@ function CommentChip({ onComment }: { onComment: () => void }) {
 			type="button"
 			variant="accent"
 		>
-			<MessageSquarePlus aria-hidden="true" className="size-3" />
+			<MessageSquarePlus aria-hidden="true" className="size-icon-xs" />
 			{t("canvas.addComment")}
 		</Button>
 	);
@@ -1200,7 +1280,7 @@ function ElementOutline({
 		>
 			{selected ? (
 				<div className="absolute bottom-full left-0 flex origin-bottom-left items-center gap-1 pb-1" style={counterScale}>
-					<span aria-hidden="true" className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground)">
+					<span aria-hidden="true" className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-caption leading-none text-(--color-brand-logo-foreground)">
 						{mark.element.tag}
 					</span>
 					{onComment ? <CommentChip onComment={onComment} /> : null}
@@ -1216,9 +1296,9 @@ function pinStyle(frame: CanvasFrame, x: number, y: number): CSSProperties {
 }
 
 /** The pin's teardrop: round with its tip at the bottom-left, on the spot it marks. */
-const PIN_BUTTON_CLASS = "rounded-full rounded-bl-none text-micro font-medium tabular-nums";
+const PIN_BUTTON_CLASS = "rounded-full rounded-bl-none text-caption font-medium tabular-nums";
 const PIN_CLASS =
-	"flex size-6 items-center justify-center rounded-full rounded-bl-none bg-(--color-brand-logo) text-micro font-medium leading-none text-(--color-brand-logo-foreground) tabular-nums shadow-(--shadow-popover) ring-2 ring-white";
+	"flex size-6 items-center justify-center rounded-full rounded-bl-none bg-(--color-brand-logo) text-caption font-medium leading-none text-(--color-brand-logo-foreground) tabular-nums shadow-(--shadow-popover) ring-2 ring-white";
 
 /** A numbered pin for an open comment; clicking it shows the comment. */
 function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComment; frame: CanvasFrame; number: number; onResolve: (id: string) => void }) {
@@ -1288,6 +1368,7 @@ function CommentDraftCard({
 	number,
 	onPost,
 	onCancel,
+	onTextChange,
 }: {
 	draft: CommentDraft;
 	frame: CanvasFrame;
@@ -1295,9 +1376,13 @@ function CommentDraftCard({
 	number: number;
 	onPost: (text: string) => Promise<boolean>;
 	onCancel: () => void;
+	onTextChange: (text: string) => void;
 }) {
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
+	useEffect(() => {
+		onTextChange(text);
+	}, [onTextChange, text]);
 	const [posting, setPosting] = useState(false);
 	const post = async () => {
 		if (posting || !text.trim()) return;

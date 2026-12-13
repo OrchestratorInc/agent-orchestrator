@@ -989,6 +989,555 @@ paths:
       summary: Open the fixed native logout flow for one agent
       tags:
       - agents
+  /api/v1/agents/{agent}/mcp-servers:
+    get:
+      operationId: listAgentMCPServers
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPServersResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the tool servers an agent configures for itself
+      tags:
+      - agents
+    post:
+      operationId: addAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddAgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Declare a tool server for an agent: a URL or the command that starts
+        it'
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/enabled:
+    post:
+      operationId: setAgentMCPServerEnabled
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAgentMCPServerEnabledRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn an agent's tool server on or off for every session
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/remove:
+    post:
+      operationId: removeAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a tool server the user declared for an agent
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-in:
+    post:
+      operationId: startAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start the agent's own sign-in to a tool server as the default account
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}:
+    delete:
+      operationId: cancelAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop an open tool server sign-in
+      tags:
+      - agents
+    get:
+      operationId: getAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether an open tool server sign-in still waits for the browser
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish:
+    post:
+      operationId: finishAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishAgentMCPSignInRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give an open sign-in the page the browser opened after approval
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-out:
+    post:
+      operationId: signOutAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Forget the default account's sign-in to an agent's tool server
+      tags:
+      - agents
   /api/v1/agents/{agent}/models:
     get:
       operationId: getAgentModels
@@ -1308,6 +1857,14 @@ paths:
         schema:
           description: Read identity and limits again even when the last reading is
             fresh.
+          type: boolean
+      - description: Return cached readings and refresh stale accounts in the background.
+          For polling displays.
+        in: query
+        name: cached
+        schema:
+          description: Return cached readings and refresh stale accounts in the background.
+            For polling displays.
           type: boolean
       responses:
         "200":
@@ -4093,6 +4650,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -4124,6 +4687,76 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Change a bot's name, color or settings
+      tags:
+      - bots
+  /api/v1/bots/{botId}/objective:
+    put:
+      operationId: setBotObjective
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetBotObjectiveRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace a bot's objective. Rewrites the home session's OBJECTIVE.md.
+        An agent may call it only when the user lets the bot change its objective
       tags:
       - bots
   /api/v1/bots/{botId}/repos:
@@ -4861,8 +5494,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run one Cua Driver tool, here or on the computer chosen under Run computer
-        use on; screenshots are saved to files and returned as paths
+      summary: Run one Cua Driver tool, here or on the computer computer use runs
+        on; screenshots are saved to files and returned as paths
       tags:
       - computer-use
   /api/v1/computer-use/daemon/start:
@@ -4933,6 +5566,107 @@ paths:
       summary: Run Cua Driver's environment report
       tags:
       - computer-use
+  /api/v1/computer-use/lent/call:
+    post:
+      operationId: callLentComputerUseTool
+      parameters:
+      - description: The computer whose agent made the call.
+        in: query
+        name: hostId
+        schema:
+          description: The computer whose agent made the call.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteComputerUseCallRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteComputerUseCallResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Run one Cua Driver tool for an agent on a computer this desktop lends
+        its screen to; screenshots come back inline
+      tags:
+      - computer-use
+  /api/v1/computer-use/lent/tools:
+    get:
+      operationId: listLentComputerUseAgentTools
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseAgentToolsResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the computer-use tools this desktop offers to the computers it
+        lends its screen to
+      tags:
+      - computer-use
   /api/v1/computer-use/permissions/grant:
     post:
       operationId: grantComputerUsePermissions
@@ -4997,14 +5731,22 @@ paths:
         one's agents run computer use on
       tags:
       - computer-use
-  /api/v1/computer-use/remote/allow:
+  /api/v1/computer-use/remote/devices/{deviceId}:
     put:
-      operationId: setComputerUseRemoteAllow
+      operationId: setComputerUseRemoteDevice
+      parameters:
+      - description: The paired device's ID.
+        in: path
+        name: deviceId
+        required: true
+        schema:
+          description: The paired device's ID.
+          type: string
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateComputerUseRemoteAllowRequest'
+              $ref: '#/components/schemas/UpdateComputerUseRemoteDeviceRequest'
         required: true
       responses:
         "200":
@@ -5019,6 +5761,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
         "409":
           content:
             application/json:
@@ -5037,23 +5785,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Let agents on the user's other computers use this computer's Cua Driver,
-        or stop
+      summary: Let one paired computer's agents use this computer's screen, or stop
       tags:
       - computer-use
   /api/v1/computer-use/remote/target:
     delete:
       operationId: clearComputerUseRemoteTarget
-      parameters:
-      - description: The AO session the change was made from. That session's calls
-          run on this computer from now on, though it started with computer use elsewhere.
-        in: query
-        name: sessionId
-        schema:
-          description: The AO session the change was made from. That session's calls
-            run on this computer from now on, though it started with computer use
-            elsewhere.
-          type: string
       responses:
         "200":
           content:
@@ -5061,12 +5798,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ComputerUseRemoteSettings'
           description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
         "500":
           content:
             application/json:
@@ -5082,13 +5813,13 @@ paths:
       summary: Run this computer's agents' computer use on this computer again
       tags:
       - computer-use
-    put:
-      operationId: setComputerUseRemoteTarget
+    patch:
+      operationId: updateComputerUseRemoteTarget
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SetComputerUseRemoteTargetRequest'
+              $ref: '#/components/schemas/ControllersUpdateComputerUseRemoteTargetRequest'
         required: true
       responses:
         "200":
@@ -5115,8 +5846,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Run this computer's agents' computer use on another computer; the desktop
-        app sends the credential it holds for it
+      summary: Give the stored target a saved host's new address and credential
       tags:
       - computer-use
   /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}:
@@ -6671,6 +7401,87 @@ paths:
           description: Not Implemented
       summary: 'Turn device support on: install the pinned device tools and start
         the device hub'
+      tags:
+      - devices
+  /api/v1/devices/wireless-pairings:
+    post:
+      operationId: startDeviceWirelessPairing
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: Created
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make a QR code an Android phone scans to pair over Wireless debugging,
+        and pair with the phone that scans it
+      tags:
+      - devices
+  /api/v1/devices/wireless-pairings/{pairingId}:
+    delete:
+      operationId: cancelDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop waiting for a phone to scan a pairing code
+      tags:
+      - devices
+    get:
+      operationId: getDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how pairing a phone over Wireless debugging is going
       tags:
       - devices
   /api/v1/endpoints:
@@ -8274,6 +9085,129 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/instructions:
+    patch:
+      operationId: setProjectInstructions
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectInstructionsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Atomically update a project's standing worker and/or orchestrator instructions
+      tags:
+      - projects
+  /api/v1/projects/{id}/move:
+    get:
+      operationId: getProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the project's last move stands
+      tags:
+      - projects
+    post:
+      operationId: startProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartProjectMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a project's live sessions to another computer, the orchestrator
+        first, and hand issue intake over; loopback only
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -8870,6 +9804,47 @@ paths:
       summary: Merge a pull request (squash, merge commit, or rebase)
       tags:
       - prs
+  /api/v1/prs/{id}/merge-access:
+    get:
+      operationId: getPRMergeAccess
+      parameters:
+      - description: PR number.
+        in: path
+        name: id
+        required: true
+        schema:
+          description: PR number.
+          type: string
+      - description: The pull request's URL.
+        in: query
+        name: prUrl
+        required: true
+        schema:
+          description: The pull request's URL.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRMergeAccessResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Whether the signed-in account may merge a pull request past its branch's
+        rules
+      tags:
+      - prs
   /api/v1/prs/{id}/resolve-comments:
     post:
       operationId: resolveComments
@@ -9216,6 +10191,13 @@ paths:
   /api/v1/remote-computer-use/agent-tools:
     get:
       operationId: listRemoteComputerUseAgentTools
+      parameters:
+      - description: The calling computer's host ID.
+        in: query
+        name: callerHostId
+        schema:
+          description: The calling computer's host ID.
+          type: string
       responses:
         "200":
           content:
@@ -9504,6 +10486,16 @@ paths:
         schema:
           description: Stable project identifier.
           type: string
+      - description: Only reports filed by these sessions. Repeat the parameter for
+          several sessions.
+        in: query
+        name: sessionId
+        schema:
+          description: Only reports filed by these sessions. Repeat the parameter
+            for several sessions.
+          items:
+            type: string
+          type: array
       responses:
         "200":
           content:
@@ -10314,15 +11306,16 @@ paths:
           - "null"
           - boolean
       - description: Session kind filter. worker keeps every session that is not an
-          orchestrator.
+          orchestrator. Subagents are listed only with subagent.
         in: query
         name: kind
         schema:
           description: Session kind filter. worker keeps every session that is not
-            an orchestrator.
+            an orchestrator. Subagents are listed only with subagent.
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
       - description: Page size. When set, sessions are ordered pinned first, then
           most recently updated, and nextCursor resumes the list. When omitted, every
@@ -10965,6 +11958,40 @@ paths:
         theme bootstrap
       tags:
       - sessions
+    head:
+      operationId: headSessionArtifactFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Set to 1 to read the page as the agent wrote it: the stored
+          bytes as text/plain, without the theme bootstrap.'
+        in: query
+        name: source
+        schema:
+          description: 'Set to 1 to read the page as the agent wrote it: the stored
+            bytes as text/plain, without the theme bootstrap.'
+          enum:
+          - "1"
+          type:
+          - "null"
+          - string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a session artifact file
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/artifact-registrations:
     post:
       operationId: registerSessionArtifacts
@@ -11020,6 +12047,269 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Register files in the session's artifact directory as its deliverables
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/artifact-snapshots:
+    post:
+      operationId: prepareArtifactSnapshot
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareArtifactSnapshotRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactSnapshotResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Copy and hash one artifact file, and the files an HTML page uses, for
+        a client publishing it as a share link
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}:
+    delete:
+      operationId: discardArtifactSnapshot
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The snapshot's ID, from prepareArtifactSnapshot.
+        in: path
+        name: snapshotId
+        required: true
+        schema:
+          description: The snapshot's ID, from prepareArtifactSnapshot.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Discard a prepared artifact snapshot and stop its uploads
+      tags:
+      - sessions
+    get:
+      operationId: getArtifactSnapshot
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The snapshot's ID, from prepareArtifactSnapshot.
+        in: path
+        name: snapshotId
+        required: true
+        schema:
+          description: The snapshot's ID, from prepareArtifactSnapshot.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactSnapshotResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a prepared artifact snapshot and its upload progress
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes:
+    post:
+      operationId: artifactSnapshotPartHashes
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The snapshot's ID, from prepareArtifactSnapshot.
+        in: path
+        name: snapshotId
+        required: true
+        schema:
+          description: The snapshot's ID, from prepareArtifactSnapshot.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtifactSnapshotPartHashesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactSnapshotPartHashesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Hash one file of a snapshot in parts of the size its upload was started
+        with
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/uploads:
+    post:
+      operationId: uploadArtifactSnapshot
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The snapshot's ID, from prepareArtifactSnapshot.
+        in: path
+        name: snapshotId
+        required: true
+        schema:
+          description: The snapshot's ID, from prepareArtifactSnapshot.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadArtifactSnapshotRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactSnapshotResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send parts of one file of a snapshot to presigned https storage URLs;
+        carries no credential
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/artifact-versions:
@@ -12253,6 +13543,35 @@ paths:
           type:
           - "null"
           - integer
+      - description: 'With afterSequence: the client already holds every row after
+          afterSequence up to this sequence, settled. When settledDigest matches the
+          daemon''s copies of those rows, they are left out and the response echoes
+          settledThrough.'
+        in: query
+        name: settledThrough
+        schema:
+          description: 'With afterSequence: the client already holds every row after
+            afterSequence up to this sequence, settled. When settledDigest matches
+            the daemon''s copies of those rows, they are left out and the response
+            echoes settledThrough.'
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      - description: 'Fingerprint of the client''s rows after afterSequence up to
+          settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a
+          hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in
+          sequence order.'
+        in: query
+        name: settledDigest
+        schema:
+          description: 'Fingerprint of the client''s rows after afterSequence up to
+            settledThrough, written count-hash: how many there are, and the 64-bit
+            FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for
+            each, in sequence order.'
+          type:
+          - "null"
+          - string
       responses:
         "200":
           content:
@@ -12707,6 +14026,60 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Cancel the in-flight turn in a chat session
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/mcp/enabled:
+    post:
+      operationId: setSessionConversationMcpServerEnabled
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetConversationMCPServerEnabledRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn one of the agent's own tool servers on or off for this session's
+        project
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/mcp/reload:
@@ -15540,6 +16913,181 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/media:
+    post:
+      operationId: publishSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishMediaRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishMediaResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Post an agent's photo or video inline in its chat thread
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}:
+    get:
+      operationId: getSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: Partial Content
+        "304":
+          description: Not Modified
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Serve a posted photo or video with HTTP Range support
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}/artifact:
+    post:
+      operationId: saveSessionMediaArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMediaArtifactRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveMediaArtifactResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Keep a posted photo or video as a session artifact
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/memory/file:
     get:
       operationId: getSessionMemoryFile
@@ -15704,6 +17252,239 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Configure whether PR completion terminates the session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/move:
+    delete:
+      operationId: cancelHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop a move still waiting for its turn, or forget an unfinished move
+        and resume the agent here
+      tags:
+      - sessions
+    get:
+      operationId: getHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostMoveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the session's last move run by this daemon stands
+      tags:
+      - sessions
+    post:
+      operationId: startHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartHostMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a session to another computer, run by this daemon; loopback only,
+        since the body carries a token for that computer
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/move-request:
+    delete:
+      operationId: clearSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Close the agent's ask to move its session, answered either way
+      tags:
+      - sessions
+    get:
+      operationId: getSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: The agent's open ask to move its session
+      tags:
+      - sessions
+    post:
+      operationId: requestSessionMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestMoveBody'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record the agent's ask to move its session to another computer; the
+        user picks the computer and accepts
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/move/abandon:
@@ -15945,6 +17726,108 @@ paths:
         for AO Cloud, so the move resumes it there
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/owner:
+    delete:
+      operationId: deleteSessionOwner
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionOwnerResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Clear the outside bot that owns a session
+      tags:
+      - webhook
+    put:
+      operationId: putSessionOwner
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersPutSessionOwnerRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionOwnerResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set the outside bot that owns a session; events of the session also
+        go to its webhook
+      tags:
+      - webhook
   /api/v1/sessions/{sessionId}/panes:
     get:
       operationId: getSessionPanes
@@ -16965,6 +18848,29 @@ paths:
         directory
       tags:
       - sessions
+    head:
+      operationId: headSessionPreviewArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a selected static browser preview file from the
+        session artifact directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/preview/files/*:
     get:
       operationId: getSessionPreviewFile
@@ -17032,6 +18938,58 @@ paths:
           description: Not Implemented
       summary: Serve a static browser preview file from a session workspace or artifact
         directory
+      tags:
+      - sessions
+    head:
+      operationId: headSessionPreviewFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: File root to serve from. Defaults to the session workspace; artifact
+          selects the session artifact directory.
+        in: query
+        name: source
+        schema:
+          description: File root to serve from. Defaults to the session workspace;
+            artifact selects the session artifact directory.
+          enum:
+          - workspace
+          - artifact
+          type: string
+      - description: When true, serve Markdown files as raw source instead of rendering
+          them to HTML for Browser preview.
+        in: query
+        name: raw
+        schema:
+          description: When true, serve Markdown files as raw source instead of rendering
+            them to HTML for Browser preview.
+          type: boolean
+      - description: With source=artifact, serve this saved version of the file instead
+          of its current content.
+        in: query
+        name: artifactVersion
+        schema:
+          description: With source=artifact, serve this saved version of the file
+            instead of its current content.
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a static browser preview file from a session workspace
+        or artifact directory
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/preview/server:
@@ -18243,6 +20201,269 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Stop an active turn without ending the session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/subagent-result:
+    get:
+      operationId: getSubagentResult
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The session reading it. When that is the one that started the
+          subagent, the result is not delivered to it again.
+        in: query
+        name: callerSessionId
+        schema:
+          description: The session reading it. When that is the one that started the
+            subagent, the result is not delivered to it again.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubagentResultResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a subagent's result
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/transfer:
+    get:
+      operationId: getSessionTransferState
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTransferStateResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report where a session moved, if it did
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/transfer/{transferId}/archive:
+    get:
+      operationId: getSessionTransferArchive
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Transfer identifier chosen by the client.
+        in: path
+        name: transferId
+        required: true
+        schema:
+          description: Transfer identifier chosen by the client.
+          type: string
+      responses:
+        "200":
+          content:
+            application/x-tar:
+              schema:
+                type: string
+          description: OK
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Download the file a prepared transfer carries: its git bundle and
+        conversation'
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/transfer/cancel:
+    post:
+      operationId: cancelSessionTransfer
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelTransferRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Forget an unfinished move so the session can resume here
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/transfer/commit:
+    post:
+      operationId: commitSessionTransfer
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommitTransferRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommitTransferResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark a session as moved to another machine and end it here
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/transfer/prepare:
+    post:
+      operationId: prepareSessionTransfer
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareTransferRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTransferResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop a session's agent and hand over its branch, uncommitted work and
+        conversation for another machine
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
@@ -19524,6 +21745,134 @@ paths:
         into, and why one cannot
       tags:
       - sessions
+  /api/v1/sessions/transfer/{transferId}/archive:
+    put:
+      operationId: putSessionTransferArchive
+      parameters:
+      - description: Transfer identifier chosen by the client.
+        in: path
+        name: transferId
+        required: true
+        schema:
+          description: Transfer identifier chosen by the client.
+          type: string
+      responses:
+        "204":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Upload the file a transfer carries, at most 90 MiB; the body is its
+        bytes
+      tags:
+      - sessions
+  /api/v1/sessions/transfer/{transferId}/cancel:
+    post:
+      operationId: cancelSessionReceive
+      parameters:
+      - description: Transfer identifier chosen by the client.
+        in: path
+        name: transferId
+        required: true
+        schema:
+          description: Transfer identifier chosen by the client.
+          type: string
+      responses:
+        "204":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: No Content
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Block a pending transfer on the destination before resuming its source
+      tags:
+      - sessions
+  /api/v1/sessions/transfer/receive:
+    post:
+      operationId: receiveSessionTransfer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiveTransferRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiveTransferResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start a session here that continues one moved from another machine
+      tags:
+      - sessions
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -19696,6 +22045,69 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Turn idle Chat hibernation on or off for this machine
+      tags:
+      - settings
+  /api/v1/settings/claude-in-chrome:
+    get:
+      operationId: getClaudeInChrome
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersClaudeInChromeStatusResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read Claude in Chrome: the choice, what it gives a chat, Claude''s
+        sign-in, restart progress and project overrides'
+      tags:
+      - settings
+    patch:
+      operationId: updateClaudeInChrome
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUpdateClaudeInChromeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Choose Claude in Chrome for Claude Code: follow Claude''s setting,
+        on, or off'
       tags:
       - settings
   /api/v1/settings/commit-attribution:
@@ -20773,6 +23185,44 @@ paths:
         for the usage page
       tags:
       - usage
+  /api/v1/usage/report/cloud:
+    post:
+      operationId: getUsageCloudReport
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUsageCloudReportRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageReportResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Price and bucket Cloud usage read from the control plane like local
+        usage, for the usage page
+      tags:
+      - usage
   /api/v1/usage/sessions:
     get:
       operationId: listCompactSessionUsage
@@ -20837,6 +23287,136 @@ paths:
       summary: List resident memory of each live session's runtime process tree
       tags:
       - usage
+  /api/v1/webhook:
+    delete:
+      operationId: deleteWebhook
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the notification webhook
+      tags:
+      - webhook
+    get:
+      operationId: getWebhook
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Show whether a notification webhook is set, and its host
+      tags:
+      - webhook
+    put:
+      operationId: putWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutWebhookRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save the webhook that receives one POST per new notification
+      tags:
+      - webhook
+  /api/v1/webhook/test:
+    post:
+      operationId: testWebhook
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookTestResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send one test event to the webhook and report its answer
+      tags:
+      - webhook
 components:
   schemas:
     APIError:
@@ -21063,6 +23643,16 @@ components:
       required:
       - activeBranchId
       type: object
+    AddAgentMCPServerRequest:
+      properties:
+        name:
+          type: string
+        target:
+          type: string
+      required:
+      - name
+      - target
+      type: object
     AddCanvasCommentRequest:
       properties:
         element:
@@ -21267,6 +23857,8 @@ components:
         device:
           type: boolean
         email:
+          type: string
+        harness:
           type: string
         id:
           type: string
@@ -21565,6 +24157,10 @@ components:
           type: boolean
         model:
           type: string
+        models:
+          items:
+            type: string
+          type: array
         supportsModel:
           type: boolean
       required:
@@ -21810,6 +24406,78 @@ components:
       - method
       - status
       - expiresAt
+      type: object
+    AgentMCPServer:
+      properties:
+        canRemove:
+          type: boolean
+        canSignIn:
+          type: boolean
+        canSignOut:
+          type: boolean
+        canToggle:
+          type: boolean
+        detail:
+          type: string
+        enabled:
+          type:
+          - "null"
+          - boolean
+        name:
+          type: string
+        plugin:
+          type: string
+        source:
+          type: string
+        status:
+          type: string
+        target:
+          type: string
+        transport:
+          type: string
+      required:
+      - name
+      - source
+      - transport
+      - target
+      - status
+      - canSignIn
+      - canSignOut
+      - canRemove
+      - canToggle
+      type: object
+    AgentMCPServerRequest:
+      properties:
+        name:
+          type: string
+      required:
+      - name
+      type: object
+    AgentMCPServersResponse:
+      properties:
+        servers:
+          items:
+            $ref: '#/components/schemas/AgentMCPServer'
+          type: array
+      required:
+      - servers
+      type: object
+    AgentMCPSignIn:
+      properties:
+        authorizationUrl:
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        needsAddress:
+          type: boolean
+        output:
+          type: string
+      required:
+      - id
+      - authorizationUrl
+      - needsAddress
       type: object
     AgentModelInfo:
       properties:
@@ -22310,6 +24978,198 @@ components:
       - path
       - size
       - fileFingerprint
+      type: object
+    ArtifactSnapshot:
+      properties:
+        files:
+          description: For an HTML page, the files it uses that go beside it.
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotFile'
+          type: array
+        fingerprint:
+          description: The file's size and modification time when it was copied, as
+            the desktop's share flow names a version.
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        path:
+          description: The file's path in the session's artifact directory once its
+            symlinks are followed.
+          type: string
+        sentBytes:
+          format: int64
+          type: integer
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+        skipped:
+          description: For an HTML page, the files it uses that were left out.
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotSkip'
+          type: array
+        totalBytes:
+          format: int64
+          type: integer
+        uploads:
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotUpload'
+          type: array
+      required:
+      - id
+      - path
+      - name
+      - size
+      - sha256
+      - fingerprint
+      - files
+      - skipped
+      - sentBytes
+      - totalBytes
+      - uploads
+      type: object
+    ArtifactSnapshotFile:
+      properties:
+        artifactPath:
+          description: Its path in the session's artifact directory.
+          type: string
+        path:
+          description: Where the page's link serves it, relative to its root.
+          type: string
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+      required:
+      - path
+      - artifactPath
+      - size
+      - sha256
+      type: object
+    ArtifactSnapshotPart:
+      properties:
+        error:
+          description: Why the part failed.
+          type: string
+        etag:
+          description: The ETag storage returned, once done.
+          type: string
+        partNumber:
+          type: integer
+        state:
+          enum:
+          - pending
+          - sending
+          - done
+          - failed
+          type: string
+      required:
+      - partNumber
+      - state
+      type: object
+    ArtifactSnapshotPartHash:
+      properties:
+        partNumber:
+          type: integer
+        sha256:
+          type: string
+      required:
+      - partNumber
+      - sha256
+      type: object
+    ArtifactSnapshotPartHashesRequest:
+      properties:
+        file:
+          description: Empty for the published file, else a page file's path.
+          type: string
+        partSize:
+          description: The part size the upload was started with.
+          format: int64
+          type: integer
+      required:
+      - partSize
+      type: object
+    ArtifactSnapshotPartHashesResponse:
+      properties:
+        parts:
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotPartHash'
+          type: array
+      required:
+      - parts
+      type: object
+    ArtifactSnapshotPresignedPart:
+      properties:
+        headers:
+          additionalProperties:
+            type: string
+          type:
+          - object
+          - "null"
+        method:
+          description: PUT.
+          type: string
+        partNumber:
+          type: integer
+        size:
+          format: int64
+          type: integer
+        url:
+          description: An https storage URL that signs this part's length and SHA-256.
+          type: string
+      required:
+      - partNumber
+      - method
+      - url
+      - headers
+      - size
+      type: object
+    ArtifactSnapshotResponse:
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/ArtifactSnapshot'
+      required:
+      - snapshot
+      type: object
+    ArtifactSnapshotSkip:
+      properties:
+        reason:
+          description: Why it was left out.
+          enum:
+          - outside
+          - unservable
+          - missing
+          - limit
+          - svg_use
+          - video
+          type: string
+        reference:
+          description: The reference as the page writes it.
+          type: string
+      required:
+      - reference
+      - reason
+      type: object
+    ArtifactSnapshotUpload:
+      properties:
+        file:
+          description: Empty for the published file, else a page file's path.
+          type: string
+        partSize:
+          format: int64
+          type: integer
+        parts:
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotPart'
+          type: array
+      required:
+      - file
+      - partSize
+      - parts
       type: object
     ArtifactVersionResponse:
       properties:
@@ -23524,6 +26384,10 @@ components:
           type: string
         name:
           type: string
+        objective:
+          description: 'The objective the bot works toward: settings.objective, or
+            the default objective when that is empty.'
+          type: string
         repos:
           items:
             $ref: '#/components/schemas/BotRepoResponse'
@@ -23540,6 +26404,7 @@ components:
       - name
       - color
       - settings
+      - objective
       - runtime
       - repos
       - createdAt
@@ -23558,6 +26423,13 @@ components:
           - "null"
           - boolean
         autoReview:
+          type: boolean
+        objective:
+          description: What the bot works toward, at most 8000 bytes of UTF-8 (not
+            characters). Empty means the default objective.
+          maxLength: 8000
+          type: string
+        objectiveEditable:
           type: boolean
         orchestrator:
           $ref: '#/components/schemas/RoleOverride'
@@ -23653,6 +26525,8 @@ components:
         connectedAt:
           format: date-time
           type: string
+        runsOn:
+          type: string
         sessionId:
           type: string
         target:
@@ -23692,6 +26566,22 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    CancelTransferRequest:
+      properties:
+        transferId:
+          maxLength: 64
+          minLength: 8
+          type: string
+      required:
+      - transferId
+      type: object
+    CancelTransferResponse:
+      properties:
+        ok:
+          type: boolean
+      required:
+      - ok
       type: object
     CanvasComment:
       properties:
@@ -23809,8 +26699,8 @@ components:
           - "null"
           - integer
         x:
-          description: Left edge on the board. A new frame without x and y goes to
-            the right of the others.
+          description: Left edge on the board. A new frame without x and y fills a
+            gap or grows the board into a compact grid.
           type:
           - "null"
           - integer
@@ -25079,6 +27969,25 @@ components:
       required:
       - availableCount
       type: object
+    CommitTransferRequest:
+      properties:
+        destination:
+          $ref: '#/components/schemas/SessionTransferDestination'
+        transferId:
+          maxLength: 64
+          minLength: 8
+          type: string
+      required:
+      - transferId
+      - destination
+      type: object
+    CommitTransferResponse:
+      properties:
+        movedTo:
+          $ref: '#/components/schemas/SessionMovedTo'
+      required:
+      - movedTo
+      type: object
     CompactConversationResponse:
       properties:
         tokensAfter:
@@ -25158,8 +28067,8 @@ components:
           type: string
         target:
           description: 'Where the calling session was told computer use runs: "local"
-            or the remote host ID chosen under Run computer use on. When it no longer
-            matches, the call is refused. Empty skips the check.'
+            or the remote host ID it runs on. When it no longer matches, the call
+            is refused. Empty skips the check.'
           type: string
         tool:
           description: Driver tool name, e.g. list_windows or get_window_state.
@@ -25255,6 +28164,22 @@ components:
       - started
       - lastAt
       type: object
+    ComputerUseRemoteDevice:
+      properties:
+        deviceId:
+          type: string
+        hostId:
+          description: The paired computer's Orchestrator host ID, when it sent one.
+          type: string
+        name:
+          type: string
+        "on":
+          type: boolean
+      required:
+      - deviceId
+      - name
+      - "on"
+      type: object
     ComputerUseRemoteSettings:
       properties:
         activity:
@@ -25263,16 +28188,18 @@ components:
           items:
             $ref: '#/components/schemas/ComputerUseRemoteActivity'
           type: array
-        allowRemote:
-          description: Agents on the user's other computers may use this computer's
-            Cua Driver.
-          type: boolean
+        devices:
+          description: Paired computers that used this computer through an earlier
+            version's setting, each with its own switch.
+          items:
+            $ref: '#/components/schemas/ComputerUseRemoteDevice'
+          type: array
         target:
           $ref: '#/components/schemas/ComputerUseRemoteTarget'
           description: The other computer this computer's agents run computer use
             on; absent runs it here.
       required:
-      - allowRemote
+      - devices
       - activity
       type: object
     ComputerUseRemoteTarget:
@@ -25295,9 +28222,9 @@ components:
       properties:
         target:
           description: 'Where the session''s computer-use calls run: "local" or the
-            remote host ID. A session that started before "Run computer use on" changed
-            keeps its own, unless the user moved it from its panel. Absent when the
-            daemon has not seen the session start or call since it started.'
+            remote host ID. A session that started before computer use moved keeps
+            its own, unless the user moved it from its panel. Absent when the daemon
+            has not seen the session start or call since it started.'
           type: string
       type: object
     ComputerUseStatus:
@@ -25329,6 +28256,10 @@ components:
           type: string
         releaseNotesUrl:
           type: string
+        runsOn:
+          description: The other computer this computer's computer-use steps run on,
+            when one serves it.
+          type: string
         updateAvailable:
           type: boolean
         version:
@@ -25356,8 +28287,8 @@ components:
         ok:
           type: boolean
         ranOn:
-          description: The other computer the call ran on, chosen under Run computer
-            use on; absent when it ran on this computer.
+          description: The other computer the call ran on; absent when it ran on this
+            computer.
           type: string
         screenshots:
           description: Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}.
@@ -25595,6 +28526,12 @@ components:
           description: Environment values of the local command. An empty value keeps
             the stored one.
           type: object
+        excludedProjectIds:
+          description: All projects except these get the connector, including future
+            projects.
+          items:
+            type: string
+          type: array
         headers:
           additionalProperties:
             type: string
@@ -25614,10 +28551,15 @@ components:
           description: Catalog entry this connector came from.
           type: string
         projectId:
-          description: Project that gets the connector. Omit for all projects.
+          description: Single project that gets the connector.
           type:
           - "null"
           - string
+        projectIds:
+          description: Only these projects get the connector.
+          items:
+            type: string
+          type: array
         transport:
           description: http for a server URL, stdio for a local command.
           enum:
@@ -25659,6 +28601,12 @@ components:
           items:
             type: string
           type: array
+        excludedProjectIds:
+          description: All projects except these get the connector, including future
+            projects.
+          items:
+            type: string
+          type: array
         headerKeys:
           description: Names of the stored headers.
           items:
@@ -25674,10 +28622,15 @@ components:
         presetId:
           type: string
         projectId:
-          description: Absent when the connector is for all projects.
+          description: Single project that gets the connector.
           type:
           - "null"
           - string
+        projectIds:
+          description: Only these projects get the connector.
+          items:
+            type: string
+          type: array
         signedIn:
           description: Whether a sign-in token is stored.
           type: boolean
@@ -25853,6 +28806,78 @@ components:
       - extensionBundled
       - hostPath
       - channels
+      type: object
+    ControllersClaudeInChromeOverrideDTO:
+      properties:
+        name:
+          type: string
+        "on":
+          type: boolean
+        projectId:
+          type: string
+      required:
+      - projectId
+      - name
+      - "on"
+      type: object
+    ControllersClaudeInChromeProgressDTO:
+      properties:
+        open:
+          description: Open Claude Code chats as of the last check.
+          type: integer
+        restarted:
+          description: Chats restarted since the choice last changed.
+          type: integer
+        restarting:
+          description: Chats still to restart in the background, such as one in the
+            middle of a reply.
+          type: integer
+      required:
+      - open
+      - restarting
+      - restarted
+      type: object
+    ControllersClaudeInChromeStatusResponse:
+      properties:
+        claudeSetting:
+          description: Whether Claude's own setting (its Enabled by default, or CLAUDE_CODE_ENABLE_CFC
+            in the daemon's environment) turns Claude in Chrome on.
+          type: boolean
+        enabled:
+          description: Whether a Claude Code chat in a project that sets nothing gets
+            Claude in Chrome under the current choice.
+          type: boolean
+        mode:
+          description: 'The app''s choice: follow Claude''s own setting, or turn it
+            on or off for every Claude Code launch.'
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
+        overrides:
+          items:
+            $ref: '#/components/schemas/ControllersClaudeInChromeOverrideDTO'
+          type: array
+        progress:
+          $ref: '#/components/schemas/ControllersClaudeInChromeProgressDTO'
+        signIn:
+          description: How Claude Code is signed in. Claude in Chrome needs a Claude
+            plan (claude).
+          enum:
+          - claude
+          - api_key
+          - cloud_provider
+          - none
+          - unknown
+          type: string
+      required:
+      - mode
+      - claudeSetting
+      - enabled
+      - signIn
+      - progress
+      - overrides
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:
@@ -26321,6 +29346,28 @@ components:
       - kind
       - title
       type: object
+    ControllersPutSessionOwnerRequest:
+      properties:
+        id:
+          description: Stable id of the bot that owns the session, such as an Orchestrator
+            Cloud API key id.
+          maxLength: 128
+          type: string
+        name:
+          description: Name shown for the bot; cut to 60 characters.
+          maxLength: 200
+          type: string
+        webhookKey:
+          description: Sent as a Bearer token with each event. Never returned.
+          type: string
+        webhookUrl:
+          description: Where events of the sessions this bot owns are also sent. https
+            over remote access or with a token.
+          type: string
+      required:
+      - id
+      - name
+      type: object
     ControllersRemoteHostAccountTokenResponse:
       properties:
         hostId:
@@ -26523,6 +29570,18 @@ components:
       - title
       - exists
       type: object
+    ControllersSessionOwnerResponse:
+      properties:
+        ok:
+          type: boolean
+        ownerName:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      type: object
     ControllersSessionView:
       properties:
         activity:
@@ -26626,6 +29685,11 @@ components:
           type:
           - "null"
           - string
+        latestMessage:
+          description: 'One plain line of the session''s newest transcript text: the
+            agent''s latest reply, or the latest prompt before a reply.'
+          maxLength: 160
+          type: string
         mode:
           enum:
           - chat
@@ -26647,6 +29711,8 @@ components:
           - pr
           - artifact
           - pr_artifact
+          type: string
+        ownerName:
           type: string
         parentSessionId:
           type: string
@@ -26681,6 +29747,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'
@@ -26849,6 +29916,106 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersUpdateClaudeInChromeRequest:
+      properties:
+        mode:
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
+      required:
+      - mode
+      type: object
+    ControllersUpdateComputerUseRemoteTargetRequest:
+      properties:
+        credential:
+          type: string
+        hostId:
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - url
+      - credential
+      type: object
+    ControllersUsageCloudHour:
+      properties:
+        cacheCreationInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        cacheReadInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        harness:
+          type: string
+        hour:
+          format: date-time
+          type: string
+        inputTokens:
+          description: Uncached input.
+          format: int64
+          minimum: 0
+          type: integer
+        model:
+          type: string
+        outputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        projectId:
+          type: string
+        requests:
+          format: int64
+          minimum: 0
+          type: integer
+        sessionId:
+          type: string
+        sessionTitle:
+          type: string
+        upstream:
+          description: 'The model API: anthropic, openai, chatgpt, openrouter or opencode.'
+          type: string
+      required:
+      - hour
+      - sessionId
+      - upstream
+      - model
+      - requests
+      - inputTokens
+      - cacheCreationInputTokens
+      - cacheReadInputTokens
+      - outputTokens
+      type: object
+    ControllersUsageCloudReportRequest:
+      properties:
+        days:
+          description: Days to read, today included. 1 reads the last 24 hours by
+            hour. Defaults to 7.
+          maximum: 90
+          minimum: 1
+          type: integer
+        hours:
+          description: The control plane's hourly rows (GET /me/token-usage/hours).
+            Rows outside the window are left out.
+          items:
+            $ref: '#/components/schemas/ControllersUsageCloudHour'
+          type: array
+        offset:
+          description: Whole windows to step back. Defaults to 0.
+          minimum: 0
+          type: integer
+        timeZone:
+          description: IANA time zone that days and hours are bucketed in. Defaults
+            to UTC.
+          type: string
+      required:
+      - days
+      - hours
       type: object
     ConversationAccountPayload:
       properties:
@@ -27619,6 +30786,9 @@ components:
           type: string
         settings:
           $ref: '#/components/schemas/ConversationTurnSettingsPayload'
+        settledThrough:
+          format: int64
+          type: integer
         supportsExcerpts:
           type: boolean
         supportsFileReferences:
@@ -27734,6 +30904,8 @@ components:
           - interrupted
           - failed
           - cancelled
+          type: string
+        switchTo:
           type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
@@ -28324,6 +31496,10 @@ components:
       properties:
         available:
           type: boolean
+        phones:
+          description: 'Set when only connected phones can be used: adb is installed
+            but the emulator tools are not.'
+          type: boolean
         platform:
           enum:
           - ios
@@ -28379,17 +31555,36 @@ components:
         booted:
           type: boolean
         id:
-          description: Simulator UDID or emulator serial (AVD name while stopped).
+          description: Simulator UDID, emulator serial (AVD name while stopped) or
+            phone serial.
           type: string
         name:
           type: string
+        physical:
+          description: A real phone connected to this machine, not a simulator or
+            emulator.
+          type: boolean
         platform:
           enum:
           - ios
           - android
           type: string
+        problem:
+          description: 'Why a connected phone cannot be used right now: USB debugging
+            not allowed yet, adb cannot reach it, it is no longer connected, or Linux
+            does not let this user open it (no udev rule).'
+          enum:
+          - unauthorized
+          - offline
+          - disconnected
+          - no_permission
+          type: string
         version:
           type: string
+        wireless:
+          description: A connected phone reached over Wireless debugging rather than
+            a cable.
+          type: boolean
       required:
       - id
       - name
@@ -28444,6 +31639,17 @@ components:
       - mode
       - reviewId
       - harness
+      type: object
+    DomainSessionTransferArchive:
+      properties:
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+      required:
+      - size
+      - sha256
       type: object
     DomainSideReference:
       properties:
@@ -28681,6 +31887,13 @@ components:
       - path
       - gitRepo
       type: object
+    FinishAgentMCPSignInRequest:
+      properties:
+        address:
+          type: string
+      required:
+      - address
+      type: object
     FinishConnectorSignInRequest:
       properties:
         callbackUrl:
@@ -28857,6 +32070,65 @@ components:
             type: string
           maxItems: 20000
           type: array
+      type: object
+    HostMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/HostMoveStatus'
+      required:
+      - move
+      type: object
+    HostMoveStatus:
+      properties:
+        code:
+          type: string
+        commitError:
+          type: string
+        destination:
+          $ref: '#/components/schemas/SessionTransferDestination'
+        error:
+          type: string
+        sourceRunning:
+          type: boolean
+        state:
+          enum:
+          - waiting
+          - moving
+          - done
+          - failed
+          type: string
+        step:
+          enum:
+          - prepare
+          - copy
+          - receive
+          - commit
+          type: string
+        transferId:
+          type: string
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - state
+      - destination
+      type: object
+    HostTarget:
+      properties:
+        hostId:
+          type: string
+        label:
+          type: string
+        token:
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - label
+      - url
+      - token
       type: object
     IdentityResponse:
       properties:
@@ -29537,12 +32809,17 @@ components:
       type: object
     ListReportsResponse:
       properties:
+        recordsDeliveredTurn:
+          description: True when this daemon records deliveredTurnId on the reports
+            it delivers.
+          type: boolean
         reports:
           items:
             $ref: '#/components/schemas/ReportResponse'
           type: array
       required:
       - reports
+      - recordsDeliveredTurn
       type: object
     ListReviewsResponse:
       properties:
@@ -29806,6 +33083,8 @@ components:
       type: object
     MergePRRequest:
       properties:
+        admin:
+          type: boolean
         allowNoChecks:
           type: boolean
         expectedHeadSha:
@@ -30271,6 +33550,27 @@ components:
       - changes
       - transcript
       type: object
+    MoveRequest:
+      properties:
+        at:
+          format: date-time
+          type: string
+        host:
+          maxLength: 200
+          type: string
+        reason:
+          maxLength: 2000
+          type: string
+      required:
+      - at
+      type: object
+    MoveRequestResponse:
+      properties:
+        request:
+          $ref: '#/components/schemas/MoveRequest'
+      required:
+      - request
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -30441,6 +33741,13 @@ components:
       - name
       - contentType
       - data
+      type: object
+    PRMergeAccessResponse:
+      properties:
+        canMergeAsAdmin:
+          type: boolean
+      required:
+      - canMergeAsAdmin
       type: object
     PRPreviewResponse:
       properties:
@@ -30639,6 +33946,14 @@ components:
       - url
       - createdAt
       type: object
+    PrepareArtifactSnapshotRequest:
+      properties:
+        path:
+          description: The file's path in the session's artifact directory, slash-separated.
+          type: string
+      required:
+      - path
+      type: object
     PrepareTaskResponse:
       properties:
         ok:
@@ -30647,6 +33962,29 @@ components:
           type: string
       required:
       - ok
+      type: object
+    PrepareTransferRequest:
+      properties:
+        destination:
+          $ref: '#/components/schemas/SessionTransferDestination'
+          description: The machine the session is moving to; sessionId is not known
+            yet.
+        sourceLabel:
+          description: This machine's name as the user sees it, for the destination's
+            note; empty uses its hostname.
+          maxLength: 200
+          type: string
+        stopTurn:
+          description: End a turn in progress instead of refusing with TRANSFER_AGENT_BUSY.
+          type: boolean
+        transferId:
+          maxLength: 64
+          minLength: 8
+          type: string
+      required:
+      - transferId
+      - sourceLabel
+      - destination
       type: object
     PressSessionDeviceButtonRequest:
       properties:
@@ -30729,6 +34067,9 @@ components:
           type: string
         canonicalRepo:
           type: string
+        canonicalRepoId:
+          format: int64
+          type: integer
         config:
           $ref: '#/components/schemas/ProjectConfig'
         defaultBranch:
@@ -30822,6 +34163,10 @@ components:
           items:
             type: string
           type: array
+        reviewerRules:
+          type: string
+        reviewerRulesFile:
+          type: string
         reviewers:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'
@@ -30856,6 +34201,41 @@ components:
       - status
       - project
       type: object
+    ProjectMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/ProjectMoveStatus'
+      required:
+      - move
+      type: object
+    ProjectMoveStatus:
+      properties:
+        code:
+          type: string
+        current:
+          type: string
+        error:
+          type: string
+        intake:
+          enum:
+          - moved
+          - failed
+          type: string
+        moved:
+          type: integer
+        state:
+          enum:
+          - moving
+          - done
+          - failed
+          type: string
+        total:
+          type: integer
+      required:
+      - state
+      - moved
+      - total
+      type: object
     ProjectOrDegraded:
       oneOf:
       - $ref: '#/components/schemas/Project'
@@ -30878,6 +34258,8 @@ components:
           type: boolean
         id:
           type: string
+        intakeMovePending:
+          type: boolean
         kind:
           enum:
           - single_repo
@@ -30890,6 +34272,10 @@ components:
           type: string
         path:
           type: string
+        repo:
+          type: string
+        repoKey:
+          type: string
         resolveError:
           type: string
         sessionPrefix:
@@ -30901,6 +34287,8 @@ components:
       - kind
       - sessionPrefix
       - folderMissing
+      - repo
+      - repoKey
       type: object
     PromoteQueuedTurnResponse:
       properties:
@@ -30992,6 +34380,8 @@ components:
           - auto
           - bypass-permissions
           type: string
+        queueWhenBusy:
+          type: boolean
         resumeTurnId:
           maxLength: 200
           type: string
@@ -31018,6 +34408,8 @@ components:
           type: string
         stoppedTurn:
           type: boolean
+        switchPending:
+          type: boolean
         warnings:
           items:
             type: string
@@ -31040,6 +34432,65 @@ components:
       - harness
       - conversationId
       - latestSequence
+      type: object
+    PublishMediaRequest:
+      properties:
+        artifact:
+          description: Also keep the photo or video as a session artifact.
+          type: boolean
+        caption:
+          description: Optional caption displayed beneath the photo or video.
+          maxLength: 500
+          type: string
+        data:
+          description: Base64-encoded photo or video bytes for small direct requests.
+            Mutually exclusive with uploadId.
+          type: string
+        filename:
+          description: Original file name, used as a default title and format hint.
+          maxLength: 255
+          type: string
+        title:
+          description: Optional short title for the photo or video.
+          maxLength: 200
+          type: string
+        uploadId:
+          description: Pending upload identifier from POST /api/v1/attachment-uploads.
+            Preferred for streaming files of any size.
+          type: string
+      type: object
+    PublishMediaResponse:
+      properties:
+        activityId:
+          type: string
+        artifactError:
+          description: 'With artifact: why the media file was not kept. The media
+            is still posted.'
+          type: string
+        artifactPath:
+          description: 'With artifact: the absolute path of the kept media file.'
+          type: string
+        bytes:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - image
+          - video
+          type: string
+        mediaId:
+          type: string
+        mimeType:
+          type: string
+        path:
+          type: string
+      required:
+      - mediaId
+      - activityId
+      - kind
+      - mimeType
+      - bytes
+      - path
       type: object
     PublishRenderRequest:
       properties:
@@ -31112,6 +34563,12 @@ components:
           items:
             $ref: '#/components/schemas/CanvasFrameInput'
           type: array
+        placeNew:
+          description: 'Ignore x and y on an entry that creates its frame, so the
+            canvas places it. Each entry is checked against the frames present when
+            it is applied: x and y move a frame that exists by then, including one
+            an earlier entry of this change created.'
+          type: boolean
       required:
       - frames
       type: object
@@ -31140,6 +34597,45 @@ components:
           type: integer
       required:
       - pat
+      type: object
+    PutWebhookRequest:
+      properties:
+        key:
+          description: 'Sent as Authorization: Bearer <key>. Never returned.'
+          type: string
+        url:
+          description: https URL, or http to this computer, that receives one POST
+            per new notification.
+          type: string
+      required:
+      - url
+      type: object
+    ReceiveTransferRequest:
+      properties:
+        projectId:
+          type: string
+        transfer:
+          $ref: '#/components/schemas/SessionTransfer'
+      required:
+      - projectId
+      - transfer
+      type: object
+    ReceiveTransferResponse:
+      properties:
+        resumed:
+          description: True when the agent resumed its moved conversation; false when
+            it started from the handoff note.
+          type: boolean
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - session
+      - warnings
+      - resumed
       type: object
     RecordAgentSignInResponse:
       properties:
@@ -31223,6 +34719,10 @@ components:
         caller:
           description: 'Ignored: the paired device whose token authenticated the call
             is its caller, so sessions with the same ID on two computers stay apart.'
+          type: string
+        callerHostId:
+          description: The calling computer's Orchestrator host ID, so its row here
+            matches its saved host.
           type: string
         callerName:
           description: The calling computer's name, shown here while its agents use
@@ -31537,6 +35037,19 @@ components:
         createdAt:
           format: date-time
           type: string
+        deliveredTurnId:
+          description: The orchestrator chat turn the report was delivered into. Empty
+            while undelivered, for a terminal orchestrator, and for reports delivered
+            before the daemon recorded it.
+          type: string
+        deliveryState:
+          enum:
+          - pending
+          - claimed
+          - acknowledged
+          - failed
+          - abandoned
+          type: string
         id:
           type: string
         message:
@@ -31562,6 +35075,17 @@ components:
       - projectId
       - createdAt
       - repeatCount
+      type: object
+    RequestMoveBody:
+      properties:
+        host:
+          description: The computer the agent suggests, by the name the user gave.
+          maxLength: 200
+          type: string
+        reason:
+          description: Why, in a line the user reads on the card.
+          maxLength: 2000
+          type: string
       type: object
     ResolveCanvasCommentsRequest:
       properties:
@@ -31926,6 +35450,27 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    SaveMediaArtifactRequest:
+      properties:
+        title:
+          description: Name for the file. Characters a file system refuses are replaced.
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+      - title
+      type: object
+    SaveMediaArtifactResponse:
+      properties:
+        name:
+          type: string
+        path:
+          description: The file, relative to the session's artifact directory.
+          type: string
+      required:
+      - path
+      - name
       type: object
     SaveProviderKeyRequest:
       properties:
@@ -32506,6 +36051,25 @@ components:
       - orgId
       - sessionId
       - at
+      type: object
+    SessionMovedTo:
+      properties:
+        hostId:
+          type: string
+        label:
+          type: string
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        transferId:
+          type: string
+      required:
+      - transferId
+      - hostId
+      - label
+      - projectId
+      - sessionId
       type: object
     SessionPRCISummary:
       properties:
@@ -33249,6 +36813,117 @@ components:
       - startedAt
       - failed
       type: object
+    SessionTransfer:
+      properties:
+        archive:
+          $ref: '#/components/schemas/DomainSessionTransferArchive'
+        branch:
+          type: string
+        bundle:
+          type: boolean
+        displayName:
+          type: string
+        effort:
+          type: string
+        effortPinned:
+          type: boolean
+        handoffNote:
+          type: string
+        harness:
+          type: string
+        headSha:
+          type: string
+        issueId:
+          type: string
+        kind:
+          type: string
+        mode:
+          type: string
+        model:
+          type: string
+        native:
+          $ref: '#/components/schemas/SessionTransferNative'
+        permissions:
+          type: string
+        preservedRef:
+          type: string
+        pullRequests:
+          items:
+            type: string
+          type: array
+        repoKey:
+          type: string
+        requestedOutput:
+          type: string
+        source:
+          $ref: '#/components/schemas/SessionTransferSource'
+        transferId:
+          type: string
+      required:
+      - transferId
+      - source
+      - repoKey
+      - branch
+      - headSha
+      - handoffNote
+      - harness
+      type: object
+    SessionTransferDestination:
+      properties:
+        hostId:
+          type: string
+        label:
+          type: string
+        projectId:
+          type: string
+        resumed:
+          type: boolean
+        sessionId:
+          type: string
+      required:
+      - hostId
+      - label
+      - projectId
+      - sessionId
+      type: object
+    SessionTransferNative:
+      properties:
+        cliVersion:
+          type: string
+        nativeId:
+          type: string
+        sourceCwd:
+          type: string
+      required:
+      - nativeId
+      - sourceCwd
+      type: object
+    SessionTransferResponse:
+      properties:
+        transfer:
+          $ref: '#/components/schemas/SessionTransfer'
+      required:
+      - transfer
+      type: object
+    SessionTransferSource:
+      properties:
+        label:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - label
+      - sessionId
+      type: object
+    SessionTransferStateResponse:
+      properties:
+        movedTo:
+          $ref: '#/components/schemas/SessionMovedTo'
+        pending:
+          $ref: '#/components/schemas/SessionMovedTo'
+          description: A move that was prepared but not finished. Resume is refused
+            until it is finished or cancelled.
+      type: object
     SessionWait:
       properties:
         reason:
@@ -33281,6 +36956,14 @@ components:
           description: Opaque identity of an AO-authored semantic prompt accepted
             by the native agent.
           type: string
+        createdPRs:
+          description: Pull or merge request URLs the finished tool call opened (gh
+            pr create, glab mr create). AO attaches each to the session in the background
+            and never takes one from another active session.
+          items:
+            type: string
+          maxItems: 16
+          type: array
         entrypoint:
           description: Provider process-kind marker (Claude's CLAUDE_CODE_ENTRYPOINT)
             of the process that fired the hook.
@@ -33401,8 +37084,25 @@ components:
           description: Default model. Omit it to keep the saved model or use the first
             model the endpoint lists.
           type: string
+        models:
+          description: Model IDs to offer for an endpoint that does not list its own.
+            Omit it to keep the saved list while the base URL stays the same; an empty
+            list clears it.
+          items:
+            type: string
+          type: array
       required:
       - baseUrl
+      type: object
+    SetAgentMCPServerEnabledRequest:
+      properties:
+        enabled:
+          type: boolean
+        name:
+          type: string
+      required:
+      - name
+      - enabled
       type: object
     SetBotFolderRemoteRequest:
       properties:
@@ -33414,6 +37114,16 @@ components:
           type: string
       required:
       - path
+      type: object
+    SetBotObjectiveRequest:
+      properties:
+        objective:
+          description: The bot's whole new objective, at most 8000 bytes of UTF-8
+            (not characters). Required; an empty string goes back to the default objective.
+          maxLength: 8000
+          type: string
+      required:
+      - objective
       type: object
     SetBrowserRemoteAccessRequest:
       properties:
@@ -33432,33 +37142,6 @@ components:
       - viewId
       - active
       type: object
-    SetComputerUseRemoteTargetRequest:
-      properties:
-        callerName:
-          description: This computer's name, shown on the other computer while this
-            computer's agents use it.
-          type: string
-        credential:
-          description: The bearer credential this computer uses for the remote host.
-            Stored with mode 0600 and never returned.
-          type: string
-        hostId:
-          type: string
-        label:
-          type: string
-        sessionId:
-          description: The AO session the computer was chosen from. That session's
-            calls run on it from now on, though the session started with computer
-            use elsewhere; other sessions that started elsewhere are refused.
-          type: string
-        url:
-          type: string
-      required:
-      - hostId
-      - label
-      - url
-      - credential
-      type: object
     SetConversationConfigOptionRequest:
       properties:
         enabled:
@@ -33467,6 +37150,17 @@ components:
           - boolean
         value:
           type: string
+      type: object
+    SetConversationMCPServerEnabledRequest:
+      properties:
+        enabled:
+          type: boolean
+        server:
+          maxLength: 128
+          type: string
+      required:
+      - server
+      - enabled
       type: object
     SetConversationTitleRequest:
       properties:
@@ -33488,6 +37182,17 @@ components:
           $ref: '#/components/schemas/ProjectConfig'
       required:
       - config
+      type: object
+    SetProjectInstructionsInput:
+      properties:
+        agentRules:
+          type:
+          - "null"
+          - string
+        orchestratorRules:
+          type:
+          - "null"
+          - string
       type: object
     SetProjectPermissionsInput:
       properties:
@@ -33700,6 +37405,15 @@ components:
           type: array
         chatHibernationEnabled:
           type: boolean
+        claudeInChrome:
+          description: 'Claude in Chrome for every Claude Code launch (Settings, Agents,
+            Claude Code): follow uses Claude''s own setting; on and off override it.
+            Open Claude chats restart in the background to apply a change.'
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
         client:
           type: string
         cloudControlPlaneUrl:
@@ -33750,6 +37464,7 @@ components:
       - versionRefresh
       - computerUse
       - accountHandoff
+      - claudeInChrome
       - commitAttribution
       - skillSharing
       - canvas
@@ -34290,6 +38005,8 @@ components:
           - 1m
           - "off"
           type: string
+        awaitResult:
+          type: boolean
         baseBranch:
           maxLength: 255
           type: string
@@ -34355,12 +38072,18 @@ components:
           - open-interpreter
           - tau
           type: string
+        isolation:
+          enum:
+          - shared
+          - worktree
+          type: string
         issueId:
           type: string
         kind:
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
         mode:
           enum:
@@ -34380,6 +38103,9 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
+          type: string
+        senderSessionId:
           type: string
         terminateOnPrMerge:
           type:
@@ -34584,12 +38310,53 @@ components:
       - targetAccountId
       - idempotencyKey
       type: object
+    StartHostMoveRequest:
+      properties:
+        afterTurn:
+          description: Wait for a turn in progress to end, then move.
+          type: boolean
+        destination:
+          $ref: '#/components/schemas/HostTarget'
+          description: 'The computer to move to: its host ID, name, address, and a
+            token it accepts. The token is kept for this move only and never returned.'
+        projectId:
+          description: The destination's project for this repository.
+          type: string
+        stopTurn:
+          description: End a turn in progress instead of refusing.
+          type: boolean
+        transferId:
+          description: Names the move; empty picks one. Moving again to the same computer
+            finishes an unfinished move.
+          maxLength: 64
+          type: string
+      required:
+      - destination
+      - projectId
+      type: object
     StartPreviewServerRequest:
       properties:
         configuration:
           description: Named preview configuration. Optional when exactly one configuration
             exists.
           type: string
+      type: object
+    StartProjectMoveRequest:
+      properties:
+        callerSessionId:
+          description: The session that asked, which moves when its turn ends instead
+            of being stopped.
+          type: string
+        destination:
+          $ref: '#/components/schemas/HostTarget'
+          description: 'The computer to move to: its host ID, name, address, and a
+            token it accepts. The token is kept for this move only and never returned.'
+        projectId:
+          description: The destination's project for this repository.
+          type: string
+      required:
+      - destination
+      - projectId
       type: object
     StartSessionInterfaceTransitionRequest:
       properties:
@@ -34681,6 +38448,26 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    SubagentResultResponse:
+      properties:
+        delivered:
+          type: boolean
+        result:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - working
+          - needs_input
+          - done
+          - stopped
+          - failed
+          type: string
+      required:
+      - sessionId
+      - state
       type: object
     SubmitAgentUILoginCodeRequest:
       properties:
@@ -34926,6 +38713,10 @@ components:
         enabled:
           type: boolean
         label:
+          type: string
+        moveHostId:
+          type: string
+        moveProjectId:
           type: string
         provider:
           enum:
@@ -35243,14 +39034,14 @@ components:
       required:
       - enabled
       type: object
-    UpdateComputerUseRemoteAllowRequest:
+    UpdateComputerUseRemoteDeviceRequest:
       properties:
-        enabled:
+        "on":
           type:
           - "null"
           - boolean
       required:
-      - enabled
+      - "on"
       type: object
     UpdateComputerUseRequest:
       properties:
@@ -35382,6 +39173,18 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UploadArtifactSnapshotRequest:
+      properties:
+        file:
+          description: Empty for the published file, else a page file's path.
+          type: string
+        parts:
+          items:
+            $ref: '#/components/schemas/ArtifactSnapshotPresignedPart'
+          type: array
+      required:
+      - parts
       type: object
     UsageHookMetadata:
       properties:
@@ -35753,6 +39556,36 @@ components:
       required:
       - status
       type: object
+    WebhookResponse:
+      properties:
+        hasKey:
+          description: Whether a key is saved.
+          type: boolean
+        host:
+          description: The webhook URL's host.
+          type: string
+        set:
+          description: Whether a webhook is saved.
+          type: boolean
+      required:
+      - set
+      - hasKey
+      type: object
+    WebhookTestResponse:
+      properties:
+        error:
+          description: Why the request failed, without the URL.
+          type: string
+        ok:
+          description: The receiver answered 2xx.
+          type: boolean
+        status:
+          description: The receiver's HTTP status, or 0 when it could not be reached.
+          type: integer
+      required:
+      - ok
+      - status
+      type: object
     WhoamiResponse:
       properties:
         grant:
@@ -35773,6 +39606,47 @@ components:
           type: string
       required:
       - kind
+      type: object
+    WirelessPairing:
+      properties:
+        device:
+          $ref: '#/components/schemas/DeviceSummary'
+          description: The phone, once it connected.
+        expiresAt:
+          description: When the code stops working if no phone scanned it.
+          format: date-time
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+        qr:
+          description: Text to show as a QR code, for the phone's Developer options
+            > Wireless debugging > Pair device with QR code.
+          type: string
+        state:
+          description: waiting for the phone to scan the code, pairing with it, waiting
+            for it to connect, done, failed (message says why), or no scan in time.
+          enum:
+          - waiting
+          - pairing
+          - connecting
+          - connected
+          - failed
+          - expired
+          type: string
+      required:
+      - id
+      - qr
+      - state
+      - expiresAt
+      type: object
+    WirelessPairingResponse:
+      properties:
+        pairing:
+          $ref: '#/components/schemas/WirelessPairing'
+      required:
+      - pairing
       type: object
     WorkspaceBranchResponse:
       properties:
@@ -36534,6 +40408,8 @@ tags:
   name: usage
 - description: Mobile push-device registration for OS push notifications
   name: push
+- description: The webhook that receives every new notification, such as a bot routine's
+  name: webhook
 - description: Server-sent CDC event stream with durable replay
   name: events
 - description: Legacy AO project import (availability probe and run)
