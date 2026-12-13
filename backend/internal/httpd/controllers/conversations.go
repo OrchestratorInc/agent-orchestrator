@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -105,6 +106,9 @@ type ConversationsController struct {
 	// Search serves chat search. Nil answers the search route 501.
 	Search ConversationSearch
 	Models SwitchModelCatalog
+	// Tasks serves task status through Root. Nil answers the route 501.
+	Tasks TaskStatusFunc
+	Root  http.Handler
 }
 
 // SwitchModelCatalog reads an agent's cached model catalog.
@@ -145,12 +149,14 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
+	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
 	r.Post("/sessions/{sessionId}/conversation/steer", c.steer)
 	r.Post("/sessions/{sessionId}/conversation/steer-or-send", c.steerOrSend)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/steer", c.promoteQueuedTurn)
@@ -1244,10 +1250,6 @@ func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversat
 }
 
 func conversationContent(req SendConversationMessageRequest) ([]ports.ChatContent, *attachmentError) {
-	if len(req.Excerpts)+len(req.FileReferences) > 8 {
-		return nil, &attachmentError{"CHAT_ANNOTATION_LIMIT", "At most eight annotations may be attached"}
-	}
-
 	spawnInputs := make([]AttachmentInput, 0, len(req.Attachments))
 	for _, attachment := range req.Attachments {
 		spawnInputs = append(spawnInputs, AttachmentInput{
@@ -1372,6 +1374,27 @@ func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (c *ConversationsController) subagentResult(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SubagentResult(ctx context.Context, id, caller domain.SessionID) (subagentsvc.Result, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/subagent-result")
+		return
+	}
+	id := domain.SessionID(chi.URLParam(r, "sessionId"))
+	caller := domain.SessionID(r.URL.Query().Get("callerSessionId"))
+	if _, token := relayed(r, ""); token {
+		caller = ""
+	}
+	result, err := svc.SubagentResult(r.Context(), id, caller)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SubagentResultResponse{SessionID: string(id), State: result.State, Result: result.Text, Delivered: result.Delivered})
+}
+
 func (c *ConversationsController) interrupt(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/interrupt")
@@ -1442,8 +1465,6 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrAnnotationLimit):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ANNOTATION_LIMIT", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
 			"SESSION_NOT_FOUND", "session not found", nil)

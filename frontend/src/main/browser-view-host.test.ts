@@ -9,6 +9,7 @@ import {
 	createBrowserViewHost,
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
+	remoteBrowserSessionId,
 	remoteHostOfBrowserSession,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
@@ -1446,6 +1447,7 @@ function setupTabHost(
 			return {};
 		}),
 		screenshot: vi.fn(async () => ({ data: "", width: 0, height: 0, untrustedExternalContent: true as const })),
+		runRaw: vi.fn(async () => ({ output: "" })),
 		reconcileTargets: vi.fn(),
 		closeSession: vi.fn(async (sessionId: string) => {
 			activeTargets.delete(sessionId);
@@ -6134,6 +6136,47 @@ describe("agent browser runtime", () => {
 	});
 });
 
+describe("lent raw agent-browser commands", () => {
+	it("runs the argv through the session's native runtime", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok", files: { "/tmp/x.png": "cG5n" } })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host } = setupHost(runtime);
+
+		const result = await host.execute("remote:h:s", "__raw-args", { argv: ["screenshot", "/tmp/x.png"] });
+
+		expect(runtime.runRaw).toHaveBeenCalledWith(
+			"remote:h:s",
+			["screenshot", "/tmp/x.png"],
+			expect.objectContaining({ listTargets: expect.any(Function) }),
+			undefined,
+		);
+		expect(result).toEqual({ output: "ok", files: { "/tmp/x.png": "cG5n" } });
+		await expect(host.execute("remote:h:s", "__raw-args", { argv: "screenshot" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	});
+
+	it("routes the host's localhost before an agent's first step", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok" })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const route = vi.fn(async (_partition: string, _hostId: string) => undefined);
+		const { host } = setupHost(runtime, { routeBrowserPartition: route });
+
+		await host.execute(remoteBrowserSessionId("h_box", "s"), "__raw-args", { argv: ["open", "http://localhost:3000"] });
+
+		expect(route).toHaveBeenCalledWith(expect.any(String), "h_box");
+		expect(route.mock.invocationCallOrder[0]).toBeLessThan((runtime.runRaw as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!);
+	});
+});
+
 describe("agent browser screenshot", () => {
 	it("captures through the native runtime", async () => {
 		const runtime = {
@@ -7915,6 +7958,27 @@ describe("hidden browser background throttling", () => {
 		expect(throttled(views[0]!)).toBe(true);
 	});
 
+	it("keeps a hidden session's page painted and at full speed while a lent raw command runs", async () => {
+		const { emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		emit("browser:setBounds", { viewId, revision: 101, rect: hiddenRect, visible: false });
+		expect(throttled(views[0]!)).toBe(true);
+
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		let duringCommand: boolean | undefined;
+		vi.mocked(runtime.runRaw).mockImplementationOnce(async () => {
+			duringCommand = throttled(views[0]!);
+			await gate;
+			return { output: "ok" };
+		});
+		const command = host.execute("sess-1", "__raw-args", { argv: ["screenshot"] });
+		await vi.waitFor(() => expect(duringCommand).toBe(false));
+		release();
+		await expect(command).resolves.toEqual({ output: "ok" });
+		expect(throttled(views[0]!)).toBe(true);
+	});
+
 	it("keeps an un-awaited native command's page unthrottled until the command settles", async () => {
 		const { emit, host, invoke, runtime, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
@@ -8361,6 +8425,7 @@ describe("remote session partitions", () => {
 		const remote = `remote:${encodeURIComponent("h_box/1")}:${encodeURIComponent("s:1")}`;
 		expect(remoteHostOfBrowserSession(remote)).toBe("h_box/1");
 		expect(remoteHostOfBrowserSession("s-1")).toBeUndefined();
+		expect(remoteHostOfBrowserSession(remoteBrowserSessionId("h:1", "s/2"))).toBe("h:1");
 		expect(remoteHostOfBrowserSession("remote:%E0%A4:s")).toBeUndefined();
 		expect(sessionBrowserPartition(profile, "h_box/1")).toMatch(new RegExp(`^${browserProfilePartition(profile)}-host-[0-9a-f]{32}$`));
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
