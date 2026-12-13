@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,9 +52,20 @@ func daemonTaskStatus(r *http.Request, root http.Handler, sessionID, turn string
 	switch turn {
 	case "first":
 	case "", "latest":
+		path := "sessions/" + url.PathEscape(sessionID) + "/conversation"
 		var conv taskConversation
-		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/conversation", &conv); err != nil {
+		if err := c.getJSON(ctx, path, &conv); err != nil {
 			return domain.TaskStatus{}, err
+		}
+		for page := 0; conv.latestTaskTurn() == "" && page < taskHistoryPageLimit && conv.HasMoreBefore && conv.OldestSequence > 0; page++ {
+			var older taskConversation
+			if err := c.getJSON(ctx, path+"?beforeSequence="+strconv.FormatInt(conv.OldestSequence, 10), &older); err != nil {
+				return domain.TaskStatus{}, err
+			}
+			if older.OldestSequence <= 0 || older.OldestSequence >= conv.OldestSequence {
+				break
+			}
+			conv.prepend(older)
 		}
 		id.turn = conv.latestTaskTurn()
 		id.latest = id.turn == ""

@@ -2989,6 +2989,19 @@ func TestTaskRouteDefaultsToTheLatestTaskTurn(t *testing.T) {
 	if got := conv.latestTaskTurn(); got != "tQ" {
 		t.Fatalf("latest after t1 = %q, want tQ", got)
 	}
+
+	d.setFunc("GET /api/v1/sessions/repo-orch/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		if query == "beforeSequence=50" {
+			return 200, `{"oldestSequence":1,"turns":[{"id":"t1","state":"completed"}],"activities":[` + spawnedW1 + `],"messages":[{"id":"u1","turnId":"t1","sequence":1,"role":"user","text":"ship it"}]}`
+		}
+		return 200, `{"hasMoreBefore":true,"oldestSequence":50,"turns":[{"id":"tD","state":"completed"}],"messages":[{"id":"u2","turnId":"tD","sequence":50,"role":"user","text":"report","clientMessageId":"report-batch:ab12"}]}`
+	})
+	if got, err := daemonTaskStatus(httptest.NewRequest(http.MethodGet, "/api/v1/sessions/repo-orch/task", nil), d.handler, "repo-orch", ""); err != nil || got.TaskID != "repo-orch:t1" {
+		t.Fatalf("latest behind a page of reports = %+v, %v", got, err)
+	}
 }
 
 func TestTaskRouteRefusals(t *testing.T) {
