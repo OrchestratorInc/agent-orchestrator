@@ -1,10 +1,14 @@
 package conpty
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // recordingSurface records what reaches it; release gates each Write so tests
@@ -181,4 +185,9 @@ func TestAsyncSurfaceRendersRealOutput(t *testing.T) {
 	if !strings.Contains(got, "line 20") || !strings.Contains(got, "prompt %") {
 		t.Fatalf("Tail = %q, want the last screen lines", got)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{}).Create(context.Background(), ports.RuntimeConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/conpty")
 }

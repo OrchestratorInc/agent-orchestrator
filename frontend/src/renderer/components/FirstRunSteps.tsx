@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { ChevronLeft, FolderClosed, MessageSquarePlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -43,8 +43,8 @@ function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onB
 				<ChevronLeft className="size-icon-md" aria-hidden="true" />
 			</Button>
 			<div className="min-w-0 flex-1 pr-8">
-				<Dialog.Title className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{title}</Dialog.Title>
-				<Dialog.Description className="mt-1 text-control leading-5 text-muted-foreground">{description}</Dialog.Description>
+				<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{title}</DialogTitle>
+				<DialogDescription className="mt-1 text-control leading-5 text-muted-foreground">{description}</DialogDescription>
 			</div>
 			<CloseButton aria-label={t("createProject.cloneClose")} disabled={disabled} onClick={onClose} />
 		</div>
@@ -61,8 +61,8 @@ export function FirstRunWelcome({ disabled, onNext }: { disabled?: boolean; onNe
 	return (
 		<div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
 			<img alt="" className="size-16" draggable={false} src={aoMascot} />
-			<Dialog.Title className="mt-5 text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</Dialog.Title>
-			<Dialog.Description className="mt-2 max-w-[34ch] text-pretty text-control leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</Dialog.Description>
+			<DialogTitle className="mt-5 text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</DialogTitle>
+			<DialogDescription className="mt-2 max-w-[34ch] text-pretty text-control leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</DialogDescription>
 			<Button type="button" variant="primary" className="mt-6 w-full" autoFocus disabled={disabled} onClick={onNext}>{t("firstRun.getStarted")}</Button>
 		</div>
 	);

@@ -13,7 +13,7 @@ import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 export const githubHtmlClass = cn(
 	"[&_details]:my-1.5 [&_details]:rounded-md [&_details]:border [&_details]:border-border/70 [&_details]:px-2 [&_details]:py-1",
 	"[&_details_details]:border-border/50 [&_details[open]>summary]:mb-1",
-	"[&_summary]:cursor-pointer [&_summary]:font-medium [&_summary]:text-foreground [&_summary]:select-none",
+	"[&_summary]:font-medium [&_summary]:text-foreground [&_summary]:select-none",
 	"[&_summary>*]:inline [&_summary_p]:my-0",
 	"[&_dl]:my-1 [&_dd]:ml-0 [&_dt]:font-semibold [&_dt]:text-foreground",
 	"[&_hr]:my-2 [&_hr]:border-border/70",

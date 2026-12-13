@@ -60,3 +60,13 @@ export function sentryEnvironment(version: string): "unknown" | "nightly" | "dev
 	if (value.includes("edge") || value.includes("pr")) return "development";
 	return "stable";
 }
+
+// A daemon request id is "<hostname>/<10 random>-<counter>". Only the random
+// counter suffix goes to Sentry, so a renderer API error and the daemon's own
+// capture can be linked without sending the hostname. Anything else is dropped.
+export const SAFE_REQUEST_ID = /^[A-Za-z0-9]{10}-\d{6,}$/;
+export function safeRequestIdTag(id: unknown): string | undefined {
+	if (typeof id !== "string") return undefined;
+	const suffix = id.slice(id.lastIndexOf("/") + 1);
+	return SAFE_REQUEST_ID.test(suffix) ? suffix : undefined;
+}

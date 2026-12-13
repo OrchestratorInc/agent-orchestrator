@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1198,4 +1199,9 @@ func TestPrepareACPInstructionsDoesNotWriteThroughALinkedFolder(t *testing.T) {
 	if !CodeInstructionsOwnedByProject(context.Background(), workspace) {
 		t.Fatal("a linked .kimi-code was not left to the project, so the chat would drop AO's instructions")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kimi")
 }

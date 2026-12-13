@@ -73,3 +73,7 @@ func As(err error, target any) bool { return stderrors.As(err, target) }
 
 // Unwrap returns the error wrapped by err, following the standard convention.
 func Unwrap(err error) error { return stderrors.Unwrap(err) }
+
+// ErrUnsupported is the standard library's errors.ErrUnsupported, so converted
+// packages can return and match it without importing the standard package.
+var ErrUnsupported = stderrors.ErrUnsupported

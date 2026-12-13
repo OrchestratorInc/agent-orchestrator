@@ -3,23 +3,20 @@ import { PanelRight } from "@/components/app-icons";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLeaveBot } from "../../hooks/useBotReturnPlace";
-import { type Bot, isBotNotFound, useBot, useBotLastMessage, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, isBotNotFound, useBot, useBotLastMessage } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useSettings } from "../../hooks/useSettings";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
-import { isBotChatItemVisible } from "../../lib/bot-chat";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { apiErrorMessage } from "../../lib/api-client";
-import { HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
-import { SessionChatSurface } from "../chat/SessionChatSurface";
+import { useBotChatStyle } from "../../stores/ui-store";
 import { noDragStyle, PageTopbar } from "../PageTopbar";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
-import { BotLookPopover } from "./BotLookPopover";
+import { BotChatReader } from "./BotChatReader";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
-import { BotRepoTray } from "./BotRepoTray";
 import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
@@ -82,7 +79,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	// The home session's read is done and found nothing (it failed, or the session is gone).
 	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
 	const lastMessage = useBotLastMessage(enabled && homeSessionId ? homeSessionId : undefined);
-	const update = useUpdateBot();
+	const chatStyle = useBotChatStyle(botId);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot?.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
@@ -152,19 +149,12 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<Notice>{t("bots.loading")}</Notice>
 						) : home ? (
-							// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
-							<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
-							{/* The bot's replies offer Copy only: no Roll back or Fork. */}
-							<TurnActionsCopyOnly.Provider value>
-							<HideLiveStartup.Provider value={hideStartup}>
-							<SessionChatSurface
-								key={home.id}
-								session={home}
-								itemFilter={isBotChatItemVisible}
-								welcomeHeading={t("bots.page.title")}
-								welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={update.isPending} onChange={(color) => update.mutate({ botId: bot.id, color })} />}
-								welcomePrompts={false}
-								composerTray={<BotRepoTray bot={bot} />}
+							<BotChatReader
+								style={chatStyle}
+								bot={bot}
+								home={home}
+								hideStartup={hideStartup}
+								setupActive={setupActive}
 								// The setup is asked in the chat itself, at the top of the thread, as soon
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
@@ -173,18 +163,11 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 									<div className="flex flex-col gap-3.5">
 										<BotSetupGreeting bot={bot} />
 										<BotSetupRecords bot={bot} record={setupRecord} />
-										{bot.repos.length > 0 ? <BotSetupReady bot={bot} /> : null}
+										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
+										<BotSetupReady bot={bot} />
 									</div>
 								) : undefined}
-								// An open setup question shows even while older messages are still unread.
-								timelineStartWithOlder={setupActive}
-								openDocked
-								// No composer while the setup questions are open; it comes back once they are answered.
-								hideComposer={setupActive}
 							/>
-							</HideLiveStartup.Provider>
-							</TurnActionsCopyOnly.Provider>
-							</LiveWorkingMarkOverride.Provider>
 						) : homeMissing && setupActive && setupRecord ? (
 							// Without its chat the setup still shows on its own, so a new bot can
 							// always pick its repos or choose Add later instead of loading forever.

@@ -284,6 +284,8 @@ type Manager struct {
 	react     reactionState
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
+	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
+	fb feedbackTelemetry
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -664,7 +666,6 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	if !s.Valid && s.SubagentID == "" && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
 		return nil
 	}
-	var intent *ports.NotificationIntent
 	m.mu.Lock()
 	for {
 		pending, ok := m.pendingLaunches[id]
@@ -684,6 +685,7 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	terminalTurnRecorded := false
 	originalSignal := s
 retryProjection:
+	var intent *ports.NotificationIntent
 	s = originalSignal
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -1152,6 +1154,12 @@ retryProjection:
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
+	if rec.Activity.State.NeedsInput() && s.State.NeedsInput() && s.ChatRequestID != "" && (rec.OwnerID != "" || rec.Kind == domain.KindSubagent) {
+		intent = &ports.NotificationIntent{
+			Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID,
+			SessionDisplayName: rec.DisplayName, CreatedAt: act.LastActivityAt, ChatRequestID: s.ChatRequestID, BotOnly: true,
+		}
+	}
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
 			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
@@ -1169,13 +1177,12 @@ retryProjection:
 				m.mu.Unlock()
 				return nil
 			}
-			m.mu.Unlock()
-			if nativeSessionChanged {
-				reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
-			}
-			return nil
 		}
 		m.mu.Unlock()
+		if nativeSessionChanged {
+			reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
+		}
+		m.emitNotification(ctx, intent)
 		return nil
 	}
 	next := rec
@@ -1211,6 +1218,7 @@ retryProjection:
 	if !rec.Activity.State.NeedsInput() && next.Activity.State.NeedsInput() && !next.IsTerminated {
 		intent = &ports.NotificationIntent{
 			Type:               domain.NotificationNeedsInput,
+			ChatRequestID:      s.ChatRequestID,
 			SessionID:          next.ID,
 			ProjectID:          next.ProjectID,
 			CreatedAt:          next.Activity.LastActivityAt,

@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight } from "@/components/app-icons";
+import { Bot, ChevronRight } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
@@ -11,9 +11,27 @@ import { BotMascot } from "./BotMascot";
  * then a chevron before the session's own tab ("Bot 1 › Worker 1"). Nothing
  * for any other session, or while Bots Experience is off.
  */
-export function BotSessionCrumb({ botId }: { botId?: string }) {
+export function BotSessionCrumb({ botId, ownerName }: { botId?: string; ownerName?: string }) {
 	// Most sessions have no bot: those read no settings and no bots at all.
-	return botId ? <BotCrumb botId={botId} /> : null;
+	return (
+		<>
+			{botId ? <BotCrumb botId={botId} /> : null}
+			{ownerName ? <OwnerCrumb name={ownerName} /> : null}
+		</>
+	);
+}
+
+function OwnerCrumb({ name }: { name: string }) {
+	const { t } = useTranslation();
+	return (
+		<nav aria-label={t("common.breadcrumb")} className="flex min-w-0 max-w-48 shrink items-center gap-1 pl-1 pr-1" data-bot-session-crumb="">
+			<span className="flex min-w-0 shrink items-center gap-2 px-2 text-sm font-medium" title={name}>
+				<Bot aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="min-w-0 truncate">{name}</span>
+			</span>
+			<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+		</nav>
+	);
 }
 
 function BotCrumb({ botId }: { botId: string }) {

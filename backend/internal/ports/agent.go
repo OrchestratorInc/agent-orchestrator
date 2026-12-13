@@ -58,6 +58,12 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
 
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
+
 // ErrAgentModelConfigurationMissing marks a discovery that found no model
 // configuration for an agent that reads its models from config files. It is
 // setup state, not a transient failure: nothing changes it but the user.
@@ -1065,10 +1071,11 @@ const (
 	PermissionModeAcceptEdits       = domain.PermissionModeAcceptEdits
 	PermissionModeAuto              = domain.PermissionModeAuto
 	PermissionModeBypassPermissions = domain.PermissionModeBypassPermissions
+	PermissionModeAsk               = domain.PermissionModeAsk
 )
 
 // NormalizePermissionMode collapses an empty or unrecognized mode to
-// PermissionModeDefault, leaving the four known modes unchanged. Adapters call
+// PermissionModeDefault, leaving the known modes unchanged. Adapters call
 // it so a stored value they don't recognize defers to the agent's own config
 // (usually by emitting no flag) rather than mapping onto a bogus one.
 func NormalizePermissionMode(mode PermissionMode) PermissionMode {
@@ -1076,7 +1083,8 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 	case PermissionModeDefault,
 		PermissionModeAcceptEdits,
 		PermissionModeAuto,
-		PermissionModeBypassPermissions:
+		PermissionModeBypassPermissions,
+		PermissionModeAsk:
 		return mode
 	default:
 		return PermissionModeDefault

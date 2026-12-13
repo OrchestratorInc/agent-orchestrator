@@ -1,6 +1,7 @@
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserImportStart } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -47,6 +48,8 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
+	CircleMinus,
+	Cookie,
 	Copy,
 	Download,
 	Eye,
@@ -74,6 +77,7 @@ import { ApprovalModeMenuItems, ApprovalModeMenuRow } from "./approvals/Approval
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
+import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -102,6 +106,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
+import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -593,6 +598,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		[viewId],
 	);
 
+	const switchToImportedProfile = useCallback(
+		async (profileId: string) => {
+			const browser = window.ao?.browser;
+			if (!viewId || !browser) return false;
+			try {
+				await browser.selectProfile({ viewId, profileId, confirmed: false });
+				return (await browser.getProfile(viewId)).profileId === profileId;
+			} catch {
+				return false;
+			}
+		},
+		[viewId],
+	);
+
 	// The main process decides whether a switch needs confirming (the page has
 	// navigated) and reports failures; both are shown here, inside the app,
 	// rather than as native dialogs detached from the window.
@@ -717,6 +736,22 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canUseDevTools = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url || devtoolsState.open);
 	const canTakeScreenshot = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
+		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
+		: null;
+	const [signinsOpen, setSigninsOpen] = useState(false);
+	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	const clearSignins = useCallback(async () => {
+		if (!signinsTarget) return;
+		const project = session?.workspaceName;
+		try {
+			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			const done = t("browser.signins.cleared", { project });
+			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
+		} catch (reason) {
+			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+		}
+	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);
@@ -1009,6 +1044,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const runtimeState = useBrowserRuntimeState();
 	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
 	// not a disconnect yet; alarming then would flash the alert on every relink.
+	const sessionHostId = session?.hostId;
+	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
+	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -1370,6 +1408,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			>
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{lentTo ? (
+								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+									{t("browser.lentTo", { name: lentTo })}
+								</span>
+							) : null}
 							{runtimeDisconnected ? (
 								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
 									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
@@ -1743,6 +1786,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Download aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
+								{signinsTarget ? (
+									<>
+										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
+											<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
+											<span className="flex-1">{t("browser.signins.menuSend")}</span>
+										</DropdownMenuItem>
+										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+											<CircleMinus aria-hidden="true" className="size-icon-md shrink-0" />
+											<span className="flex-1">{t("browser.signins.menuClear")}</span>
+										</DropdownMenuItem>
+									</>
+								) : null}
 								{closedTabs.length > 0 ? (
 									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
 										<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
@@ -1753,6 +1808,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
+				{signinsTarget ? (
+					<CloudSigninsDialog
+						onOpenChange={setSigninsOpen}
+						onSent={(sites, failed) => {
+							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
+							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
+						}}
+						open={signinsOpen}
+						orgId={signinsTarget.orgId}
+						projectId={signinsTarget.projectId}
+					/>
+				) : null}
 				</div>
 			</div>
 			<BrowserSiteBlockRow siteBlock={navState.siteBlock} viewId={viewId} />
@@ -1869,11 +1936,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					{navState.url === "" ? (
-						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-							<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
-						</div>
-					) : null}
+					<BrowserImportStart
+						blank={navState.url === ""}
+						fallback={
+							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+								<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+							</div>
+						}
+						onUseProfile={switchToImportedProfile}
+						profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
+					/>
 					{navState.error ? (
 						<p
 							className={cn(

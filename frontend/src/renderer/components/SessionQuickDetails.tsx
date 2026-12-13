@@ -5,8 +5,10 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	ChevronsUpDown,
 	CircleCheck,
 	CircleX,
+	Cloud,
 	FileDiff,
 	Frame,
 	GitBranch,
@@ -14,6 +16,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 	List,
 	MoreHorizontal,
 	Package,
@@ -28,12 +31,14 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prChecksBreakdownLabel, prAwaitingChecks, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
+import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
+import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -45,19 +50,25 @@ import {
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
+	type PullRequestFacts,
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
+import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
-import { MenuKitContext, dropdownMenuKit } from "./menu-model";
+import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
@@ -248,6 +259,30 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		void aoBridge.app.openExternal(browserUrl).catch(() => undefined);
 	};
 
+	// A PR row's right-click menu, words only, built from what the row already
+	// read so it opens on its final rows. Open goes where a click does; a Cloud
+	// session's click already opens the provider, so its menu leaves Open out.
+	const prLinkEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
+		const browserUrl = summary?.htmlUrl || url;
+		const entries: MenuEntry[] = [];
+		if (!session.cloud) entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
+		entries.push({
+			kind: "item",
+			id: "pr-open-provider",
+			label: summary?.provider === "gitlab" ? t("inspector.review.openOnGitLab") : t("pr.merge.openOnGitHub"),
+			onSelect: () => void aoBridge.app.openExternal(browserUrl).catch(() => undefined),
+			accelerator: "g",
+		});
+		return entries;
+	};
+	const prCopyEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
+		const browserUrl = summary?.htmlUrl || url;
+		const branchName = summary?.sourceBranch?.trim();
+		const entries: MenuEntry[] = [{ kind: "item", id: "pr-copy-link", label: t("pr.comments.copyLink"), onSelect: () => copyToClipboard(browserUrl), accelerator: "c" }];
+		if (branchName) entries.push({ kind: "item", id: "pr-copy-branch", label: t("command.copyBranch"), onSelect: () => copyToClipboard(branchName), accelerator: "b" });
+		return entries;
+	};
+
 	return (
 		<div
 			className="flex min-w-0 flex-col select-none"
@@ -302,7 +337,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
 				<button
-					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-changes-row"
 					onClick={() => jumpTo("files")}
@@ -337,7 +372,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Design: the frames on the session's canvas */}
 			{canvasAvailable && designFrames > 0 ? (
 				<button
-					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-design-row"
 					onClick={() => jumpTo("canvas")}
@@ -352,6 +387,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</span>
 				</button>
 			) : null}
+
+			{/* Where it runs, and the move to the other place */}
+			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -376,21 +414,24 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									// The empty ring the count's ring fills from, so the row does not jump when the first check arrives.
 									? <span className="inline-flex items-center gap-1" data-checks-state="starting"><span aria-hidden="true" className="inline-flex size-3 shrink-0"><QuickChecksRing fraction={0} /></span>{status.label}</span>
 									: status.label;
-							return (
-								<QuickRow
-									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
-									key={pr.url || pr.number}
-									label={title || number}
-									labelDetail={title ? number : undefined}
-									meta={checksMeta}
-									metaClassName={status.className}
-									metaEnd={reviewers.length > 0 ? <QuickReviewers reviewers={reviewers} /> : undefined}
-									stacked
-									title={fullTitle ? `${fullTitle} ${number}` : undefined}
-									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
-									testId="quick-details-pr-row"
-								/>
-							);
+							const row: QuickRowProps = {
+								icon: <PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />,
+								label: title || number,
+								labelDetail: title ? number : undefined,
+								meta: checksMeta,
+								metaClassName: status.className,
+								metaEnd: reviewers.length > 0 ? <QuickReviewers reviewers={reviewers} /> : undefined,
+								stacked: true,
+								title: fullTitle ? `${fullTitle} ${number}` : undefined,
+								onClick: (event) => openPR(pr.url, event, summary?.htmlUrl || pr.url),
+								testId: "quick-details-pr-row",
+							};
+							const links = prLinkEntries(pr.url, summary);
+							const copies = prCopyEntries(pr.url, summary);
+							// A Cloud PR merges through the control plane, from its card on the provider.
+							return summary && !session.cloud
+								? <QuickPRRow copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
+								: <QuickRow {...row} key={pr.url || pr.number} menuEntries={[...links, { kind: "separator", id: "pr-copy-sep" }, ...copies]} />;
 						})}
 						{limitedPrs.hiddenCount > 0 ? (
 							<QuickOverflowToggle
@@ -485,6 +526,80 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</div>
 	);
 });
+
+/**
+ * Where the session runs, This computer or Cloud, as a menu of the two places
+ * with the current one checked. With the modular sidebar on, this is the
+ * move's only home (the top bar drops its Continue in cloud and Continue on
+ * this computer buttons). Picking the other place opens the move dialog, which
+ * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
+ * there: the menu itself never opens the browser. Shown only while that move
+ * is offered. On a project where nobody has tried Cloud yet on this device, a
+ * local session's icon wears a blue notification dot on its corner until the
+ * menu or a move is opened.
+ */
+function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const toCloud = useContinueInCloud(session);
+	const toHere = useContinueHere(session);
+	const openMoveSession = useUiStore((state) => state.openMoveSession);
+	const cloudTried = useCloudTried(session.workspaceId);
+	// Only with the modular sidebar on: off, the top bar's Continue buttons are the move's one home.
+	const modularSidebar = useModularSidebarEnabled();
+	const available = session.cloud ? toHere.available : toCloud.available;
+	if (!available || !modularSidebar) return null;
+	const place = session.cloud ? "cloud" : "local";
+	const Icon = session.cloud ? Cloud : Laptop;
+	const invite = !session.cloud && !cloudTried;
+	return (
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) markCloudTried(session.workspaceId);
+			}}
+		>
+			<DropdownMenuTrigger asChild>
+				<button
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					data-quick-details-row=""
+					data-testid="quick-details-move-row"
+					type="button"
+				>
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
+						<span className="relative inline-flex shrink-0">
+							<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
+							{invite ? (
+								<span
+									aria-hidden="true"
+									className="pointer-events-none absolute -right-1 -top-1 size-2 rounded-full bg-status-working ring-2 ring-(--quick-details-fill)"
+									data-cloud-invite-badge=""
+								/>
+							) : null}
+						</span>
+						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+					</span>
+					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="min-w-48">
+				<DropdownMenuRadioGroup
+					value={place}
+					onValueChange={(value) => {
+						if (value !== place) openMoveSession(session);
+					}}
+				>
+					<DropdownMenuRadioItem data-testid="quick-details-move-local" value="local">
+						<Laptop aria-hidden="true" />
+						{t("shell.orchestratorPreview.thisComputer")}
+					</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem data-testid="quick-details-move-cloud" value="cloud">
+						<Cloud aria-hidden="true" />
+						{t("shell.cloudProjectBadge")}
+					</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
 
 function QuickArtifactPreviewTile({
 	artifact,
@@ -733,21 +848,96 @@ function QuickChecksRing({ fraction }: { fraction: number }) {
 	);
 }
 
-function QuickRow({
-	icon,
-	label,
-	labelDetail,
-	count,
-	meta,
-	metaClassName,
-	badge,
-	muted = false,
-	onClick,
-	testId,
-	title,
-	stacked = false,
-	metaEnd,
-}: {
+/**
+ * A PR row whose menu also acts on the PR, with one row for its next step:
+ * Merge when it is ready (on a base with a merge queue that joins the queue),
+ * Bypass and merge when it is blocked and GitHub lets this account bypass the
+ * branch's rules (after a confirmation), else a greyed Merge; Ready for review
+ * on a draft, Reopen when closed.
+ * Close sits at the end and confirms too. A queued PR is on its way and a
+ * stacked layer merges with its stack from the PR tab, so neither shows Merge.
+ */
+function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
+	copies: MenuEntry[];
+	facts: PullRequestFacts;
+	hostId?: string;
+	links: MenuEntry[];
+	pr: SessionPRSummary;
+	row: QuickRowProps;
+	sessionId: string;
+}) {
+	const { t } = useTranslation();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [confirm, setConfirm] = useState<"admin" | "close" | null>(null);
+	const closeConfirm = () => setConfirm(null);
+	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
+	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
+	const busy = merge.isPending || change.isPending;
+	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
+	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
+	// Read only for a PR the row could merge.
+	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
+	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
+	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
+	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
+	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
+	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
+	const actions: MenuEntry[] = [];
+	// Each merge reads the method last picked for the repository in the PR tab
+	// (squash until one is) when it runs, so a pick made while this row stayed
+	// mounted still counts.
+	if (mergeable) {
+		if (canMerge) {
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr) }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
+		} else if (canBypass) {
+			// Only for an account GitHub lets bypass the rules, and with no
+			// letter: bypassing them is never one key away.
+			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm("admin"); } });
+		} else {
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[blockReason ?? "provider"]) });
+		}
+	}
+	if (pr.state === "draft") actions.push({ kind: "item", id: "pr-ready", label: t("pr.state.action.ready"), accelerator: "r", disabled: busy, onSelect: stateChange("ready") });
+	if (pr.state === "closed") actions.push({ kind: "item", id: "pr-reopen", label: t("pr.state.action.reopen"), accelerator: "r", disabled: busy, onSelect: stateChange("reopen") });
+	const entries: MenuEntry[] = [...links, { kind: "separator", id: "pr-actions-sep" }, ...actions, { kind: "separator", id: "pr-copy-sep" }, ...copies];
+	// Closing asks first, as it does in the PR tab; like removing a project, it takes no letter.
+	if (pr.state === "open" || pr.state === "draft") {
+		entries.push(
+			{ kind: "separator", id: "pr-close-sep" },
+			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm("close"); } },
+		);
+	}
+	return (
+		<>
+			<QuickRow {...row} menuEntries={entries} />
+			<ConfirmDialog
+				busy={merge.isPending}
+				confirmLabel={t("pr.merge.adminConfirm")}
+				description={t("pr.merge.adminConfirmDescription", { number: pr.number })}
+				destructive
+				error={confirm === "admin" && merge.error instanceof Error ? merge.error.message : null}
+				initialFocus="cancel"
+				onConfirm={() => merge.mutate({ method: prMergeMethod(pr), admin: true })}
+				onOpenChange={(next) => { if (!next) { setConfirm(null); merge.reset(); } }}
+				open={confirm === "admin"}
+				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
+			/>
+			<ConfirmDialog
+				busy={change.isPending}
+				confirmLabel={t("pr.actions.close")}
+				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
+				destructive
+				error={confirm === "close" && change.error instanceof Error ? change.error.message : null}
+				onConfirm={() => change.mutate("close")}
+				onOpenChange={(next) => { if (!next) { setConfirm(null); change.reset(); } }}
+				open={confirm === "close"}
+				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
+			/>
+		</>
+	);
+}
+
+type QuickRowProps = {
 	icon: ReactNode;
 	label: string;
 	/** Quieter text after the label, such as a PR's number after its title. */
@@ -763,12 +953,36 @@ function QuickRow({
 	muted?: boolean;
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
-}) {
+	/** Rows of a right-click menu on the row; none, no menu. */
+	menuEntries?: MenuEntry[];
+};
+
+function QuickRow({
+	icon,
+	label,
+	labelDetail,
+	count,
+	meta,
+	metaClassName,
+	badge,
+	muted = false,
+	onClick,
+	testId,
+	title,
+	stacked = false,
+	metaEnd,
+	menuEntries,
+}: QuickRowProps) {
 	const marquee = useTitleMarquee();
-	return (
+	// The rows the menu opened with. Nothing that lands while it is open (the
+	// answer to whether this account may bypass the rules, a refreshed PR)
+	// changes it; the next open reads the new rows.
+	const [openEntries, setOpenEntries] = useState<MenuEntry[] | null>(null);
+	const row = (
 		<button
 			className={cn(
-				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				// The row stays lit while its right-click menu is open.
+				"group flex w-full min-w-0 justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				"items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground hover:text-foreground",
 			)}
@@ -809,6 +1023,15 @@ function QuickRow({
 				) : null}
 			</span>}
 		</button>
+	);
+	if (!menuEntries?.length) return row;
+	return (
+		<ContextMenu onOpenChange={(open) => setOpenEntries(open ? menuEntries : null)}>
+			<ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+			<ContextMenuContent className="min-w-40">
+				<MenuEntries entries={openEntries ?? menuEntries} />
+			</ContextMenuContent>
+		</ContextMenu>
 	);
 }
 

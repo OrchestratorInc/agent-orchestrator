@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -441,4 +442,9 @@ func TestUninstallHooksRemovesAOHooksLeavesUserHooks(t *testing.T) {
 	if installed {
 		t.Fatal("AreHooksInstalled=true after uninstall, want false")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{}).PrepareImportedSession(context.Background(), ports.ImportedSessionRelocation{NativeSessionID: "33333333-3333-4333-8333-333333333333"})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/droid")
 }

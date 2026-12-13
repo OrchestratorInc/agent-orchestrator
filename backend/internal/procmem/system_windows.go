@@ -3,9 +3,10 @@
 package procmem
 
 import (
-	"fmt"
 	"runtime"
 	"unsafe"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )
@@ -54,7 +55,7 @@ func ReadSystem() (System, error) {
 	mem.length = uint32(unsafe.Sizeof(mem))
 	ret, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&mem)))
 	if ret == 0 {
-		return System{}, fmt.Errorf("procmem: GlobalMemoryStatusEx failed")
+		return System{}, errors.Errorf("procmem: GlobalMemoryStatusEx failed")
 	}
 	sys.TotalBytes = mem.totalPhys
 	sys.AvailableBytes = mem.availPhys

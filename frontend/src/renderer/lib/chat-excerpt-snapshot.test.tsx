@@ -352,6 +352,9 @@ describe("captured chat excerpts", () => {
 			expect(() => fitExcerptContext(refs, question + "x", limit, files)).toThrow("chat.draft.excerptMessageLimit");
 		}
 	});
+	it("has no annotation count cap", () => {
+		expect(excerptSizeError(Array.from({ length: 40 }, (_, index) => ({ text: `quote ${index}` })))).toBeUndefined();
+	});
 	it("enforces UTF-8 limits, drops only optional context, and upgrades legacy quotes", () => {
 		expect(excerptSizeError([{ text: "é".repeat(13000) }])).toBe("chat.draft.excerptTextLimit");
 		const ref = upgradeExcerpt({ id: "r", conversationId: "c", messageId: "m", revision: 1, role: "user", text: "quote" });

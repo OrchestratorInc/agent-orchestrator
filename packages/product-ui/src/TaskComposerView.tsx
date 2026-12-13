@@ -193,7 +193,7 @@ const TaskPrompt = memo(function TaskPrompt({
 			<textarea
 				ref={textareaRef}
 				id={id}
-				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:cursor-not-allowed disabled:opacity-50"
+				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:opacity-50"
 				disabled={disabled}
 				placeholder={placeholder}
 				value={value}

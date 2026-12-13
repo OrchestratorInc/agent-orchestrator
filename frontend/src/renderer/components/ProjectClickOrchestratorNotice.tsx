@@ -577,7 +577,7 @@ export function ProjectClickOrchestratorNotice() {
 	return (
 		<Dialog open={open}>
 			<DialogContent
-				className={cn(settingsDialogContentClass, "bg-popover")}
+				className={settingsDialogContentClass}
 				data-dialog-layout="confirm"
 				data-dialog-size="wide"
 				showCloseButton={false}

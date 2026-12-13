@@ -26,6 +26,7 @@ import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
+import { isSubagentSpawn } from "./subagent-team";
 
 export interface WorkerUpdate {
 	key: string;
@@ -807,7 +808,7 @@ function completedActionTarget(item: ConversationItem, action: string): string |
  * the session exists, well before the provider reports `ao spawn` finished.
  */
 export function spawnedBy(item: ConversationItem): string | undefined {
-	return completedActionTarget(item, "session.spawned");
+	return isSubagentSpawn(item) ? undefined : completedActionTarget(item, "session.spawned");
 }
 
 /** A worker a recorded spawn started, with the name, harness and link the record carries. */
@@ -885,6 +886,22 @@ export function useEndedSpawns(items: readonly ConversationItem[] | undefined): 
 		}
 		if (ended.size === 0) return previous.current = NO_ENDED_SPAWNS;
 		return previous.current = sameSet(previous.current, ended) ? previous.current : ended;
+	}, [items, workspaces]);
+}
+
+export function useWorkingSpawns(items: readonly ConversationItem[] | undefined): ReadonlySet<string> {
+	const workspaces = useChatLinkWorkspaces();
+	const previous = useRef(NO_ENDED_SPAWNS);
+	return useMemo(() => {
+		const spawned = new Set(items?.flatMap((item) => spawnedBy(item) ?? []));
+		const working = new Set<string>();
+		if (spawned.size > 0) {
+			for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
+				if (spawned.has(session.id) && !cannotAnswer(session) && (session.activity?.state === "active" || session.activity?.state === "blocked")) working.add(session.id);
+			}
+		}
+		if (working.size === 0) return previous.current = NO_ENDED_SPAWNS;
+		return previous.current = sameSet(previous.current, working) ? previous.current : working;
 	}, [items, workspaces]);
 }
 

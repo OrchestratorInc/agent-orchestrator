@@ -6,6 +6,7 @@ import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-cli
 import { aoBridge } from "../../lib/bridge";
 import {
 	clampRenderHeight,
+	handleRenderClipboardWrite,
 	measuredRenderHeight,
 	readRenderContentHeight,
 	readRenderImageRequest,
@@ -134,7 +135,9 @@ function RenderDocument({
 				return;
 			}
 			// Only while the reader is using this frame: a page can post on load.
-			if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
+			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false;
+			if (handleRenderClipboardWrite(event.data, frame, active && document.hasFocus(), (text) => aoBridge.clipboard.writeText(text))) return;
+			if (!active) return;
 			const url = readRenderLinkRequest(event.data);
 			if (url) window.open(url, "_blank", "noopener,noreferrer");
 			const image = readRenderImageRequest(event.data);
@@ -148,6 +151,7 @@ function RenderDocument({
 			ref={frameRef}
 			src={src}
 			title={page.title}
+			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
 			loading="lazy"
 			onLoad={postTheme}
@@ -367,9 +371,9 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
 					aria-describedby={undefined}
-					// A reading column wide and as tall as the page, up to the window;
-					// borderless, like the inline frame.
-					className="z-overlay w-[min(64rem,calc(100vw-4rem))] max-w-none gap-2 border-0 p-2 outline-none"
+					// A reading column wide and as tall as the page, up to the window, in the
+					// standard dialog frame.
+					className="w-[min(64rem,calc(100vw-4rem))] max-w-none gap-2 p-2"
 					// Focus the dialog, not its first action: a focused action opens its tooltip.
 					onOpenAutoFocus={(event) => {
 						event.preventDefault();

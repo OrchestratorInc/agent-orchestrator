@@ -1,11 +1,11 @@
 package persistenthost
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Packaged hosts avoid initializing the daemon's CLI, database, and services.
@@ -20,10 +20,10 @@ func hostExecutable(exe string, args []string) (string, []string, error) {
 		return exe, args, nil
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("read chat host executable: %w", err)
+		return "", nil, errors.Errorf("read chat host executable: %w", err)
 	}
 	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
-		return "", nil, fmt.Errorf("chat host is not executable: %s", helper)
+		return "", nil, errors.Errorf("chat host is not executable: %s", helper)
 	}
 	return helper, args[1:], nil
 }

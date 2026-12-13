@@ -6,7 +6,7 @@ import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim
 import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { isExpectedTimeout, markApiError, withApiErrorOwnership } from "./reported-errors";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -175,6 +175,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/prs/{id}/state",
 	"/api/v1/prs/{id}/comments",
 	"/api/v1/prs/{id}/attachment-access",
+	"/api/v1/prs/{id}/merge-access",
 	"/api/v1/sessions",
 	"/api/v1/sessions/background-tasks",
 	"/api/v1/sessions/{sessionId}/background-tasks",
@@ -468,8 +469,9 @@ async function runtimeFetch(input: Request): Promise<Response> {
 		response = await send();
 	} catch (error) {
 		markApiError(error);
-		// Caller-initiated aborts (unmounted components cancelling queries) are not failures.
-		if (!(error instanceof DOMException && error.name === "AbortError")) {
+		// Caller-initiated aborts (unmounted components cancelling queries) are not
+		// failures, nor is a deadline the caller set and shows (Try again).
+		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) {
 			reportApiError(operation, "network_error");
 		}
 		throw error;
