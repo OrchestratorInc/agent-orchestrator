@@ -52,10 +52,11 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 	const slider = createEffortSliderSwitch();
 	const choose = vi.fn();
 	const browse = vi.fn();
-	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[] }) => (
+	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean }) => (
 		<ModelWheelHost
 			slider={slider}
 			busy={false}
+			settingsLocked={props.settingsLocked}
 			agents={props.agents ?? agents}
 			chosenAgent={props.chosenAgent ?? "claude-code"}
 			chosenModel={props.chosenModel ?? "opus"}
@@ -79,7 +80,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
 		pick: (index: number) => act(() => wheel("model-wheel-models").props.onPick(index)),
-		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[] }) => act(() => renderer!.update(element(props))),
+		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean }) => act(() => renderer!.update(element(props))),
 		openSearch: () => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === "model-wheel-search")[0].props.onPress()),
 		search: () => renderer!.root.findAll((node) => hostType(node) === "ModelSearchSheet")[0],
 	};
@@ -243,6 +244,19 @@ describe("model wheel", () => {
 		pickAgent("codex");
 		rerender({ agents: [agents[0]] });
 		act(() => slider.setOpen(false));
+		expect(choose).not.toHaveBeenCalled();
+	});
+
+	it("puts the wheels and the search away when settings become read-only, choosing nothing", () => {
+		const { slider, choose, pickAgent, rerender, openSearch, search } = render();
+		pickAgent("codex");
+		rerender({ settingsLocked: true });
+		expect(slider.isOpen()).toBe(false);
+		rerender({});
+		openSearch();
+		rerender({ settingsLocked: true });
+		expect(search().props.visible).toBe(false);
+		act(() => search().props.onPick("codex", "gpt-old"));
 		expect(choose).not.toHaveBeenCalled();
 	});
 

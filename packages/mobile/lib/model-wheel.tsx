@@ -88,14 +88,16 @@ function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runni
  * resets the effort and Fast mode, for each model rolled past on the way, and
  * recorded an agent switch for every agent looked at.
  */
-export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean }) {
+export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean; settingsLocked?: boolean }) {
 	const moved = useRef<WheelPosition | undefined>(undefined);
 	const latest = useRef(wheel);
 	latest.current = wheel;
+	const locked = useRef(settingsLocked);
+	locked.current = settingsLocked;
 	const commit = useCallback(() => {
 		const at = moved.current;
 		moved.current = undefined;
-		if (at && choosable(at, latest.current)) latest.current.choose(at.agent, at.model);
+		if (at && !locked.current && choosable(at, latest.current)) latest.current.choose(at.agent, at.model);
 	}, []);
 	const { agents, agentsLocked, chosenAgent, runningAgent } = wheel;
 	useEffect(() => {
@@ -149,6 +151,12 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 		field.current = null;
 		leaveSearch(() => latest.current.onBrowse?.(agentId));
 	}, [leaveSearch]);
+	useEffect(() => {
+		if (!settingsLocked) return;
+		moved.current = undefined;
+		slider.setOpen(false);
+	}, [settingsLocked, slider]);
+	useEffect(() => { if (settingsLocked && searching) closeSearch(); }, [settingsLocked, searching, closeSearch]);
 	const warm = useWarmAfterIdle();
 	if (!wheel.agents.length) return null;
 	return (
@@ -168,7 +176,7 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 				chosenModel={wheel.chosenModel}
 				runningAgent={wheel.runningAgent}
 				agentsLocked={wheel.agentsLocked}
-				onPick={(agent, model) => { latest.current.choose(agent, model); closeSearch(); }}
+				onPick={(agent, model) => { if (!locked.current) latest.current.choose(agent, model); closeSearch(); }}
 				onBrowse={wheel.onBrowse ? browse : undefined}
 				onClose={closeSearch}
 				onDismissed={searchGone}

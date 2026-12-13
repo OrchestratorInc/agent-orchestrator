@@ -1350,6 +1350,7 @@ function Composer({
 				{modelPickerOn ? <ModelWheelHost
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
+					settingsLocked={settingsLocked}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}
 					chosenModel={modelWheel.chosenModel}
