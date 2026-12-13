@@ -26,7 +26,6 @@ describe("model search", () => {
 
 	it("matches any case, by name or id, every word typed", () => {
 		expect(keys("SONNET")).toEqual([["claude-code", ["sonnet"]]]);
-		// The default row by the id of the model it stands for.
 		expect(keys("claude-opus-4-7")).toEqual([["claude-code", ["opus"]]]);
 		expect(keys("gpt mini")).toEqual([["codex", ["gpt-5.5-mini"]]]);
 		// The agent's name finds its models.

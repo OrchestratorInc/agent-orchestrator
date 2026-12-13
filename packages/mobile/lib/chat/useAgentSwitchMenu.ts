@@ -13,7 +13,6 @@ export type AgentSwitchMenu = {
 	agents: AgentSwitchTarget[];
 	/** Each agent's models as the new task's menu lists them. */
 	models: Readonly<Record<string, SpawnAgentModels>>;
-	/** Each agent's whole catalog, so listed, for the model wheel and its search. */
 	allModels?: Readonly<Record<string, SpawnAgentModels>>;
 	/** Each agent's models with a Fast mode, so a switch to one can start in it. */
 	fast?: Readonly<Record<string, AgentFastModels>>;

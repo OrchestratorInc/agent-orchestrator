@@ -22,7 +22,6 @@ export function agentName(id: string | undefined, label?: string): string {
 	return AGENT_NAMES[id] ?? id.split(/[-_]/).map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part)).join(" ");
 }
 
-/** An agent's models for the wheel and search: its whole catalog where read, else the menu's share. */
 function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string) {
 	return otherAgents?.allModels?.[agentId] ?? otherAgents?.models[agentId];
 }
@@ -39,11 +38,9 @@ export type WheelAgent = {
 	id: string;
 	label: string;
 	models: WheelItem[];
-	/** The catalog's size, where it holds models the wheel cannot list: the search offers the whole catalog. */
 	catalogTotal?: number;
 };
 
-/** While the agent works (`locked`), only the agent in force and the running one can be picked. */
 export function agentHeld(agentId: string, locked: boolean, chosenAgent: string, runningAgent?: string): boolean {
 	return locked && agentId !== chosenAgent && agentId !== runningAgent;
 }

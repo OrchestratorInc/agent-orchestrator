@@ -62,7 +62,6 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	runningAgent?: string;
 	agentsLocked: boolean;
 	onPick: (agentId: string, modelKey: string) => void;
-	/** Opens an agent's whole catalog (`WheelAgent.catalogTotal`): a row for each such agent after the matches. */
 	onBrowse?: (agentId: string) => void;
 	onClose: () => void;
 	/** The page has finished leaving (iOS); the composer can take the keys back. */
