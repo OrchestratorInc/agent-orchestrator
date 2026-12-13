@@ -8,14 +8,14 @@ import (
 	"testing"
 )
 
-func getSessionList(t *testing.T, srv *httptest.Server, ifNoneMatch string) (*http.Response, string) {
+func getSessionList(t *testing.T, srv *httptest.Server, ifNoneMatch ...string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ifNoneMatch != "" {
-		req.Header.Set("If-None-Match", ifNoneMatch)
+	for _, value := range ifNoneMatch {
+		req.Header.Add("If-None-Match", value)
 	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {
@@ -33,7 +33,7 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
 
-	first, body := getSessionList(t, srv, "")
+	first, body := getSessionList(t, srv)
 	etag := first.Header.Get("ETag")
 	if first.StatusCode != http.StatusOK || !strings.Contains(body, `"ao-1"`) {
 		t.Fatalf("first read = %d %q, want 200 with the list", first.StatusCode, body)
@@ -79,17 +79,7 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 			t.Fatalf("If-None-Match %s = %d, want %d", sent, resp.StatusCode, want)
 		}
 	}
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Add("If-None-Match", `"other"`)
-	req.Header.Add("If-None-Match", etag)
-	resp, err := srv.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
+	resp, _ := getSessionList(t, srv, `"other"`, etag)
 	if resp.StatusCode != http.StatusNotModified {
 		t.Fatalf("the tag on a second If-None-Match line = %d, want 304", resp.StatusCode)
 	}
@@ -98,7 +88,7 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 func TestSessionsListSendsTheNewListWhenItChanged(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
-	first, _ := getSessionList(t, srv, "")
+	first, _ := getSessionList(t, srv)
 	etag := first.Header.Get("ETag")
 
 	s := svc.sessions["ao-1"]
@@ -111,6 +101,12 @@ func TestSessionsListSendsTheNewListWhenItChanged(t *testing.T) {
 	}
 	if next := changed.Header.Get("ETag"); next == "" || next == etag {
 		t.Fatalf("ETag after a change = %q, want a new tag (was %q)", next, etag)
+	}
+	for _, values := range [][]string{{etag, "*"}, {"*", etag}} {
+		resp, got := getSessionList(t, srv, values...)
+		if resp.StatusCode != http.StatusOK || got != body {
+			t.Errorf("If-None-Match %q returned %d, want 200 with the changed list", values, resp.StatusCode)
+		}
 	}
 }
 

@@ -50,7 +50,10 @@ func etagMatches(values []string, etag string) bool {
 			return false
 		}
 		for _, tag := range tags {
-			if tag == "*" || tag == etag {
+			if tag == "*" {
+				return len(values) == 1
+			}
+			if tag == etag {
 				matched = true
 			}
 		}
