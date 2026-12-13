@@ -351,6 +351,37 @@ describe("CloudWorkspaceExplorer", () => {
 		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
 	});
 
+	it("keeps an earlier session's failed Files wake off the session shown now", async () => {
+		let refuse: (error: unknown) => void = () => {};
+		resumeSession.mockReset().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = (id: string): WorkspaceSession => ({ ...session, id, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });
+		const explorer = (id: string) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={paused(id)} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer("session-a"));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledWith("org-1", "session-a"));
+		view.rerender(explorer("session-b"));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledWith("org-1", "session-b"));
+		await act(async () => { refuse(new Error("Session A could not wake")); await Promise.resolve(); });
+		expect(screen.queryByText("Session A could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+
+		resumeSession.mockReset().mockRejectedValue(new Error("Session C could not wake"));
+		view.rerender(explorer("session-c"));
+		expect(await screen.findByText("Session C could not wake")).toBeInTheDocument();
+		getWorkspaceReview.mockReset().mockReturnValue(new Promise(() => {}));
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, id: "session-d" }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Session C could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+	});
+
 	it("shows a refused Files wake with a Retry that resumes again", async () => {
 		resumeSession.mockReset().mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue({});
 		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });

@@ -66,7 +66,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const workerGone = !workerConnected &&
 		(session.isTerminated === true || startupProblem?.phase === "failed" || startupProblem?.phase === "unavailable");
 	const queryClient = useQueryClient();
-	const [restartError, setRestartError] = useState<string>();
+	const [restartFailure, setRestartFailure] = useState<{ sessionId: string; message: string }>();
+	const restartError = restartFailure?.sessionId === session.id ? restartFailure.message : undefined;
 	// One start at a time: Retry waits while this session's resume or retry is in flight.
 	const restarting = useCloudSessionStartRequestInFlight(orgId, session.id);
 	// A failed startup is retried, as the session's own failure card does: a
@@ -76,12 +77,13 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const retryStartup = startupProblem?.phase === "failed" && !isWorkspaceFailure(startupProblem);
 	const restart = () => {
 		if (!orgId || restarting) return;
-		setRestartError(undefined);
+		setRestartFailure(undefined);
+		const restartingId = session.id;
 		// A startup retry that fails says so as the failure card does, in the
 		// app's language.
-		void (retryStartup ? retryCloudSessionStartup(client, orgId, session.id) : resumeCloudSession(client, orgId, session.id))
+		void (retryStartup ? retryCloudSessionStartup(client, orgId, restartingId) : resumeCloudSession(client, orgId, restartingId))
 			.then(() => refreshCloudSessionLifecycle(queryClient))
-			.catch((error: unknown) => setRestartError(retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error)));
+			.catch((error: unknown) => setRestartFailure({ sessionId: restartingId, message: retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error) }));
 	};
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.cloud.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -143,16 +145,14 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	if (!paused && viewWaitingFor) setViewWaitingFor("");
 	const wakeForFiles = enabled && visible && paused && (!summaryQuery.data || viewWaitingFor === session.id);
 	const wokeForFilesRef = useRef("");
-	const shownSessionRef = useRef(session.id);
-	shownSessionRef.current = session.id;
 	if (!paused && wokeForFilesRef.current === session.id) wokeForFilesRef.current = "";
 	useEffect(() => {
 		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
 		wokeForFilesRef.current = session.id;
-		setRestartError(undefined);
+		setRestartFailure(undefined);
 		const wakingId = session.id;
 		void resumeCloudSession(client, orgId, wakingId).catch((error: unknown) => {
-			if (shownSessionRef.current === wakingId) setRestartError(error instanceof Error ? error.message : String(error));
+			setRestartFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
 		});
 	}, [client, orgId, session.id, wakeForFiles]);
 	const changedFiles = useMemo(() => {
