@@ -54,6 +54,17 @@ describe("Cloud workspace compatibility exports", () => {
 		await waitFor(() => expect(screen.getByText("cloud content")).toBeInTheDocument());
 	});
 
+	it("drops a refused file wake once the session wakes another way", async () => {
+		client.resumeSession.mockReset().mockRejectedValueOnce(new Error("Could not wake")).mockResolvedValue({});
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const view = render(<CloudFileContentPane annotation={annotation} path="README.md" session={paused} />);
+		act(() => contentProps.mock.lastCall?.[0].onNeedsData());
+		expect(await screen.findByText("Could not wake")).toBeInTheDocument();
+		view.rerender(<CloudFileContentPane annotation={annotation} path="README.md" session={{ ...paused, runtimeConnected: true, cloud: { ...paused.cloud!, desiredState: "running", observedState: "running" } }} />);
+		expect(screen.queryByText("Could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("cloud content")).toBeInTheDocument();
+	});
+
 	it("keeps the dirty-state callback stable across parent renders", () => {
 		const onDirtyChange = vi.fn();
 		const { rerender } = render(<CloudFileContentPane annotation={annotation} onDirtyChange={onDirtyChange} path="README.md" session={session} />);

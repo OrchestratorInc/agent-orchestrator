@@ -66,15 +66,17 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	const paused = cloudLifecycleStage(session) === "paused";
 	const wokeRef = useRef("");
 	if (!paused && wokeRef.current === session.id) wokeRef.current = "";
+	const wakeAttemptRef = useRef(0);
 	const [wakeFailure, setWakeFailure] = useState<{ sessionId: string; message: string }>();
-	const wakeError = wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
+	const wakeError = paused && wakeFailure?.sessionId === session.id ? wakeFailure.message : undefined;
 	const wakeForFile = useCallback(() => {
 		if (!orgId || !paused || wokeRef.current === session.id) return;
 		wokeRef.current = session.id;
 		setWakeFailure(undefined);
+		const attempt = ++wakeAttemptRef.current;
 		const wakingId = session.id;
 		void resumeCloudSession(client, orgId, wakingId).catch((error: unknown) => {
-			setWakeFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
+			if (attempt === wakeAttemptRef.current) setWakeFailure({ sessionId: wakingId, message: error instanceof Error ? error.message : String(error) });
 		});
 	}, [client, orgId, paused, session.id]);
 	const retryWake = () => {
