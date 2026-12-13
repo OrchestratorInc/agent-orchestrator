@@ -446,6 +446,27 @@ func TestReconcileLive_ChatReconnectPreservesActivity(t *testing.T) {
 	}
 }
 
+// A live reconnect adopts a provider still running with the launch Claude in
+// Chrome recorded for it; only a new provider process drops that record.
+func TestReconcileLive_ChatKeepsClaudeLaunchOnlyForALiveReconnect(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		launcher := &recordingLauncher{liveReconnect: live}
+		m, st, _ := newChatManager(t, launcher)
+		m.browserCapabilities = browsersvc.NewAuthority()
+		rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1", ProviderConversationID: "thread-1"}}
+		st.sessions[rec.ID] = rec
+		m.claudeInChrome.chats = map[domain.SessionID]claudeChatLaunch{rec.ID: {on: true}}
+		if err := m.reconcileLive(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, kept := m.claudeInChrome.chats[rec.ID]; kept != live {
+			t.Fatalf("live reconnect %v: recorded launch kept = %v, want %v", live, kept, live)
+		}
+	}
+}
+
 func TestReconcileLive_ChatRelaunchesInExistingWorktree(t *testing.T) {
 	launcher := &recordingLauncher{}
 	m, st, rt := newChatManager(t, launcher)

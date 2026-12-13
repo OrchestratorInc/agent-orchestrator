@@ -76,7 +76,7 @@ export function AttachmentLightbox({
 		? (
 			// The player fills its box, so the box is sized to the window.
 			<div className="h-[calc(100svh-10rem)] w-[min(64rem,calc(100vw-8rem))] overflow-hidden rounded-xl bg-black shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)]">
-				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
+				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} preload="auto" src={src} />
 			</div>
 		)
 		: <img crossOrigin={mediaCrossOrigin(src)} src={src} alt={name} onError={onError} className={mediaClass} />;

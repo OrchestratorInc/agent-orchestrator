@@ -52,6 +52,10 @@ type ProjectConfig struct {
 	// OrchestratorRulesFile is a repo-relative Markdown/text file whose contents
 	// are appended to OrchestratorRules for orchestrator sessions.
 	OrchestratorRulesFile string `json:"orchestratorRulesFile,omitempty"`
+	// ReviewerRules are standing instructions for native reviewers; reviewers never fall back to AgentRules.
+	ReviewerRules string `json:"reviewerRules,omitempty"`
+	// ReviewerRulesFile is a repo-relative file appended to ReviewerRules, read from the default branch.
+	ReviewerRulesFile string `json:"reviewerRulesFile,omitempty"`
 
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
@@ -216,6 +220,8 @@ const (
 	// DefaultBranchName is the branch AO selects when it creates a repository.
 	// Automatic resolution never uses it as a guess for existing repositories.
 	DefaultBranchName = "main"
+	// MaxProjectRulesBytes caps reviewer rules, matching the Settings UI limit.
+	MaxProjectRulesBytes = 16 * 1024
 )
 
 // DefaultProjectConfig returns the config a project has when it sets nothing:
@@ -307,6 +313,12 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
 		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+	}
+	if len(c.ReviewerRules) > MaxProjectRulesBytes {
+		return errors.Errorf("reviewerRules exceeds %d bytes", MaxProjectRulesBytes)
+	}
+	if err := validateRepoRelative(c.ReviewerRulesFile); err != nil {
+		return errors.Errorf("reviewerRulesFile %q: %w", c.ReviewerRulesFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
@@ -275,8 +276,28 @@ describe("local video artifact thumbnails", () => {
 	const RAW = "http://127.0.0.1:3001/api/v1/sessions/session-1/preview/files/renders/clip.mp4?source=artifact&raw=true";
 	const local = (path: string, rawUrl: string): ArtifactRow => ({ path, name: path, kind: "file", updatedAt: VERSION, sessionId: "session-1", sessionTitle: "Local output", rawUrl });
 
+	const versioned = (url: string, version = VERSION) => `${url}&v=${encodeURIComponent(version)}`;
+	const state = (container: HTMLElement) => container.querySelector("[data-preview-state]")?.getAttribute("data-preview-state");
+	const placeholderIcon = (container: HTMLElement) => container.querySelector("svg");
+	const load = vi.fn();
+
+	function renderVideo(row: ArtifactRow = local("renders/clip.mp4", RAW), props: { previewLive?: boolean; panelVisible?: boolean } = {}) {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrap = (current: ArtifactRow, currentProps: typeof props) => <QueryClientProvider client={client}><ArtifactThumbnail row={current} {...currentProps} /></QueryClientProvider>;
+		const view = render(wrap(row, props));
+		return { container: view.container, unmount: view.unmount, update: (next: ArtifactRow, nextProps: typeof props = {}) => view.rerender(wrap(next, nextProps)) };
+	}
+
+	function videoIn(container: HTMLElement): HTMLVideoElement {
+		const element = container.querySelector("video");
+		if (!element) throw new Error("no video thumbnail");
+		return element;
+	}
+
 	beforeEach(() => {
 		mocks.fetch.mockReset();
+		load.mockReset();
+		vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(load);
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
@@ -288,7 +309,11 @@ describe("local video artifact thumbnails", () => {
 			disconnect() {}
 		});
 	});
-	afterEach(() => vi.unstubAllGlobals());
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
 
 	it.each(["renders/clip.mp4", "take.webm", "screen.mov"])("streams a poster frame for %s with a metadata-only preload", async (path) => {
 		const { container } = renderThumbnails([local(path, RAW)]);
@@ -298,7 +323,7 @@ describe("local video artifact thumbnails", () => {
 			expect(element).not.toBeNull();
 			return element as HTMLVideoElement;
 		});
-		expect(video).toHaveAttribute("src", RAW);
+		expect(video).toHaveAttribute("src", versioned(RAW));
 		expect(video).toHaveAttribute("preload", "metadata");
 		expect(video).toHaveAttribute("crossorigin", "anonymous");
 		expect(video.muted).toBe(true);
@@ -319,6 +344,105 @@ describe("local video artifact thumbnails", () => {
 		fireEvent.error(video);
 		expect(await screen.findByTitle("No preview available")).toBeInTheDocument();
 		expect(container.querySelector("video")).toBeNull();
+	});
+
+	it.each(["loadeddata", "canplay"])("stays loading behind the file icon until %s", (event) => {
+		const { container } = renderVideo();
+
+		expect(state(container)).toBe("loading");
+		expect(placeholderIcon(container)).not.toBeNull();
+		fireEvent.loadedMetadata(videoIn(container));
+		expect(state(container)).toBe("loading");
+
+		fireEvent(videoIn(container), new Event(event));
+		expect(state(container)).toBe("content");
+		expect(placeholderIcon(container)).toBeNull();
+	});
+
+	it("cache-busts by version and waits for the new version's first frame", () => {
+		const row = local("renders/clip.mp4", RAW);
+		const { container, update } = renderVideo(row);
+		fireEvent.loadedData(videoIn(container));
+		expect(state(container)).toBe("content");
+
+		update({ ...row, updatedAt: "2026-10-29T10:00:00+05:30" });
+		expect(videoIn(container)).toHaveAttribute("src", versioned(RAW, "2026-10-29T10:00:00+05:30"));
+		expect(state(container)).toBe("loading");
+		fireEvent.loadedData(videoIn(container));
+		expect(state(container)).toBe("content");
+	});
+
+	it("starts a query string when the URL has none", () => {
+		const url = "http://127.0.0.1:3001/clip.mp4";
+		const { container } = renderVideo(local("clip.mp4", url));
+		expect(videoIn(container)).toHaveAttribute("src", `${url}?v=${encodeURIComponent(VERSION)}`);
+	});
+
+	it("shows the icon without a video past the live-preview cap, in a state its snapshot can be taken from", () => {
+		const { container } = renderVideo(undefined, { previewLive: false });
+		expect(container.querySelector("video")).toBeNull();
+		expect(screen.getByTitle("No preview available")).toBeInTheDocument();
+		expect(state(container)).toBe("unavailable");
+	});
+
+	it.each([
+		{ reason: "its panel hides", props: { panelVisible: false }, hidden: "loading" },
+		{ reason: "it loses its live preview", props: { previewLive: false }, hidden: "unavailable" },
+	])("releases the video when $reason and loads it again on return", ({ props, hidden }) => {
+		const row = local("renders/clip.mp4", RAW);
+		const { container, update } = renderVideo(row);
+		const first = videoIn(container);
+		fireEvent.loadedData(first);
+
+		update(row, props);
+		expect(container.querySelector("video")).toBeNull();
+		expect(state(container)).toBe(hidden);
+		expect(first).not.toHaveAttribute("src");
+		expect(load.mock.contexts).toEqual([first]);
+
+		update(row);
+		expect(videoIn(container)).toHaveAttribute("src", versioned(RAW));
+		expect(state(container)).toBe("loading");
+	});
+
+	it("releases the video's connection when the card unmounts", () => {
+		const { container, unmount } = renderVideo();
+		const video = videoIn(container);
+		unmount();
+		expect(video).not.toHaveAttribute("src");
+		expect(load.mock.contexts).toEqual([video]);
+	});
+
+	it("loads the video again when a hidden Activity is revealed", () => {
+		const client = new QueryClient();
+		const wrap = (mode: "visible" | "hidden") => <QueryClientProvider client={client}><Activity mode={mode}><ArtifactThumbnail row={local("renders/clip.mp4", RAW)} /></Activity></QueryClientProvider>;
+		const { container, rerender } = render(wrap("visible"));
+		const video = videoIn(container);
+		fireEvent.loadedData(video);
+
+		rerender(wrap("hidden"));
+		expect(video).not.toHaveAttribute("src");
+
+		rerender(wrap("visible"));
+		expect(videoIn(container)).toBe(video);
+		expect(video).toHaveAttribute("src", versioned(RAW));
+		expect(state(container)).toBe("loading");
+		fireEvent.loadedData(video);
+		expect(state(container)).toBe("content");
+	});
+
+	it("reports an error before or after the first frame, and tries again for a new version", () => {
+		const row = local("renders/clip.mp4", RAW);
+		const { container, update } = renderVideo(row);
+		fireEvent.error(videoIn(container));
+		expect(state(container)).toBe("error");
+
+		update({ ...row, updatedAt: "2026-10-29T10:00:00Z" });
+		expect(state(container)).toBe("loading");
+		fireEvent.loadedData(videoIn(container));
+		fireEvent.error(videoIn(container));
+		expect(state(container)).toBe("error");
+		expect(screen.getByTitle("No preview available")).toBeInTheDocument();
 	});
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameLoaded, withFrame } from "./deviceInput";
+import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -47,23 +47,60 @@ describe("device input", () => {
 describe("frame layers", () => {
 	it("puts the first frame in the front layer", () => {
 		const layers = withFrame(emptyFrameLayers, "a");
-		expect(layers).toEqual({ uris: ["a", null], front: 0 });
+		expect(layers).toMatchObject({ uris: ["a", null], front: 0, decoded: [false, false] });
 	});
 
 	it("loads the next frame behind and only brings it forward once loaded", () => {
 		let layers = withFrame(emptyFrameLayers, "a");
 		layers = withFrame(layers, "b");
-		expect(layers).toEqual({ uris: ["a", "b"], front: 0 });
+		expect(layers).toMatchObject({ uris: ["a", "b"], front: 0, decoded: [false, false] });
 		layers = frameLoaded(layers, 1);
 		expect(layers.front).toBe(1);
 		layers = withFrame(layers, "c");
-		expect(layers).toEqual({ uris: ["c", "b"], front: 1 });
+		expect(layers).toMatchObject({ uris: ["c", "b"], front: 1, decoded: [false, true] });
+	});
+
+	// With one frame waiting behind a decode, a decode that fails must free its
+	// layer, or the device picture would freeze on A for good.
+	it("a frame that fails to decode behind lets the newest frame through (A shown, B fails, C and D arrive)", () => {
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "a"), 0, "a");
+		layers = withFrame(layers, "b");
+		layers = withFrame(layers, "c");
+		layers = withFrame(layers, "d");
+		expect(layers.uris[layers.front]).toBe("a");
+		layers = frameFailed(layers, 1, "b");
+		expect(layers.uris[1]).toBe("d");
+		layers = frameLoaded(layers, 1, "d");
+		expect(layers.uris[layers.front]).toBe("d");
+	});
+
+	it("a frame already decoded in the back layer comes forward at once: no new load will come for it", () => {
+		// A loads and shows, B loads and shows, then A arrives again (a still
+		// page, or a stream flipping back): the back Image keeps its source, so
+		// it fires no onLoad, and waiting for one would leave B up for good.
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "a"), 0);
+		layers = frameLoaded(withFrame(layers, "b"), 1);
+		layers = withFrame(layers, "a");
+		expect(layers.uris[layers.front]).toBe("a");
+	});
+
+	it("a frame that is already in front drops an older frame still loading behind it (A shown, B loading, A again)", () => {
+		let layers = withFrame(frameLoaded(withFrame(emptyFrameLayers, "a"), 0), "b");
+		layers = withFrame(layers, "a");
+		// B must not come forward over the newer A when its load finishes.
+		expect(frameLoaded(layers, 1).uris[frameLoaded(layers, 1).front]).toBe("a");
+	});
+
+	it("a frame still loading in the back layer waits for its load", () => {
+		const layers = withFrame(frameLoaded(withFrame(emptyFrameLayers, "a"), 0), "b");
+		expect(withFrame(layers, "b").front).toBe(0);
 	});
 
 	it("ignores a frame that is already showing or loading, and a load of an empty layer", () => {
 		const layers = withFrame(withFrame(emptyFrameLayers, "a"), "b");
-		expect(withFrame(layers, "a")).toBe(layers);
 		expect(withFrame(layers, "b")).toBe(layers);
+		const shown = frameLoaded(withFrame(emptyFrameLayers, "a"), 0);
+		expect(withFrame(shown, "a")).toBe(shown);
 		expect(frameLoaded(withFrame(emptyFrameLayers, "a"), 1).front).toBe(0);
 	});
 });

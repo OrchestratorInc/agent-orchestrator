@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -175,6 +175,27 @@ describe("render activity", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(frame().tagName).toBe("IFRAME");
+		expect(frame().getAttribute("allow")).toBe("clipboard-write *");
+	});
+
+	it("handles guarded ao/clipboard-write requests from a framed render", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ActivityRow activity={renderActivity()} />);
+			const inline = frame();
+			const reply = vi.spyOn(inline.contentWindow!, "postMessage");
+
+			post({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "blocked" } }, inline.contentWindow);
+			expect(writeText).not.toHaveBeenCalled();
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+
+			act(() => inline.focus());
+			post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "copied" } }, inline.contentWindow);
+			await waitFor(() => expect(writeText).toHaveBeenCalledWith("copied"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+		}
 	});
 
 	it("fits the page's reported height, clamped, and ignores other windows", () => {
@@ -775,6 +796,53 @@ describe("InlineMedia", () => {
 
 		await user.click(screen.getByRole("button", { name: /Sidebar fix/i }));
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("requests the photo at once and holds a visible placeholder until it loads", () => {
+		const { container } = render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// Lazy loading left an unsized photo unrequested inside its clipped frame.
+		expect(img).not.toHaveAttribute("loading");
+		const figure = container.querySelector("figure[data-inline-media='image']");
+		expect(figure).toHaveAttribute("aria-busy", "true");
+		expect(container.querySelector("[data-media-loading]")).toBeInTheDocument();
+		// With no recorded size the photo still takes a fixed box, never a 0x0 dot.
+		expect(img).toHaveClass("aspect-video", "w-80");
+
+		fireEvent.load(img);
+		expect(container.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+		expect(figure).not.toHaveAttribute("aria-busy");
+		expect(img).toHaveClass("h-auto", "max-h-96");
+		expect(img).not.toHaveClass("aspect-video");
+	});
+
+	it("reserves a photo's own box from its recorded pixel size before it loads", () => {
+		render(<ActivityRow activity={mediaActivity({ width: 600, height: 640 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// 600x640 narrowed to the 384px height cap: 600 * 384 / 640 = 360.
+		expect(img.style.width).toBe("360px");
+		expect(img.style.aspectRatio).toBe("600 / 640");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m3.png", path: "/api/v1/sessions/proj-1/media/m3.png", title: "Wide", width: 600, height: 180 })} />);
+		const wide = screen.getByRole("img", { name: "Wide" });
+		expect(wide.style.width).toBe("600px");
+		expect(wide.style.aspectRatio).toBe("600 / 180");
+
+		// A very tall, thin photo keeps a fractional width rather than rounding to none.
+		render(<ActivityRow activity={mediaActivity({ id: "m4.png", path: "/api/v1/sessions/proj-1/media/m4.png", title: "Thin", width: 1, height: 1000 })} />);
+		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
+	});
+
+	it("replaces a photo that fails to load with an error and a retry", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		fireEvent.error(screen.getByRole("img", { name: "Sidebar fix" }));
+		expect(screen.getByText(/Could not load the media/i)).toBeInTheDocument();
+		expect(screen.queryByRole("img", { name: "Sidebar fix" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(screen.getByRole("img", { name: "Sidebar fix" })).toBeInTheDocument();
+		expect(screen.queryByText(/Could not load the media/i)).not.toBeInTheDocument();
 	});
 
 	it("renders an inline video without autoplay and supports saving as artifact", async () => {

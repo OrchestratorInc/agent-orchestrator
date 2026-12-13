@@ -2,10 +2,11 @@ import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
 import { Filter } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
@@ -50,15 +51,6 @@ const PERIODS = [
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
-
-function useNow(intervalMs: number): Date {
-	const [now, setNow] = useState(() => new Date());
-	useEffect(() => {
-		const id = window.setInterval(() => setNow(new Date()), intervalMs);
-		return () => window.clearInterval(id);
-	}, [intervalMs]);
-	return now;
-}
 
 export function UsageView() {
 	const { t, i18n } = useTranslation();

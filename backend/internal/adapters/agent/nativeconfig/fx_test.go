@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestFXHomeExpandsInvocationPaths(t *testing.T) {
@@ -44,4 +46,9 @@ func TestFXHomeExpandsInvocationPaths(t *testing.T) {
 			t.Fatalf("accepted a profile root native FX refuses: %q", value)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := FXHome(map[string]string{"FX_HOME": "~"}, t.TempDir())
+	errorstest.RequireOriginStack(t, err, "adapters/agent/nativeconfig")
 }

@@ -284,6 +284,27 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	}
 }
 
+func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
+	user, userSrv := newReceiver(t)
+	bot, botSrv := newReceiver(t)
+	d, h := start(t, &Config{URL: userSrv.URL})
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	d.SetOwners(func(context.Context, string) string { return "key-1" })
+	d.QuestionRepeated(created("n2", domain.NotificationNeedsInput).Record)
+	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
+		t.Fatalf("bot hits = %+v", hits)
+	}
+	h <- created("n3", domain.NotificationNeedsInput)
+	if hits := bot.wait(t, 1); hits[1].body.ID != "n3" {
+		t.Fatalf("bot hits = %+v", hits)
+	}
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.ID != "n3" {
+		t.Fatalf("person hits = %+v", hits)
+	}
+}
+
 func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 	bot, botSrv := newReceiver(t)
 	d, h := start(t, nil)

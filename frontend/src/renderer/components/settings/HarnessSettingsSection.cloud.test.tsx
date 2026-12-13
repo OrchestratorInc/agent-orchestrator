@@ -32,13 +32,28 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
+const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
+// Whether the control-plane client counts as signed in, for hooks that wait for it.
+const cp = vi.hoisted(() => ({ ready: false }));
+// The offering's features, when a test sets them; otherwise the real offering's.
+const offering = vi.hoisted(() => ({ features: undefined as string[] | undefined }));
+vi.mock("../../hooks/useCloudOffering", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../hooks/useCloudOffering")>();
+	return {
+		...actual,
+		useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
+			const result = actual.useCloudOffering(...args);
+			return offering.features ? { ...result, features: offering.features } : result;
+		},
+	};
+});
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
 	return {
 		...actual,
 		useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
-			const cp = actual.useCloudCp(...args);
-			return { ...cp, client: { ...cp.client, deleteGitHubPAT, listUserAgentModels } };
+			const real = actual.useCloudCp(...args);
+			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, listUserAgentModels, listCustomModelConnections } };
 		},
 	};
 });
@@ -240,9 +255,45 @@ describe("Cloud harness tab", () => {
 		deleteGitHubPAT.mockClear();
 		listUserAgentModels.mockReset();
 		listUserAgentModels.mockResolvedValue({ models: [] });
+		listCustomModelConnections.mockReset();
+		listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
+		offering.features = undefined;
+		cp.ready = false;
 		layout.wide = false;
 	});
 	afterEach(() => cleanup());
+
+	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {
+		offering.features = ["custom-model-endpoints", "custom-model-sessions"];
+		cp.ready = true;
+		listCustomModelConnections.mockResolvedValue({ connections: [{
+			id: "c-1", orgId: "org-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", apiBase: "", protocol: "anthropic",
+			authStyle: "auto", hasApiKey: true, defaultModelId: "kimi-k3", listStatus: "unsupported", models: [],
+			manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "unchecked" }],
+			harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
+			createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+		}], harnessDefaults: [] });
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+
+		// No Claude Code login, only its endpoint: the list counts it ready, Codex not.
+		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Ready on your custom endpoint"));
+		expect(document.getElementById("cloud-harness-list-status-codex")).toHaveTextContent("Not connected");
+		const claude = await openHarness("claude-code");
+		expect(within(claude).getByText("Ready on your custom endpoint")).toBeInTheDocument();
+		expect(within(claude).queryByText("Not connected")).toBeNull();
+		// A login stays available, but is optional on the endpoint.
+		expect(within(claude).getByRole("button", { name: "Login" })).toBeInTheDocument();
+	});
+
+	it("keeps a saved base URL not connected while sessions cannot run on it", async () => {
+		offering.features = ["custom-model-endpoints"];
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Not connected"));
+	});
 
 	it("keeps the open page on a harness the search still lists, side by side", async () => {
 		layout.wide = true;
