@@ -1375,6 +1375,14 @@ func TestResolveCodexBinaryLoginShellLookupTimesOut(t *testing.T) {
 		loginShellLookupTimeout = origTimeout
 	})
 
+	found := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(found, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n/bin/echo '"+found+"'\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	start := time.Now()
 	_, err := ResolveCodexBinary(context.Background())
 	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {

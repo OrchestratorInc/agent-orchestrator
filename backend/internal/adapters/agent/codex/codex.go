@@ -565,9 +565,12 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", "command -v codex")
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.WaitDelay = 500 * time.Millisecond
-	out, _ := cmd.Output()
+	out, runErr := cmd.Output()
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if runErr != nil {
+		return "", nil
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	candidate := strings.TrimSpace(lines[len(lines)-1])
