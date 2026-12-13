@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -39,13 +40,14 @@ var (
 )
 
 const (
-	maxExcerptReferences   = 8
 	maxExcerptTextBytes    = 24 * 1024
 	maxExcerptCommentRunes = 4 * 1024
 	// Each excerpt carries its source turn so a short selection keeps its
-	// meaning. Long turns are truncated so eight excerpts cannot flood the
+	// meaning. Long turns are truncated per role so one turn cannot flood the
 	// provider prompt or the durable delivery row.
 	maxExcerptPairedTextBytes = 16 * 1024
+	// Excerpts have no count cap, so the turns copied into one message share this budget.
+	maxExcerptPairedTotalBytes = 256 * 1024
 )
 
 // SessionReader is the session-fact surface the service needs. It reads the
@@ -130,6 +132,9 @@ type Service struct {
 	// updateStops are sessions stopped so an update could replace their
 	// executable; the update starts them again, so their queue is kept.
 	updateStops map[domain.SessionID]bool
+	// launchStops are sessions stopped so a changed launch setting applies;
+	// their background start owns the queue until the provider runs again.
+	launchStops map[domain.SessionID]bool
 	otherWriter func(context.Context, domain.SessionRecord, time.Time) (bool, bool)
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
@@ -1072,6 +1077,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			if prepareErr != nil {
 				return nil, errors.Errorf("prepare chat controller environment: %w", prepareErr)
 			}
+			if target := cfg.Env[aoconfig.EnvComputerUseTarget]; target != "" {
+				launch := make(map[string]string, len(env)+1)
+				maps.Copy(launch, env)
+				launch[aoconfig.EnvComputerUseTarget] = target
+				env = launch
+			}
 			if compactionOff {
 				return withOpenCodeAutoCompactOff(env)
 			}
@@ -1897,63 +1908,33 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 			return nil
 		}
 	}
-	messages, err := controller.store.ConversationMessages(ctx, controller.conversation.ID)
+	transcript, err := loadExcerptTranscript(ctx, controller)
 	if err != nil {
-		return errors.Errorf("read excerpt transcript: %w", err)
+		return err
 	}
+	pairedTurns, pairedBytes := map[string]bool{}, 0
 	for _, excerpt := range msg.Excerpts {
 		text := strings.TrimSpace(excerpt.Text)
-		var source domain.ConversationMessage
-		found := false
-		for _, candidate := range messages {
-			if candidate.ID == excerpt.MessageID {
-				source, found = candidate, true
-				break
-			}
+		source, userText, assistantText, err := transcript.resolve(ctx, excerpt)
+		if err != nil {
+			return err
 		}
-		if !found || source.Revision != excerpt.Revision || source.Streaming || !sourceContainsExcerptSelection(source, text) || (source.Role != domain.MessageRoleUser && source.Role != domain.MessageRoleAssistant) {
-			return errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
+		turnKey := source.TurnID
+		if turnKey == "" {
+			turnKey = "message:" + source.ID
 		}
-		var userText, assistantText string
-		if source.TurnID == "" {
-			// Provider output with no AO turn, such as Claude Code answering a
-			// finished background task. It is settled transcript with no paired
-			// prompt, so the message itself is the only context.
-			if source.Role == domain.MessageRoleUser {
-				userText = source.Text
-			} else {
-				assistantText = source.Text
-			}
-		} else if turn, err := controller.store.TurnByID(ctx, source.TurnID); err != nil || turn.ConversationID != controller.conversation.ID || turn.State != domain.TurnStateCompleted || turn.RolledBackAt != nil {
-			return errors.Errorf("%w: source turn is not complete", ErrExcerptStale)
-		}
-		for _, candidate := range messages {
-			if source.TurnID == "" || candidate.TurnID != source.TurnID || candidate.Streaming {
-				continue
-			}
-			switch candidate.Role {
-			case domain.MessageRoleUser:
-				if userText != "" {
-					userText += "\n\n"
-				}
-				userText += candidate.Text
-			case domain.MessageRoleAssistant:
-				if assistantText != "" {
-					assistantText += "\n\n"
-				}
-				assistantText += candidate.Text
-			}
-		}
-		if source.TurnID != "" && (userText == "" || assistantText == "") {
-			return errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)
+		if size := len(userText) + len(assistantText); pairedTurns[turnKey] || pairedBytes+size > maxExcerptPairedTotalBytes {
+			userText, assistantText = "", ""
+		} else {
+			pairedTurns[turnKey] = true
+			pairedBytes += size
 		}
 		msg.Content = append(msg.Content, ports.ChatContent{
 			Type: "excerpt", URI: ports.ChatExcerptResourceURIPrefix + source.ID,
 			Name: fmt.Sprintf("%s message", source.Role), MIMEType: "text/plain", Text: text,
 			Excerpt: &ports.ChatExcerptContext{
 				Reference: excerpt, SelectedText: text,
-				UserMessage:      truncateExcerptContext(userText),
-				AssistantMessage: truncateExcerptContext(assistantText),
+				UserMessage: userText, AssistantMessage: assistantText,
 			},
 		})
 	}
@@ -1961,12 +1942,101 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 	return nil
 }
 
+// excerptTranscript reads the transcript once and builds each source message and turn once per send.
+type excerptTranscript struct {
+	controller *Controller
+	messages   map[string]domain.ConversationMessage
+	turnRows   map[string][]domain.ConversationMessage
+	matchers   map[string]func(string) bool
+	turns      map[string]excerptTurn
+}
+
+type excerptTurn struct {
+	user, assistant string
+	err             error
+}
+
+func loadExcerptTranscript(ctx context.Context, controller *Controller) (*excerptTranscript, error) {
+	rows, err := controller.store.ConversationMessages(ctx, controller.conversation.ID)
+	if err != nil {
+		return nil, errors.Errorf("read excerpt transcript: %w", err)
+	}
+	t := &excerptTranscript{
+		controller: controller,
+		messages:   make(map[string]domain.ConversationMessage, len(rows)),
+		turnRows:   map[string][]domain.ConversationMessage{},
+		matchers:   map[string]func(string) bool{},
+		turns:      map[string]excerptTurn{},
+	}
+	for _, row := range rows {
+		if _, seen := t.messages[row.ID]; !seen {
+			t.messages[row.ID] = row
+		}
+		if row.TurnID != "" && !row.Streaming {
+			t.turnRows[row.TurnID] = append(t.turnRows[row.TurnID], row)
+		}
+	}
+	return t, nil
+}
+
+func (t *excerptTranscript) resolve(ctx context.Context, excerpt ports.ChatExcerptReference) (domain.ConversationMessage, string, string, error) {
+	source, found := t.messages[excerpt.MessageID]
+	if !found || source.Revision != excerpt.Revision || source.Streaming || (source.Role != domain.MessageRoleUser && source.Role != domain.MessageRoleAssistant) {
+		return source, "", "", errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
+	}
+	match, ok := t.matchers[source.ID]
+	if !ok {
+		match = excerptSelectionMatcher(source)
+		t.matchers[source.ID] = match
+	}
+	if !match(strings.TrimSpace(excerpt.Text)) {
+		return source, "", "", errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
+	}
+	if source.TurnID == "" {
+		// Provider output with no AO turn, such as Claude Code answering a
+		// finished background task. It is settled transcript with no paired
+		// prompt, so the message itself is the only context.
+		if source.Role == domain.MessageRoleUser {
+			return source, truncateExcerptContext(source.Text), "", nil
+		}
+		return source, "", truncateExcerptContext(source.Text), nil
+	}
+	turn, ok := t.turns[source.TurnID]
+	if !ok {
+		turn = t.pairTurn(ctx, source.TurnID)
+		t.turns[source.TurnID] = turn
+	}
+	return source, turn.user, turn.assistant, turn.err
+}
+
+func (t *excerptTranscript) pairTurn(ctx context.Context, turnID string) excerptTurn {
+	if turn, err := t.controller.store.TurnByID(ctx, turnID); err != nil || turn.ConversationID != t.controller.conversation.ID || turn.State != domain.TurnStateCompleted || turn.RolledBackAt != nil {
+		return excerptTurn{err: errors.Errorf("%w: source turn is not complete", ErrExcerptStale)}
+	}
+	var user, assistant strings.Builder
+	for _, row := range t.turnRows[turnID] {
+		text := &user
+		switch row.Role {
+		case domain.MessageRoleUser:
+		case domain.MessageRoleAssistant:
+			text = &assistant
+		default:
+			continue
+		}
+		if text.Len() > 0 {
+			text.WriteString("\n\n")
+		}
+		text.WriteString(row.Text)
+	}
+	if user.Len() == 0 || assistant.Len() == 0 {
+		return excerptTurn{err: errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)}
+	}
+	return excerptTurn{user: truncateExcerptContext(user.String()), assistant: truncateExcerptContext(assistant.String())}
+}
+
 // validateExcerptReferences checks what can be checked without the transcript,
 // so a send queued before its controller starts is bounded the same way.
 func validateExcerptReferences(excerpts []ports.ChatExcerptReference, conversationID string) error {
-	if len(excerpts) > maxExcerptReferences {
-		return errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	total, rawTotal := 0, 0
 	for _, excerpt := range excerpts {
 		text := strings.TrimSpace(excerpt.Text)
@@ -3100,7 +3170,7 @@ func (s *Service) ConfigOptions(ctx context.Context, id domain.SessionID) ([]por
 		return nil, ErrConfigOptionsUnsupported
 	}
 	options, err := configurer.ListConfigOptions(ctx)
-	return permissionConfigOptions(record.Harness, options), err
+	return composerConfigOptions(record.Harness, permissionConfigOptions(record.Harness, options)), err
 }
 
 // SetConfigOption applies one provider-advertised value and returns the complete
@@ -3133,7 +3203,13 @@ func (s *Service) SetConfigOption(
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
 	previous := controller.Settings()
-	options, err := configurer.SetConfigOption(ctx, configID, value)
+	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
+	var options []ports.ChatConfigOption
+	if aoAutoApprove {
+		options, err = configurer.ListConfigOptions(ctx)
+	} else {
+		options, err = configurer.SetConfigOption(ctx, configID, value)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -3148,6 +3224,9 @@ func (s *Service) SetConfigOption(
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
 		}
+	}
+	if aoAutoApprove && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
+		settings.ApprovalMode = domain.PermissionModeAuto
 	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// A picked "default" is saved so a relaunch passes --model default and gets
@@ -3178,8 +3257,29 @@ func (s *Service) SetConfigOption(
 	// Other clients with the chat open read the options again: a mode that maps
 	// to no AO setting (Claude's Don't Ask) changes no column the settings
 	// trigger watches. Best effort: the pick itself has landed.
-	_ = controller.NoteConfigOptionsChanged(ctx, s.now())
-	return options, nil
+	if !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
+	return composerConfigOptions(record.Harness, options), nil
+}
+
+// composerConfigOptions leaves out `agy acp`'s mode list. AO's auto and bypass
+// tiers both run as its accept-edits mode (sessionModeForAgent in agyacp), and
+// AO sets the mode from its own tier at every turn, so the list can neither
+// show those tiers nor keep agy's own auto. Without it the composer keeps AO's
+// approval picker, as before the chat opened. Agy's own auto and plan modes go
+// with the list on purpose, and with plan the Plan Mode toggle: AO re-sends
+// the mode from its tier on every turn, so neither could take effect. The
+// separate server's modes map one to one onto AO's tiers and stay.
+func composerConfigOptions(harness domain.AgentHarness, options []ports.ChatConfigOption) []ports.ChatConfigOption {
+	if harness != domain.HarnessAgy {
+		return options
+	}
+	return slices.DeleteFunc(slices.Clone(options), func(option ports.ChatConfigOption) bool {
+		return option.ID == "mode" && slices.ContainsFunc(option.Choices, func(choice ports.ChatConfigOptionChoice) bool {
+			return choice.Value == "accept-edits"
+		})
+	})
 }
 
 func isOpenCodeHarness(harness domain.AgentHarness) bool {
@@ -3232,10 +3332,11 @@ func settingsFromConfigOptions(
 	for _, option := range options {
 		for _, choice := range option.Choices {
 			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
-				// agy acp reports accept-edits for AO's auto and bypass tiers too,
-				// so a passive echo must not downgrade them. An explicit mode
-				// selection is applied by explicitModeApproval.
-				if harness == domain.HarnessAgy && choice.Value == "accept-edits" &&
+				// agy acp runs AO's auto and bypass tiers in accept-edits, and until
+				// the next turn applies one it still reports the mode before it, so a
+				// passive echo must not downgrade them. An explicit mode selection is
+				// applied by explicitModeApproval.
+				if harness == domain.HarnessAgy && choice.PermissionMode != domain.PermissionModeAuto &&
 					(settings.ApprovalMode == domain.PermissionModeAuto || settings.ApprovalMode == domain.PermissionModeBypassPermissions) {
 					continue
 				}
@@ -3384,10 +3485,21 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	// Fast and Plan are not stored, so the settings trigger cannot announce them.
+	if settings != previous && !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
 	}
 	return controller.Settings(), nil
+}
+
+// storedSettingsChanged reports whether a change moves a column the settings
+// trigger watches: Fast and Plan live in the controller's memory only.
+func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
+	previous.FastMode, previous.PlanMode = next.FastMode, next.PlanMode
+	return previous != next
 }
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
@@ -3442,7 +3554,7 @@ func (s *Service) relayChatTurn(
 	options ports.MessageDeliveryOptions,
 ) (string, error) {
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
-		Text: text, ClientMessageID: clientMessageID,
+		Text: text, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
@@ -3576,8 +3688,32 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				}
 			}
 		}
+		if harness == domain.HarnessAgy && out[i].ID == "mode" {
+			out[i].Choices = withAgyAutoApprove(out[i].Choices)
+		}
 	}
 	return out
+}
+
+// agyAOApprovalChoice stands for AO's auto tiers on agy acp, which has no mode
+// that never asks: AO runs them in accept-edits and approves the rest itself.
+// Picking it sets AO's approval and is never sent to Antigravity.
+const agyAOApprovalChoice = "ao-auto-approve"
+
+func withAgyAutoApprove(choices []ports.ChatConfigOptionChoice) []ports.ChatConfigOptionChoice {
+	acceptEdits := false
+	for _, choice := range choices {
+		if choice.PermissionMode == domain.PermissionModeAuto {
+			return choices
+		}
+		acceptEdits = acceptEdits || choice.Value == "accept-edits"
+	}
+	if !acceptEdits {
+		return choices
+	}
+	return append(choices, ports.ChatConfigOptionChoice{
+		Value: agyAOApprovalChoice, Name: "Auto-approve", PermissionMode: domain.PermissionModeAuto,
+	})
 }
 
 // copilotComposerOptions removes the Copilot controls that would bypass AO's
@@ -3711,7 +3847,7 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 		return domain.PermissionModeDefault, "Use agent permissions", true
 	case "accept-edits", "auto_edit":
 		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo":
+	case "yolo", "auto":
 		return domain.PermissionModeAuto, "Auto-approve", true
 	default:
 		return "", "", false

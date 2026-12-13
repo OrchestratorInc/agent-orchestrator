@@ -1,26 +1,12 @@
-import type { EffortChoice } from "../modelEffort";
 import { excerptDraftText } from "./responseQuotes";
 import type { ChatExcerpt } from "./types";
 
 /*
- * Claude Code's Ultracode: the effort slider's top stop, above the model's
- * own levels. Claude Code turns it on for a turn when the message names it,
- * so a message asking for it starts "Ultracode:" (desktop's withUltracode).
- * It runs at Extra high, so picking it saves Extra high where the model has
- * it; on a model without, the level stays as it is and only the message
- * asks for it.
+ * Claude Code's Ultracode: a switch over the effort slider, apart from the
+ * level. Claude Code turns it on for a turn when the message names it, so a
+ * message asking for it starts "Ultracode:" (desktop's withUltracode).
  */
 
-/** The slider's stop for Ultracode. */
-export const ULTRACODE = "ultracode";
-/** The level Claude Code's Ultracode runs at, saved with it where the model has it. */
-export const ULTRACODE_LEVEL = "xhigh";
-/**
- * The stop before Ultracode on a model with no levels (Claude Haiku): the
- * model's own effort, which saves nothing. Named as spawn's "__auto__" is, so
- * no level can share it.
- */
-export const DEFAULT_EFFORT_STOP = "__default__";
 /** The one agent with Ultracode. */
 export const ULTRACODE_HARNESS = "claude-code";
 
@@ -30,28 +16,6 @@ export const ULTRACODE_HARNESS = "claude-code";
  */
 export function offersUltracode(harness: string | undefined, local = true): boolean {
 	return local && harness === ULTRACODE_HARNESS;
-}
-
-/**
- * The slider's stops where Ultracode is offered: the model's levels, then
- * Ultracode, checked in place of any level while it is on. A model with no
- * levels gets a "Default" stop before it, so there is still somewhere to
- * turn it off.
- */
-export function withUltracodeStop(levels: readonly EffortChoice[], on: boolean): EffortChoice[] {
-	const below = levels.length ? levels : [{ value: DEFAULT_EFFORT_STOP, label: "Default", selected: true }];
-	return [
-		...below.map((choice) => (on && choice.selected ? { ...choice, selected: false } : choice)),
-		{ value: ULTRACODE, label: "Ultracode", selected: on },
-	];
-}
-
-/**
- * The level saved with Ultracode: Extra high where the model offers it, else
- * none, and the level in effect stays.
- */
-export function ultracodeLevel(levels: readonly string[]): string | undefined {
-	return levels.includes(ULTRACODE_LEVEL) ? ULTRACODE_LEVEL : undefined;
 }
 
 /**

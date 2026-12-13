@@ -10,6 +10,8 @@ const fixtures = vi.hoisted(() => ({
 	// glide still under way on the UI thread does.
 	midGlide: false,
 	glides: [] as number[],
+	// The completions of glides left under way, to deliver by hand.
+	finishes: [] as ((finished: boolean) => void)[],
 	setOptions: vi.fn(),
 	os: "ios",
 }));
@@ -83,7 +85,10 @@ vi.mock("react-native-reanimated", async () => {
 		interpolateColor: (value: number, input: number[], output: string[]) => (value <= input[0] ? output[0] : output[output.length - 1]),
 		withTiming: (value: number, _config?: unknown, done?: (finished: boolean) => void) => {
 			fixtures.glides.push(value);
-			if (fixtures.midGlide) return { glidingTo: value };
+			if (fixtures.midGlide) {
+				if (done) fixtures.finishes.push(done);
+				return { glidingTo: value };
+			}
 			done?.(true);
 			return value;
 		},
@@ -97,7 +102,7 @@ import { markTouchInside, rootTouchStart } from "./touchOutside";
 const levels = (selected?: string) => ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1), selected: value === selected }));
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; fixtures.os = "ios"; fixtures.reduceMotion = false; });
+beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; fixtures.finishes = []; fixtures.os = "ios"; fixtures.reduceMotion = false; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -308,6 +313,17 @@ describe("effort slider", () => {
 		expect(onRelease).toHaveBeenCalledOnce();
 	});
 
+	// A model change under the finger: the release saves the level the finger
+	// was on, not the one the new list has at its index.
+	it("saves the level the finger was on when the levels change mid-drag", async () => {
+		const { drag, onChoose } = await render("low");
+		await act(async () => { drag.begin(20); drag.move(170); });
+		const others = [{ value: "low", label: "Low", selected: true }, { value: "xhigh", label: "Xhigh", selected: false }, { value: "max", label: "Max", selected: false }, { value: "medium", label: "Medium", selected: false }];
+		await act(async () => renderer!.update(<EffortSlider choices={others} onChoose={onChoose} />));
+		await act(async () => drag.end());
+		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["xhigh"]);
+	});
+
 	it("settles a drag once, whether it ends or the slider goes first", async () => {
 		const { drag, pan, onChoose, onRelease } = await render("low");
 		await act(async () => { drag.begin(20); drag.move(170); });
@@ -483,9 +499,14 @@ describe("effort slider", () => {
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
 		expect(window().props.visible).toBe(true);
 		expect(window().findAll((node) => hostType(node) === "View")[0].props.pointerEvents).toBe("none");
-		fixtures.midGlide = false;
+		const firstFade = fixtures.finishes.at(-1)!;
+		// Reopened before that fade's end reaches JS: the late end leaves it up.
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		await act(async () => firstFade(true));
+		expect(window().props.visible).toBe(true);
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		expect(window().props.visible).toBe(true);
+		await act(async () => fixtures.finishes.at(-1)!(true));
 		expect(window().props.visible).toBe(false);
 	});
 
@@ -504,12 +525,14 @@ describe("effort slider", () => {
 	});
 
 	it("steps a level at a time for a screen reader, and stops at the ends", async () => {
-		const { track, onChoose } = await render("xhigh");
+		const { track, onChoose, onRelease } = await render("xhigh");
 		expect(track().props.accessibilityRole).toBe("adjustable");
 		expect(track().props.accessibilityValue).toEqual({ text: "Xhigh" });
 		await act(async () => track().props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
 		await act(async () => track().props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
 		expect(onChoose.mock.calls.map(([value]) => value)).toEqual(["max"]);
+		// Each step is saved as it is taken, the slider left up for the next.
+		expect(onRelease).toHaveBeenCalledOnce();
 	});
 
 	// Kept mounted across model changes; a model with fewer levels, or none,

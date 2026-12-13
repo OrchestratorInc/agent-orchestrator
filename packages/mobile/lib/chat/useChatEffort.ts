@@ -5,7 +5,6 @@ import { withFallbackEffort, type EffortChoice } from "../modelEffort";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { followsAgentLabel, turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
-import type { TurnSettings } from "./types";
 import { offersUltracode, ULTRACODE_HARNESS } from "./ultracode";
 
 /** How long a saved level is shown ahead of the conversation's own before the conversation's is trusted again. */
@@ -33,19 +32,10 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 }) {
 	const rows = useMemo(() => turnSettingsRows(snapshot, models, options), [snapshot, models, options]);
 	const row = rows.find((item) => item.kind === "select" && turnSettingTopic(item) === "effort");
-	// The level last saved and not yet reported: a Fast flip's save replaces
-	// the whole set too, so it carries this.
+	// The level last saved and not yet reported. The composer's snapshot
+	// carries it into other saves (useHeldSettings).
 	const held = useRef<string | undefined>(undefined);
-	const effortRow = useRef(row);
-	effortRow.current = row;
-	const withHeldEffort = useCallback((base: TurnSettings): TurnSettings => {
-		const value = held.current;
-		const current = effortRow.current;
-		if (value === undefined || !current) return base;
-		const write = turnSettingWrite(base, current, value);
-		return write.kind === "settings" ? write.settings : base;
-	}, []);
-	const fast = useFastToggle(rows, { snapshot, onSettings, onOption }, withHeldEffort);
+	const fast = useFastToggle(rows, { snapshot, onSettings, onOption });
 	// Claude Code's Ultracode, a switch over the slider apart from the level,
 	// as desktop has it: on at any level, on every model, it only asks for
 	// Ultracode at the start of each message. The daemon has no field for it,
@@ -124,10 +114,7 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 				slider.setPick(undefined);
 				return;
 			}
-			// Built on the Fast value last picked, not only the one reported:
-			// the save replaces the whole set, and a Fast flip not yet reported
-			// would otherwise be cleared by it.
-			const write = turnSettingWrite(fast?.settings(snapshot.settings) ?? snapshot.settings, row, value);
+			const write = turnSettingWrite(snapshot.settings, row, value);
 			held.current = value;
 			const drop = () => {
 				if (saves.current !== save) return;
@@ -161,9 +148,25 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 			slider.setPick(undefined);
 		}
 	}, [saved, offered, slider, row]);
+	// Another model or row: a level held for the last one is not this one's.
+	const scope = holdScope(rows, row);
+	const shownScope = useRef(scope);
+	useEffect(() => {
+		if (shownScope.current === scope) return;
+		shownScope.current = scope;
+		held.current = undefined;
+		saves.current++;
+		stopConfirmTimer();
+		if (picked.current === undefined) slider.setPick(undefined);
+	}, [scope, slider]);
 	useEffect(() => stopConfirmTimer, []);
 	const close = useCallback(() => slider.setOpen(false), [slider]);
 	return { choices, slider, busy: Boolean(disabled), close, choose, commit, ultracode, sendsUltracode, keepUltracode: setUltracode, fast };
+}
+
+/** The model a held pick was made for, and the row it was made on. */
+function holdScope(rows: TurnSettingRow[], row: TurnSettingRow | undefined): string {
+	return `${rows.find((item) => item.kind === "select" && turnSettingTopic(item) === "model")?.value ?? ""}\n${row?.id ?? ""}`;
 }
 
 /**
@@ -174,7 +177,7 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
  * failure drops it: a report of an older flip, or an older save failing,
  * leaves the newest showing.
  */
-function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption }: Pick<ChatTurnSettingsControlProps, "snapshot" | "onSettings" | "onOption">, withHeldEffort: (base: TurnSettings) => TurnSettings): (FastToggle & { settings: (base: TurnSettings) => TurnSettings }) | undefined {
+function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption }: Pick<ChatTurnSettingsControlProps, "snapshot" | "onSettings" | "onOption">): (FastToggle & { toggle: () => Promise<boolean> }) | undefined {
 	const row = rows.find((item) => item.kind === "boolean" && turnSettingTopic(item) === "fast");
 	const saved = Boolean(row?.enabled);
 	const [flipped, setFlipped] = useState<boolean | undefined>(undefined);
@@ -182,37 +185,39 @@ function useFastToggle(rows: TurnSettingRow[], { snapshot, onSettings, onOption 
 	// Each flip's number; only the newest may drop the flip on failure.
 	const flips = useRef(0);
 	useEffect(() => { setFlipped((current) => (current === saved ? undefined : current)); }, [saved]);
+	// Another model or row: a flip made for the last one is not this one's.
+	const scope = holdScope(rows, row);
+	const shownScope = useRef(scope);
+	useEffect(() => {
+		if (shownScope.current === scope) return;
+		shownScope.current = scope;
+		flips.current++;
+		clearTimeout(unconfirmed.current);
+		setFlipped(undefined);
+	}, [scope]);
 	useEffect(() => () => clearTimeout(unconfirmed.current), []);
-	const latest = useRef({ row, snapshot, onSettings, onOption, on: flipped ?? saved, flipped });
-	latest.current = { row, snapshot, onSettings, onOption, on: flipped ?? saved, flipped };
+	const latest = useRef({ row, snapshot, onSettings, onOption, on: flipped ?? saved });
+	latest.current = { row, snapshot, onSettings, onOption, on: flipped ?? saved };
 	// Stable, so the slider's memoised host is left alone between flips.
 	const toggle = useCallback(() => {
 		const { row: current, snapshot: snap, onSettings: save, onOption: option, on } = latest.current;
-		if (!current) return;
+		if (!current) return Promise.resolve(false);
 		const next = !on;
 		const flip = ++flips.current;
 		setFlipped(next);
 		// Not reported within the effort's wait: show the conversation's own again.
 		if (unconfirmed.current !== undefined) clearTimeout(unconfirmed.current);
 		unconfirmed.current = setTimeout(() => setFlipped(undefined), EFFORT_CONFIRM_MS);
-		// Built on the effort last saved, not only the one reported: an effort
-		// pick not yet reported would otherwise be reverted by this save.
-		const write = turnSettingWrite(withHeldEffort(snap.settings), current, next);
-		void (write.kind === "option" ? option(write.id, write.value) : save(write.settings)).catch(() => {
+		const write = turnSettingWrite(snap.settings, current, next);
+		// Whether it was saved, for the hand-over from New task (usePendingFast).
+		return (write.kind === "option" ? option(write.id, write.value) : save(write.settings)).then(() => true, () => {
 			if (flips.current === flip) setFlipped(undefined);
+			return false;
 		});
-	}, [withHeldEffort]);
-	// Another save's settings with the flip not yet reported in them, where Fast
-	// is one of AO's own settings rather than a provider option of its own.
-	const settings = useCallback((base: TurnSettings): TurnSettings => {
-		const { row: current, flipped: pending } = latest.current;
-		if (!current || pending === undefined) return base;
-		const write = turnSettingWrite(base, current, pending);
-		return write.kind === "settings" ? write.settings : base;
 	}, []);
 	const on = flipped ?? saved;
 	const offered = Boolean(row);
-	return useMemo(() => (offered ? { on, toggle, settings } : undefined), [offered, on, toggle, settings]);
+	return useMemo(() => (offered ? { on, toggle } : undefined), [offered, on, toggle]);
 }
 
 /**

@@ -11,7 +11,7 @@ import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, u
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
-import { useHeldModel } from "./useHeldModel";
+import { useHeldSettings } from "./useHeldSettings";
 import { useKeysWithPickers } from "../useKeysWithPickers";
 import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast";
 import { turnSettingsParts } from "./turnSettingsModel";
@@ -258,7 +258,7 @@ function Composer({
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
 	/**
 	 * A send whose delivery was uncertain, discarded from its banner: its text
 	 * comes back to the field (see `deliveryUncertain`).
@@ -549,10 +549,12 @@ function Composer({
 	}, [draftKey, draftLoaded, text, quotes]);
 	useEffect(() => {
 		if (!completedRetry) return;
+		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
+		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;
-		const matches = currentQuotes.length <= 8 && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
+		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
 			latestText.current = "";
 			setText("");
@@ -839,9 +841,9 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
-	// A model picked here shows at once, ahead of the agent reporting it (useHeldModel).
-	const heldModel = useHeldModel(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
-	const settingsProps = { snapshot: heldModel.snapshot, models, options: heldModel.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldModel.onSettings, onOption: heldModel.onOption };
+	// A setting picked here shows at once and rides along with later saves (useHeldSettings).
+	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
+	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
 	// Ultracode has no field on the daemon: it is kept per conversation here.
 	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
 	// Claude's Fast, learned for New task: the model this chat runs offers it,
@@ -875,6 +877,14 @@ function Composer({
 		};
 	}, [pendingAgent, otherAgents]);
 	const permissions = useChatPermissions({ ...settingsProps, pendingSwitch: pendingSwitchPermissions });
+	// Busy keeps an open picker up through a save; a lock is no save, and puts them away.
+	const effortSlider = effort.slider;
+	const permissionSlider = permissions.slider;
+	useEffect(() => {
+		if (!settingsLocked) return;
+		effortSlider.setOpen(false);
+		permissionSlider.setOpen(false);
+	}, [settingsLocked, effortSlider, permissionSlider]);
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has

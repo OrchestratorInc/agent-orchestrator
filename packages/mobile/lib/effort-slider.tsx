@@ -114,6 +114,15 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const shown = useRef(Math.max(index, 0));
 	const midDrag = useRef(false);
 
+	// The level the finger was on when the levels changed under it (a model
+	// change mid-drag), so the release saves that level, not whatever the new
+	// list has at its index.
+	const dragValue = useRef<string>(undefined);
+	const lastKeys = useRef(keys);
+	useEffect(() => {
+		if (dragging.value && dragValue.current === undefined) dragValue.current = lastKeys.current[held.value];
+		lastKeys.current = keys;
+	}, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
 	useEffect(() => {
 		trackW.value = laidOut;
 		step.value = stepFor(laidOut);
@@ -123,7 +132,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		const last = Math.max(count - 1, 0);
 		if (held.value > last) held.value = last;
 		if (shown.current > last) shown.current = last;
-		if (!dragging.value) blobX.value = END + shown.current * step.value;
+		if (!dragging.value) blobX.value = stopX(shown.current);
 	}, [laidOut, count]); // eslint-disable-line react-hooks/exhaustive-deps
 	// A level from outside (a model change, a save that failed) moves the blob;
 	// the slider's own, already there, does not snap it out of its glide.
@@ -131,7 +140,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		if (index < 0 || index === shown.current || dragging.value) return;
 		shown.current = index;
 		held.value = index;
-		blobX.value = END + index * step.value;
+		blobX.value = stopX(index);
 	}, [index]); // eslint-disable-line react-hooks/exhaustive-deps
 	// Mounted hidden ahead of its first open (useWarmAfterIdle), the slider sits
 	// in a window that holds no views yet, and a level that came in meanwhile
@@ -139,11 +148,12 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// it shows.
 	useEffect(() => {
 		if (!open || dragging.value) return;
-		blobX.value = END + shown.current * step.value;
+		blobX.value = stopX(shown.current);
 	}, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const onLevel = (stop: number) => {
 		midDrag.current = true;
+		dragValue.current = undefined;
 		shown.current = stop;
 		show(stop);
 	};
@@ -154,6 +164,13 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	const onEnd = (stop: number) => {
 		if (gone.current) return;
 		midDrag.current = false;
+		const kept = dragValue.current === undefined ? -1 : keys.indexOf(dragValue.current);
+		dragValue.current = undefined;
+		if (kept >= 0 && kept !== stop) {
+			held.value = kept;
+			blobX.value = stopX(kept);
+			stop = kept;
+		}
 		shown.current = stop;
 		choose(stop);
 		onRelease?.();
@@ -242,7 +259,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 		return (
 			<View style={styles.stack}>
 				<View style={[styles.header, styles.togglesOnly, headerWidth]}>
-					{ultracode ? <UltracodeSwitch {...ultracode} /> : null}
+					{ultracode ? <UltracodeSwitch {...ultracode} hidden={!open} /> : null}
 					{fast ? <FastBolt {...fast} /> : null}
 				</View>
 			</View>
@@ -253,7 +270,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// leaves the level's name plain: the Ultra pill beside the bolt says it is
 	// on, and once is enough.
 	const ultraLevel = index >= 0 && isUltraEffort(choices[index]?.value);
-	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} />;
+	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} hidden={!open} />;
 	const togglesWidth = (ultracode ? ULTRA_SLOT : 0) + (fast ? BOLT : 0) + (ultracode && fast ? TOGGLE_GAP : 0);
 	return (
 		<View style={styles.stack}>
@@ -267,7 +284,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 					<View style={[styles.side, { width: togglesWidth }]} />
 					<View style={styles.headingSlot}>{heading}</View>
 					<View style={[styles.side, styles.sideEnd, { width: togglesWidth }]}>
-						{ultracode ? <UltracodeSwitch {...ultracode} /> : null}
+						{ultracode ? <UltracodeSwitch {...ultracode} hidden={!open} /> : null}
 						{fast ? <FastBolt {...fast} /> : null}
 					</View>
 				</View>
@@ -286,10 +303,13 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 				accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
 				onAccessibilityAction={(event) => {
 					const next = Math.min(count - 1, Math.max(0, Math.max(index, 0) + (event.nativeEvent.actionName === "increment" ? 1 : -1)));
+					if (next === index) return;
 					shown.current = next;
 					held.value = next;
-					blobX.value = END + next * step.value;
+					blobX.value = stopX(next);
 					pick(next);
+					// Saved at once, as a release is: the slider stays up for another step.
+					onRelease?.();
 				}}
 				testID="effort-slider"
 			>
@@ -361,7 +381,7 @@ function useStableCallback<A extends unknown[]>(fn: (...args: A) => void): (...a
  * gradient while on, as desktop marks it. Text rather than a filled pill, so
  * it sits as quietly in the heading's line as the bolt opposite it.
  */
-function UltracodeSwitch({ on, toggle }: FastToggle) {
+function UltracodeSwitch({ on, toggle, hidden }: FastToggle & { hidden: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<Pressable
@@ -378,7 +398,7 @@ function UltracodeSwitch({ on, toggle }: FastToggle) {
 			style={({ pressed }) => [styles.ultraPill, on && styles.ultraPillOn, pressed && styles.ultraPillPressed]}
 		>
 			<View pointerEvents="none">
-				{on ? <GradientText style={styles.ultraLabel}>Ultra</GradientText> : <Text style={[styles.ultraLabel, styles.ultraOff]} numberOfLines={1}>Ultra</Text>}
+				{on ? <GradientText style={styles.ultraLabel} paused={hidden}>Ultra</GradientText> : <Text style={[styles.ultraLabel, styles.ultraOff]} numberOfLines={1}>Ultra</Text>}
 			</View>
 		</Pressable>
 	);

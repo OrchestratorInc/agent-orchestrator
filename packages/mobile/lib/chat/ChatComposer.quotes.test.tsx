@@ -449,11 +449,11 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	await act(async () => renderer.update(<ChatComposer {...withPick(pick)} />));
 	expect(sliderHost().props.fast).not.toBe(running);
 	expect(sliderHost().props.fast).toEqual({ on: false, toggle: expect.any(Function) });
-	act(() => sliderHost().props.fast.toggle());
+	act(() => { sliderHost().props.fast.toggle(); });
 	expect(onPick).toHaveBeenLastCalledWith({ ...pick, fastMode: true });
 	await act(async () => renderer.update(<ChatComposer {...withPick({ ...pick, fastMode: true })} />));
 	expect(sliderHost().props.fast.on).toBe(true);
-	act(() => sliderHost().props.fast.toggle());
+	act(() => { sliderHost().props.fast.toggle(); });
 	expect(onPick).toHaveBeenLastCalledWith({ ...pick, fastMode: undefined });
 
 	// A model of the switch with no Fast mode: no bolt, and not the running agent's either.

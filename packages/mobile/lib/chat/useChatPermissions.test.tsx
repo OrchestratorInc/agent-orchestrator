@@ -4,7 +4,7 @@ import type { ChatConfigOption, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
-import { pendingSwitchChoices, permissionChoices, useChatPermissions } from "./useChatPermissions";
+import { pendingSwitchChoices, permissionChoices, switchBackMode, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -108,6 +108,14 @@ describe("chat permissions", () => {
 		]);
 		// One picked for the switch wins.
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
+	});
+
+	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {
+		const marker = (detail: Record<string, unknown>) => ({ kind: "activity" as const, id: "switch", sequence: 1, revision: 1, activityKind: "system" as const, status: "completed" as const, summary: "", createdAt: "", detail: { event: "provider_switch", ...detail } });
+		const items = [marker({ targetHarness: "pi", permissionMode: "bypass-permissions", chatPermissionMode: "default" })];
+		expect(switchBackMode({ harness: "pi", items }, "bypass-permissions")).toBe("default");
+		expect(switchBackMode({ harness: "pi", items }, "auto")).toBeUndefined();
+		expect(switchBackMode({ harness: "codex", items }, "bypass-permissions")).toBeUndefined();
 	});
 
 	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {

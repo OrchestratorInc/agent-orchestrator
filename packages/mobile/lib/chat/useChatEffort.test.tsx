@@ -14,6 +14,8 @@ vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remov
 
 import { useEffortSliderOpen, withPick } from "../useEffortSlider";
 import { EFFORT_CONFIRM_MS, useChatEffort } from "./useChatEffort";
+import { useChatPermissions } from "./useChatPermissions";
+import { useHeldSettings } from "./useHeldSettings";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -37,6 +39,7 @@ const models = [
 
 let renderer: ReactTestRenderer | undefined;
 let effort: ReturnType<typeof useChatEffort>;
+let permissions: ReturnType<typeof useChatPermissions>;
 let slider: ReturnType<typeof useEffortSliderOpen>;
 let composerRenders = 0;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); stored.clear(); });
@@ -53,7 +56,10 @@ function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; mod
 	}
 	function Harness({ current }: { current: ConversationSnapshot }) {
 		composerRenders += 1;
-		effort = useChatEffort({ snapshot: current, models: over.models ?? models, options: [], disabled: over.disabled, onSettings, onOption, ultracodeKey: over.ultracodeKey, cloud: over.cloud });
+		// The composer's own arrangement: every save goes through its held settings.
+		const held = useHeldSettings(current, [], onSettings, onOption);
+		effort = useChatEffort({ snapshot: held.snapshot, models: over.models ?? models, options: held.options, disabled: over.disabled, onSettings: held.onSettings, onOption: held.onOption, ultracodeKey: over.ultracodeKey, cloud: over.cloud });
+		permissions = useChatPermissions({ snapshot: held.snapshot, models: over.models ?? models, options: held.options, disabled: over.disabled, onSettings: held.onSettings, onOption: held.onOption });
 		return <SliderHost chat={effort} />;
 	}
 	composerRenders = 0;
@@ -390,7 +396,7 @@ describe("chat effort", () => {
 		let fail = false;
 		const { onSettings, update } = render({ models: fastModels, onSettings: () => (fail ? Promise.reject(new Error("no")) : Promise.resolve()) });
 		expect(effort.fast?.on).toBe(false);
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(true);
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", fastMode: true });
 		update(snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }));
@@ -406,7 +412,7 @@ describe("chat effort", () => {
 		vi.useFakeTimers();
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		render({ models: fastModels, snapshot: snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }) });
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(false);
 		act(() => { vi.advanceTimersByTime(EFFORT_CONFIRM_MS); });
 		expect(effort.fast?.on).toBe(true);
@@ -415,10 +421,10 @@ describe("chat effort", () => {
 
 	// An effort save replaces the whole set: a Fast flip the conversation has
 	// not reported yet must ride along, or the save clears it.
-	it("carries a Fast flip not yet reported into an effort save", () => {
+	it("carries a Fast flip not yet reported into an effort save", async () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const { onSettings } = render({ models: fastModels });
-		act(() => effort.fast!.toggle());
+		await act(async () => effort.fast!.toggle());
 		act(() => slider.toggle());
 		act(() => { effort.choose("high"); effort.commit(); });
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", fastMode: true, reasoningEffort: "high" });
@@ -426,12 +432,12 @@ describe("chat effort", () => {
 
 	// Picking the conversation's own level back while another is on its way
 	// must save it, or the level on its way lands over it.
-	it("saves the reported level again when it is picked back before another pick is reported", () => {
+	it("saves the reported level again when it is picked back before another pick is reported", async () => {
 		const { onSettings } = render();
 		act(() => slider.toggle());
-		act(() => { effort.choose("high"); effort.commit(); });
+		await act(async () => { effort.choose("high"); effort.commit(); });
 		expect(onSettings).toHaveBeenCalledTimes(1);
-		act(() => { effort.choose("low"); effort.commit(); });
+		await act(async () => { effort.choose("low"); effort.commit(); });
 		expect(onSettings).toHaveBeenCalledTimes(2);
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", reasoningEffort: undefined });
 	});
@@ -447,26 +453,44 @@ describe("chat effort", () => {
 
 	// A Fast flip's save replaces the whole set too: an effort pick saved and
 	// not yet reported must ride along, or the flip reverts it.
-	it("carries an effort pick not yet reported into a Fast flip", () => {
+	it("carries an effort pick not yet reported into a Fast flip", async () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const { onSettings, report } = render({ models: fastModels });
 		act(() => slider.toggle());
-		act(() => { effort.choose("high"); effort.commit(); });
-		act(() => effort.fast!.toggle());
+		await act(async () => { effort.choose("high"); effort.commit(); });
+		await act(async () => effort.fast!.toggle());
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", reasoningEffort: "high", fastMode: true });
 		// Once reported, the flip is built on the conversation's own again,
 		// whatever it later changes to.
 		report("high");
 		report("low");
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "auto", reasoningEffort: "low", fastMode: undefined });
+	});
+
+	// Each save replaces the whole set: a pick on its way rides along with the
+	// next save, whichever control made it, and the saves go one at a time.
+	it("keeps a permission pick through a Fast flip made before either is reported, and the other way round", async () => {
+		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
+		const answers: (() => void)[] = [];
+		const { onSettings } = render({ models: fastModels, onSettings: () => new Promise<void>((resolve) => { answers.push(resolve); }) });
+		act(() => permissions.choose("accept-edits"));
+		act(() => { effort.fast!.toggle(); });
+		expect(onSettings).toHaveBeenCalledTimes(1);
+		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "accept-edits" });
+		await act(async () => answers[0]());
+		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "accept-edits", fastMode: true });
+		await act(async () => answers[1]());
+		act(() => permissions.choose("bypass-permissions"));
+		expect(onSettings).toHaveBeenLastCalledWith({ model: "opus", approvalMode: "bypass-permissions", fastMode: true });
+		expect(effort.fast?.on).toBe(true);
 	});
 
 	it("keeps the newest Fast flip through the report of an older one", () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const { update } = render({ models: fastModels });
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(false);
 		// The first flip (on) is reported while the second (off) is on its way.
 		update(snapshot({ settings: { model: "opus", approvalMode: "auto", fastMode: true } }));
@@ -479,11 +503,15 @@ describe("chat effort", () => {
 		const fastModels = [{ id: "opus", displayName: "Opus", efforts: ["low", "high"], supportsFast: true }] as ChatModel[];
 		const saves: { reject: (cause: Error) => void }[] = [];
 		render({ models: fastModels, onSettings: () => new Promise<void>((_resolve, reject) => { saves.push({ reject }); }) });
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
-		act(() => effort.fast!.toggle());
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
+		act(() => { effort.fast!.toggle(); });
 		expect(effort.fast?.on).toBe(true);
+		// The saves go one at a time.
+		expect(saves).toHaveLength(1);
 		await act(async () => saves[0].reject(new Error("offline")));
+		expect(effort.fast?.on).toBe(true);
+		await act(async () => saves[1].reject(new Error("offline")));
 		expect(effort.fast?.on).toBe(true);
 		await act(async () => saves[2].reject(new Error("offline")));
 		expect(effort.fast?.on).toBe(false);

@@ -34,7 +34,7 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * `effort` is the level it sent, for the same reason: on Cloud an unpicked
  * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -175,7 +175,7 @@ function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
 	const model = keptField(request, "model");
 	const effort = keptField(request, "effort");
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {

@@ -181,6 +181,20 @@ export function conversationConfigOptionsWriting(queryClient: QueryClient, sessi
 	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
 }
 
+// Chats whose options changed elsewhere while a pick of their own was being saved.
+const configOptionsChangedWhileWriting = new Set<string>();
+
+/**
+ * Whether a change event reads this chat's options now. While a pick is being
+ * saved it reads nothing, and the options are read once the save settles: its
+ * answer can predate the other client's change.
+ */
+export function readConversationConfigOptionsNow(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	if (!conversationConfigOptionsWriting(queryClient, sessionId, hostId)) return true;
+	configOptionsChangedWhileWriting.add(JSON.stringify(conversationConfigOptionsQueryKey(sessionId, hostId)));
+	return false;
+}
+
 const conversationDispatchTrackingQueryKey = ["conversation-dispatch-tracking"] as const;
 const conversationLocalEchosQueryKey = ["conversation-local-echos"] as const;
 type ConversationDispatchOperation = "edit" | "retry" | "send";
@@ -2636,6 +2650,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
 				setWriting(false);
+				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
 		mutationFn: async ({

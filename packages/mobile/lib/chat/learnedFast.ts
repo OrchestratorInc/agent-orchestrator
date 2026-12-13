@@ -63,11 +63,12 @@ export function useLearnedFastModels(machine: string | null | undefined, harness
 
 /**
  * The chat's side of the hand-over: once this session's Fast shows (`fast`),
- * a note left by New task (`key`) turns it on, once. The note goes either way
- * once the agent has reported its settings (`reported`): with no Fast among
- * them, the model has none to turn on.
+ * a note left by New task (`key`) turns it on, once. The note goes once Fast
+ * is saved on, or once the agent has reported its settings (`reported`): with
+ * no Fast among them, the model has none to turn on. A save that fails keeps
+ * the note, so the chat opened again tries again.
  */
-export function usePendingFast(key: string | null, fast: { on: boolean; toggle: () => void } | undefined, reported: boolean): void {
+export function usePendingFast(key: string | null, fast: { on: boolean; toggle: () => Promise<boolean> | void } | undefined, reported: boolean): void {
 	const [pending, setPending] = useState(false);
 	useEffect(() => {
 		setPending(false);
@@ -82,7 +83,8 @@ export function usePendingFast(key: string | null, fast: { on: boolean; toggle: 
 		if (!fast && !reported) return;
 		done.current = key;
 		setPending(false);
-		void AsyncStorage.removeItem(key).catch(() => {});
-		if (fast && !fast.on) fast.toggle();
+		const consume = () => void AsyncStorage.removeItem(key).catch(() => {});
+		if (!fast || fast.on) return consume();
+		void Promise.resolve(fast.toggle()).then((saved) => { if (saved !== false) consume(); });
 	}, [pending, key, fast, reported]);
 }

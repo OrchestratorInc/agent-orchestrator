@@ -413,6 +413,8 @@ function SpawnPage() {
 		setAttachments([]);
 		startedDraft.current = null;
 		requestRef.current = undefined;
+		setFast(false);
+		setUltracode(false);
 		setRestoredAccount(null);
 		restoreDraft();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -588,8 +590,10 @@ function SpawnPage() {
 	// The agent's settings as it last reported them in a chat here, so the
 	// pickers name its modes as the chat does (chatSettingsTemplate).
 	const settingsTemplate = useChatSettingsTemplate(chatMachine, harness);
-	const fastModel = aliasModel ?? runningModel;
-	const fastLearned = Boolean(fastModel && learnedFast.has(fastModelName(menuModelName(fastModel.label))));
+	// Only a chat task turns a learned Fast on, once its chat opens.
+	const fastLearnedFor = (info: AgentModelInfo) => mode === "chat"
+		&& learnedFast.has(fastModelName(menuModelName((harness === "claude-code" && !info.efforts?.length ? claudeAliasModel(currentModels, info.id) ?? info : info).label)));
+	const fastLearned = Boolean(runningModel && fastLearnedFor(runningModel));
 	const fastOffered = !cloudSelected && (Boolean(runningModel?.supportsFast) || fastLearned);
 	const fastToSend = fastOffered && fast && Boolean(runningModel?.supportsFast);
 	const fastAfterLaunch = fastOffered && fast && !runningModel?.supportsFast;
@@ -941,7 +945,7 @@ function SpawnPage() {
 	};
 	const selectModel = (nextModel: string) => {
 		// Fast mode carries over only to a model that has it too (spawnKeepsFast).
-		if (!spawnKeepsFast(currentModels, nextModel, resolvedModel)) setFast(false);
+		if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);
 		if (nextModel === "__auto__") {
 			setModel("");
 			setModelTouched(false);
@@ -1111,12 +1115,12 @@ function SpawnPage() {
 			// was lost and its retry: the retry keeps the id, and the model it
 			// went with, so the server matches it instead of starting a second worker.
 			// So does an unpicked effort, the catalog's default on Cloud.
-			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });
+			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort, fastMode: fast || undefined });
 			// Compared by content, not by object: attachments read back from a
 			// restored draft are the same files the last Start sent.
 			const sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
 				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}), ...(request.fastMode ? { fastMode: true } : {}) };
 			requestRef.current = sent;
 			// The request id is on the phone before the request leaves: closed
 			// after the daemon took the task but before the draft is cleared, the
@@ -1134,7 +1138,7 @@ function SpawnPage() {
 				setBusy(false);
 				return;
 			}
-			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
+			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
 			// Start's: another open page's draft saved meanwhile stays.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
