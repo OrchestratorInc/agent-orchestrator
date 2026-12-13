@@ -138,6 +138,41 @@ func TestVibeEnvFileAuthStatusUnknownForEmptyValue(t *testing.T) {
 	}
 }
 
+func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+
+	tests := []struct {
+		name    string
+		goos    string
+		service string
+		account string
+		want    ports.AgentAuthStatus
+	}{
+		{"api key slot", "linux", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusAuthorized},
+		{"browser sign-in slot", "linux", vibeOIDCKeyringService, vibeOIDCKeyringEntry, ports.AgentAuthStatusAuthorized},
+		{"empty keyring", "linux", "", "", ports.AgentAuthStatusUnknown},
+		{"not probed off linux", "darwin", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vibeGOOS = tt.goos
+			vibeKeyringFound = func(_ context.Context, service, account string) bool {
+				return service == tt.service && account == tt.account
+			}
+			got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("AuthStatus = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func clearVibeAuthEnv(t *testing.T, names ...string) {
 	t.Helper()
 	for _, name := range names {

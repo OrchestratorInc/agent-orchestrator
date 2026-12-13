@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
@@ -30,6 +33,16 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 const (
 	// This names the default env var Vibe reads; it is not a credential value.
 	vibeDefaultAPIKeyEnvVar = "MISTRAL_API_KEY" //nolint:gosec // env var name, not a credential value
+
+	vibeKeyringService     = "ai.mistral.vibe"
+	vibeOIDCKeyringService = "ai.mistral.vibe.oidc"
+	vibeOIDCKeyringEntry   = "cli-oidc:v1:tokens"
+	vibeKeyringTimeout     = 3 * time.Second
+)
+
+var (
+	vibeGOOS         = runtime.GOOS
+	vibeKeyringFound = secretServiceItemExists
 )
 
 func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error) {
@@ -82,7 +95,32 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	if fileErr != nil || fileOK {
 		return fileStatus, fileOK, fileErr
 	}
+	if vibeKeyringHasCredential(ctx, envVars) {
+		return ports.AgentAuthStatusAuthorized, true, nil
+	}
 	return ports.AgentAuthStatusUnknown, false, nil
+}
+
+// vibeKeyringHasCredential reports whether Vibe's OS keyring holds an API key
+// or its browser sign-in tokens. Only Linux Secret Service is probed; the
+// secret is looked up by attributes and its value is discarded.
+func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
+	if vibeGOOS != "linux" {
+		return false
+	}
+	for _, envVar := range envVars {
+		if vibeKeyringFound(ctx, vibeKeyringService, envVar) {
+			return true
+		}
+	}
+	return vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry)
+}
+
+func secretServiceItemExists(ctx context.Context, service, username string) bool {
+	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, "secret-tool", "lookup", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
+	return cmd.Run() == nil
 }
 
 func vibeAPIKeyEnvVars(configPath string) ([]string, error) {
