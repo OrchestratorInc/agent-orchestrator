@@ -10,6 +10,8 @@ const fixtures = vi.hoisted(() => ({
 	// glide still under way on the UI thread does.
 	midGlide: false,
 	glides: [] as number[],
+	// The completions of glides left under way, to deliver by hand.
+	finishes: [] as ((finished: boolean) => void)[],
 	setOptions: vi.fn(),
 	os: "ios",
 }));
@@ -83,7 +85,10 @@ vi.mock("react-native-reanimated", async () => {
 		interpolateColor: (value: number, input: number[], output: string[]) => (value <= input[0] ? output[0] : output[output.length - 1]),
 		withTiming: (value: number, _config?: unknown, done?: (finished: boolean) => void) => {
 			fixtures.glides.push(value);
-			if (fixtures.midGlide) return { glidingTo: value };
+			if (fixtures.midGlide) {
+				if (done) fixtures.finishes.push(done);
+				return { glidingTo: value };
+			}
 			done?.(true);
 			return value;
 		},
@@ -97,7 +102,7 @@ import { markTouchInside, rootTouchStart } from "./touchOutside";
 const levels = (selected?: string) => ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1), selected: value === selected }));
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; fixtures.os = "ios"; fixtures.reduceMotion = false; });
+beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; fixtures.finishes = []; fixtures.os = "ios"; fixtures.reduceMotion = false; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -494,9 +499,14 @@ describe("effort slider", () => {
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
 		expect(window().props.visible).toBe(true);
 		expect(window().findAll((node) => hostType(node) === "View")[0].props.pointerEvents).toBe("none");
-		fixtures.midGlide = false;
+		const firstFade = fixtures.finishes.at(-1)!;
+		// Reopened before that fade's end reaches JS: the late end leaves it up.
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		await act(async () => firstFade(true));
+		expect(window().props.visible).toBe(true);
 		await act(async () => renderer!.update(<EffortSliderOverlay overKeyboard visible={false} onDismiss={() => {}} choices={levels("low")} onChoose={() => {}} />));
+		expect(window().props.visible).toBe(true);
+		await act(async () => fixtures.finishes.at(-1)!(true));
 		expect(window().props.visible).toBe(false);
 	});
 
