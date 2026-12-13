@@ -253,6 +253,25 @@ describe("SeatsSection", () => {
 		await waitFor(() => expect(mocks.client.setBillingSeatQuantity).toHaveBeenCalledWith("org-1", 2));
 	});
 
+	it("only lowers the count while seats cannot be bought", async () => {
+		const seats = seatSummary({ purchased: 2, assigned: 1, canBuy: false });
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockResolvedValue(seatList(seats, [alice]));
+		mocks.client.setBillingSeatQuantity.mockResolvedValue(seatSummary({ purchased: 2, assigned: 1, renewing: 1, canBuy: false }));
+		renderSection();
+
+		fireEvent.click(await screen.findByRole("button", { name: "Change count" }));
+		const dialog = await screen.findByRole("dialog");
+		const input = within(dialog).getByLabelText("Seats");
+		fireEvent.change(input, { target: { value: "3" } });
+		expect(within(dialog).getByRole("button", { name: /Buy|Save/ })).toBeDisabled();
+		fireEvent.change(input, { target: { value: "1" } });
+		const save = within(dialog).getByRole("button", { name: "Save" });
+		expect(save).toBeEnabled();
+		fireEvent.click(save);
+		await waitFor(() => expect(mocks.client.setBillingSeatQuantity).toHaveBeenCalledWith("org-1", 1));
+	});
+
 	it("shows a member the count without seat controls", async () => {
 		mocks.orgRole = "member";
 		mocks.client.me.mockResolvedValue({

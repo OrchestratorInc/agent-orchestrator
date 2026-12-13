@@ -361,7 +361,10 @@ function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 	}
 	const quantity = /^\d+$/.test(draft.trim()) ? Number(draft.trim()) : NaN;
 	const buys = Number.isInteger(quantity) ? Math.max(quantity - summary.purchased, 0) : 0;
-	const valid = Number.isInteger(quantity) && quantity >= summary.assigned && quantity <= 1000 && !(buys > 0 && price === undefined);
+	// Without buying (seats withdrawn, or no entitled plan) the count can only
+	// go down, or stay.
+	const valid = Number.isInteger(quantity) && quantity >= summary.assigned && quantity <= 1000 &&
+		(summary.canBuy || quantity <= current) && !(buys > 0 && price === undefined);
 	const submit = async () => {
 		if (!valid || pending) return;
 		setPending(true);
