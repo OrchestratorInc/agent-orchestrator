@@ -189,7 +189,7 @@ const TRIGGER_CLASS = cn(
 	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-4 text-foreground",
 	GHOST_PILL_CLASS,
 );
-const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
+const SUB_CLASS = "min-w-48 text-label!";
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
 const DIVIDER = "mt-1 border-t border-border pt-1";
@@ -720,7 +720,7 @@ export function AgentModelPicker({
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
-				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
+				className="w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onKeyDown={(event) => {
 					if (
 						event.target === event.currentTarget

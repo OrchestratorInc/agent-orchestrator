@@ -15,6 +15,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { LiveResponseStatus, liveTaskLabel } from "./ChatTimelineItems";
 import { SubagentTeam } from "./SubagentTeam";
 import { isChildMessage, stepSections, type NestedSubagents, type Subagent } from "./subagent-team";
+import { Pressable } from "../ui/pressable";
 
 /** A prompt longer than this starts folded, like a long message from another agent. */
 const PROMPT_FOLD_CHARS = 360;
@@ -108,14 +109,14 @@ function SubagentPrompt({ prompt, labelled = true }: { prompt: string; labelled?
 					<ChatMarkdown text={prompt} />
 				</div>
 				{foldable ? (
-					<button
+					<Pressable
 						type="button"
 						aria-expanded={expanded}
 						onClick={() => setExpanded((current) => !current)}
-						className="self-end text-caption text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+						className="text-center self-end text-caption text-muted-foreground hover:text-foreground focus-visible:text-foreground"
 					>
 						{t(expanded ? "chat.subagent.showLessPrompt" : "chat.subagent.showFullPrompt")}
-					</button>
+					</Pressable>
 				) : null}
 			</div>
 		</div>

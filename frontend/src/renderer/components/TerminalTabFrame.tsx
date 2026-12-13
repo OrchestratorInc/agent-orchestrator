@@ -172,7 +172,7 @@ export function TerminalTabFrame({
 					className={cn(
 						"grid shrink-0 place-items-center",
 						// One control is a fixed box; two grow it to fit them side by side.
-						actionWide ? "h-icon-base w-auto" : "size-icon-md",
+						actionWide ? "h-(--size-icon-md) w-auto" : "size-icon-md",
 						slotted ? "mr-2" : cn("absolute right-2 top-1/2 -translate-y-1/2", !shownAtRest && tabHoverRevealClassName),
 						// Renaming hides the control (keeping the ⋮'s room, so the tab holds its width).
 						editingContent && "invisible",

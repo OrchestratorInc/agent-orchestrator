@@ -10,6 +10,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorMessage } from "../lib/api-client";
 import { findTextRanges, isEmptyFindQuery, occurrenceKey, renderedFindBlocks, findRange, type FindOccurrence } from "../lib/chat-find";
 import type { ConversationSnapshot } from "../types/conversation";
+import { Pressable } from "../components/ui/pressable";
 
 type FindPage = { conversationId: string; transcriptRevision: string; occurrences: FindOccurrence[]; total: number; nextCursor?: string; previousCursor?: string; lastCursor?: string; offset?: number; initialIndex?: number };
 type SearchState = { phase: "idle" | "searching" | "ready" | "error"; hits: FindOccurrence[]; total: number; error?: string; page?: FindPage; updating?: boolean };
@@ -464,7 +465,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			{state.phase === "searching" ? engaged ? <><Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null : state.phase === "error" ? t("chat.find.incomplete") : isEmptyFindQuery(query) ? "" : state.total ? <><span aria-hidden="true">{activeIndex}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: activeIndex, total: state.total })}</span></> : state.phase === "ready" ? t("browser.find.noResults") : ""}
 		</span>} disabled={state.phase !== "ready" || !state.total}
 		onPrevious={() => move(-1)} onNext={() => move(1)} onClose={() => close()}>
-		{state.error ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{state.error} <button type="button" className="underline" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</button></span> : null}
+		{state.error ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{state.error} <Pressable type="button" className="text-center underline" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</Pressable></span> : null}
 		<span className="sr-only" role="status" aria-live="polite">{announcement}</span>
 	</FindBar> : null;
 	return { snapshot, bar, active, open, engaged, gapBeforeSequence, dropWindow, showWindowAt, openWith };
