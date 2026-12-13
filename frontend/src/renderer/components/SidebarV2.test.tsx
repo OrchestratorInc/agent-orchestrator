@@ -837,7 +837,6 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		mockParams.sessionId = "proj-1-orchestrator";
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator] }] });
 		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
-		// The fixture changed after the read baseline, but the open orchestrator has read it: no dot after its age.
 		expect(row.querySelector("[data-unread-dot]")).toBeNull();
 		expect(useSessionReadStore.getState().readAt[sessionReadKey(orchestrator)]).toBe(Date.parse(orchestrator.updatedAt));
 	});

@@ -3116,7 +3116,6 @@ function OrchestratorListRow({
 		hostId: project.hostId,
 	});
 	const active = Boolean(orchestrator && orchestrator.id === activeSessionId);
-	// Having the orchestrator open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
 		if (!active || !orchestrator) return;
