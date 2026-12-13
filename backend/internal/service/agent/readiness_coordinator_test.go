@@ -1700,15 +1700,12 @@ func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := &readinessTestAgent{}
 		a.resolve = func(context.Context) (string, error) {
-			if a.resolveCalls.Load() == 1 {
+			if a.resolveCalls.Load() <= 4 {
 				return "", errors.New("installation check failed")
 			}
 			return "/bin/opencode", nil
 		}
 		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
-			if a.authCalls.Load() == 1 {
-				return ports.AgentAuthStatusUnknown, nil
-			}
 			return ports.AgentAuthStatusUnknown, errors.New("command failed")
 		}
 		c := newReadinessCoordinator(readinessCoordinatorConfig{
@@ -1716,18 +1713,10 @@ func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
 			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
 		})
 		<-c.Warm()
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		if got := a.authCalls.Load(); got != 1 {
-			t.Fatalf("auth calls after installation retry = %d, want 1", got)
-		}
-		if _, err := c.Force(t.Context(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
-			t.Fatal(err)
-		}
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		if got := a.authCalls.Load(); got != 5 {
-			t.Fatalf("auth calls = %d, want one success, one failure and three retries", got)
+		if got := a.authCalls.Load(); got != 4 {
+			t.Fatalf("auth calls = %d, want one failure and three retries after installation recovers", got)
 		}
 	})
 }

@@ -418,7 +418,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 }
 
 // AuthConfigFingerprint tracks the environment and local config without starting OpenCode.
-func AuthConfigFingerprint() string {
+func AuthConfigFingerprint(ctx context.Context) string {
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if config == "" {
 		user, err := os.UserHomeDir()
@@ -435,11 +435,14 @@ func AuthConfigFingerprint() string {
 			}
 		}
 	}
-	return authFingerprint(os.Environ(), paths)
+	return authFingerprint(ctx, os.Environ(), paths)
 }
 
 // AuthStoreFingerprint tracks login metadata without reading tokens or hashing session writes.
 func AuthStoreFingerprint(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return ""
+	}
 	home, err := opencode.V2DataHome()
 	if err != nil {
 		return ""
@@ -468,16 +471,19 @@ func AuthStoreFingerprint(ctx context.Context) string {
 			return ""
 		}
 	}
-	return authFingerprint([]string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")})
+	return authFingerprint(ctx, []string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")})
 }
 
-func authFingerprint(env, paths []string) string {
+func authFingerprint(ctx context.Context, env, paths []string) string {
 	h := sha256.New()
 	for _, entry := range env {
 		h.Write([]byte(entry))
 		h.Write([]byte{0})
 	}
 	for _, path := range paths {
+		if ctx.Err() != nil {
+			return ""
+		}
 		if path == "" {
 			continue
 		}

@@ -84,6 +84,7 @@ type readinessEntry struct {
 	authConfig      string
 	authStore       string
 	failures        int
+	authFailures    int
 	nextRetryAt     time.Time
 	retryGeneration uint64
 }
@@ -374,7 +375,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	trackAuth := id == string(domain.HarnessOpenCodeV2) && requested&readinessInvalidateAuthentication != 0
 	var config, store string
 	if trackAuth {
-		config, store = opencodev2.AuthConfigFingerprint(), opencodev2.AuthStoreFingerprint(ctx)
+		config, store = opencodev2.AuthConfigFingerprint(ctx), opencodev2.AuthStoreFingerprint(ctx)
 		if err := ctx.Err(); err != nil {
 			return domain.AgentReadinessSnapshot{}, err
 		}
@@ -591,8 +592,16 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	entry.checking = 0
 	failureCode := ""
 	if installFailed || authFailed {
-		entry.failures++
-		delay := c.retryDelays[min(entry.failures-1, len(c.retryDelays)-1)]
+		var failures int
+		if openCodeV2 && authFailed {
+			entry.failures = 0
+			entry.authFailures++
+			failures = entry.authFailures
+		} else {
+			entry.failures++
+			failures = entry.failures
+		}
+		delay := c.retryDelays[min(failures-1, len(c.retryDelays)-1)]
 		entry.nextRetryAt = c.now().Add(delay)
 		entry.retryGeneration++
 		generation := entry.retryGeneration
@@ -601,11 +610,14 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		} else {
 			failureCode = entry.snapshot.Authentication.ReasonCode
 		}
-		if !authFailed || !openCodeV2 || entry.failures <= len(c.retryDelays) {
+		if !authFailed || !openCodeV2 || failures <= len(c.retryDelays) {
 			go c.scheduleRetry(id, generation, delay)
 		}
 	} else {
 		entry.failures = 0
+		if auth.ReasonCode != "" {
+			entry.authFailures = 0
+		}
 		entry.nextRetryAt = time.Time{}
 		entry.retryGeneration++
 	}
@@ -788,6 +800,7 @@ func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 	if invalidation&readinessInvalidateAuthentication != 0 {
 		entry.authVersion++
 		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) {
+			entry.authFailures = 0
 			entry.snapshot.Authentication = domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet."}
 		}
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
