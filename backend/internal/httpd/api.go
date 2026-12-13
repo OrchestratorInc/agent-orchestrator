@@ -428,6 +428,16 @@ func (a *API) Register(root chi.Router) {
 						clone.ServeHTTP(w, req)
 						return
 					}
+					// Moving a session pushes, fetches, copies its conversation and
+					// starts the agent inside one request.
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/transfer/receive" {
+						serveWithSetupBudget(next, w, req, max(timeout, 10*time.Minute))
+						return
+					}
+					if transferRoute(req) {
+						upload.ServeHTTP(w, req)
+						return
+					}
 					// A run_steps batch may run for the driver's full 60 s before
 					// its step report and closing window read, and an action is
 					// followed by its own read: either outlasts the REST budget.
@@ -663,6 +673,17 @@ func agentBrowserURL(raw string) *url.URL {
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
+}
+
+func transferRoute(req *http.Request) bool {
+	switch chi.RouteContext(req.Context()).RoutePattern() {
+	case "/api/v1/sessions/{sessionId}/transfer/prepare",
+		"/api/v1/sessions/{sessionId}/transfer/{transferId}/archive",
+		"/api/v1/sessions/transfer/{transferId}/archive",
+		"/api/v1/sessions/{sessionId}/transfer/commit":
+		return true
+	}
+	return false
 }
 
 // deviceCommandBudget covers the device provider's own limits: two minutes for
