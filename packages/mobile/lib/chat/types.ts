@@ -218,6 +218,9 @@ export type ActivityDetail = {
 	targetModel?: string;
 	targetEffort?: string;
 	targetAutoCompactWindow?: string;
+	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
+	permissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;

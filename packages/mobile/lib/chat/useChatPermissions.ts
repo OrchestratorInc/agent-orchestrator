@@ -5,7 +5,7 @@ import { useEffortSliderSwitch } from "../useEffortSlider";
 import { approvalChoiceCopy, approvalLook, approvalOrder } from "./approvalCopy";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
-import type { ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
+import type { ActivityDetail, ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
 
 /**
  * The chat's permission mode for the picker over the composer: AO's approvals
@@ -74,11 +74,26 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 	return { choices, mode, note };
 }
 
+/**
+ * The mode the chat had before this agent was brought in, which the daemon
+ * restores on the next switch while the agent still runs in the mode it
+ * started in (switchPermissionsFrom; desktop's chatPermissionMode).
+ */
+export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode): ApprovalMode | undefined {
+	let detail: ActivityDetail | undefined;
+	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {
+		const item = snapshot.items[index];
+		if (item.kind === "activity" && item.detail?.event === "provider_switch") detail = item.detail;
+	}
+	return detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
+}
+
 export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption, pendingSwitch }: ChatTurnSettingsControlProps & { pendingSwitch?: PendingSwitchPermissions }) {
 	const chat = useMemo(() => permissionChoices(snapshot, models, options), [snapshot, models, options]);
 	const { row } = chat;
 	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
-	const chatMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
+	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
+	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
 	const choices = pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
