@@ -4527,13 +4527,21 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								const inPane = Boolean(shownLayout?.leaves.has(key));
 								const solo = soloSessionTabKey === key;
 								const visible = inPane || solo;
+								// The pane's box (below its title bar) as custom properties, the
+								// whole center when it has none. Activity hides a hidden pane's content.
+								const box = inPane ? shownLayout?.leaves.get(key) : undefined;
 								return (
 									<div
-										className={cn("min-h-0 min-w-0 overflow-hidden bg-background", !visible && "invisible pointer-events-none [content-visibility:hidden]")}
+										className={cn("absolute top-(--pane-top) left-(--pane-left) h-(--pane-height) w-(--pane-width) min-h-0 min-w-0 overflow-hidden bg-background", !visible && "invisible pointer-events-none")}
 										data-split-pane={inPane ? key : undefined}
 										inert={!visible ? true : undefined}
 										key={key}
-										style={inPane ? paneStyle(key) : FULL_PANE_STYLE}
+										style={{
+											"--pane-left": box ? box.left : "0px",
+											"--pane-top": box ? `calc(${box.top} + ${PANE_HEADER_PX}px)` : "0px",
+											"--pane-width": box ? box.width : "100%",
+											"--pane-height": box ? `calc(${box.height} - ${PANE_HEADER_PX}px)` : "100%",
+										} as CSSProperties}
 									>
 										<Activity mode={visible ? "visible" : "hidden"}>
 											<SessionPane daemonReady={paneDaemonReady} focusRequested={solo || (focusedPaneKey === key && caretPaneKey === key)} session={paneSession} theme={theme} />
