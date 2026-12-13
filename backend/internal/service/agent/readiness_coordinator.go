@@ -51,6 +51,7 @@ type readinessInvalidation uint8
 const (
 	readinessInvalidateInstallation readinessInvalidation = 1 << iota
 	readinessInvalidateAuthentication
+	readinessRecheckAuthentication
 	readinessInvalidateAll = readinessInvalidateInstallation | readinessInvalidateAuthentication
 )
 
@@ -799,6 +800,10 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 }
 
 func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
+	resetAuth := invalidation == readinessInvalidateAuthentication
+	if invalidation == readinessRecheckAuthentication {
+		invalidation = readinessInvalidateAuthentication
+	}
 	entry.invalidated |= invalidation
 	if invalidation&readinessInvalidateInstallation != 0 {
 		entry.installVersion++
@@ -808,7 +813,7 @@ func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 		entry.authVersion++
 		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) {
 			entry.authFailures = 0
-			if invalidation == readinessInvalidateAuthentication {
+			if resetAuth {
 				entry.snapshot.Authentication = domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet."}
 			}
 		}

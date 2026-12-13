@@ -1791,20 +1791,24 @@ func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	synctest.Test(t, func(t *testing.T) {
 		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		const timeout ports.AgentAuthStatus = "timeout"
+		replies := make(chan ports.AgentAuthStatus, 1)
 		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
-			if a.authCalls.Load()%2 == 0 {
+			status := <-replies
+			if status == timeout {
 				return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
 			}
-			return ports.AgentAuthStatusAuthorized, nil
+			return status, nil
 		}
-		c := newReadinessCoordinator(readinessCoordinatorConfig{
-			Context: t.Context(),
-			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
-		})
-		<-c.Warm()
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		c := svc.readiness
+		c.ctx = t.Context()
+		replies <- ports.AgentAuthStatusAuthorized
+		<-svc.WarmReadiness()
 		fallback := c.Snapshot()[0]
 		fallback.ID = string(domain.HarnessAider)
 		time.Sleep(31 * time.Second)
+		replies <- timeout
 		got, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeLaunch)
 		if err != nil {
 			t.Fatal(err)
@@ -1814,15 +1818,45 @@ func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
 			domain.PreferredInstalledProjectAgent(append(got, fallback)) != domain.HarnessOpenCodeV2 {
 			t.Fatalf("timeout lost the previous login: %+v", auth)
 		}
+		replies <- ports.AgentAuthStatusAuthorized
 		time.Sleep(16 * time.Second)
 		synctest.Wait()
 		if a.authCalls.Load() != 3 || c.Snapshot()[0].Authentication.Freshness != domain.AgentReadinessFresh {
 			t.Fatal("authentication did not recover during the display interval")
 		}
+		const id = "opencode-v2"
+		verify := func(reply, want ports.AgentAuthStatus) domain.AgentAuthenticationObservation {
+			t.Helper()
+			replies <- reply
+			verified, err := svc.Probe(t.Context(), id)
+			if err != nil || verified.Agent.AuthStatus != want {
+				t.Fatalf("verification = %+v, %v, want %s", verified, err, want)
+			}
+			return c.Snapshot()[0].Authentication
+		}
+		checked := c.Snapshot()[0].Authentication.CheckedAt
+		auth = verify(timeout, ports.AgentAuthStatusUnknown)
+		if auth.CheckedAt == nil || !auth.CheckedAt.Equal(*checked) || auth.Freshness != domain.AgentReadinessStale ||
+			domain.PreferredInstalledProjectAgent(append(c.Snapshot(), fallback)) != domain.HarnessOpenCodeV2 {
+			t.Fatalf("verification lost the previous login: %+v", auth)
+		}
+		replies <- ports.AgentAuthStatusAuthorized
+		launch, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeLaunch)
+		if err != nil || launch.Authentication.Freshness != domain.AgentReadinessFresh {
+			t.Fatalf("launch did not retry verification: %+v, %v", launch, err)
+		}
 		t.Setenv("XDG_DATA_HOME", t.TempDir())
-		got, err = c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
-		if err != nil || got[0].Authentication.State != domain.AgentAuthenticationUnknown || got[0].Authentication.CheckedAt != nil {
-			t.Fatalf("timeout reused a different login: %+v, %v", got, err)
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.CheckedAt != nil {
+			t.Fatalf("timeout reused a different login: %+v", auth)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		svc.InvalidateAgentAuthentication(id)
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.CheckedAt != nil {
+			t.Fatalf("timeout reused an invalidated login: %+v", auth)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		if auth = verify(ports.AgentAuthStatusUnknown, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.Freshness != domain.AgentReadinessFresh {
+			t.Fatalf("verification retained a signed-out login: %+v", auth)
 		}
 	})
 }
