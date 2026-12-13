@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
+import type { ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
 import { effortChoiceLabel, nativeModelLabel, NOT_REPORTED, providerChoiceLabel, resolveDefaultChoices, splitModelChoices,
 	turnSettingsParts, turnSettingsRows, turnSettingTopic, turnSettingWrite, readableModelId } from "./turnSettingsModel";
 
@@ -743,6 +743,15 @@ describe("each agent's settings", () => {
 		expect(topics(rowsFor("opencode-v2", options))).toEqual([["Approvals", "permissions"], ["Session Mode", "setting"]]);
 	});
 
+	it("Cursor: Agent, Plan and Ask are execution modes, all selectable beside AO's Approvals row", () => {
+		const options: ChatConfigOption[] = [
+			{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "agent", choices: [{ value: "agent", name: "Agent" }, { value: "plan", name: "Plan" }, { value: "ask", name: "Ask" }] },
+		];
+		const rows = rowsFor("cursor", options);
+		expect(topics(rows)).toEqual([["Approvals", "permissions"], ["Mode", "setting"]]);
+		expect(rows.find((row) => row.label === "Mode")?.choices.map((choice) => choice.value)).toEqual(["agent", "plan", "ask"]);
+	});
+
 	it("Cursor: thinking and fast as on/offs, Fast told apart for the effort slider", () => {
 		const options: ChatConfigOption[] = [
 			{ id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-4-8", choices: [{ value: "claude-opus-4-8", name: "Claude Opus 4.8" }, { value: "gpt-6", name: "GPT-6" }] },
@@ -811,12 +820,15 @@ describe("the permission picker's modes", () => {
 	});
 
 	// Plan stays reachable, as desktop's Plan Mode switch beside the picker.
-	it("enters Plan from Auto with a switch of its own, and leaves it for Manual", () => {
+	it("enters Plan from Auto with a switch of its own, and leaves it for the saved policy", () => {
 		const plan = (currentValue: string) => turnSettingsRows(snapshot({ harness: "claude-code" }), [], claudeModes(currentValue)).find((row) => row.label === "Plan Mode")!;
 		expect(plan("auto")).toMatchObject({ kind: "boolean", enabled: false });
 		expect(turnSettingWrite({}, plan("auto"), true)).toEqual({ kind: "option", id: "mode", value: { value: "plan" } });
 		expect(plan("plan")).toMatchObject({ kind: "boolean", enabled: true });
 		expect(turnSettingWrite({}, plan("plan"), false)).toEqual({ kind: "option", id: "mode", value: { value: "default" } });
+		const planFrom = (approvalMode: ApprovalMode) => turnSettingsRows(snapshot({ harness: "claude-code", settings: { approvalMode } }), [], claudeModes("plan")).find((row) => row.label === "Plan Mode")!;
+		expect(turnSettingWrite({}, planFrom("auto"), false)).toEqual({ kind: "option", id: "mode", value: { value: "auto" } });
+		expect(turnSettingWrite({}, planFrom("default"), false)).toEqual({ kind: "option", id: "mode", value: { value: "default" } });
 	});
 
 	it("keeps an agent's own modes when it maps none, less the execution modes", () => {
