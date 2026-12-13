@@ -1065,6 +1065,11 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	// background. This runs on daemon shutdown and orchestrator replacement,
 	// which stalled on the same unlink that used to stall a kill.
 	if discarded, moved := w.discard(path); moved {
+		validated, err := w.recordValidatedRemoval(discarded, path, repo)
+		if err != nil {
+			return errors.Join(err, w.undiscard(discarded, path))
+		}
+		discarded = validated
 		// A failed prune must leave both halves intact. Deleting anyway would
 		// report failure while destroying the directory and stranding its
 		// registration, and that dangling entry blocks the path from being
@@ -2039,6 +2044,11 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	// rename the directory out of the way, drop the registration, unlink in the
 	// background.
 	if discarded, ok := w.discard(path); ok {
+		validated, err := w.recordValidatedRemoval(discarded, path, repo)
+		if err != nil {
+			return errors.Join(err, w.undiscard(discarded, path))
+		}
+		discarded = validated
 		if err := w.pruneWorktrees(ctx, repo); err != nil {
 			return errors.Join(err, w.undiscard(discarded, path))
 		}
