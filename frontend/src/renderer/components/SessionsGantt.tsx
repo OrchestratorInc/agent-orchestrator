@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { WorkspaceSession } from "../types/workspace";
 import { sessionForest, type SessionTreeNode } from "../lib/session-graph";
@@ -47,8 +47,13 @@ export function SessionsGantt({ sessions, renderSessionCard }: { sessions: Works
 			{links === 0 ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
 			<ul aria-label={t("board.view.gantt")} className="flex w-max flex-col gap-2">
 				{rows.map(({ session, depth, size }) => (
-					<li className="flex items-center gap-3" data-session-id={session.id} key={session.id} style={{ paddingInlineStart: depth * INDENT }}>
-						<div className="shrink-0" style={{ width: CARD_MIN_WIDTH + ((size.additions + size.deletions) / most) * CARD_GROWTH }}>{renderSessionCard(session)}</div>
+					<li className="flex items-center gap-3 ps-(--gantt-indent)" data-session-id={session.id} key={session.id} style={{ "--gantt-indent": `${depth * INDENT}px` } as CSSProperties}>
+						<div
+							className="w-(--gantt-card-width) shrink-0"
+							style={{ "--gantt-card-width": `${CARD_MIN_WIDTH + ((size.additions + size.deletions) / most) * CARD_GROWTH}px` } as CSSProperties}
+						>
+							{renderSessionCard(session)}
+						</div>
 						<ChangeCounts additions={size.additions} className="text-xs" deletions={size.deletions} />
 					</li>
 				))}
