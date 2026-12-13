@@ -291,7 +291,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 
 		if o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
-				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
+				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview ||
+					!contract.IsActionableReview(review.State, review.IsBot, review.Body) {
 					continue
 				}
 				msg := formatReviewChangesRequestedMessage(review)
@@ -304,6 +305,17 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge,
 					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
+		}
+		feedback, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
+		if err != nil {
+			return err
+		}
+		for _, n := range feedback {
+			if ident != "your PR" {
+				n.msg = strings.Replace(n.msg, "your PR", ident, 1)
+			}
+			n.fb = base.with(deliverytelemetry.FeedbackReviewComment, n.fb.eventAt)
+			nudges = append(nudges, n)
 		}
 		return nil
 	}()

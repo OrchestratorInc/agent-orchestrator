@@ -2779,6 +2779,100 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	}
 }
 
+type discussionStore struct {
+	*fakeStore
+	details map[string]domain.PullRequestDetails
+	runs    []domain.ReviewRun
+}
+
+func (s *discussionStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
+	d, ok := s.details[prURL]
+	return d, ok, nil
+}
+
+func (s *discussionStore) ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error) {
+	return s.runs, nil
+}
+
+// Comment-only reviews and conversation comments reach the worker like
+// changes-requested reviews do, except a bot's, the worker's own (posted as
+// the PR author), AO's reviewer's, and anything from before the session.
+func TestPRObservation_DiscussionFeedback(t *testing.T) {
+	started := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	after, before := started.Add(time.Hour), started.Add(-time.Hour)
+	setup := func(autoInject bool) (*Manager, *discussionStore, *fakeMessenger) {
+		st := &discussionStore{fakeStore: newFakeStore(), details: map[string]domain.PullRequestDetails{}}
+		msg := &fakeMessenger{}
+		rec := working("mer-1")
+		rec.CreatedAt, rec.AutoInjectReview = started, autoInject
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Author: "owner"}}
+		st.reviews["pr1"] = []domain.PullRequestReview{
+			{ID: "r1", Author: "owner", State: domain.ReviewNone, Body: "blocker: the cache races", URL: "https://github.com/o/r/pull/1#pullrequestreview-11", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r2", Author: "alice", State: domain.ReviewNone, Body: "  ", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r3", Author: "copilot[bot]", State: domain.ReviewNone, Body: "Reviewed 3 files", IsBot: true, SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r4", Author: "owner", State: domain.ReviewNone, Body: "AO review findings", URL: "https://github.com/o/r/pull/1#pullrequestreview-44", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r5", Author: "alice", State: domain.ReviewNone, Body: "old note", SubmittedAt: before, AutoInjectReview: autoInject},
+		}
+		st.runs = []domain.ReviewRun{{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "44"}}
+		st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+			{ID: "c1", Author: "bob", Body: "please also handle nil", URL: "https://github.com/o/r/pull/1#issuecomment-1", CreatedAt: after},
+			{ID: "c2", Author: "ci-bot[bot]", IsBot: true, Body: "coverage 80%", CreatedAt: after},
+			{ID: "c3", Author: "Owner", Body: "Fixed in abc123", CreatedAt: after},
+			{ID: "c4", Author: "bob", Body: "before the session", CreatedAt: before},
+		}}
+		return New(st, msg), st, msg
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewNone}
+
+	m, st, msg := setup(true)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(msg.msgs), strings.Join(msg.msgs, "\n---\n"))
+	}
+	for i, want := range []string{"A review comment from @owner is on your PR.", "A comment from @bob is on your PR."} {
+		if !strings.HasPrefix(msg.msgs[i], want) || !strings.Contains(msg.msgs[i], "or reply on the PR if you disagree") {
+			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, msg.msgs[i], want)
+		}
+	}
+	if !strings.Contains(msg.msgs[1], "https://github.com/o/r/pull/1#issuecomment-1") {
+		t.Fatalf("comment message lacks its URL:\n%s", msg.msgs[1])
+	}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("an unchanged comment was sent again: %d messages", len(msg.msgs))
+	}
+	st.details["pr1"].Conversation[0].Body = "please also handle nil and empty"
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 3 || !strings.Contains(msg.msgs[2], "nil and empty") {
+		t.Fatalf("an edited comment was not sent once more: %v", msg.msgs)
+	}
+
+	m, st, msg = setup(true)
+	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.msgs[0], "A comment from @bob") {
+		t.Fatalf("comment-only reviews must wait while an AO review pass runs: %v", msg.msgs)
+	}
+
+	m, _, msg = setup(false)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 {
+		t.Fatalf("automatic review feedback is off, got %v", msg.msgs)
+	}
+}
+
 func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
