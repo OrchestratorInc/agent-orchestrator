@@ -112,8 +112,9 @@ type conversation struct {
 
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
-	activeTurn      string
-	reloadAfterTurn bool
+	activeTurn        string
+	lastCompletedTurn string
+	reloadAfterTurn   bool
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -354,6 +355,7 @@ func (c *conversation) pump() {
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
+				c.lastCompletedTurn = ev.ProviderTurnID
 				if c.activeTurn == ev.ProviderTurnID {
 					c.activeTurn = ""
 				}
@@ -572,11 +574,17 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.planMode = planMode
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
-	c.mu.Lock()
-	c.activeTurn = resp.Turn.ID
-	c.mu.Unlock()
-
+	c.recordTurnReply(resp.Turn.ID)
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
+}
+
+func (c *conversation) recordTurnReply(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The notification pump can finish a turn before its start or steer call resumes.
+	if id != c.lastCompletedTurn {
+		c.activeTurn = id
+	}
 }
 
 // applyTurnSettings folds the caller's per-turn choices into a turn/start payload.
