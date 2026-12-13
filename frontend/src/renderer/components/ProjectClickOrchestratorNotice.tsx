@@ -106,8 +106,8 @@ const PREVIEW_BOARD_COLUMNS = [
 		id: "validating",
 		label: "Validating",
 		count: "1",
-		dotClass: "bg-pink-400",
-		titleClass: "text-pink-400",
+		dotClass: "bg-status-validating",
+		titleClass: "text-status-validating",
 		cards: [
 			{
 				id: "s2",
@@ -115,7 +115,7 @@ const PREVIEW_BOARD_COLUMNS = [
 				title: "Review GitHub checks",
 				branch: "orchestrator/github-tracking",
 				status: "Awaiting review",
-				statusClass: "text-pink-400",
+				statusClass: "text-status-validating",
 				working: false,
 				memory: "51 MB",
 				age: "2m ago",
@@ -339,7 +339,7 @@ function ProjectClickPreview() {
 													{session.kind === "working" ? (
 														<LoaderCircle className="-mx-0.5 size-icon-xs animate-spin text-status-working motion-reduce:animate-none" />
 													) : (
-														<GitPullRequest className="-mx-0.5 size-icon-xs text-violet-400" />
+														<GitPullRequest className="-mx-0.5 size-icon-xs text-status-ready" />
 													)}
 												</span>
 												<span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -378,7 +378,7 @@ function ProjectClickPreview() {
 								{/* Sits at the far right of the 768px pane (outside the 560px crop) */}
 								<div className="flex items-center gap-3">
 									<span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
-										<span className="size-1.5 rounded-full bg-emerald-400" />
+										<span className="size-1.5 rounded-full bg-success" />
 										{PREVIEW_MEMORY}
 									</span>
 									<span className="inline-flex h-8 w-48 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-card/70 px-3 text-xs text-passive">
@@ -399,7 +399,7 @@ function ProjectClickPreview() {
 									{PREVIEW_CHAT_BULLETS.map((item) => (
 										<li key={item.code}>
 											<span className="font-semibold text-foreground">{item.lead}</span>{" "}
-											<code className="rounded bg-secondary/85 px-1.5 py-0.5 font-mono text-label text-sky-400">
+											<code className="rounded bg-secondary/85 px-1.5 py-0.5 font-mono text-label text-markdown-code">
 												{item.code}
 											</code>{" "}
 											<span>{item.tail}</span>
@@ -486,7 +486,9 @@ function ProjectClickPreview() {
 					<svg width="17" height="22" viewBox="0 0 17 22" fill="none">
 						<path
 							d="M0.9 1L0.9 17.4L4.7 13.7L7.5 19.9L10 18.8L7.2 12.6L12.7 12.6L0.9 1Z"
+							// oxlint-disable-next-line shadcn/no-raw-colors -- a drawn macOS pointer: black fill, white outline in both themes
 							fill="#000000"
+							// oxlint-disable-next-line shadcn/no-raw-colors -- a drawn macOS pointer: black fill, white outline in both themes
 							stroke="#FFFFFF"
 							strokeWidth="1.35"
 							strokeLinejoin="round"

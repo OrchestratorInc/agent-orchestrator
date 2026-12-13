@@ -2544,6 +2544,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/wireless-pairings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a QR code an Android phone scans to pair over Wireless debugging, and pair with the phone that scans it */
+        post: operations["startDeviceWirelessPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/wireless-pairings/{pairingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report how pairing a phone over Wireless debugging is going */
+        get: operations["getDeviceWirelessPairing"];
+        put?: never;
+        post?: never;
+        /** Stop waiting for a phone to scan a pairing code */
+        delete: operations["cancelDeviceWirelessPairing"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/endpoints": {
         parameters: {
             query?: never;
@@ -10799,6 +10834,8 @@ export interface components {
         };
         DevicePlatformStatus: {
             available: boolean;
+            /** @description Set when only connected phones can be used: adb is installed but the emulator tools are not. */
+            phones?: boolean;
             /** @enum {string} */
             platform: "ios" | "android";
             reason?: string;
@@ -10817,12 +10854,21 @@ export interface components {
         };
         DeviceSummary: {
             booted: boolean;
-            /** @description Simulator UDID or emulator serial (AVD name while stopped). */
+            /** @description Simulator UDID, emulator serial (AVD name while stopped) or phone serial. */
             id: string;
             name: string;
+            /** @description A real phone connected to this machine, not a simulator or emulator. */
+            physical?: boolean;
             /** @enum {string} */
             platform: "ios" | "android";
+            /**
+             * @description Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule).
+             * @enum {string}
+             */
+            problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
             version?: string;
+            /** @description A connected phone reached over Wireless debugging rather than a cable. */
+            wireless?: boolean;
         };
         DomainActivity: {
             /** Format: date-time */
@@ -13972,6 +14018,27 @@ export interface components {
             kind: "user" | "session" | "token" | "device";
             /** @description The token name. */
             name?: string;
+        };
+        WirelessPairing: {
+            /** @description The phone, once it connected. */
+            device?: components["schemas"]["DeviceSummary"];
+            /**
+             * Format: date-time
+             * @description When the code stops working if no phone scanned it.
+             */
+            expiresAt: string;
+            id: string;
+            message?: string;
+            /** @description Text to show as a QR code, for the phone's Developer options > Wireless debugging > Pair device with QR code. */
+            qr: string;
+            /**
+             * @description waiting for the phone to scan the code, pairing with it, waiting for it to connect, done, failed (message says why), or no scan in time.
+             * @enum {string}
+             */
+            state: "waiting" | "pairing" | "connecting" | "connected" | "failed" | "expired";
+        };
+        WirelessPairingResponse: {
+            pairing: components["schemas"]["WirelessPairing"];
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -23912,6 +23979,115 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startDeviceWirelessPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WirelessPairingResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getDeviceWirelessPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Wireless pairing identifier. */
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WirelessPairingResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelDeviceWirelessPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Wireless pairing identifier. */
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Implemented */
             501: {
