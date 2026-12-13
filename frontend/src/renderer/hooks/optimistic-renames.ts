@@ -74,6 +74,7 @@ export function renameReadStarted(): number {
 
 /** Whether any title is still in flight or covering older reads. */
 export function hasOptimisticRenames(): boolean {
+	pruneSettled();
 	return entries.size > 0;
 }
 

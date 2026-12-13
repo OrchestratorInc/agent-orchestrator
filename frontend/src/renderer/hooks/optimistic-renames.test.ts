@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	beginOptimisticRename,
+	hasOptimisticRenames,
 	isOptimisticRenameTracked,
 	optimisticRenamesVersion,
 	queueRenameWrite,
@@ -127,6 +128,18 @@ describe("optimistic renames", () => {
 	it("keeps keys apart", () => {
 		beginOptimisticRename(KEY, "New", "Old");
 		expect(renamedTitle("session:local:s-2")).toBeUndefined();
+	});
+
+	it("reports no renames once an acknowledged one is past its retention", () => {
+		vi.useFakeTimers();
+		try {
+			settleOptimisticRename(KEY, beginOptimisticRename(KEY, "New", "Old"), true);
+			expect(hasOptimisticRenames()).toBe(true);
+			vi.advanceTimersByTime(120_001);
+			expect(hasOptimisticRenames()).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
