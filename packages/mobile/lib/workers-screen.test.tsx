@@ -353,10 +353,11 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
-	it("adds the Android search only while it is open", () => {
+	it("adds the Android search only while it is open, and focuses it on every open", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		act(() => { renderer = create(<FleetScreen />); });
+		const focus = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus } : null }); });
 		expect(searchBar()).toHaveLength(0);
 		act(() => searchAction().props.onPress());
 		expect(searchBar()).toHaveLength(1);
@@ -365,6 +366,8 @@ describe("Workers filter menu", () => {
 		act(() => searchBar()[0].props.onClose());
 		expect(searchBar()).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		act(() => searchAction().props.onPress());
+		expect(focus).toHaveBeenCalledTimes(2);
 	});
 
 	it("ends the search when the board is unpaired", () => {

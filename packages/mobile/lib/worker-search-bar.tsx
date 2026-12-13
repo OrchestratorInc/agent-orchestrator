@@ -1,5 +1,5 @@
 import { Stack } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import { Platform } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
 import { useTheme } from "./ThemeProvider";
@@ -7,12 +7,16 @@ import { useTheme } from "./ThemeProvider";
 export function useWorkerSearch() {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
-	const bar = useRef<SearchBarCommands>(null);
+	const focusPending = useRef(false);
+	// Android re-adds the bar on each open, but autoFocus only acts on its first.
+	const [bar] = useState(() => focusOnAttach(focusPending));
 	const start = useCallback(() => {
 		setOpen(true);
-		bar.current?.focus();
-	}, []);
+		if (bar.current) bar.current.focus();
+		else focusPending.current = true;
+	}, [bar]);
 	const end = useCallback(() => {
+		focusPending.current = false;
 		setQuery("");
 		setOpen(false);
 	}, []);
@@ -21,6 +25,22 @@ export function useWorkerSearch() {
 }
 
 export type WorkerSearch = ReturnType<typeof useWorkerSearch>;
+
+function focusOnAttach(pending: RefObject<boolean>): RefObject<SearchBarCommands | null> {
+	let current: SearchBarCommands | null = null;
+	return {
+		get current() {
+			return current;
+		},
+		set current(commands) {
+			current = commands;
+			if (commands && pending.current) {
+				pending.current = false;
+				commands.focus();
+			}
+		},
+	};
+}
 
 export function WorkerSearchBar({ search }: { search: WorkerSearch }) {
 	const t = useTheme();
