@@ -477,6 +477,12 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for i := range 3 {
+		in := Input{Name: fmt.Sprintf("public %d", i), Key: fmt.Sprintf("b-public-%d", i), Transport: TransportHTTP, URL: "https://public.example.com/mcp", Auth: AuthNone}
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
 	created, err := svc.Create(ctx, Input{Name: "big", Key: "a-big", Transport: TransportHTTP, URL: "https://mcp.example.com/mcp", Auth: AuthOAuth})
 	if err != nil {
 		t.Fatal(err)
@@ -486,7 +492,7 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 	svc.records[i].OAuth = &oauthToken{AccessToken: strings.Repeat("t", cloudMaxValueBytes-3), TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
 	svc.mu.Unlock()
 	got, err := svc.CloudExport(ctx)
-	if err != nil || len(got) != 66 {
+	if err != nil || len(got) != 69 {
 		t.Fatalf("export = %d, %v", len(got), err)
 	}
 	if big := got[0]; big.Key != "a-big" || !big.TooLarge || big.Headers != nil {
@@ -494,13 +500,18 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 	}
 	withValues := 0
 	for _, one := range got {
-		if one.Env != nil {
+		switch {
+		case strings.HasPrefix(one.Key, "b-public-"):
+			if one.TooLarge {
+				t.Fatalf("a connector without values used up the quota: %+v", one)
+			}
+		case one.Env != nil:
 			withValues++
-		} else if !one.TooLarge {
+		case !one.TooLarge:
 			t.Fatalf("%s has no values and is not marked too large", one.Key)
 		}
 	}
-	if withValues != cloudMaxWithValues || !got[65].TooLarge {
-		t.Fatalf("with values = %d, last = %+v", withValues, got[65])
+	if withValues != cloudMaxWithValues || !got[68].TooLarge {
+		t.Fatalf("with values = %d, last = %+v", withValues, got[68])
 	}
 }

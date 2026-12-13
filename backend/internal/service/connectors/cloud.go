@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -87,10 +88,14 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	}
 	withValues := 0
 	for i := range out {
-		if !out[i].hasValues() {
+		if !out[i].usable() {
 			continue
 		}
-		if withValues >= cloudMaxWithValues || !out[i].fitsCloud() {
+		fits := out[i].fitsCloud()
+		if fits && !out[i].carriesValues() {
+			continue
+		}
+		if !fits || withValues >= cloudMaxWithValues {
 			out[i] = withoutValues(out[i])
 			out[i].TooLarge = true
 			continue
@@ -100,8 +105,20 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	return out, nil
 }
 
-func (c CloudConnector) hasValues() bool {
+// usable reports whether Cloud can use the connector as far as the desktop knows: not limited to projects and
+// not missing its sign-in.
+func (c CloudConnector) usable() bool {
 	return !c.ProjectScoped && !c.SignInMissing
+}
+
+// carriesValues reports whether the connector holds anything secret: headers, arguments, environment or
+// query values in its URL. Only these count toward cloudMaxWithValues.
+func (c CloudConnector) carriesValues() bool {
+	if len(c.Headers) > 0 || len(c.Args) > 0 || len(c.Env) > 0 {
+		return true
+	}
+	target, err := url.Parse(c.URL)
+	return err == nil && (target.User != nil || strings.Contains(target.RawQuery, "="))
 }
 
 func (c CloudConnector) fitsCloud() bool {
@@ -117,6 +134,11 @@ func withoutValues(c CloudConnector) CloudConnector {
 	c.Headers, c.Args, c.Env, c.ExpiresAt = nil, nil, nil, time.Time{}
 	if c.URL != "" {
 		c.URL = MaskedURL(c.URL)
+	}
+	if len(c.URL) > cloudMaxURLBytes {
+		if target, err := url.Parse(c.URL); err == nil {
+			c.URL = (&url.URL{Scheme: target.Scheme, Host: target.Host}).String()
+		}
 	}
 	return c
 }
