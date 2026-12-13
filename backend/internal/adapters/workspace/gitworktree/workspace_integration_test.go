@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -275,6 +276,83 @@ func TestWorkspaceIntegrationWorkspaceProjectUsesResolvedNonOriginSeed(t *testin
 	defer func() { _ = ws.DestroyWorkspaceProject(context.Background(), info) }()
 	if got := gitOutput(t, git, info.Worktrees[1].Path, "rev-parse", "HEAD"); got != wantSeed {
 		t.Fatalf("child HEAD = %q, want pre-resolved upstream seed %q", got, wantSeed)
+	}
+}
+
+func TestWorkspaceIntegrationWorkspaceProjectSharesOneRemoteResolutionBudget(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var fetchDeadlines []time.Time
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Error("workspace project fetch has no shared deadline")
+			}
+			fetchDeadlines = append(fetchDeadlines, deadline)
+			time.Sleep(10 * time.Millisecond)
+			return nil, nil
+		}
+		return actualRun(ctx, binary, args...)
+	}
+
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "shared-budget", Kind: domain.KindWorker,
+		Branch: "ao/shared-budget", RootRepoPath: rootRepo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{
+			Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.DestroyWorkspaceProject(context.Background(), info) }()
+
+	if len(fetchDeadlines) != 2 {
+		t.Fatalf("fetch deadlines = %d, want root and child fetches", len(fetchDeadlines))
+	}
+	if !fetchDeadlines[0].Equal(fetchDeadlines[1]) {
+		t.Fatalf("fetch deadlines differ: root %s, child %s", fetchDeadlines[0], fetchDeadlines[1])
+	}
+}
+
+func TestWorkspaceIntegrationWorkspaceProjectSuppliedRootBaseRefSkipsFetch(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, filepath.Join(tmp, "repo"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fetches := 0
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
+			fetches++
+		}
+		return actualRun(ctx, binary, args...)
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "provided-base", Kind: domain.KindWorker,
+		Branch: "ao/provided-base", RootRepoPath: repo, BaseBranch: "main",
+		BaseRef: "refs/remotes/origin/main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.DestroyWorkspaceProject(context.Background(), info) }()
+
+	if fetches != 0 {
+		t.Fatalf("root fetches = %d, want none when BaseRef is supplied", fetches)
 	}
 }
 
