@@ -407,18 +407,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						workspaceInvalidationPending = false;
 						lastWorkspaceRefreshAt = Date.now();
 						idOnlyWorkspaceRefreshPending = false;
-					}
-					if (allPRSummariesInvalidationPending) {
-						invalidate(sessionScmSummaryQueryKey());
-						// A deleted session or removed project changes what is kept.
-						invalidate(keptArtifactsQueryKey);
-						allPRSummariesInvalidationPending = false;
-					} else {
-						for (const sessionId of pendingPRSummarySessions) {
-							invalidate(sessionScmSummaryQueryKey(sessionId));
+						if (allPRSummariesInvalidationPending) {
+							invalidate(sessionScmSummaryQueryKey());
+							invalidate(keptArtifactsQueryKey);
+							allPRSummariesInvalidationPending = false;
+						} else {
+							for (const sessionId of pendingPRSummarySessions) {
+								invalidate(sessionScmSummaryQueryKey(sessionId));
+							}
 						}
+						pendingPRSummarySessions.clear();
 					}
-					pendingPRSummarySessions.clear();
 					if (allEventScopedCachesInvalidationPending) {
 						invalidate(["session-reviews"]);
 						invalidate(["session-interface-transition"]);
@@ -611,8 +610,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
-							// A PR reported with `ao report --pr-created` adds reportedPR: it
-							// changes the session's PR listing, so it is not bookkeeping.
 							idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
 							// What lets a starting chat leave "connecting" (sessionUpdateRefreshesChat).
 							if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, decoded.sessionId))) {
@@ -631,10 +628,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// cannot target a conversation cache precisely.
 					}
 				}
-				// An id-only update is usage bookkeeping and never changes a PR summary.
-				if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
-				else if (!conversationOnly && !modelCatalogOnly) {
-					workspaceInvalidationPending = true;
+				if (!conversationOnly && !modelCatalogOnly) {
+					// Older daemons send only the session ID for both PR reports and usage updates.
+					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
+					else workspaceInvalidationPending = true;
 					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
 					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
 				}

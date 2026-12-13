@@ -1631,17 +1631,24 @@ describe("board PR summaries and kept artifacts", () => {
 		}
 	});
 
-	it("refreshes no PR summary and nothing kept for an id-only session update", () => {
+	it("refreshes only the named summary on the workspace schedule for id-only PR reports", async () => {
 		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
 		try {
-			const client = fakeQueryClient();
-			createEventTransport(client).connect();
-			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1" } });
-			vi.advanceTimersByTime(6_000);
-			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
-			expect(scmCalls(client)).toEqual([]);
+			const update = (id: string) => emitLocal("session_updated", { projectId: "proj-1", sessionId: id, payload: { id } });
+			update("worker-1");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
 			expect(keptCalls(client)).toBe(0);
 		} finally {
+			disconnect();
 			vi.useRealTimers();
 		}
 	});
