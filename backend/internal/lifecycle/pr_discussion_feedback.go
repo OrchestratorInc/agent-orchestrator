@@ -67,7 +67,7 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 	}
 	details, found, err := reader.GetPRDetails(ctx, prURL)
 	if err != nil {
-		return nil, errors.Errorf("load conversation comments for %s: %w", prURL, err)
+		return out, errors.Errorf("load conversation comments for %s: %w", prURL, err)
 	}
 	if !found {
 		return out, nil

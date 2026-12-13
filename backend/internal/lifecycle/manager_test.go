@@ -2781,11 +2781,15 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 
 type discussionStore struct {
 	*fakeStore
-	details map[string]domain.PullRequestDetails
-	runs    []domain.ReviewRun
+	details    map[string]domain.PullRequestDetails
+	detailsErr error
+	runs       []domain.ReviewRun
 }
 
 func (s *discussionStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
+	if s.detailsErr != nil {
+		return domain.PullRequestDetails{}, false, s.detailsErr
+	}
 	d, ok := s.details[prURL]
 	return d, ok, nil
 }
@@ -2876,6 +2880,16 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	}
 	if len(msg.msgs) != 2 || !strings.HasPrefix(msg.msgs[0], "A review comment from @owner") || strings.Contains(strings.Join(msg.msgs, ""), "findings") {
 		t.Fatalf("want the person's review and comment during a pass, not AO's marked review: %v", msg.msgs)
+	}
+
+	// A failed conversation read still sends the rest and reports the error.
+	m, st, msg = setup(true)
+	st.detailsErr = errors.New("details unavailable")
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil || !strings.Contains(err.Error(), "details unavailable") {
+		t.Fatalf("err = %v, want the deferred details error", err)
+	}
+	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.msgs[0], "A review comment from @owner") {
+		t.Fatalf("a failed details read held back the review: %v", msg.msgs)
 	}
 
 	m, _, msg = setup(false)

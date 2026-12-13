@@ -212,7 +212,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// persisted their own dedup signature so the next poll retries only the rest.
 	ident := prIdentity(o)
 	var nudges []pendingNudge
-	var ciPolicyErr error
+	var ciPolicyErr, discussionErr error
 	// The observation facts every SCM feedback nudge carries to its send.
 	var base feedbackFacts
 	if scm != nil {
@@ -306,10 +306,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
+		// Deferred like the CI policy error, so a failed discussion read cannot
+		// hold back the nudges already queued.
 		feedback, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
-		if err != nil {
-			return err
-		}
+		discussionErr = err
 		for _, n := range feedback {
 			if ident != "your PR" {
 				n.msg = strings.Replace(n.msg, "your PR", ident, 1)
@@ -321,9 +321,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}()
 	// Whether every nudge condition was read, kept before a needs-input session
 	// discards the policy error: an unread condition must not prune its hold.
-	builtAll := buildErr == nil && ciPolicyErr == nil
+	builtAll := buildErr == nil && ciPolicyErr == nil && discussionErr == nil
 	if needsInput {
-		ciPolicyErr = nil
+		ciPolicyErr, discussionErr = nil, nil
 	} else if buildErr != nil {
 		return buildErr
 	}
@@ -411,6 +411,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// nudges have been sent, so one failed lookup cannot hide another reaction.
 	if ciPolicyErr != nil {
 		return ciPolicyErr
+	}
+	if discussionErr != nil {
+		return discussionErr
 	}
 	if blockedCheckErr != nil {
 		return blockedCheckErr
