@@ -779,6 +779,7 @@ describe("BrowserProfileImportService", () => {
 			await writeStorage("https+++app.example.com", [
 				["token", Buffer.from("tok-✓"), 1, 0],
 				["packed", Buffer.from([10, 0x00, 0x61, 0x15, 0x01]), 1, 1],
+				["lone", Buffer.from([0x01, 0xd8]), 0, 0],
 			]);
 			await writeStorage("https+++app.example.com^userContextId=2", [["token", Buffer.from("container"), 1, 0]]);
 			await writeStorage("moz-extension+++abc", [["x", Buffer.from("y"), 1, 0]]);
@@ -802,7 +803,7 @@ describe("BrowserProfileImportService", () => {
 			expect(read.cookies.map((cookie) => cookie.name).sort()).toEqual(["chip", "session"]);
 			expect(read.cookies.find((cookie) => cookie.name === "chip")?.partitionKey).toEqual({ topLevelSite: "https://top.example", hasCrossSiteAncestor: true });
 			expect(read.warnings).toContainEqual({ code: "isolated-cookies-skipped", count: 1 });
-			expect(read.storage).toEqual([{ origin: "https://app.example.com", items: [{ key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] }]);
+			expect(read.storage).toEqual([{ origin: "https://app.example.com", items: [{ key: "lone", value: "\ud801" }, { key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] }]);
 		} finally {
 			fixture.close();
 		}

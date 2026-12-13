@@ -315,11 +315,12 @@ export function firefoxStorageOrigin(directory: string): string | null {
 	return webOrigin(`${match[1]}://${match[2]}${match[3] ? `:${match[3]}` : ""}`);
 }
 
-export function firefoxStorageValue(value: unknown, conversion: number, compression: number): string | null {
+export function firefoxStorageValue(value: unknown, conversion: number | null, compression: number): string | null {
 	if (typeof value === "string") return value;
 	if (!Buffer.isBuffer(value)) return null;
 	const bytes = compression === 1 ? snappyDecompress(value) : value;
 	if (conversion === 1) return bytes.toString("utf8");
+	if (conversion === 0) return bytes.length % 2 === 0 ? bytes.toString("utf16le") : null;
 	return bytes.length % 2 === 0 && bytes.includes(0) ? bytes.toString("utf16le") : bytes.toString("utf8");
 }
 

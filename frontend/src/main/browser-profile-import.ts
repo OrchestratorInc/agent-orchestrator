@@ -1441,13 +1441,14 @@ function readFirefoxStorageItems(file: string): LocalStorageItem[] {
 		const columns = new Set((database.prepare("PRAGMA table_info(data)").all() as Array<{ name: string }>).map((column) => column.name));
 		const rows = database.prepare(`
 			SELECT key, value,
-				${columns.has("conversion_type") ? "conversion_type" : "0 AS conversion_type"},
+				${columns.has("conversion_type") ? "conversion_type" : "NULL AS conversion_type"},
 				${columns.has("compression_type") ? "compression_type" : columns.has("compressed") ? "compressed AS compression_type" : "0 AS compression_type"}
 			FROM data
 		`).all() as Record<string, unknown>[];
 		const items: LocalStorageItem[] = [];
 		for (const row of rows) {
-			const value = firefoxStorageValue(row.value, numberValue(row.conversion_type), numberValue(row.compression_type));
+			const conversion = row.conversion_type === null || row.conversion_type === undefined ? null : numberValue(row.conversion_type);
+			const value = firefoxStorageValue(row.value, conversion, numberValue(row.compression_type));
 			if (typeof row.key === "string" && value !== null) items.push({ key: row.key, value });
 		}
 		return items;
