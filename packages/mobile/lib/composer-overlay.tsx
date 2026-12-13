@@ -1,6 +1,6 @@
 import { useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type ViewStyle } from "react-native";
+import { DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { OverKeyboardView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -150,6 +150,10 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	const [windowUp, setWindowUp] = useState(visible);
 	const windowUpRef = useRef(windowUp);
 	windowUpRef.current = windowUp;
+	const visibleRef = useRef(visible);
+	visibleRef.current = visible;
+	// A fade's end can land after a reopen; the window stays up for that.
+	const takeWindowDown = useCallback(() => { if (!visibleRef.current) setWindowUp(false); }, []);
 	const awaitingLayout = useRef(false);
 	const reveal = useCallback(() => {
 		if (!awaitingLayout.current) return;
@@ -157,7 +161,9 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		shown.value = withTiming(1, REVEAL_IN);
 	}, [shown]);
 	const laidOut = useRef(false);
-	const onContentLayout = useCallback(() => {
+	// Android can lay the hidden window's content out at 0×0 first.
+	const onContentLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+		if (!layout.width || !layout.height) return;
 		laidOut.current = true;
 		reveal();
 	}, [reveal]);
@@ -170,7 +176,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		}
 		if (!visible) {
 			awaitingLayout.current = false;
-			shown.value = withTiming(0, REVEAL_OUT, (finished) => { if (finished) runOnJS(setWindowUp)(false); });
+			shown.value = withTiming(0, REVEAL_OUT, (finished) => { if (finished) runOnJS(takeWindowDown)(); });
 			return;
 		}
 		// Reopened while still fading out: its window is up and laid out.
@@ -186,7 +192,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		}
 		const fallback = setTimeout(reveal, FIRST_LAYOUT_WAIT_MS);
 		return () => clearTimeout(fallback);
-	}, [visible, reduceMotion, shown, overKeyboard, reveal]);
+	}, [visible, reduceMotion, shown, overKeyboard, reveal, takeWindowDown]);
 	const veilStyle = useAnimatedStyle(() => ({ opacity: overlayStages(shown.value).veil }));
 	const contentStyle = useAnimatedStyle(() => {
 		const { content } = overlayStages(shown.value);
@@ -249,7 +255,7 @@ function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill
 	/** The window is up: while visible, and through the fade out after. */
 	windowUp: boolean;
 	/** The overlay is laid out in its window, so its reveal can start. */
-	onFirstLayout: () => void;
+	onFirstLayout: (event: LayoutChangeEvent) => void;
 	keysOverlap: number;
 	veilFall: number;
 	onDismiss?: () => void;
