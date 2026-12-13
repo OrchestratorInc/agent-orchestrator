@@ -11,7 +11,6 @@ export type WorkerFilterMenuOptions = {
 	projects: readonly { id: string; name: string; hostId?: string; hostName?: string }[];
 	selectedProjectId: string;
 	onSelectProject: (projectId: string) => void;
-	/** Opens the board's search (see worker-search-bar). */
 	onSearch: () => void;
 	/** The Android dot that marks a filtered board. */
 	badgeColor: ColorValue;

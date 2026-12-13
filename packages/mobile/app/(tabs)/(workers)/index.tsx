@@ -195,10 +195,9 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
-	// The header's filter holds Search and the projects; machines are the chip
-	// row's. With one project, Search is all it holds.
 	const search = useWorkerSearch();
 	const startSearch = search.start;
+	const endSearch = search.end;
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
@@ -244,6 +243,9 @@ export default function FleetScreen() {
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
 	const unpaired = configResolved && !configured && hostStates.length === 0 && !cloud && !cloudPending;
+	useEffect(() => {
+		if (unpaired) endSearch();
+	}, [unpaired, endSearch]);
 	const resolving = !configured && hostStates.length === 0 && !cloud && (!configResolved || cloudPending);
 	// Which empty state the board shows when it has no rows; only the idle one
 	// offers its own way to start a task (New agent).

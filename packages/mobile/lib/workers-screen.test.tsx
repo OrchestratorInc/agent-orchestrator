@@ -158,9 +158,14 @@ function chooseMachine(name: string) {
 	if (!id) throw new Error(`No "${name}" chip`);
 	act(() => strip.props.onSelectEnvironment(id));
 }
-/** The menu's project choices, without its Search action. */
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
 	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
+}
+function searchBar(): ReactTestInstance[] {
+	return renderer.root.findAllByType("StackSearchBar" as never);
+}
+function searchAction(): ReactTestInstance {
+	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
 }
 function choose(menu: ReactTestInstance, label: string) {
 	const action = choices(menu).find((node) => node.props.children === label);
@@ -335,19 +340,48 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
 
-	// Search from the filter puts the header's search on the page; what is typed
-	// filters the board, and cancelling takes the search and its query away.
-	it("opens the header search from the filter and filters the board by it", () => {
+	it("keeps the iOS search in the header, focuses it from the filter each time, and clears it on Cancel", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		act(() => { renderer = create(<FleetScreen />); });
-		const searchBar = () => renderer.root.findAllByType("StackSearchBar" as never);
-		expect(searchBar()).toHaveLength(0);
-		const search = filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
-		act(() => search.props.onPress());
+		const focus = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus } : null }); });
 		expect(searchBar()).toHaveLength(1);
+		act(() => searchAction().props.onPress());
+		act(() => searchAction().props.onPress());
+		expect(focus).toHaveBeenCalledTimes(2);
 		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
 		act(() => searchBar()[0].props.onCancelButtonPress());
+		expect(searchBar()).toHaveLength(1);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+	});
+
+	it("adds the Android search only while it is open", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(searchBar()).toHaveLength(0);
+		act(() => searchAction().props.onPress());
+		expect(searchBar()).toHaveLength(1);
+		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
+		act(() => searchBar()[0].props.onClose());
+		expect(searchBar()).toHaveLength(0);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+	});
+
+	it("ends the search when the board is unpaired", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		act(() => searchAction().props.onPress());
+		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		const { configured, hostStates } = fixtures;
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		act(() => { renderer.update(<FleetScreen />); });
+		fixtures.configured = configured;
+		fixtures.hostStates = hostStates;
+		act(() => { renderer.update(<FleetScreen />); });
 		expect(searchBar()).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});

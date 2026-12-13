@@ -13,8 +13,9 @@ export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 
 /**
  * The Workers filter on Android: Compose's dropdown, drawn as the new task's
- * selectors are, with Search over the projects (where there is more than one). Machines are not in it: the board's row
- * of machine chips is the one place to choose one. Not `Stack.Toolbar.Menu`: that paints its menus in the
+ * selectors are, with Search over the projects (where there is more than one).
+ * Machines are not in it: the board's row of machine chips is the one place to
+ * choose one. Not `Stack.Toolbar.Menu`: that paints its menus in the
  * header's colour, and the board's header is clear, so the menu and its
  * submenu came up see-through, one over the other.
  *

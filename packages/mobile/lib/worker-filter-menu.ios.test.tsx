@@ -105,7 +105,6 @@ it("lists the projects directly, with no machine section", async () => {
 	expect(fixtures.select).toHaveBeenCalledTimes(1);
 });
 
-// Search leads the menu; with one project it is all the menu holds.
 it("leads with Search, and holds Search alone with one project", async () => {
 	const props = options();
 	await act(async () => { renderer = create(workerFilterMenu(props)); });
