@@ -317,7 +317,7 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 			}
 			round = append(round, map[string]any{
 				"id": id, "taskStatus": st.Status, "taskId": st.TaskID, "sessionIds": st.SessionIDs,
-				"reason": st.Reason, "fix": st.Fix, "reply": clip(st.Reply, replyBudget),
+				"reason": st.Reason, "fix": st.Fix, "reply": st.Reply,
 			})
 			if st.Status != "done" && st.Status != "failed" && st.Status != "needs_input" {
 				settled = false
@@ -335,10 +335,10 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 			if last == nil {
 				last = round
 			}
-			return map[string]any{"timedOut": true, "sessions": last}, nil
+			return fitTaskReplies(true, last, replyBudget), nil
 		}
 		if settled {
-			return map[string]any{"timedOut": false, "sessions": last}, nil
+			return fitTaskReplies(false, last, replyBudget), nil
 		}
 		if !streamDown && (wake == nil || slices.ContainsFunc(watch, func(id string) bool { return !slices.Contains(watched, id) })) {
 			stopStream()
@@ -353,12 +353,30 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return map[string]any{"timedOut": true, "sessions": last}, nil
+			return fitTaskReplies(true, last, replyBudget), nil
 		case _, ok := <-wake:
 			if !ok {
 				wake, streamDown = nil, true
 			}
 		case <-time.After(recheck):
+		}
+	}
+}
+
+func fitTaskReplies(timedOut bool, sessions []map[string]any, budget int) map[string]any {
+	out := map[string]any{"timedOut": timedOut, "sessions": sessions}
+	full := make([]string, len(sessions))
+	for i, session := range sessions {
+		full[i], _ = session["reply"].(string)
+	}
+	for ; ; budget /= 2 {
+		for i, session := range sessions {
+			if full[i] != "" {
+				session["reply"] = clip(full[i], budget)
+			}
+		}
+		if encoded, err := encodeResult(out); err != nil || len(encoded) <= maxToolResultChars || budget < 64 {
+			return out
 		}
 	}
 }

@@ -1481,6 +1481,19 @@ func TestSessionWaitUntilDoneWaitsForTheTask(t *testing.T) {
 	}
 }
 
+func TestSessionWaitUntilDoneFitsEscapedReplies(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	done := fixed(200, `{"status":"done","taskId":"x","sessionIds":["x"],"reason":"finished","fix":"","reply":"`+strings.Repeat(`\u0001`, 6000)+`"}`)
+	startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions/ao-2/task": done, "GET /api/v1/sessions/ao-3/task": done})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2", "ao-3"}, "until": "done"})
+	var out struct {
+		Sessions []struct{ TaskStatus, Reply string } `json:"sessions"`
+	}
+	if isError || json.Unmarshal([]byte(text), &out) != nil || len(out.Sessions) != 2 || out.Sessions[1].TaskStatus != "done" || !strings.Contains(out.Sessions[1].Reply, "[cut:") {
+		t.Fatalf("isError = %v, %d bytes: %.200s", isError, len(text), text)
+	}
+}
+
 func TestSessionWaitUntilDoneTimesOutWhileRunning(t *testing.T) {
 	fastWait(t, 10*time.Millisecond)
 	startFakeDaemon(t, map[string]func() (int, string){
