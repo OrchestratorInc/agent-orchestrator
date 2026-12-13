@@ -553,7 +553,7 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 	return "", errors.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
 }
 
-var loginShellLookupTimeout = 3 * time.Second
+var loginShellLookupTimeout = 1500 * time.Millisecond
 
 func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	shell := strings.TrimSpace(os.Getenv("SHELL"))
