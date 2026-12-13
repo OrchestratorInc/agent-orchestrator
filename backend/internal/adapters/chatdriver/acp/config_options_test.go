@@ -198,6 +198,13 @@ func TestCurrentModeUpdateMovesOnlyTheModeOption(t *testing.T) {
 				options[1].ID != "mode" || options[1].Current.Select != tc.want || len(options[1].Choices) != 2 {
 				t.Fatalf("options = %+v, want effort high and mode %s with both choices", options, tc.want)
 			}
+			announced := false
+			for len(conv.events) > 0 {
+				announced = announced || (<-conv.events).Kind == ports.ChatEventConfigOptions
+			}
+			if announced != (tc.want != "plan") {
+				t.Fatalf("config options event sent = %v, want it only when the mode moved", announced)
+			}
 		})
 	}
 }

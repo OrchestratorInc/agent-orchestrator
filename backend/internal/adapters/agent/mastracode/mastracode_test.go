@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -346,4 +347,9 @@ func TestTerminalMessageObservedNeedsANewCompleteEcho(t *testing.T) {
 	if p.TerminalMessageObserved("👍", thumbs+emptyComposer, thumbs+emptyComposer+"\n") {
 		t.Fatal("an earlier symbol-only echo acknowledged a new send")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/mastracode")
 }

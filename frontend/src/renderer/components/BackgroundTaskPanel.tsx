@@ -184,7 +184,7 @@ function TaskState({ entry }: { entry: BackgroundTaskTab }) {
 		case "stopped":
 			return (
 				<span className="flex shrink-0 items-center gap-1 text-caption text-passive">
-					<Square aria-hidden="true" className="size-2.5" />
+					<Square aria-hidden="true" className="size-icon-glyph" />
 					{t("backgroundTasks.state.stopped")}
 				</span>
 			);
@@ -297,7 +297,7 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 								disabled={stale || stopping.has(task.id)}
 								onClick={() => stop(task.id)}
 							>
-								<Square aria-hidden="true" className="size-2.5 fill-current" />
+								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 								{t("backgroundTasks.stopAction")}
 							</Button>
 						) : null}

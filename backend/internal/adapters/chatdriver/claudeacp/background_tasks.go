@@ -3,14 +3,13 @@ package claudeacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -42,13 +41,13 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 		return nil, err
 	}
 	if result.Tasks == nil {
-		return nil, fmt.Errorf("background task response is missing tasks")
+		return nil, errors.Errorf("background task response is missing tasks")
 	}
 	out := make([]ports.ChatBackgroundTask, 0, len(result.Tasks))
 	seen := make(map[string]bool, len(result.Tasks))
 	for _, task := range result.Tasks {
 		if task.ID == "" || seen[task.ID] {
-			return nil, fmt.Errorf("background task response has missing or duplicate identity")
+			return nil, errors.Errorf("background task response has missing or duplicate identity")
 		}
 		seen[task.ID] = true
 		switch task.Kind {
@@ -59,7 +58,7 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 		switch task.State {
 		case "running", "completed", "failed", "stopped":
 		default:
-			return nil, fmt.Errorf("background task response has invalid state %q", task.State)
+			return nil, errors.Errorf("background task response has invalid state %q", task.State)
 		}
 		description := domain.SanitizeTaskDescription(task.Description)
 		out = append(out, ports.ChatBackgroundTask{
@@ -110,7 +109,7 @@ func claudeBackgroundTaskOutput(ctx context.Context, conn *acpsdk.ClientSideConn
 		return ports.ChatBackgroundTaskOutput{}, err
 	}
 	if result.Output == nil {
-		return ports.ChatBackgroundTaskOutput{}, fmt.Errorf("background task output response is missing output")
+		return ports.ChatBackgroundTaskOutput{}, errors.Errorf("background task output response is missing output")
 	}
 	return backgroundtasks.TailOutput(*result.Output, result.Truncated), nil
 }

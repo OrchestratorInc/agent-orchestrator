@@ -6,11 +6,11 @@ package procmem
 import (
 	"bufio"
 	"context"
-	"errors"
-	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrUnsupported is returned where the process table cannot be read.
@@ -68,7 +68,7 @@ func Parse(out string) (*Table, error) {
 		ppid, err2 := strconv.Atoi(fields[1])
 		rssKiB, err3 := strconv.ParseUint(fields[2], 10, 64)
 		if err1 != nil || err2 != nil || err3 != nil {
-			return nil, fmt.Errorf("procmem: malformed ps row %q", sc.Text())
+			return nil, errors.Errorf("procmem: malformed ps row %q", sc.Text())
 		}
 		p := Process{PID: pid, PPID: ppid, RSSBytes: rssKiB * 1024}
 		rest := fields[3:]
@@ -93,7 +93,7 @@ func Parse(out string) (*Table, error) {
 		t.children[ppid] = append(t.children[ppid], pid)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("procmem: scan ps output: %w", err)
+		return nil, errors.Errorf("procmem: scan ps output: %w", err)
 	}
 	return t, nil
 }

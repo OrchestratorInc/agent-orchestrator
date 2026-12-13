@@ -216,14 +216,14 @@ export function ReviewerPicker({
 				className={cn(CHAT_PICKER_TRIGGER_CLASS, "ml-auto min-w-0 max-w-full")}
 				showCaret={false}
 			>
-				<ProviderMark provider={harness} className="size-3.5" />
+				<ProviderMark provider={harness} className="size-icon-sm" />
 				{/* The agent's name is read out and searchable; the mark shows it. */}
 				<span className="sr-only">{agentLabel(harness)}</span>
 				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || agentLabel(harness)}</span>
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
 				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
 			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
+			<OptionMenuContent align="end" steady className="w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
 				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>
@@ -233,7 +233,7 @@ export function ReviewerPicker({
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
 										<OptionMenuItem active={value === ""} radio disabled={defaultBlocked} onSelect={() => pickAgent("")} className="text-xs text-foreground">
-											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
+											<ProviderMark provider={defaultHarness} className="mr-2 size-icon-sm" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
 											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
 										</OptionMenuItem>
@@ -247,7 +247,7 @@ export function ReviewerPicker({
 												onSelect={() => pickAgent(agent.id)}
 												className="text-xs text-foreground"
 											>
-												<ProviderMark provider={agent.id} className="mr-2 size-3.5" />
+												<ProviderMark provider={agent.id} className="mr-2 size-icon-sm" />
 												<span className="min-w-0 truncate">{agent.label}</span>
 												{agent.status ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{agent.status}</span> : null}
 											</OptionMenuItem>

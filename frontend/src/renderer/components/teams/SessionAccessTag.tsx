@@ -62,7 +62,7 @@ function SharedSessionAccessTag({ session }: { session: TaggedSession }) {
 			title={label}
 			data-session-access-tag={role}
 		>
-			{role === "viewer" ? <Eye className="size-2.5 shrink-0" aria-hidden="true" /> : <PencilLine className="size-2.5 shrink-0" aria-hidden="true" />}
+			{role === "viewer" ? <Eye className="size-icon-glyph shrink-0" aria-hidden="true" /> : <PencilLine className="size-icon-glyph shrink-0" aria-hidden="true" />}
 			<span className="min-w-0 truncate">{label}</span>
 		</span>
 	);

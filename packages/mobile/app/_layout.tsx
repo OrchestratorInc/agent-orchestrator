@@ -35,6 +35,7 @@ import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
 import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
+import { WindowOverlayHost } from "../lib/WindowOverlay";
 
 // Sheet routes, and how tall each is allowed to be.
 //
@@ -209,6 +210,9 @@ function Shell() {
 			    navigator's defaults they are white — the edge that appeared around
 			    the page mid-transition — so the theme carries our palette into the
 			    native layer instead. */}
+			{/* Over every page: the composer's full-screen draft opens here, covering
+			    the conversation and its header without a page of its own. */}
+			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
 			<Stack screenOptions={stackScreenOptions(t)}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
@@ -383,6 +387,7 @@ function Shell() {
 				/>
 			</Stack>
 			</NavigationThemeProvider>
+			</WindowOverlayHost>
 		</View>
 	);
 }

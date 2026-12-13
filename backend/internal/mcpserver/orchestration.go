@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
@@ -90,7 +91,11 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 			}
 		}
 	}
-	for perText := min(maxTurnTextChars, sessionReadBudget/(2*max(len(history.Turns), 1))); ; perText /= 2 {
+	perText := min(maxTurnTextChars, sessionReadBudget/(2*max(len(history.Turns), 1)))
+	if len(history.Turns) == 1 {
+		perText = maxToolResultChars
+	}
+	for ; ; perText /= 2 {
 		for i, turn := range history.Turns {
 			for key, text := range full[i] {
 				turn[key] = clip(text, perText)
@@ -392,6 +397,54 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 		return nil, err
 	}
 	return projectInstructionsPayload(projectID, updated.Project.Config), nil
+}
+
+func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any, error) {
+	caller, parent := callerSession(), stringArg(args, "sessionId")
+	body := map[string]any{"senderSessionId": caller, "kind": string(domain.KindSubagent)}
+	switch {
+	case caller != "" && parent != "" && parent != caller:
+		return nil, errors.New("inside a session a subagent works for that session: leave sessionId out")
+	case caller != "":
+		parent = caller
+	case parent == "":
+		return nil, errors.New("sessionId is required outside a session: a subagent works for one. Use session_list, or start one with session_spawn")
+	default:
+		var target struct {
+			Session struct {
+				ProjectID string `json:"projectId"`
+			} `json:"session"`
+		}
+		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(parent, ""), nil, &target); err != nil {
+			return nil, err
+		}
+		// A token limited to projects has to name the one it reaches.
+		body["projectId"] = target.Session.ProjectID
+	}
+	body["parentSessionId"] = parent
+	for name, field := range map[string]string{
+		"task": "prompt", "agent": "harness", "model": "model", "effort": "effort", "isolation": "isolation", "requestId": "clientRequestId",
+	} {
+		if value := stringArg(args, name); value != "" {
+			body[field] = value
+		}
+	}
+	if title := stringArg(args, "title"); title != "" {
+		body["displayName"], body["displayNameExplicit"] = title, true
+	}
+	var response struct {
+		Session map[string]any `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
+		return nil, err
+	}
+	out := keep(response.Session, "id", "harness", "model")
+	out["title"], out["status"] = response.Session["displayName"], "starting"
+	out["next"] = "You will be woken with its result. Do not wait or poll. Finish other work and end your turn."
+	if caller == "" {
+		out["next"] = "Call session_wait with its id, then session_read with limit 1, for its result."
+	}
+	return out, nil
 }
 
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {

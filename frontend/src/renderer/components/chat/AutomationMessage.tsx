@@ -933,7 +933,7 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 		open?.();
 	};
 	return (
-		<div onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "cursor-pointer hover:bg-interactive-hover")}>
+		<div data-pointer-control={open ? "" : undefined} onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "hover:bg-interactive-hover")}>
 			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 				<PRAvatar name={comment.author} bot={isBot(comment.author)} size="sm" />
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>
@@ -1480,7 +1480,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 					<>
 						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("inline-flex min-w-0 shrink items-center gap-1", hoverText)}>
-							<AgentAvatar provider={automation.reviewer} className="size-3.5 shrink-0" decorative />
+							<AgentAvatar provider={automation.reviewer} className="size-icon-sm shrink-0" decorative />
 							<span className="truncate font-medium text-foreground">{agentLabel(automation.reviewer)}</span>
 						</span>
 					</>

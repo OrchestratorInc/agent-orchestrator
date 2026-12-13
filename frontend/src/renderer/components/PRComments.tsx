@@ -17,7 +17,9 @@ import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
 import { PRMarkdown } from "./PRMarkdown";
+import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 
 type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
@@ -44,9 +46,6 @@ const time = (value?: string | null) => {
 // family as its open and resolved review comments. A button takes its parent's
 // font (styles.css), so the containers carry the text size.
 const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
-const iconActionClass = "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-// A card's action is a quiet word under its text.
-const footActionClass = "inline-flex h-6 items-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60";
 const showMoreClass = "inline-flex items-center rounded-sm font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /** Quotes a comment as markdown for the chat: who, where, and what they wrote. */
@@ -103,6 +102,7 @@ export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boole
 	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
 	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-caption" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
+		// oxlint-disable-next-line ao/no-uppercase-labels -- a single-letter avatar initial, not a label
 		return <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold uppercase text-muted-foreground", box)}>{login.slice(0, 1)}</span>;
 	}
 	return (
@@ -134,9 +134,9 @@ export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }
 			</div>
 			{long ? (
 				<span className="mt-0.5 text-caption">
-					<button aria-controls={id} aria-expanded={open} className={showMoreClass} onClick={() => setOpen(!open)} type="button">
+					<Pressable aria-controls={id} aria-expanded={open} className={cn("text-center", showMoreClass)} onClick={() => setOpen(!open)} type="button">
 						{open ? t("inspector.showLess") : t("inspector.showMore")}
-					</button>
+					</Pressable>
 				</span>
 			) : null}
 		</div>
@@ -149,10 +149,10 @@ function Fold({ children, count, defaultOpen, label, testId }: { children: React
 	if (count === 0) return null;
 	return (
 		<section className="min-w-0 text-xs" data-testid={testId}>
-			<button aria-controls={open ? id : undefined} aria-expanded={open} className={foldHeaderClass} onClick={() => setOpen(!open)} type="button">
+			<Pressable aria-controls={open ? id : undefined} aria-expanded={open} className={cn("text-center", foldHeaderClass)} onClick={() => setOpen(!open)} type="button">
 				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 				<span>{label} · {count}</span>
-			</button>
+			</Pressable>
 			{open ? <div className="flex min-w-0 flex-col gap-2 pt-1" id={id}>{children}</div> : null}
 		</section>
 	);
@@ -197,7 +197,7 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	const long = isLong(body);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-xl border", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "border-(--color-border-settings-input) bg-(--color-bg-settings-input)" : "border-border bg-background")}>
+		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control)", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "bg-(--color-bg-settings-input)" : "bg-card")}>
 			<div className="flex min-w-0 items-center gap-2">
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
@@ -212,9 +212,9 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 				{menuItems.length > 0 ? (
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
-							<button aria-label={t("pr.comments.actionsFor", { name: label })} className={iconActionClass} type="button">
-								<MoreHorizontal aria-hidden="true" className="size-icon-xs" />
-							</button>
+							<Button aria-label={t("pr.comments.actionsFor", { name: label })} size="icon-xs" variant="quiet">
+								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
+							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
 							{menuItems.map((action, index) => action === "separator"
@@ -236,18 +236,19 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 			</div>
 			{children}
 			{foot.length > 0 || long ? (
-				<div className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1", roomy ? "text-control" : "text-caption")}>
+				// The buttons' own inset is pulled back, so their words line up with the text above.
+				<div className="-mx-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1">
 					{foot.map((action) => (
-						<button className={footActionClass} disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} type="button">
-							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : action.icon}
+						<Button disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
+							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : action.icon}
 							{action.label}
-						</button>
+						</Button>
 					))}
 					{long ? (
-						<button aria-controls={id} aria-expanded={open} className={cn(footActionClass, "ml-auto")} onClick={() => setOpen(!open)} type="button">
+						<Button aria-controls={id} aria-expanded={open} className="ml-auto" onClick={() => setOpen(!open)} size="xs" variant="quiet">
 							{open ? t("pr.comments.collapse") : t("pr.comments.expand")}
-							<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-						</button>
+							<ChevronDown aria-hidden="true" className={cn("size-icon-xs transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+						</Button>
 					) : null}
 				</div>
 			) : null}
@@ -516,7 +517,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	const errorFor = (key: string) => actionError?.key === key ? <p className="m-0 text-caption font-medium text-error" role="status">{actionError.message}</p> : null;
 	const addLabel = (key: string) => added.has(key) ? t("pr.comments.addedToChat") : addToChat ? t("pr.comments.addToChat") : sent.has(key) ? t("pr.comments.sentToAgent") : t("pr.comments.sendToAgent");
 	const prWhere = t("pr.comments.quoteOnPR", { number: pr.number });
-	const replyIcon = <Reply aria-hidden="true" className="size-icon-sm" />;
+	const replyIcon = <Reply aria-hidden="true" className="size-icon-xs" />;
 
 	const quoteOf = (item: Item): string => {
 		if (item.kind === "thread") {

@@ -64,7 +64,7 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 
 export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", compact = false }: EffortMenuProps) {
 	const { t } = useTranslation();
-	const rowSize = compact ? "text-xs" : "text-[length:var(--font-size-base)]";
+	const rowSize = compact ? "text-xs" : "text-control";
 	const levels = choices.filter((choice) => choice.value !== defaultValue && choice.value.toLowerCase() !== "default");
 	const following = value === defaultValue || (!value && defaultValue === "default");
 	const unknown = value && !following && !levels.some((choice) => choice.value === value);

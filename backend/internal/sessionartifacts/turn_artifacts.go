@@ -2,8 +2,6 @@ package sessionartifacts
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A turn's artifacts are listed in turnsDir, one file per turn, with their
@@ -47,7 +47,7 @@ func TurnArtifacts(dir, turnID string) (map[string]string, bool, error) {
 	}
 	var list turnArtifacts
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, false, fmt.Errorf("read artifacts of turn %s: %w", turnID, err)
+		return nil, false, errors.Errorf("read artifacts of turn %s: %w", turnID, err)
 	}
 	return list.Files, true, nil
 }
@@ -56,7 +56,7 @@ func TurnArtifacts(dir, turnID string) (map[string]string, bool, error) {
 // keptAt.
 func WriteTurnArtifacts(dir, turnID string, files map[string]string, keptAt time.Time) error {
 	if !turnIDPattern.MatchString(turnID) {
-		return fmt.Errorf("bad turn id %q", turnID)
+		return errors.Errorf("bad turn id %q", turnID)
 	}
 	data, err := json.Marshal(turnArtifacts{Files: files, KeptAt: keptAt.UTC()})
 	if err != nil {

@@ -25,9 +25,49 @@ let coolTimer: ReturnType<typeof setTimeout> | undefined;
 // The row whose preview is showing, so opening another row's preview replaces
 // it at once instead of waiting out the leave grace.
 let activeHide: (() => void) | undefined;
+let activePreviewRow: HTMLElement | undefined;
+let pointerOverOtherNavRow = false;
 // True while a sidebar reorder drag is in flight so previews stay hidden
 // without re-rendering every sibling row in React.
 let dragSuppressed = false;
+
+function syncPreviewLit() {
+	if (!activePreviewRow) return;
+	if (pointerOverOtherNavRow) {
+		activePreviewRow.removeAttribute("data-preview-lit");
+	} else {
+		activePreviewRow.setAttribute("data-preview-lit", "");
+	}
+}
+
+function setActivePreviewRow(row: HTMLElement | undefined) {
+	if (activePreviewRow && activePreviewRow !== row) {
+		activePreviewRow.removeAttribute("data-preview-lit");
+	}
+	activePreviewRow = row;
+	pointerOverOtherNavRow = Boolean(row && isPointerOverOtherNavRow(row));
+	syncPreviewLit();
+}
+
+function isPointerOverOtherNavRow(row: Element): boolean {
+	if (hoveredRow) return hoveredRow !== row;
+	if (!lastPointer || typeof document === "undefined") return false;
+	return isOtherNavRow(document.elementFromPoint(lastPointer.x, lastPointer.y), row);
+}
+
+function isOtherNavRow(relatedTarget: EventTarget | null, currentRow: Element): boolean {
+	if (!(relatedTarget instanceof Element)) return false;
+	const navRow = relatedTarget.closest(".group\\/nav-row");
+	return Boolean(navRow && !currentRow.contains(navRow));
+}
+
+function syncLitFromTarget(target: EventTarget | null) {
+	if (!activePreviewRow) return;
+	const over = isOtherNavRow(target, activePreviewRow);
+	if (over === pointerOverOtherNavRow) return;
+	pointerOverOtherNavRow = over;
+	syncPreviewLit();
+}
 
 export function setSessionPreviewDragSuppressed(active: boolean) {
 	dragSuppressed = active;
@@ -158,6 +198,7 @@ function listenForScroll() {
 		"pointermove",
 		(event) => {
 			lastPointer = { x: event.clientX, y: event.clientY };
+			if (event.pointerType !== "touch") syncLitFromTarget(event.target);
 			if (aim && event.pointerType !== "touch") moveAim(lastPointer);
 		},
 		{ capture: true, passive: true },
@@ -165,12 +206,14 @@ function listenForScroll() {
 	window.addEventListener(
 		"scroll",
 		(event) => {
-			if (!lastPointer || aim || dragSuppressed || !(warm || activeHide)) return;
+			if (!lastPointer || dragSuppressed || !(warm || activeHide)) return;
 			const scroller = event.target;
 			if (!(scroller instanceof Element)) return;
 			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
 			// Only the scrolled list decides; a pointer resting on the card stays put.
 			if (!under || !scroller.contains(under)) return;
+			syncLitFromTarget(under);
+			if (aim) return;
 			const row = under.closest("[data-session-preview-row]") ?? undefined;
 			if (row === hoveredRow) return;
 			if (hoveredRow) rowControllers.get(hoveredRow)?.leave();
@@ -186,6 +229,9 @@ export function resetSessionPreviewWarmth() {
 	clearTimeout(coolTimer);
 	warm = false;
 	activeHide = undefined;
+	setActivePreviewRow(undefined);
+	pointerOverOtherNavRow = false;
+	hoveredRow = undefined;
 	dragSuppressed = false;
 	endAim();
 }
@@ -223,6 +269,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const clickSuppressedRef = useRef(false);
 	const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const leaveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const rowElRef = useRef<HTMLElement | null>(null);
 	const cardRef = useRef<HTMLElement | null>(null);
 
 	const hide = useCallback(() => {
@@ -230,6 +277,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		clearTimeout(leaveTimerRef.current);
 		if (aim?.owner === hide) endAim();
 		if (activeHide === hide) activeHide = undefined;
+		if (rowElRef.current && activePreviewRow === rowElRef.current) setActivePreviewRow(undefined);
 		if (!openRef.current) return;
 		openRef.current = false;
 		markHidden();
@@ -244,6 +292,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			activeHide = hide;
 			openRef.current = true;
 			markShowing();
+			setActivePreviewRow(rowElRef.current ?? undefined);
 			setState({ open: true, animation });
 		},
 		[hide],
@@ -315,7 +364,14 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	useEffect(listenForScroll, []);
 	const rowRef = useCallback(
 		(node: HTMLElement | null) => {
-			if (node) rowControllers.set(node, { request, leave });
+			if (rowElRef.current && activePreviewRow === rowElRef.current && node !== rowElRef.current) {
+				setActivePreviewRow(undefined);
+			}
+			rowElRef.current = node;
+			if (node) {
+				rowControllers.set(node, { request, leave });
+				if (openRef.current) setActivePreviewRow(node);
+			}
 		},
 		[leave, request],
 	);
@@ -364,6 +420,10 @@ export function useSessionPreviewHover(suppressed: boolean) {
 				if (!isFromRow(event)) return;
 				clickSuppressedRef.current = false;
 				hoveredRow = event.currentTarget;
+				if (activePreviewRow) {
+					pointerOverOtherNavRow = activePreviewRow !== event.currentTarget;
+					syncPreviewLit();
+				}
 				if (event.pointerType === "touch") return;
 				// Crossed on the way to another row's card: that card keeps the pointer.
 				if (aim && aim.owner !== hide) return;
@@ -373,6 +433,10 @@ export function useSessionPreviewHover(suppressed: boolean) {
 				claimFromRadix(event);
 				clickSuppressedRef.current = false;
 				if (hoveredRow === event.currentTarget) hoveredRow = undefined;
+				if (activePreviewRow) {
+					pointerOverOtherNavRow = isOtherNavRow(event.relatedTarget, activePreviewRow);
+					syncPreviewLit();
+				}
 				if (event.pointerType !== "touch" && beginAim({ x: event.clientX, y: event.clientY })) return;
 				leave();
 			},
@@ -388,10 +452,16 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			ref: setCard,
 			onPointerEnter: (event: PointerEvent) => {
 				claimFromRadix(event);
+				pointerOverOtherNavRow = false;
+				syncPreviewLit();
 				stay();
 			},
 			onPointerLeave: (event: PointerEvent) => {
 				claimFromRadix(event);
+				if (activePreviewRow && isOtherNavRow(event.relatedTarget, activePreviewRow)) {
+					pointerOverOtherNavRow = true;
+					syncPreviewLit();
+				}
 				leave();
 			},
 		}),

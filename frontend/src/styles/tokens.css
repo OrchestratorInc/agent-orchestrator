@@ -318,7 +318,10 @@
 	--size-icon-xs: 12px; /* dense metadata, chevrons and marks beside 11-12px text */
 	--size-icon-sm: 14px; /* the default: rows, menus, tabs, anything beside 12-13px text */
 	--size-icon-md: 16px; /* icon buttons, toolbars and the top bar */
-	--size-icon-lg: 18px; /* a source choice or an empty-state action */
+	--size-icon-lg: 18px; /* the icon of a large button or a section heading */
+	/* Off the scale on purpose, each for one job. Never in chrome. */
+	--size-icon-glyph: 10px; /* a mark inside a control or badge: the stop square, a warning mark on an avatar */
+	--size-icon-display: 24px; /* the one icon that heads an empty state or a choice tile */
 	--size-dot-sm: 7px;
 	--size-swatch: 8px; /* board lane + topbar status squares */
 	--size-control-form: 32px;

@@ -65,7 +65,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 	// click), not as text on the page. The ⓘ sits outside the <label> so
 	// clicking it never toggles the box.
 	return <div className={cn("flex min-w-0 items-center gap-1", className)}>
-		<label className="flex w-fit cursor-pointer items-center gap-2 has-disabled:cursor-default">
+		<label className="flex w-fit items-center gap-2">
 			<Checkbox checked={checked} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
 			<span className="text-control leading-5 text-settings-label">{t("settings.apiKeys.device")}</span>
 		</label>

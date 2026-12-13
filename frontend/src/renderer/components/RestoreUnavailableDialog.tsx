@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2 } from "@/components/app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,12 +9,7 @@ import { useUiStore } from "../stores/ui-store";
 import { hasConfiguredOrchestratorAgent, isOrchestratorSession } from "../types/workspace";
 import type { WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
-import {
-	settingsDialogBodyClass,
-	settingsDialogContentClass,
-	settingsDialogFooterClass,
-	settingsDialogHeaderClass,
-} from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogFooterClass, settingsDialogHeaderClass } from "./ui/dialog";
 
 type RestoreUnavailableDialogProps = {
 	open: boolean;
@@ -69,45 +63,42 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 	};
 
 	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
-			<Dialog.Portal>
-				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in" />
-				<Dialog.Content
-					className={`${settingsDialogContentClass} fixed left-1/2 top-1/2 w-dialog-md -translate-x-1/2 -translate-y-1/2 data-[state=open]:animate-modal-in`}
-				>
-					<div className={settingsDialogHeaderClass}>
-						<Dialog.Title className="settings-dialog-title">{t("restoreUnavailable.title")}</Dialog.Title>
-						<Dialog.Description className="text-control text-settings-muted">
-							{orchestrator ? t("restoreUnavailable.orchestratorBody") : t("restoreUnavailable.sessionBody")}
-						</Dialog.Description>
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent showCloseButton={false}
+				className={`${settingsDialogContentClass} w-dialog-md`}
+			>
+				<div className={settingsDialogHeaderClass}>
+					<DialogTitle className="settings-dialog-title">{t("restoreUnavailable.title")}</DialogTitle>
+					<DialogDescription className="text-control text-settings-muted">
+						{orchestrator ? t("restoreUnavailable.orchestratorBody") : t("restoreUnavailable.sessionBody")}
+					</DialogDescription>
+				</div>
+				{error ? (
+					<div className={settingsDialogBodyClass}>
+						<p className="text-xs text-destructive">{error}</p>
 					</div>
-					{error ? (
-						<div className={settingsDialogBodyClass}>
-							<p className="text-xs text-destructive">{error}</p>
-						</div>
-					) : null}
-					<div className={settingsDialogFooterClass}>
-						<Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
-							{orchestrator ? t("confirm.cancel") : t("restoreUnavailable.close")}
+				) : null}
+				<div className={settingsDialogFooterClass}>
+					<Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
+						{orchestrator ? t("confirm.cancel") : t("restoreUnavailable.close")}
+					</Button>
+					{orchestrator ? (
+						<Button
+							type="button"
+							variant="primary"
+							onClick={recreate}
+							disabled={busy || checkingProject}
+						>
+							{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
+							{checkingProject
+								? t("restoreUnavailable.checkingProject")
+								: hasOrchestratorAgent || !session.cloud?.orgId
+									? t("restoreUnavailable.createOrchestrator")
+									: t("restoreUnavailable.configureOrchestrator")}
 						</Button>
-						{orchestrator ? (
-							<Button
-								type="button"
-								variant="primary"
-								onClick={recreate}
-								disabled={busy || checkingProject}
-							>
-								{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
-								{checkingProject
-									? t("restoreUnavailable.checkingProject")
-									: hasOrchestratorAgent || !session.cloud?.orgId
-										? t("restoreUnavailable.createOrchestrator")
-										: t("restoreUnavailable.configureOrchestrator")}
-							</Button>
-						) : null}
-					</div>
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+					) : null}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }

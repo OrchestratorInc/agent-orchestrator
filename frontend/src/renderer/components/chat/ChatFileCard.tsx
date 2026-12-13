@@ -21,6 +21,7 @@ import { ChangeCounts, WorkspacePathSegments } from "../ChangedFilesList";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon } from "./ChatFileIcon";
 import "./code-theme.css";
+import { Pressable } from "../ui/pressable";
 
 /** Where a file sits in the workspace, for the card header. */
 export function fileCardPath(path: string, hints: { cwd?: string; summary?: string } = {}): string {
@@ -71,7 +72,7 @@ function FileCard({
 	return (
 		<div data-chat-file-card={kind} className={CHAT_BOX_CLASS}>
 			<ChatBoxHeader
-				icon={<ChatFileIcon path={path} className="size-4" />}
+				icon={<ChatFileIcon path={path} className="size-icon-md" />}
 				label={<span data-chat-file-card-name="" className="flex min-w-0"><WorkspacePathSegments path={label} nameClassName="text-foreground" /></span>}
 				title={label}
 				extra={additions !== undefined && deletions !== undefined ? (
@@ -161,13 +162,13 @@ export function FileReadCard({ path, label, file }: { path: string; label: strin
 			copyText={() => linesText(file.lines)}
 			copyLabel="Copy file"
 			footer={hidden > 0 ? (
-				<button
+				<Pressable
 					type="button"
 					onClick={() => setShowAll(true)}
-					className="self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+					className="text-center self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					{`Show all ${file.lines.length.toLocaleString()} lines`}
-				</button>
+				</Pressable>
 			) : undefined}
 		>
 			{shown.map((line, index) => (
