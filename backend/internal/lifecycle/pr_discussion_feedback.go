@@ -29,8 +29,9 @@ const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply o
 // discussionFeedbackNudges queues the PR feedback that is neither a review
 // thread nor a changes-requested review: comment-only reviews with a body and
 // top-level conversation comments. Both use "comment:" keys, so a Chat worker
-// gets the delivery-aware relay. Each is sent once per body, so an edit that
-// changes the text is sent again. Bots, feedback from before the session
+// gets the delivery-aware relay. Keys carry the body's hash, so each revision
+// is sent once with its own retry budget and an edit that changes the text is
+// sent again. Bots, feedback from before the session
 // started, AO's reviewer's reviews and the session's own writing are skipped. Locally the worker posts
 // as the PR author with no mark of its own, so the author's conversation
 // comments are skipped; the author's comment-only reviews are kept.
@@ -52,8 +53,9 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 			if domain.HasReviewRunMarker(review.Body) || own.matches(review) {
 				continue
 			}
+			sig := feedbackBodySignature(review.Body)
 			out = append(out, pendingNudge{
-				key: "comment:" + prURL + ":review:" + review.ID, sig: "commented:" + feedbackBodySignature(review.Body),
+				key: "comment:" + prURL + ":review:" + review.ID + ":" + sig, sig: "commented:" + sig,
 				msg: formatCommentedReviewMessage(review), maxAttempts: reviewMaxNudge,
 				fb: feedbackFacts{eventAt: review.SubmittedAt},
 			})
@@ -76,8 +78,9 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 			(author != "" && normalizeCommentAuthor(comment.Author) == author) {
 			continue
 		}
+		sig := feedbackBodySignature(comment.Body)
 		out = append(out, pendingNudge{
-			key: "comment:" + prURL + ":" + comment.ID, sig: "conversation:" + feedbackBodySignature(comment.Body),
+			key: "comment:" + prURL + ":" + comment.ID + ":" + sig, sig: "conversation:" + sig,
 			msg: formatConversationCommentMessage(comment), maxAttempts: reviewMaxNudge,
 			fb: feedbackFacts{eventAt: comment.CreatedAt},
 		})

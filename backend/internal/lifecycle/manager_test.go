@@ -2854,6 +2854,16 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if len(msg.msgs) != 3 || !strings.Contains(msg.msgs[2], "nil and empty") {
 		t.Fatalf("an edited comment was not sent once more: %v", msg.msgs)
 	}
+	// Delivered revisions do not use up the retry budget of later ones.
+	for i, body := range []string{"rev 3", "rev 4", "rev 5"} {
+		st.details["pr1"].Conversation[0].Body = body
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 4+i || !strings.Contains(msg.msgs[3+i], body) {
+			t.Fatalf("revision %q was not sent: %v", body, msg.msgs)
+		}
+	}
 
 	// A review AO's reviewer posted carries its marker before the pass records
 	// its id; a person's review on the same PR is not held back by the pass.
