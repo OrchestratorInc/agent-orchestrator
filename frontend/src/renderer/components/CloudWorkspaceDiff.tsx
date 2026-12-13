@@ -10,7 +10,7 @@ import { cloudLifecycleStage, resumeCloudSession } from "../lib/cloud-lifecycle"
 import { snapshotAnnotationSource } from "../lib/files-review-selection";
 import { splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
-import { PanelMessage, RetryButton, type FileAnnotationModel } from "./WorkspaceDiffView";
+import { RetryButton, type FileAnnotationModel } from "./WorkspaceDiffView";
 import { CloudFileContentPane as CloudFileContent } from "./cloud-workspace/CloudFileContentPane";
 import type { CloudFileViewMode } from "./cloud-workspace/CloudFileContentPane";
 import { CloudWorkspaceExplorer, type CloudFileOpenOptions } from "./cloud-workspace/CloudWorkspaceExplorer";
@@ -99,8 +99,12 @@ export function CloudFileContentPane({ active, annotation, annotationRange, comm
 	const scopedClient = withWorkspaceRepository(client, target.repository);
 	const scopedAnnotation = useMemo(() => repositoryAnnotationModel(paneAnnotation, target.repository), [paneAnnotation, target.repository]);
 	return <section className="relative flex h-full min-h-0 flex-col bg-background">
+		{wakeError ? <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground" role="alert">
+			<p className="min-w-0 flex-1">{wakeError}</p>
+			<RetryButton onClick={retryWake} />
+		</div> : null}
 		<div className="board-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-			{wakeError ? <PanelMessage action={<RetryButton onClick={retryWake} />}>{wakeError}</PanelMessage> : <CloudFileContent active={active} annotation={scopedAnnotation} annotationRange={annotationRange} baseUrl={baseUrl} chatReferences={target.repository === undefined} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} onSaveReady={handleSaveReady} orgId={orgId} path={target.path} ready={ready} scope={scope} sessionId={session.id} source={source} split={split} view={view} onNeedsData={wakeForFile} />}
+			<CloudFileContent active={active} annotation={scopedAnnotation} annotationRange={annotationRange} baseUrl={baseUrl} chatReferences={target.repository === undefined} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} onSaveReady={handleSaveReady} orgId={orgId} path={target.path} ready={ready} scope={scope} sessionId={session.id} source={source} split={split} view={view} onNeedsData={wakeForFile} />
 		</div>
 	</section>;
 }
