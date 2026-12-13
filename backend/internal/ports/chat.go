@@ -482,6 +482,14 @@ type ChatExcerptContext struct {
 	AssistantMessage string               `json:"assistantMessage"`
 }
 
+// ChatQueuedBatchHeader identifies the daemon's provider-side JSON envelope
+// for multiple queued messages, including durable retries of that input.
+const ChatQueuedBatchHeader = "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n"
+
+// ErrChatNativeImageUnsupported means the provider cannot take an image inline
+// and no equivalent staged workspace file accompanies the message.
+var ErrChatNativeImageUnsupported = errors.New("native image is not supported")
+
 // ChatContent is structured prompt context. Text remains on ChatUserMessage so
 // the durable transcript has an ordinary readable message; these blocks enrich
 // what the provider receives without leaking protocol DTOs above the adapter.
@@ -1327,6 +1335,12 @@ type ChatEnvironmentValidator interface {
 // must never create a provider process or fall back to native history resume.
 type ChatDriverReconnector interface {
 	Reconnect(context.Context, ChatResumeConfig) (ChatConversation, error)
+}
+
+// ChatNativeImageValidator is an optional provider policy. The daemon uses it
+// before recording new deliveries; drivers still enforce it at dispatch.
+type ChatNativeImageValidator interface {
+	ValidateNativeImages(context.Context, ChatUserMessage) error
 }
 
 // ChatConversation is one live controller. Exactly one exists per Chat session,

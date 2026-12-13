@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -180,6 +181,74 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	calls := provider.steers()
 	if len(calls) != 1 || calls[0].msg.Text != "updated" || len(calls[0].msg.Content) != 2 || calls[0].msg.Content[0].Data != "b2xk" || calls[0].msg.Content[1].Data != "bmV3" {
 		t.Fatalf("provider must receive the edited text and attachments exactly once: %+v", calls)
+	}
+}
+
+type nativeImagePolicySteerer struct {
+	*steerRecorder
+	reject atomic.Bool
+}
+
+func (p *nativeImagePolicySteerer) ValidateNativeImages(_ context.Context, msg ports.ChatUserMessage) error {
+	if !p.reject.Load() {
+		return nil
+	}
+	for _, block := range msg.Content {
+		if block.Type == "image" && block.MIMEType == "image/bmp" {
+			return ports.ErrChatNativeImageUnsupported
+		}
+	}
+	return nil
+}
+
+func TestNativeImagePolicyRefusesSendAndQueuedEditBeforeAcceptance(t *testing.T) {
+	ctx := t.Context()
+	provider := &nativeImagePolicySteerer{steerRecorder: newSteerRecorder()}
+	provider.reject.Store(true)
+	h := newHarnessWithConversation(t, provider)
+	bmp := ports.ChatContent{Type: "image", MIMEType: "image/bmp", Data: "Qk0="}
+	request := ports.ChatUserMessage{Text: "original", ClientMessageID: "native-policy", Origin: domain.MessageOriginHuman, Content: []ports.ChatContent{bmp}}
+	if _, err := h.svc.Send(ctx, testSession, request); !errors.Is(err, ports.ErrChatNativeImageUnsupported) {
+		t.Fatalf("send = %v, want a provider validation refusal", err)
+	}
+	// The previous refusal did not reserve the original client ID.
+	request.Content = nil
+	if _, err := h.svc.Send(ctx, testSession, request); err != nil {
+		t.Fatalf("valid send with same delivery ID: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued", ClientMessageID: "queued", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.EditQueuedTurn(ctx, testSession, queued.ID, chatsvc.QueuedMessageEdit{Text: "replacement", Content: []ports.ChatContent{bmp}}); !errors.Is(err, ports.ErrChatNativeImageUnsupported) {
+		t.Fatalf("queued edit = %v, want a provider validation refusal", err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatal(err)
+	}
+	if calls := provider.steers(); len(calls) != 1 || calls[0].msg.Text != "queued" || len(calls[0].msg.Content) != 0 {
+		t.Fatalf("invalid edit changed the queued original: %+v", calls)
+	}
+}
+
+func TestNativeImagePolicyPreservesAnExistingDeliveryReceipt(t *testing.T) {
+	ctx := t.Context()
+	provider := &nativeImagePolicySteerer{steerRecorder: newSteerRecorder()}
+	h := newHarnessWithConversation(t, provider)
+	request := ports.ChatUserMessage{Text: "original", ClientMessageID: "existing", Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", MIMEType: "image/bmp", Data: "Qk0="}}}
+	if turn, err := h.svc.Send(ctx, testSession, request); err != nil || turn.ID == "" {
+		t.Fatalf("first send = %+v, %v", turn, err)
+	}
+	// Model a removed canonical staged file after the original send.
+	provider.reject.Store(true)
+	if turn, err := h.svc.Send(ctx, testSession, request); err != nil || turn.ID != "" {
+		t.Fatalf("same send = %+v, %v; want an existing-delivery receipt", turn, err)
+	}
+	request.Text = "a different request"
+	if _, err := h.svc.Send(ctx, testSession, request); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("different send = %v; want a key conflict", err)
 	}
 }
 

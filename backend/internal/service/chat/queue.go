@@ -200,6 +200,9 @@ func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit Que
 	if strings.TrimSpace(edit.Text) == "" && len(content) == 0 {
 		return ErrQueuedTurnTextRequired
 	}
+	if err := c.validateNativeImages(ctx, ports.ChatUserMessage{Text: edit.Text, Content: content}); err != nil {
+		return err
+	}
 	encoded := ""
 	if len(content) > 0 {
 		data, err := json.Marshal(content)

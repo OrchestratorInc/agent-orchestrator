@@ -67,7 +67,7 @@ const FILES = [
 ];
 
 function renderComposer(props: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
-	const onSend = vi.fn();
+	const onSend = vi.fn<Parameters<typeof ChatComposer>[0]["onSend"]>();
 	render(<ChatComposer onSend={onSend} {...props} />);
 	return { onSend, field: screen.getByLabelText("Message the agent") as HTMLElement };
 }
@@ -3224,6 +3224,53 @@ describe("attachments", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[0]).toContain(".ao/attachments/large.png");
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
+	});
+
+	it("sends native candidates with their staged paths so the daemon can choose the representation", async () => {
+		const paths = [".ao/attachments/inline.png", ".ao/attachments/large.png", ".ao/attachments/legacy.bmp"];
+		const stage = vi.fn().mockResolvedValue(paths);
+		const { onSend, field } = renderComposer({ onStageAttachments: stage, nativeImages: true });
+		const first = png("inline.png");
+		const second = png("large.png");
+		Object.defineProperty(first, "size", { value: 3 * 1024 * 1024 });
+		Object.defineProperty(second, "size", { value: 2 * 1024 * 1024 });
+		const bmp = new File(["BM"], "legacy.bmp", { type: "image/bmp" });
+		fireEvent.drop(field, {
+			dataTransfer: { files: [first, second, bmp], items: [{ kind: "file" }, { kind: "file" }, { kind: "file" }], getData: () => "" },
+		});
+		await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
+		await typeInComposer(field, "compare these");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		for (const path of paths) expect(onSend.mock.calls[0]?.[0]).toContain(path);
+		expect(onSend.mock.calls[0]?.[1]?.map(({ mimeType }) => mimeType)).toEqual(["image/png", "image/png", "image/bmp"]);
+	});
+
+	it("retries the exact legacy Codex attachment fallback after a lost response and remount", async () => {
+		const sessionId = "composer-codex-inline-retry";
+		const path = ".ao/attachments/legacy.bmp";
+		const stage = vi.fn().mockResolvedValue([path]);
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(undefined);
+		let view = render(<ChatComposer parkUnsentSends={false} onSend={onSend} draftSessionId={sessionId} nativeImages legacyFrozenCodexInlinePolicy onStageAttachments={stage} />);
+		try {
+			const field = screen.getByLabelText("Message the agent");
+			fireEvent.drop(field, { dataTransfer: { files: [new File(["BM"], "legacy.bmp", { type: "image/bmp" })], items: [{ kind: "file" }], getData: () => "" } });
+			await screen.findByLabelText("Remove legacy.bmp");
+			await typeInComposer(field, "inspect this");
+			fireEvent.keyDown(field, { key: "Enter" });
+			await screen.findByRole("button", { name: "Retry message safely" });
+			const first = onSend.mock.calls[0];
+			expect(first?.[0]).toContain(path);
+			expect(first?.[1]).toBeUndefined();
+			view.unmount();
+			purgeFileAttachmentsForSession(sessionId);
+			view = render(<ChatComposer parkUnsentSends={false} onSend={onSend} draftSessionId={sessionId} nativeImages onStageAttachments={stage} />);
+			await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+			await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+			expect(onSend.mock.calls[1]).toEqual(first);
+		} finally {
+			view.unmount();
+		}
 	});
 
 	it("stages non-images by path without sending them as native image blocks", async () => {
