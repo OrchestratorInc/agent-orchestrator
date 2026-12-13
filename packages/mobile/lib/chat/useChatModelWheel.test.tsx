@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentFastModels, PendingAgentSwitch } from "../agentSwitch";
+import type { SpawnAgentModels } from "../spawn-composer-controls.types";
 import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
@@ -33,19 +34,19 @@ let wheel: ReturnType<typeof useChatModelWheel>;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
-function render(pending?: PendingAgentSwitch, over: { fastOnEffort?: boolean; fast?: Record<string, AgentFastModels> } = {}) {
+function render(pending?: PendingAgentSwitch, over: { fastOnEffort?: boolean; fast?: Record<string, AgentFastModels>; models?: ChatModel[]; codexModels?: SpawnAgentModels } = {}) {
 	const onSettings = vi.fn(() => Promise.resolve());
 	const onOption = vi.fn(() => Promise.resolve([] as ChatConfigOption[]));
 	const onPick = vi.fn();
 	function Harness() {
 		wheel = useChatModelWheel({
 			snapshot: snapshot(),
-			models: over.fastOnEffort === undefined ? models : [{ ...models[0], supportsFast: true }, models[1]],
+			models: over.models ?? (over.fastOnEffort === undefined ? models : [{ ...models[0], supportsFast: true }, models[1]]),
 			fastOnEffort: over.fastOnEffort,
 			options: [],
 			onSettings,
 			onOption,
-			otherAgents: { agents: [codex], models: { codex: { models: [{ id: "fable-5-1", label: "Fable 5.1" }], older: [{ id: "fable-5", label: "Fable 5" }], total: 2, defaultLabel: "Fable 5.1" } }, fast: over.fast, pending, onPick },
+			otherAgents: { agents: [codex], models: { codex: over.codexModels ?? { models: [{ id: "fable-5-1", label: "Fable 5.1" }], older: [{ id: "fable-5", label: "Fable 5" }], total: 2, defaultLabel: "Fable 5.1" } }, fast: over.fast, pending, onPick },
 		});
 		return null;
 	}
@@ -73,6 +74,20 @@ describe("chat model wheel", () => {
 		}
 		act(() => { renderer = create(<Harness />); });
 		expect(wheel.agents[0].models.map((model) => [model.label, Boolean(model.starred)])).toEqual([["Opus 5.5", true], ["Sonnet 5.5", false]]);
+	});
+
+	it("stars another agent's default by its id when two of its models share a label", () => {
+		render(undefined, { codexModels: { models: [{ id: "gpt-a", label: "GPT" }, { id: "gpt-b", label: "GPT" }], total: 2, defaultLabel: "GPT", defaultId: "gpt-b" } });
+		expect(wheel.agents[1].models.map((model) => [model.key, Boolean(model.starred)])).toEqual([["gpt-a", false], ["gpt-b", true]]);
+	});
+
+	it("says when the running agent is not among the agents listed, so the composer keeps its menu", () => {
+		render();
+		expect(wheel.listsRunning).toBe(true);
+		act(() => renderer?.unmount());
+		render(undefined, { models: [] });
+		expect(wheel.agents.map((agent) => agent.id)).toEqual(["codex"]);
+		expect(wheel.listsRunning).toBe(false);
 	});
 
 	it("saves the running agent's model where the wheel rests, and nothing for the one already in effect", () => {

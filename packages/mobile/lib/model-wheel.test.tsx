@@ -94,14 +94,22 @@ describe("model wheel", () => {
 		expect(choose).toHaveBeenCalledExactlyOnceWith("claude-code", "haiku");
 	});
 
-	it("looks at another agent without switching to it, and hands back the pair in force when rolled back", () => {
+	it("looks at another agent without switching to it, even when the list closes on it", () => {
 		const { slider, choose, pickAgent, modelsWheel } = render();
 		pickAgent("codex");
 		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("gpt");
-		pickAgent("claude-code");
-		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("opus");
 		act(() => slider.setOpen(false));
-		expect(choose).toHaveBeenCalledExactlyOnceWith("claude-code", "opus");
+		expect(choose).not.toHaveBeenCalled();
+		act(() => slider.setOpen(true));
+		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("opus");
+	});
+
+	it("switches to another agent only when one of its models is tapped", () => {
+		const { slider, choose, pickAgent, pick } = render();
+		pickAgent("codex");
+		pick(0);
+		expect(slider.isOpen()).toBe(false);
+		expect(choose).toHaveBeenCalledExactlyOnceWith("codex", "gpt-old");
 	});
 
 	it("chooses nothing when the list closes untouched, and opens where the chat stands next time", () => {
@@ -128,16 +136,17 @@ describe("model wheel", () => {
 		const { slider, choose, pickAgent, modelsWheel } = render({ chosenAgent: "codex", chosenModel: "gpt-old" });
 		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("gpt-old");
 		pickAgent("claude-code");
+		expect(modelsWheel().props.items[modelsWheel().props.index].key).toBe("opus");
 		act(() => slider.setOpen(false));
-		expect(choose).toHaveBeenCalledExactlyOnceWith("claude-code", "opus");
+		expect(choose).not.toHaveBeenCalled();
 	});
 
-	it("closes its switch, and chooses where it stood, when the host goes away", () => {
+	it("closes its switch, and chooses nothing for an agent only looked at, when the host goes away", () => {
 		const { slider, choose, pickAgent } = render();
 		pickAgent("codex");
 		act(() => renderer!.update(<></>));
 		expect(slider.isOpen()).toBe(false);
-		expect(choose).toHaveBeenCalledExactlyOnceWith("codex", "gpt");
+		expect(choose).not.toHaveBeenCalled();
 	});
 
 	it("rebuilds the model list for each agent", () => {

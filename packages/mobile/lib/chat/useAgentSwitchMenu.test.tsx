@@ -17,6 +17,7 @@ vi.mock("../api", () => ({
 	getSettings: async () => { fixture.reads.push("settings"); return { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }; },
 	getAgentModels: fixture.getAgentModels,
 }));
+import { resetExperimentsForTest, setExperiment } from "../experiments";
 import { useAgentSwitchMenu, type AgentSwitchMenu } from "./useAgentSwitchMenu";
 
 const config = {} as ServerConfig;
@@ -38,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
+	resetExperimentsForTest();
 	vi.unstubAllGlobals();
 });
 
@@ -181,4 +183,12 @@ it("lists Automatic for an agent whose catalog came back empty", async () => {
 	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex" ? null : { models: [] }));
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex).toBeDefined();
+});
+
+it("builds each agent's full model list only while the model picker is on", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+	expect(menu?.allModels?.codex).toBeUndefined();
+	await act(async () => setExperiment("modelPicker", true));
+	expect(menu?.allModels?.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 });

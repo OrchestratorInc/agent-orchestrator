@@ -205,7 +205,9 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 						const model = next.id === chosenAgent && chosenModel !== undefined
 							? chosenModel
 							: next.id === runningAgent && runningModel !== undefined ? runningModel : defaultModel(next);
-						if (model !== undefined) move({ agent: next.id, model });
+						if (model === undefined || !shown.current) return;
+						turned.current = true;
+						setAt({ agent: next.id, model });
 					}}
 				/>
 			) : null}

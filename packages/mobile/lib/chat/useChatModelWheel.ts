@@ -25,8 +25,9 @@ function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agen
 
 function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): string | undefined {
 	const list = modelsOf(otherAgents, agentId);
-	if (!list?.defaultLabel) return undefined;
-	return [...list.models, ...(list.older ?? [])].find((model) => model.label === list.defaultLabel)?.id;
+	const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
+	if (list?.defaultId !== undefined) return listed.some((model) => model.id === list.defaultId) ? list.defaultId : undefined;
+	return list?.defaultLabel ? listed.find((model) => model.label === list.defaultLabel)?.id : undefined;
 }
 
 export type WheelAgent = {
@@ -128,6 +129,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		chosenAgent,
 		chosenModel,
 		runningAgent: current,
+		listsRunning: agents.some((agent) => agent.id === current),
 		runningModel: modelRow?.choices.find((choice) => choice.selected)?.value,
 		settings,
 		agentsLocked: Boolean(otherAgents?.disabled),
