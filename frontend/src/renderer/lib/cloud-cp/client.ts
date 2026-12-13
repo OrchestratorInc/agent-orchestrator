@@ -12,6 +12,7 @@ import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
 	CloudCpSeatAssignResult,
+	CloudCpSeatTarget,
 	CloudCpSeatList,
 	CloudCpSeatSummary,
 	CloudCpArtifactShareView,
@@ -499,7 +500,7 @@ export interface CloudCpClient {
 	/** The workspace's collaborator seats and requests (owners and admins; 404 SEATS_DISABLED without seats). */
 	listBillingSeats(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSeatList>;
 	/** Gives a guest a seat: an unused one, one more charged now, or for the first a Checkout to pay. */
-	assignBillingSeat(orgId: string, target: { userId?: string; email?: string }, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
+	assignBillingSeat(orgId: string, target: CloudCpSeatTarget, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
 	/** Takes a seat back, or declines a request; the paid seat stays for someone else. */
 	releaseBillingSeat(orgId: string, seatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** Sets how many seats the workspace pays for (0 ends them at the period's end). */
@@ -1023,6 +1024,16 @@ export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"WINDOW_LIMIT_REACHED",
 	"WEEKLY_LIMIT_REACHED",
 ]);
+
+/**
+ * A guest needs a seat from the workspace (or a plan of their own) to do
+ * this. Not a plan refusal: their own upgrade page is not the answer.
+ */
+export const SEAT_REQUIRED_CODE = "SEAT_REQUIRED";
+
+export function isSeatRefusal(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === SEAT_REQUIRED_CODE;
+}
 
 /** A move export's answer: the move, or (202) the export still running with when to ask again. */
 async function moveExportResult(answer: Promise<Response>): Promise<CloudCpMoveExportResult> {

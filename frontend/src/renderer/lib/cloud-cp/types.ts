@@ -2678,15 +2678,17 @@ export interface CloudCpSeatSummary {
 	unitAmount?: number;
 	currency?: string;
 	interval?: "month" | "year";
-	/** Seats paid for. */
+	/** Seats paid for this billing period: how many can be given now. */
 	purchased: number;
+	/** Seats the next renewal bills, when fewer than purchased: a lower count takes effect then. */
+	renewing?: number;
 	/** Seats given out, including ones waiting for their first payment. */
 	assigned: number;
 	subscriptionStatus?: string;
 	renewsAt?: string;
 	/** When the seat subscription ends; absent while it renews. */
 	cancelAt?: string;
-	/** The reader may buy and give seats: an owner or admin on an active plan. */
+	/** The reader may buy and give seats: an owner or admin on an active plan, while seats are sold. */
 	canBuy: boolean;
 	/** Guests start needing a seat at this time; absent once they do. */
 	enforcedFrom?: string;
@@ -2713,6 +2715,9 @@ export interface CloudCpSeatList {
 	seats: CloudCpSeatSummary;
 	items: CloudCpSeatAssignment[];
 }
+
+/** Who a seat is for: an AO account, or an email without one yet. */
+export type CloudCpSeatTarget = { userId: string } | { email: string };
 
 /** POST /orgs/{orgId}/billing/seats: the seat, and for the first one a Stripe Checkout to pay for it. */
 export interface CloudCpSeatAssignResult {

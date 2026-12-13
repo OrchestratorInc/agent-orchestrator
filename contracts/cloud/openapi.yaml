@@ -7718,7 +7718,9 @@ paths:
         calls, wake the session, write in its terminal) without a plan of
         their own. A seat carries no usage credits: their work runs on this
         organization's plan, as it always did. The organization's owners and
-        admins; 404 SEATS_DISABLED where the server does not sell seats.
+        admins; 404 SEATS_DISABLED where the server does not sell seats and
+        the organization has no seat subscription still billing (one that
+        does stays listed so it can be reduced or cancelled).
       parameters:
         - $ref: "#/components/parameters/OrgId"
       responses:
@@ -7739,12 +7741,15 @@ paths:
         paid seat is used first. Otherwise one more seat is bought on the
         organization's seat subscription: charged at once for the rest of the
         billing period, and the seat is given only once that charge succeeds.
+        A client shows the price and asks the caller to confirm before a call
+        that buys (when purchased - assigned is 0).
         Without a seat subscription yet, the answer carries checkoutUrl, a
         Stripe Checkout page for the first seat, and the seat is
         pending_payment until it is paid. 402 PLAN_REQUIRED when the
         organization has no active plan (seats extend a plan), 409
         SEAT_NOT_NEEDED for a member of the organization, 409
-        SEAT_ALREADY_ASSIGNED, 402 SEAT_PAYMENT_FAILED when the card was
+        SEAT_ALREADY_ASSIGNED, 409 SEAT_CHECKOUT_OPEN while the first seat's
+        Checkout is still open, 402 SEAT_PAYMENT_FAILED when the card was
         refused. The organization's owners and admins.
       parameters:
         - $ref: "#/components/parameters/OrgId"
@@ -7768,12 +7773,13 @@ paths:
       operationId: releaseBillingSeat
       tags: [Billing]
       description: >-
-        Takes a seat back (or declines a request). The person can still watch
-        what was shared with them, but no longer write there. The paid seat
-        stays with the organization until the end of the billing period and
-        can be given to someone else; reduce the seat count
-        (setBillingSeatQuantity) to stop paying for it. The organization's
-        owners and admins.
+        Takes a seat back (or declines a request). The seat no longer covers
+        the person: they can still watch what was shared with them, and write
+        there only if something else covers them (a plan of their own; see
+        SeatAssignment.redundant). The paid seat stays with the organization
+        until the end of the billing period and can be given to someone else;
+        reduce the seat count (setBillingSeatQuantity) to stop paying for it.
+        The organization's owners and admins.
       parameters:
         - $ref: "#/components/parameters/OrgId"
         - name: seatId
@@ -7792,9 +7798,12 @@ paths:
       operationId: setBillingSeatQuantity
       tags: [Billing]
       description: >-
-        Sets how many seats the organization pays for. More seats are charged
-        at once for the rest of the billing period. Fewer seats take effect
-        from the next invoice, with no refund for the current period; 409
+        Sets how many seats the organization pays for from the next renewal.
+        More seats than are paid for this period are charged at once for the
+        rest of it. Fewer seats take effect at the next renewal: the seats
+        already paid for stay usable until then (SeatSummary.purchased keeps
+        the paid count and SeatSummary.renewing shows the lower one), with no
+        refund, and raising the count back within the paid count is free. 409
         SEATS_IN_USE when fewer than the seats given out (release seats
         first). 0 cancels the seat subscription at the end of the period. The
         organization's owners and admins.
@@ -9069,7 +9078,15 @@ components:
         purchased:
           type: integer
           minimum: 0
-          description: Seats the organization pays for now.
+          description: >-
+            Seats paid for this billing period: how many can be given now.
+            After a decrease it keeps the paid count until renewsAt.
+        renewing:
+          type: integer
+          minimum: 0
+          description: >-
+            Seats the next renewal bills, when fewer than purchased (a
+            decrease takes effect then); absent otherwise.
         assigned:
           type: integer
           minimum: 0
@@ -9087,7 +9104,11 @@ components:
           description: When a seat subscription set to cancel ends (it follows the plan's cancellation).
         canBuy:
           type: boolean
-          description: The organization may buy seats now (it has an active plan and the caller may manage billing).
+          description: >-
+            The organization may buy seats now (seats are sold, it has an
+            active plan and the caller may manage billing). False while
+            seats are withdrawn: an existing seat subscription can then only
+            be reduced or cancelled.
         enforcedFrom:
           type: string
           format: date-time
@@ -9106,6 +9127,7 @@ components:
           description: Absent for a seat given to an email without an AO account yet.
         email:
           type: string
+          description: Email address, returned in lowercase.
         name:
           type: string
         status:
@@ -9133,15 +9155,21 @@ components:
           items:
             $ref: "#/components/schemas/SeatAssignment"
     SeatAssignInput:
-      type: object
-      additionalProperties: false
       description: Who gets the seat; exactly one of userId and email.
-      properties:
-        userId:
-          type: string
-          format: uuid
-        email:
-          type: string
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [userId]
+          properties:
+            userId:
+              type: string
+              format: uuid
+        - type: object
+          additionalProperties: false
+          required: [email]
+          properties:
+            email:
+              type: string
     SeatAssignResult:
       type: object
       additionalProperties: false
@@ -10376,7 +10404,9 @@ components:
             and enforces them (the seat operations under Billing,
             BillingSummary.seats, SharedProject.seat, SessionViewer.seatRequired
             and 402 SEAT_REQUIRED); without it those operations answer 404
-            SEATS_DISABLED and a client shows no seats. Empty when none apply.
+            SEATS_DISABLED and a client shows no seats, except for an
+            organization whose seat subscription still bills, which keeps
+            seats listed (canBuy false) so it can be reduced or cancelled. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:

@@ -21,7 +21,7 @@ import {
 import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
 import type { CloudCpSeatAssignment } from "../../lib/cloud-cp/types";
 import { useCloudSeats } from "../../hooks/useCloudSeats";
-import { seatErrorText, seatStateText } from "./SeatsSection";
+import { seatErrorText, seatStateText, takeBackText, useSeatGiving } from "./SeatsSection";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { AccessMenu } from "../share/AccessMenu";
 import { defaultCap, listNames, roleLabel } from "../share/accessLabels";
@@ -281,14 +281,11 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	const [takingBackSeat, setTakingBackSeat] = useState<{ seat: CloudCpSeatAssignment; member: CloudCpTeamMember } | null>(null);
 	const seatOf = (member: CloudCpTeamMember) => seatList?.items.find((seat) =>
 		(member.userId !== undefined && seat.userId === member.userId) ||
-		(!seat.userId && member.email !== undefined && seat.email === member.email.toLowerCase()));
-	const giveSeat = async (member: CloudCpTeamMember) => {
-		setSeatError(null);
-		try {
-			await seats.assign.mutateAsync(member.userId ? { userId: member.userId } : { email: member.email });
-		} catch (cause) {
-			setSeatError(seatErrorText(cause, t));
-		}
+		(!seat.userId && member.email !== undefined && seat.email?.toLowerCase() === member.email.toLowerCase()));
+	const seatGiving = useSeatGiving(seats, seatList?.seats, setSeatError);
+	const giveSeat = (member: CloudCpTeamMember) => {
+		if (member.userId) seatGiving.request({ userId: member.userId }, memberName(t, member));
+		else if (member.email) seatGiving.request({ email: member.email }, memberName(t, member));
 	};
 	const backRef = useRef<HTMLButtonElement>(null);
 	const teamKey = teamQueryKey(baseUrl, team.orgId, team.teamId, team.external);
@@ -622,7 +619,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 								seat,
 								canGive: seatList?.seats.canBuy === true,
 								busy: seats.assign.isPending || seats.release.isPending,
-								onGive: () => void giveSeat(member),
+								onGive: () => giveSeat(member),
 								onTakeBack: () => { if (seat) setTakingBackSeat({ seat, member }); },
 							} : undefined}
 						/>
@@ -700,12 +697,13 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 					}}
 				/>
 			) : null}
+			{seatGiving.dialog}
 			<ConfirmDialog
-				open={takingBackSeat !== null}
+				open={takingBackSeat !== null && seats.enabled}
 				destructive
 				initialFocus="cancel"
 				title={t("settings.seats.takeBackTitle", { name: takingBackSeat ? memberName(t, takingBackSeat.member) : "" })}
-				description={t("settings.seats.takeBackBody")}
+				description={takeBackText(takingBackSeat?.seat ?? null, t)}
 				confirmLabel={t("settings.seats.takeBack")}
 				busy={seats.release.isPending}
 				onConfirm={() => {

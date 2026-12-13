@@ -43,11 +43,13 @@ export function SeatRequiredNotice({ orgId }: { orgId: string }) {
 					{state === "asked" ? t("chat.seat.asked") : canBuyOwn ? t("chat.seat.body") : t("chat.seat.bodyAskOnly")}
 				</p>
 				{state === "failed" ? <p role="alert" className="text-destructive">{t("chat.seat.askFailed")}</p> : null}
-				{state !== "asked" ? (
+				{state !== "asked" || canBuyOwn ? (
 					<div className="flex flex-wrap items-center gap-1">
-						<Button type="button" size="xs" variant="secondary" disabled={state === "asking"} onClick={() => void ask()}>
-							{t("chat.seat.ask")}
-						</Button>
+						{state !== "asked" ? (
+							<Button type="button" size="xs" variant="secondary" disabled={state === "asking"} onClick={() => void ask()}>
+								{t("chat.seat.ask")}
+							</Button>
+						) : null}
 						{canBuyOwn ? (
 							<Button type="button" size="xs" variant="ghost" onClick={() => openCloudUpgrade("seat_required")}>
 								{t("chat.seat.ownPlan")}

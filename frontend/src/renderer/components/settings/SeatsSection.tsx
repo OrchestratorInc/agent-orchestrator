@@ -2,10 +2,10 @@ import { Loader2 } from "@/components/app-icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useCloudSeats } from "../../hooks/useCloudSeats";
+import { useCloudSeats, type CloudSeats } from "../../hooks/useCloudSeats";
 import { formatMoney } from "../../lib/cloud-billing-format";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
-import type { CloudCpBillingSummary, CloudCpSeatAssignment, CloudCpSeatSummary } from "../../lib/cloud-cp/types";
+import type { CloudCpBillingSummary, CloudCpSeatAssignment, CloudCpSeatSummary, CloudCpSeatTarget } from "../../lib/cloud-cp/types";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -33,23 +33,14 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 	const [counting, setCounting] = useState(false);
 	const [takingBack, setTakingBack] = useState<CloudCpSeatAssignment | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const listed = seats.list.data?.seats;
-	const summarySeats = listed ?? summary.seats;
-	if (!summarySeats?.enabled) return null;
-	const items = seats.list.data?.items ?? [];
-	const canBuy = manage && summarySeats.canBuy;
+	const managing = manage && seats.enabled;
+	const summarySeats = (managing ? seats.list.data?.seats : undefined) ?? summary.seats;
+	const seatGiving = useSeatGiving(seats, summarySeats, setError);
+	if (!seats.featureOn || !summarySeats?.enabled) return null;
+	const items = managing ? seats.list.data?.items ?? [] : [];
+	const canBuy = managing && summarySeats.canBuy;
 	const price = seatPrice(summarySeats, t);
 
-	const give = async (target: { userId?: string; email?: string }) => {
-		setError(null);
-		try {
-			await seats.assign.mutateAsync(target);
-			return true;
-		} catch (cause) {
-			setError(seatErrorText(cause, t));
-			return false;
-		}
-	};
 	const takeBack = async (seat: CloudCpSeatAssignment) => {
 		setError(null);
 		try {
@@ -66,7 +57,7 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 					<span className="text-sm tabular-nums" data-seat-count="">
 						{t("settings.seats.count", { assigned: summarySeats.assigned, purchased: summarySeats.purchased })}
 					</span>
-					{manage && summarySeats.purchased > 0 ? (
+					{managing && summarySeats.purchased > 0 ? (
 						<Button size="sm" variant="secondary" onClick={() => setCounting(true)}>{t("settings.seats.changeCount")}</Button>
 					) : null}
 					{canBuy ? <Button size="sm" onClick={() => setGiving(true)}>{t("settings.seats.give")}</Button> : null}
@@ -77,20 +68,33 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 					{t("settings.seats.enforcedFrom", { date: formatDay(summarySeats.enforcedFrom) })}
 				</p>
 			) : null}
+			{summarySeats.renewing !== undefined && summarySeats.renewsAt ? (
+				<p className="settings-content-row text-control leading-4 text-settings-muted" data-seat-renewing="">
+					{t("settings.seats.renewing", { seats: summarySeats.renewing, date: formatDay(summarySeats.renewsAt) })}
+				</p>
+			) : null}
 			{summarySeats.cancelAt ? (
 				<p className="settings-content-row text-control leading-4 text-settings-muted">
 					{t("settings.seats.ends", { date: formatDay(summarySeats.cancelAt) })}
 				</p>
 			) : null}
-			{manage && !summarySeats.canBuy ? (
+			{managing && !summarySeats.canBuy ? (
 				<p className="settings-content-row text-control leading-4 text-settings-muted">{t("settings.seats.needsPlan")}</p>
+			) : null}
+			{managing && seats.list.isError ? (
+				<div role="alert" className="settings-content-row flex items-center gap-2 text-control leading-4 text-error">
+					<span>{t("settings.seats.listFailed")}</span>
+					<Button size="sm" variant="secondary" disabled={seats.list.isFetching} onClick={() => void seats.list.refetch()}>
+						{t("settings.seats.retry")}
+					</Button>
+				</div>
 			) : null}
 			{items.map((seat) => (
 				<SeatRow
 					key={seat.id}
 					seat={seat}
 					busy={seats.assign.isPending || seats.release.isPending}
-					onGive={() => void give(seat.userId ? { userId: seat.userId } : { email: seat.email })}
+					onGive={() => seatGiving.request(seatTarget(seat), seatName(seat, t))}
 					onTakeBack={() => setTakingBack(seat)}
 					canGive={canBuy}
 				/>
@@ -98,28 +102,30 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 			{!manage ? <p className="settings-content-row text-control leading-4 text-settings-muted">{t("settings.seats.adminOnly")}</p> : null}
 			{error ? <p role="alert" className="px-1 text-xs text-destructive">{error}</p> : null}
 			<GiveSeatDialog
-				open={giving}
+				open={giving && canBuy}
 				onOpenChange={setGiving}
 				summary={summarySeats}
 				price={price}
 				give={async (email) => {
-					if (await give({ email })) setGiving(false);
+					if (await seatGiving.give({ email })) setGiving(false);
 				}}
 				pending={seats.assign.isPending}
 				error={error}
 			/>
 			<SeatCountDialog
-				open={counting}
+				open={counting && managing}
 				onOpenChange={setCounting}
 				summary={summarySeats}
+				price={price}
 				save={async (quantity) => {
 					await seats.setQuantity.mutateAsync(quantity);
 				}}
 			/>
+			{seatGiving.dialog}
 			<ConfirmDialog
-				open={takingBack !== null}
+				open={takingBack !== null && managing}
 				title={t("settings.seats.takeBackTitle", { name: takingBack ? seatName(takingBack, t) : "" })}
-				description={takingBack?.status === "requested" ? t("settings.seats.declineBody") : t("settings.seats.takeBackBody")}
+				description={takeBackText(takingBack, t)}
 				confirmLabel={takingBack?.status === "requested" ? t("settings.seats.decline") : t("settings.seats.takeBack")}
 				destructive
 				initialFocus="cancel"
@@ -157,6 +163,11 @@ function SeatRow({ seat, busy, canGive, onGive, onTakeBack }: {
 	);
 }
 
+/** Who a seat row is for, to give them the seat. */
+export function seatTarget(seat: Pick<CloudCpSeatAssignment, "userId" | "email">): CloudCpSeatTarget {
+	return seat.userId ? { userId: seat.userId } : { email: seat.email ?? "" };
+}
+
 /** Who the seat is for: their name, else their email. */
 export function seatName(seat: Pick<CloudCpSeatAssignment, "name" | "email">, t: TFunction): string {
 	return seat.name || seat.email || t("teams.someone");
@@ -171,10 +182,79 @@ export function seatStateText(seat: CloudCpSeatAssignment, t: TFunction): string
 	return t("settings.seats.stateActive");
 }
 
-function seatPrice(seats: CloudCpSeatSummary, t: TFunction): string | undefined {
+/** What taking a seat back, or declining a request, does to that person. */
+export function takeBackText(seat: CloudCpSeatAssignment | null, t: TFunction): string {
+	if (seat?.status === "requested") return t("settings.seats.declineBody");
+	return seat?.redundant ? t("settings.seats.takeBackBodyRedundant") : t("settings.seats.takeBackBody");
+}
+
+/** One seat's price per interval in words; undefined when the control plane could not read it. */
+export function seatPrice(seats: CloudCpSeatSummary, t: TFunction): string | undefined {
 	if (seats.unitAmount === undefined || !seats.currency) return undefined;
 	const amount = formatMoney(seats.unitAmount, seats.currency);
 	return seats.interval === "year" ? t("settings.seats.perYear", { amount }) : t("settings.seats.perMonth", { amount });
+}
+
+/** Giving one more seat buys one: every paid seat is given. */
+export function seatPurchaseNeeded(seats: CloudCpSeatSummary): boolean {
+	return seats.purchased - seats.assigned <= 0;
+}
+
+/**
+ * Gives seats, asking first, with the price, whenever giving one buys one
+ * (no paid seat is free). A seat from the paid pool is given at once.
+ */
+export function useSeatGiving(seats: CloudSeats, summary: CloudCpSeatSummary | undefined, onError: (text: string | null) => void) {
+	const { t } = useTranslation();
+	const [buying, setBuying] = useState<{ target: CloudCpSeatTarget; name: string } | null>(null);
+	const [buyError, setBuyError] = useState<string | null>(null);
+	const give = async (target: CloudCpSeatTarget) => {
+		onError(null);
+		try {
+			await seats.assign.mutateAsync(target);
+			return true;
+		} catch (cause) {
+			onError(seatErrorText(cause, t));
+			return false;
+		}
+	};
+	const request = (target: CloudCpSeatTarget, name: string) => {
+		if (summary && seatPurchaseNeeded(summary)) {
+			setBuyError(null);
+			setBuying({ target, name });
+			return;
+		}
+		void give(target);
+	};
+	const price = summary ? seatPrice(summary, t) : undefined;
+	const first = summary?.purchased === 0;
+	const dialog = (
+		<ConfirmDialog
+			open={buying !== null && seats.enabled}
+			title={t("settings.seats.buyTitle", { name: buying?.name ?? "" })}
+			description={price === undefined
+				? t("settings.seats.priceUnavailable")
+				: first
+					? t("settings.seats.buyBodyFirst", { price, name: buying?.name ?? "" })
+					: t("settings.seats.buyBodyMore", { price })}
+			confirmLabel={t("settings.seats.buy")}
+			initialFocus="cancel"
+			confirmDisabled={price === undefined}
+			busy={seats.assign.isPending}
+			error={buyError}
+			onConfirm={() => {
+				const target = buying?.target;
+				if (!target) return;
+				setBuyError(null);
+				seats.assign.mutate(target, {
+					onSuccess: () => setBuying(null),
+					onError: (cause) => setBuyError(seatErrorText(cause, t)),
+				});
+			}}
+			onOpenChange={(open) => { if (!open && !seats.assign.isPending) setBuying(null); }}
+		/>
+	);
+	return { give, request, dialog };
 }
 
 function formatDay(iso: string): string {
@@ -197,11 +277,14 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 	const [email, setEmail] = useState("");
 	const valid = /^[^\s@]+@[^\s@]+$/.test(email.trim());
 	const free = summary.purchased - summary.assigned;
-	const body = free > 0
+	const buys = seatPurchaseNeeded(summary);
+	const body = !buys
 		? t("settings.seats.giveBodyFree", { free })
-		: summary.purchased === 0
-			? t("settings.seats.giveBodyFirst", { price: price ?? "" })
-			: t("settings.seats.giveBodyMore", { price: price ?? "" });
+		: price === undefined
+			? t("settings.seats.priceUnavailable")
+			: summary.purchased === 0
+				? t("settings.seats.giveBodyFirst", { price })
+				: t("settings.seats.giveBodyMore", { price });
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
 			<DialogContent showCloseButton={false}>
@@ -209,7 +292,7 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 					<DialogTitle>{t("settings.seats.giveTitle")}</DialogTitle>
 					<DialogDescription>{body}</DialogDescription>
 				</DialogHeader>
-				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (valid && !pending) void give(email.trim()); }}>
+				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (valid && !pending && !(buys && price === undefined)) void give(email.trim()); }}>
 					<label htmlFor={inputId} className="text-xs text-settings-muted">{t("settings.seats.emailLabel")}</label>
 					<Input
 						id={inputId}
@@ -222,9 +305,9 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 					<DialogFooter>
 						<Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
-						<Button type="submit" size="sm" disabled={!valid || pending}>
+						<Button type="submit" size="sm" disabled={!valid || pending || (buys && price === undefined)}>
 							{pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
-							{t("settings.seats.give")}
+							{buys ? t("settings.seats.buyAndGive") : t("settings.seats.give")}
 						</Button>
 					</DialogFooter>
 				</form>
@@ -233,20 +316,34 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
 	);
 }
 
-/** How many seats the workspace pays for: more are charged now, fewer from the next invoice. */
-function SeatCountDialog({ open, onOpenChange, summary, save }: {
+/**
+ * How many seats the workspace pays for from the next renewal: more than are
+ * paid for this period are charged now; fewer take effect at the renewal.
+ */
+function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	summary: CloudCpSeatSummary;
+	price: string | undefined;
 	save: (quantity: number) => Promise<void>;
 }) {
 	const { t } = useTranslation();
 	const inputId = useId();
-	const [draft, setDraft] = useState(String(summary.purchased));
+	const current = summary.renewing ?? summary.purchased;
+	const [draft, setDraft] = useState(String(current));
+	const [wasOpen, setWasOpen] = useState(open);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	if (open !== wasOpen) {
+		setWasOpen(open);
+		if (open) {
+			setDraft(String(current));
+			setError(null);
+		}
+	}
 	const quantity = /^\d+$/.test(draft.trim()) ? Number(draft.trim()) : NaN;
-	const valid = Number.isInteger(quantity) && quantity >= summary.assigned && quantity <= 1000;
+	const buys = Number.isInteger(quantity) ? Math.max(quantity - summary.purchased, 0) : 0;
+	const valid = Number.isInteger(quantity) && quantity >= summary.assigned && quantity <= 1000 && !(buys > 0 && price === undefined);
 	const submit = async () => {
 		if (!valid || pending) return;
 		setPending(true);
@@ -260,8 +357,17 @@ function SeatCountDialog({ open, onOpenChange, summary, save }: {
 			setPending(false);
 		}
 	};
+	const hint = !Number.isInteger(quantity) || quantity < summary.assigned
+		? t("settings.seats.countMin", { min: summary.assigned })
+		: buys > 0
+			? price === undefined ? t("settings.seats.priceUnavailable") : t("settings.seats.countCharge", { added: buys, price })
+			: quantity === 0
+				? t("settings.seats.countZero")
+				: quantity < summary.purchased
+					? t("settings.seats.countLower", { seats: quantity, paid: summary.purchased })
+					: t("settings.seats.countMin", { min: summary.assigned });
 	return (
-		<Dialog open={open} onOpenChange={(next) => { if (!pending) { onOpenChange(next); if (next) setDraft(String(summary.purchased)); } }}>
+		<Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
 			<DialogContent showCloseButton={false}>
 				<DialogHeader>
 					<DialogTitle>{t("settings.seats.countTitle")}</DialogTitle>
@@ -277,15 +383,13 @@ function SeatCountDialog({ open, onOpenChange, summary, save }: {
 						aria-invalid={draft !== "" && !valid}
 						onChange={(event) => setDraft(event.target.value)}
 					/>
-					<p className="text-xs tabular-nums text-settings-muted" aria-live="polite">
-						{quantity === 0 && summary.assigned === 0 ? t("settings.seats.countZero") : t("settings.seats.countMin", { min: summary.assigned })}
-					</p>
+					<p className="text-xs tabular-nums text-settings-muted" aria-live="polite" data-seat-count-hint="">{hint}</p>
 					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 					<DialogFooter>
 						<Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
 						<Button type="submit" size="sm" disabled={!valid || pending}>
 							{pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
-							{t("settings.seats.save")}
+							{buys > 0 ? t("settings.seats.buyCount") : t("settings.seats.save")}
 						</Button>
 					</DialogFooter>
 				</form>

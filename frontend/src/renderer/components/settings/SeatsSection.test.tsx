@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
@@ -51,9 +51,12 @@ function seatList(seats: CloudCpSeatSummary, items: CloudCpSeatList["items"]): C
 	return { seats, items };
 }
 
+let queryClient: QueryClient;
+
 function renderSection() {
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={queryClient}>
 			<BillingSection />
 		</QueryClientProvider>,
 	);
@@ -127,7 +130,7 @@ describe("SeatsSection", () => {
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText(/Your first seat is \$10 a month/)).toBeInTheDocument();
 		fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "alice@example.test" } });
-		fireEvent.click(within(dialog).getByRole("button", { name: "Give a seat" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Buy and give seat" }));
 		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { email: "alice@example.test" }));
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://checkout.stripe.test/cs_seat"));
 	});
@@ -143,8 +146,72 @@ describe("SeatsSection", () => {
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText(/One more is \$10 a month, charged now/)).toBeInTheDocument();
 		fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "carol@example.test" } });
-		fireEvent.click(within(dialog).getByRole("button", { name: "Give a seat" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Buy and give seat" }));
 		expect(await within(dialog).findByText("The payment for the seat was declined.")).toBeInTheDocument();
+	});
+
+	it("asks before a requested seat buys one, at its price, and buys only once confirmed", async () => {
+		const seats = seatSummary({ purchased: 1, assigned: 1 });
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockResolvedValue(seatList(seats, [bob, alice]));
+		mocks.client.assignBillingSeat.mockResolvedValue({ seat: { ...bob, status: "active" } });
+		renderSection();
+
+		const bobRow = (await screen.findByText("Bob")).closest("[data-seat]") as HTMLElement;
+		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("Buy a seat for Bob?")).toBeInTheDocument();
+		expect(within(dialog).getByText(/One more is \$10 a month, charged to your card now/)).toBeInTheDocument();
+		expect(mocks.client.assignBillingSeat).not.toHaveBeenCalled();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(mocks.client.assignBillingSeat).not.toHaveBeenCalled();
+
+		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
+		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Buy seat" }));
+		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenCalledWith("org-1", { userId: "user-bob" }));
+	});
+
+	it("buys nothing while the seat price is unknown", async () => {
+		const seats = seatSummary({ purchased: 1, assigned: 1, unitAmount: undefined, currency: undefined });
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockResolvedValue(seatList(seats, [bob, alice]));
+		renderSection();
+
+		const bobRow = (await screen.findByText("Bob")).closest("[data-seat]") as HTMLElement;
+		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText(/The seat price couldn't be read/)).toBeInTheDocument();
+		expect(within(dialog).getByRole("button", { name: "Buy seat" })).toBeDisabled();
+	});
+
+	it("shows a failed seat list and reads it again on Retry", async () => {
+		const seats = seatSummary();
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(seatList(seats, [alice]));
+		renderSection();
+
+		expect(await screen.findByText("Couldn't load who holds seats.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("Alice")).toBeInTheDocument();
+	});
+
+	it("starts the count from the seats paid now each time it opens", async () => {
+		const before = seatSummary({ purchased: 2, assigned: 1 });
+		const after = seatSummary({ purchased: 3, assigned: 2 });
+		mocks.client.getBilling.mockResolvedValue(billing(before));
+		mocks.client.listBillingSeats.mockResolvedValueOnce(seatList(before, [alice])).mockResolvedValue(seatList(after, [alice, { ...bob, status: "active" }]));
+		renderSection();
+
+		fireEvent.click(await screen.findByRole("button", { name: "Change count" }));
+		expect(within(await screen.findByRole("dialog")).getByLabelText("Seats")).toHaveValue("2");
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+		await act(async () => { await queryClient.invalidateQueries(); });
+		expect(await screen.findByText("2 of 3 given")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Change count" }));
+		expect(within(await screen.findByRole("dialog")).getByLabelText("Seats")).toHaveValue("3");
 	});
 
 	it("does not go below the seats given out", async () => {
@@ -161,6 +228,7 @@ describe("SeatsSection", () => {
 		fireEvent.change(input, { target: { value: "1" } });
 		expect(save).toBeDisabled();
 		fireEvent.change(input, { target: { value: "2" } });
+		expect(within(dialog).getByText(/Seats from the next renewal: 2\. Until then all 3 paid seats stay usable/)).toBeInTheDocument();
 		fireEvent.click(save);
 		await waitFor(() => expect(mocks.client.setBillingSeatQuantity).toHaveBeenCalledWith("org-1", 2));
 	});
