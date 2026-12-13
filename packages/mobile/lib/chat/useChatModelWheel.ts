@@ -48,21 +48,6 @@ export function agentHeld(agentId: string, locked: boolean, chosenAgent: string,
 /** A provider setting shown under the wheels: an on/off, or a choice stepped through. */
 export type WheelSetting = { id: string; label: string; kind: "boolean"; on: boolean } | { id: string; label: string; kind: "select"; value: string };
 
-/**
- * The chat's model, picked on two wheels over the keyboard as iOS's date
- * picker picks the time: the agent, then that agent's models, newest of each
- * family first and older versions after them. The running agent's models are
- * the conversation's; another agent's are the ones it would start with, and
- * choosing one only records the switch (`otherAgents.onPick`), which runs with
- * the next message, as the model menu's "Other agents" did. Choosing the
- * running agent again drops that switch. The provider's other settings are
- * rows under the wheels; Fast mode among them only while the effort slider,
- * which carries it as a bolt, is not shown (`fastOnEffort`), and never while a
- * switch to another agent is picked: the running agent's Fast mode is not the
- * next message's.
- *
- * Whether the wheels are open lives in a switch, as the effort slider's does.
- */
 export function useChatModelWheel({ snapshot, models, options, disabled, onSettings, onOption, otherAgents, fastOnEffort = false }: ChatTurnSettingsControlProps & { fastOnEffort?: boolean }) {
 	const rows = useMemo(() => turnSettingsRows(snapshot, models, options), [snapshot, models, options]);
 	const modelRow = rows.find((row) => row.kind === "select" && turnSettingTopic(row) === "model");
