@@ -45,7 +45,6 @@ import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOl
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
-import { readArtifactRef } from "../../lib/render-frame";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
@@ -162,8 +161,6 @@ type EventPayload = {
 	senderSessionId?: unknown;
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
-	reportState?: unknown;
-	reportArtifacts?: unknown;
 	displayText?: unknown;
 	/** chat.user_message with origin automation: the pull request event it reports. */
 	automation?: unknown;
@@ -347,31 +344,6 @@ function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
 	if (event.type !== "chat.turn_steer_requested" && event.type !== "chat.turn_steered" && event.type !== "chat.turn_steer_failed") return undefined;
 	const queuedTurnID = eventPayload(event).queuedTurnId;
 	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
-}
-
-const WORKER_REPORT_STATES = new Set(["checkpoint", "needs_input", "stuck", "done"]);
-
-/**
- * A worker's report to this orchestrator as the local daemon renders a report
- * batch (report.PreparedBatch.Render), so it draws the same row: its state,
- * the worker's name linking to its chat, and a line per artifact. Undefined for
- * any other message. A control plane that predates report states marks a
- * report only by its sender label.
- */
-export function cloudWorkerReport(payload: EventPayload): string | undefined {
-	const sessionId = typeof payload.senderSessionId === "string" ? payload.senderSessionId : "";
-	const projectId = typeof payload.senderProjectId === "string" ? payload.senderProjectId : "";
-	const state = typeof payload.reportState === "string" && WORKER_REPORT_STATES.has(payload.reportState) ? payload.reportState : undefined;
-	const artifacts = Array.isArray(payload.reportArtifacts) ? payload.reportArtifacts.filter((path): path is string => typeof path === "string" && path !== "") : [];
-	const isReport = state !== undefined || artifacts.length > 0 || (typeof payload.senderLabel === "string" && payload.senderLabel.startsWith("Worker · "));
-	if (!sessionId || !projectId || !isReport) return undefined;
-	const name = typeof payload.senderDisplayName === "string" && payload.senderDisplayName.trim() ? payload.senderDisplayName : sessionId;
-	const label = name.replace(/[\\[\]]/g, "\\$&").replace(/\n/g, " ");
-	const body = typeof payload.displayText === "string" ? payload.displayText.trim() : "";
-	const lines = [`[${state ?? "information"}] [${label}](ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)})`];
-	if (body) lines.push(body);
-	for (const path of artifacts) lines.push(`artifact: ${path}`);
-	return `Reports since your previous turn:\n\n${lines.join("\n")}`;
 }
 
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
@@ -1247,7 +1219,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
+	// The latest turn that ran: agent artifact changes belong to it, also
+	// those that sync just after it ends (the worker never holds a turn's end
+	// for its artifact sync), until the next turn starts. A page of history
+	// that begins inside a turn knows it only by that turn's output.
 	let liveTurn: string | undefined;
+	let lastOutputTurn: string | undefined;
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
@@ -1352,10 +1329,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			if (typeof epoch === "number") currentEpoch = epoch;
 		}
 		if (event.type === CLOUD_ARTIFACT_CHANGED_EVENT) {
-			const turn = liveTurn ? turns.get(liveTurn) : undefined;
-			if (turn?.state === "running") addTurnArtifacts(turn, eventPayload(event));
+			const owner = liveTurn ?? lastOutputTurn;
+			const turn = owner ? turns.get(owner) : undefined;
+			if (turn && turn.state !== "queued") addTurnArtifacts(turn, eventPayload(event));
 			continue;
 		}
+		if (turnID && (event.type === "chat.assistant_delta" || event.type === "chat.activity")) lastOutputTurn = turnID;
 		if (turnID && event.type === "chat.turn_started") {
 			liveTurn = turnID;
 			const turn = turns.get(turnID)!;
@@ -1498,8 +1477,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const answered = (payload as { action?: unknown }).action;
 			const action = answered === "accept" || answered === "decline" || answered === "cancel" ? answered : undefined;
 			if (activity && action) {
+				const content = (payload as { content?: unknown }).content;
 				activity.status = "resolved";
-				activity.inputResponse = { action };
+				activity.inputResponse = action === "accept" && content && typeof content === "object" && !Array.isArray(content)
+					? { action, content: content as Record<string, unknown> }
+					: { action };
 				activity.revision += 1;
 			}
 			continue;
@@ -1528,23 +1510,6 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				}
 				continue;
 			}
-			// The worker's one turn notice: the approval mode it ran in place of
-			// one the turn's model does not offer. Only its words are kept, so a
-			// worker row can never name a page or artifact this desktop would open.
-			// A page the worker reported, drawn as local Chat's reported artifact row.
-			if (value.kind === "system" && detail.event === "artifact") {
-				const key = `${turnID}:${value.id}`;
-				const artifact = readArtifactRef(detail as SystemEventDetail);
-				if (!artifact || activities.has(key)) continue;
-				const activity: ConversationActivity = {
-					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
-					activityKind: "system", status: "completed", summary: artifact.name,
-					detail: { event: "artifact", artifact: { ...artifact, url: "" } }, createdAt: event.createdAt,
-				};
-				activities.set(key, activity);
-				items.push(activity);
-				continue;
-			}
 			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
 				const key = `${turnID}:${value.id}`;
 				const previous = activities.get(key);
@@ -1566,6 +1531,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				items.push(activity);
 				continue;
 			}
+			// The worker's one turn notice: the approval mode it ran in place of
+			// one the turn's model does not offer. Only its words are kept, so a
+			// worker row can never name a page or artifact this desktop would open.
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
 				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
@@ -1665,17 +1633,6 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (event.type === "chat.user_message") {
 			const payload = eventPayload(event);
 			const automation = payload.origin === "automation";
-			const report = automation ? cloudWorkerReport(payload) : undefined;
-			if (report) {
-				// A worker's report reads as a local daemon's report batch: one row with its state, name and artifacts.
-				const message: ConversationMessage = {
-					kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1,
-					turnId: turnID, role: "user", origin: "automation", text: report,
-					streaming: false, delivery: "accepted", createdAt: event.createdAt,
-				};
-				items.push(message);
-				continue;
-			}
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
@@ -1759,8 +1716,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	for (const [retry, through] of retries) {
 		if (retry.status !== "running" || !retry.turnId) continue;
 		const turnState = turns.get(retry.turnId)?.state;
+		// Only the agent's own progress counts: a later error or retry notice is not it carrying on.
 		const resumed = items.some((item) => item.turnId === retry.turnId && item.sequence > through && item !== retry
-			&& !(item.kind === "message" && item.role === "user"));
+			&& !(item.kind === "message" && item.role === "user")
+			&& !(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")));
 		if (turnState === "running" && !resumed) continue;
 		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
 		retry.revision++;

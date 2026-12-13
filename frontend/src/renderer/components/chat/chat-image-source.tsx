@@ -115,18 +115,26 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
  * A Cloud session's workspace image, read through the control plane: its
  * worker returns an image whole, base64 with its media type.
  */
+/** A Cloud chat's workspace images, read again when its workspace changes (invalidateCloudFileReferences). */
+export const cloudWorkspaceImageQueryKey = (baseUrl: string, orgId: string | undefined, sessionId: string | undefined, path?: string) =>
+	path === undefined ? ["cloud-workspace-image", baseUrl, orgId, sessionId] : ["cloud-workspace-image", baseUrl, orgId, sessionId, path];
+
+/** The raster types the worker returns as an image's bytes. */
+const CLOUD_RASTER_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
+
 export function useCloudWorkspaceImageSrc(path: string): string | undefined {
 	const source = useChatArtifactFiles();
 	const orgId = source?.cloud?.orgId;
 	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
 	const image = useQuery({
-		queryKey: ["cloud-workspace-image", baseUrl, orgId, source?.sessionId, path],
+		queryKey: cloudWorkspaceImageQueryKey(baseUrl, orgId, source?.sessionId, path),
 		enabled: Boolean(orgId && source && ready),
 		staleTime: 60_000,
 		retry: false,
 		queryFn: async () => {
 			const revision = await client.getWorkspaceReviewRevision(orgId!, source!.sessionId, { path, scope: "combined", side: "after" });
-			return revision.exists && revision.encoding === "base64" && revision.mediaType?.startsWith("image/")
+			// Partial bytes are a broken image, so a truncated read shows none.
+			return revision.exists && !revision.truncated && revision.encoding === "base64" && revision.mediaType && CLOUD_RASTER_IMAGE_TYPES.has(revision.mediaType)
 				? `data:${revision.mediaType};base64,${revision.content}`
 				: null;
 		},

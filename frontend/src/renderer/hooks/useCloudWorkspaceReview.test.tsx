@@ -1,3 +1,4 @@
+import { cloudWorkspaceImageQueryKey } from "../components/chat/chat-image-source";
 import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
@@ -234,9 +235,14 @@ describe("Cloud workspace review queries", () => {
 			await invalidateCloudFileReferences(queryClient, "b", "o", "s", event(type));
 		}
 		await invalidateCloudFileReferences(queryClient, "b", "o", "s", event("chat.turn_completed"));
-		expect(invalidate).toHaveBeenCalledTimes(3);
 		// A read still running started before the event: it is replaced, not kept.
-		expect(invalidate).toHaveBeenLastCalledWith({ queryKey: cloudFileReferenceQueryKey("b", "o", "s") });
+		// A changed workspace also draws its images again: one may be rewritten.
+		expect(invalidate.mock.calls.map(([filters]) => filters)).toEqual([
+			{ queryKey: cloudFileReferenceQueryKey("b", "o", "s") },
+			{ queryKey: cloudWorkspaceImageQueryKey("b", "o", "s") },
+			{ queryKey: cloudFileReferenceQueryKey("b", "o", "s") },
+			{ queryKey: cloudFileReferenceQueryKey("b", "o", "s") },
+		]);
 	});
 });
 

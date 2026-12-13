@@ -18,6 +18,7 @@ import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
+import { cloudWorkspaceImageQueryKey } from "../components/chat/chat-image-source";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 import type { FilesReviewDataSource } from "./useFilesReviewSelection";
 import {
@@ -585,6 +586,8 @@ export async function invalidateCloudFileReferences(queryClient: QueryClient, ba
 	// A replacement worker may resolve chips the one before it refused.
 	if (unsupported && event.type !== "workspace.changed") unsupported.current = false;
 	await queryClient.invalidateQueries({ queryKey: cloudFileReferenceQueryKey(baseUrl, orgId, sessionId) });
+	// A rewritten image draws its new bytes; one that was missing may exist now.
+	if (event.type === "workspace.changed") await queryClient.invalidateQueries({ queryKey: cloudWorkspaceImageQueryKey(baseUrl, orgId, sessionId) });
 }
 
 /** Keeps a Cloud chat's chips current (invalidateCloudFileReferences). */

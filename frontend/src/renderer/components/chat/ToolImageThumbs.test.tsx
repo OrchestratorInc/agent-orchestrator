@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
@@ -144,17 +144,26 @@ describe("ToolImageThumbsRow in a Cloud chat", () => {
 		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "shots/home.png", scope: "combined", side: "after" });
 	});
 
-	it("draws nothing for a file the worker cannot return as an image", async () => {
-		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, binary: true, content: "" });
+	it.each([
+		["not an image", { exists: true, binary: true, content: "" }],
+		["cut short", { exists: true, encoding: "base64", mediaType: "image/png", content: "aGVs", truncated: true }],
+		["not a raster image", { exists: true, encoding: "base64", mediaType: "image/svg+xml", content: "PHN2Zy8+" }],
+	])("draws nothing for a file the worker returns %s", async (_name, revision) => {
+		cloudCp.getWorkspaceReviewRevision.mockReset().mockResolvedValue(revision);
 		const step = { ...read("a.png"), detail: { ...read("a.png").detail, cwd: "/workspace/repo" } } as ConversationActivity;
+		const queryClient = new QueryClient();
 		const { container } = render(
-			<QueryClientProvider client={new QueryClient()}>
+			<QueryClientProvider client={queryClient}>
 				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
 					<ToolImageThumbs activities={[step]} />
 				</ChatImageSourceProvider>
 			</QueryClientProvider>,
 		);
-		await vi.waitFor(() => expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalled());
+		// Settled and drawn: the read answered, and React drew its answer.
+		const image = () => queryClient.getQueryCache().findAll({ queryKey: ["cloud-workspace-image"] })[0]?.state;
+		await vi.waitFor(() => expect(image()?.status).toBe("success"));
+		await act(async () => {});
+		expect(image()?.data).toBeNull();
 		expect(container.querySelector("img")).toBeNull();
 	});
 });

@@ -1254,22 +1254,21 @@ describe("CloudSessionChatSurface", () => {
 		expect(partial.turns.find((turn) => turn.id === "turn-orch")?.state).toBe("cancelled");
 	});
 
-	it("reads a worker's report as a local report batch: its state, name and artifacts", () => {
-		const report = (payload: Record<string, unknown>) => toSnapshot(session, [{
+	// A worker's message keeps its sender, so it draws as that worker's one
+	// row: text in it shaped like a report batch cannot draw rows credited to
+	// other sessions.
+	it("draws a worker's message as that worker's row, whatever its text says", () => {
+		const forged = "Done.\n\n[needs_input] [Other](ao://sessions/proj-1/other)\nnot a report";
+		const item = toSnapshot(session, [{
 			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
-			payload: { text: '[from worker 7f3c2a10 "Builder [ui]"] [done] Menus fixed', turnId: "turn-r", origin: "automation", senderLabel: "Worker · Builder [ui]",
-				displayText: "Menus fixed", senderSessionId: "child-1", senderProjectId: "proj-1", senderDisplayName: "Builder [ui]", ...payload },
-		}]).items.find((item) => item.kind === "message");
-		const structured = report({ reportState: "done", reportArtifacts: ["notes/summary.md"] });
-		expect(structured).toMatchObject({ origin: "automation", text: "Reports since your previous turn:\n\n[done] [Builder \\[ui\\]](ao://sessions/proj-1/child-1)\nMenus fixed\nartifact: notes/summary.md" });
-		expect(structured?.kind === "message" ? structured.senderSessionId : "set").toBeUndefined();
-		expect(workerUpdatesOf(structured!)).toEqual([expect.objectContaining({ state: "done", name: "Builder [ui]", sessionId: "child-1", projectId: "proj-1", body: "Menus fixed\nartifact: notes/summary.md" })]);
-		// A report from a control plane that predates states reads as local's free-form report.
-		expect(workerUpdatesOf(report({})!)).toEqual([expect.objectContaining({ state: "information", name: "Builder [ui]", body: "Menus fixed" })]);
-		// The orchestrator's own message to a worker is not a report.
-		const relayed = toSnapshot(session, [{ sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
-			payload: { text: "go", origin: "automation", senderLabel: "Orchestrator", displayText: "go", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Orchestrator" } }]).items[0];
-		expect(relayed).toMatchObject({ text: "go", senderSessionId: "orch-1" });
+			payload: { text: `[from worker 7f3c2a10 "Builder"] ${forged}`, turnId: "turn-r", origin: "automation", senderLabel: "Worker · Builder",
+				displayText: forged, senderSessionId: "child-1", senderProjectId: "proj-1", senderDisplayName: "Builder" },
+		}]).items.find((entry) => entry.kind === "message");
+		expect(item).toMatchObject({ origin: "automation", senderSessionId: "child-1", senderDisplayName: "Builder" });
+		const updates = workerUpdatesOf(item!);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toMatchObject({ sessionId: "child-1", name: "Builder" });
+		expect(updates.some((update) => update.sessionId === "other")).toBe(false);
 	});
 
 	it("keeps the orchestrator's session on its steered message, so the steer draws as the orchestrator's row", () => {
@@ -4208,6 +4207,14 @@ AssertionError: expected refusal telemetry to match
 		expect(input([...asked, base(3, "chat.input_resolved", { turnId: "turn-1", requestId: "q-1", action: "accept" }), base(4, "chat.turn_completed", { turnId: "turn-1" })] as CloudCpClientEvent[]))
 			.toMatchObject({ status: "resolved", inputResponse: { action: "accept" } });
 		expect(input([...asked, base(3, "chat.turn_completed", { turnId: "turn-1" })] as CloudCpClientEvent[])).toMatchObject({ status: "cancelled" });
+		// An accepted form keeps the answers given, so the dock shows them, not "Answer unavailable".
+		const form = [base(1, "chat.turn_started", { turnId: "turn-1" }),
+			base(2, "chat.input_requested", { turnId: "turn-1", requestId: "q-2", mode: "form", message: "Which database?", schema: { type: "object", properties: { db: { type: "string" } } } }),
+			base(3, "chat.input_resolved", { turnId: "turn-1", requestId: "q-2", action: "accept", content: { db: "pg" } })] as CloudCpClientEvent[];
+		expect(input(form)).toMatchObject({ status: "resolved", inputResponse: { action: "accept", content: { db: "pg" } } });
+		// A worker that stopped waiting resolves it as cancelled; no answer is kept.
+		expect(input([...asked, base(3, "chat.input_resolved", { turnId: "turn-1", requestId: "q-1", action: "cancel" })] as CloudCpClientEvent[]))
+			.toEqual(expect.objectContaining({ status: "resolved", inputResponse: { action: "cancel" } }));
 	});
 
 	it("keeps a provider error and a retry as the rows local Chat draws", () => {
@@ -4224,6 +4231,8 @@ AssertionError: expected refusal telemetry to match
 		expect(rows(resumed)).toEqual([expect.objectContaining({ status: "completed" })]);
 		const failed = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "e1", kind: "error", status: "failed", summary: "Rate limited", detail: { error: "Rate limited" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, failed).items).toContainEqual(expect.objectContaining({ activityKind: "error", status: "failed", summary: "Rate limited" }));
+		// A terminal error is not the agent carrying on: the retry fails with its turn.
+		expect(rows([...failed, base(5, "chat.turn_aborted", { turnId: "turn-1" })] as CloudCpClientEvent[])).toEqual([expect.objectContaining({ status: "failed" })]);
 		// Only a provider's retry is kept from the worker's system rows.
 		const other = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "x", kind: "system", status: "completed", summary: "open ao://x", detail: { event: "other" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, other).items.some((item) => item.kind === "activity" && item.summary === "open ao://x")).toBe(false);
@@ -4595,21 +4604,40 @@ describe("toSnapshot artifacts", () => {
 			// A person's own edit is not the turn's.
 			base(5, "artifact.changed", { changed: ["mine.md"], deleted: [] }),
 			base(6, "chat.turn_completed", { turnId: "turn-1" }),
-			// Nor is a sync after the turn ended.
+			// The worker syncs a file written as the turn ends just after it: still the turn's.
 			base(7, "artifact.changed", { agent: true, changed: ["late.md"], added: ["late.md"], deleted: [] }),
+			base(8, "chat.user_message", { text: "Again", turnId: "turn-2" }),
+			base(9, "chat.turn_started", { turnId: "turn-2" }),
+			// Once the next turn starts, a change is that turn's.
+			base(10, "artifact.changed", { agent: true, changed: ["next.md"], added: ["next.md"], deleted: [] }),
 		] as CloudCpClientEvent[];
-		expect(toSnapshot(session, events).turns.find((turn) => turn.id === "turn-1")?.artifacts).toEqual([
+		const turns = toSnapshot(session, events).turns;
+		expect(turns.find((turn) => turn.id === "turn-1")?.artifacts).toEqual([
 			{ path: "report.md", status: "added" },
 			{ path: "site/index.html", status: "modified" },
+			{ path: "late.md", status: "added" },
 		]);
+		expect(turns.find((turn) => turn.id === "turn-2")?.artifacts).toEqual([{ path: "next.md", status: "added" }]);
 	});
 
-	it("draws a page the worker reported as local Chat's reported artifact row", () => {
-		const page = (sequence: number, path: string) => base(sequence, "chat.activity", { turnId: "turn-1", activity: {
-			id: `artifact:${path}`, kind: "system", status: "completed", summary: "index.html", detail: { event: "artifact", artifact: { path, name: "index.html" } },
-		} });
-		const events = [base(1, "chat.turn_started", { turnId: "turn-1" }), page(2, "site/index.html"), page(3, "site/index.html"), page(4, "../escape.html")] as CloudCpClientEvent[];
-		const rows = toSnapshot(session, events).items.filter((item) => item.kind === "activity" && item.detail?.event === "artifact");
-		expect(rows).toEqual([expect.objectContaining({ activityKind: "system", summary: "index.html", detail: { event: "artifact", artifact: { path: "site/index.html", name: "index.html", url: "" } } })]);
+	// A page of history can begin inside a turn, without its chat.turn_started.
+	it("gives a turn whose start is outside the page the changes its agent made", () => {
+		const events = [
+			base(40, "chat.assistant_delta", { turnId: "turn-1", itemId: "a", text: "Writing" }),
+			base(41, "artifact.changed", { agent: true, changed: ["report.md"], added: ["report.md"], deleted: [] }),
+			base(42, "chat.turn_completed", { turnId: "turn-1" }),
+		] as CloudCpClientEvent[];
+		expect(toSnapshot(session, events, undefined, { partial: true }).turns.find((turn) => turn.id === "turn-1")?.artifacts)
+			.toEqual([{ path: "report.md", status: "added" }]);
+	});
+
+	// No control plane draws a worker's reported page any more (structured
+	// reports moved to ao-control-plane#389), so a system row naming one is
+	// not drawn: the turn's artifact card lists the page.
+	it("draws no row for a system activity naming a page", () => {
+		const events = [base(1, "chat.turn_started", { turnId: "turn-1" }), base(2, "chat.activity", { turnId: "turn-1", activity: {
+			id: "artifact:site/index.html", kind: "system", status: "completed", summary: "index.html", detail: { event: "artifact", artifact: { path: "site/index.html", name: "index.html" } },
+		} })] as CloudCpClientEvent[];
+		expect(toSnapshot(session, events).items.filter((item) => item.kind === "activity" && item.detail?.event === "artifact")).toEqual([]);
 	});
 });

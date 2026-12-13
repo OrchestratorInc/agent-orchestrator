@@ -1517,13 +1517,13 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl }, signal: o?.signal }),
 		postPullRequestComment: (orgId, sessionId, number, input, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/threads/${seg(threadId)}/resolve`, { body: { prUrl }, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/threads/${seg(threadId)}/resolve`, { body: { prUrl }, resourceForbidden: true, signal: o?.signal }),
 		changePullRequestState: (orgId, sessionId, number, input, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/state`, { body: input, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/state`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		mergeSessionPullRequest: (orgId, sessionId, number, input, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/merge`, { body: input, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/merge`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		requestPullRequestMerge: (orgId, sessionId, number, prUrl, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, {
 				body: { prUrl }, signal: o?.signal,
@@ -1681,7 +1681,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resolveChatInput: (orgId, sessionId, requestId, answer, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/inputs/${seg(requestId)}/resolve`, {
-				body: answer, signal: o?.signal,
+				body: answer, resourceForbidden: true, signal: o?.signal,
 			}),
 		acquireComposer: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/acquire`, { signal: o?.signal }),
