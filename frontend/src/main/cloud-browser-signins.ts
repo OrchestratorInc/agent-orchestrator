@@ -242,6 +242,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 
 	const setKeep = async (orgId: string, projectId: string, keep: boolean): Promise<CloudSigninsKept> => {
 		const key = `${orgId}/${projectId}`;
+		if (keep && !keepVersions.has(key)) await write(orgId, projectId, undefined, "GET");
 		const version = keep ? keepVersions.get(key) : undefined;
 		const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, {
 			keep,
