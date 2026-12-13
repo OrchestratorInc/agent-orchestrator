@@ -2178,3 +2178,65 @@ func TestOpenCodeV2OlderStoreReadCannotInvalidateLogin(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeV2VerifyAfterBackgroundRetry(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, timeout := range []bool{false, true} {
+		t.Run(fmt.Sprintf("timeout=%t", timeout), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const id = "opencode-v2"
+				release := make(chan struct{})
+				a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+				a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+					switch a.authCalls.Load() {
+					case 1:
+						return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+					case 2:
+						<-release
+						return ports.AgentAuthStatusUnknown, nil
+					default:
+						if timeout && a.authCalls.Load() == 3 {
+							return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+						}
+						return ports.AgentAuthStatusAuthorized, nil
+					}
+				}
+				svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness(id, "OpenCode 2", a)})
+				svc.readiness.ctx = t.Context()
+				<-svc.WarmReadiness()
+				time.Sleep(15 * time.Second)
+				synctest.Wait()
+				wantStatus, wantReason := ports.AgentAuthStatusAuthorized, domain.AgentReadinessReasonAuthorized
+				if timeout {
+					wantStatus, wantReason = ports.AgentAuthStatusUnknown, domain.AgentReadinessReasonAuthCheckTimeout
+				}
+				var wait sync.WaitGroup
+				for range 2 {
+					wait.Go(func() {
+						verified, err := svc.Probe(t.Context(), id)
+						if err != nil || verified.Agent.AuthStatus != wantStatus {
+							t.Errorf("verify after plugin login = %+v, %v", verified, err)
+						}
+					})
+				}
+				synctest.Wait()
+				if a.authCalls.Load() != 2 {
+					t.Error("verification overlapped the retry")
+				}
+				close(release)
+				wait.Wait()
+				got, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeDisplay)
+				if err != nil || got.Authentication.ReasonCode != wantReason || a.authCalls.Load() != 3 {
+					t.Fatalf("display after verification = %+v, %v, probes = %d", got, err, a.authCalls.Load())
+				}
+				if timeout {
+					verified, err := svc.Probe(t.Context(), id)
+					if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized || a.authCalls.Load() != 4 {
+						t.Fatalf("next verification = %+v, %v, probes = %d", verified, err, a.authCalls.Load())
+					}
+				}
+			})
+		})
+	}
+}

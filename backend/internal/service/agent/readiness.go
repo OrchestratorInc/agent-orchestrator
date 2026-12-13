@@ -56,7 +56,11 @@ func (s *Service) CachedReadiness(ctx context.Context) (Readiness, error) {
 // EnsureReadiness waits for the checks required by purpose. Empty agentIDs
 // selects all supported harnesses.
 func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (Readiness, error) {
-	items, err := s.readiness.Ensure(ctx, agentIDs, purpose)
+	return s.ensureReadiness(ctx, agentIDs, purpose, readinessInvalidateAll)
+}
+
+func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	items, err := s.readiness.ensure(ctx, agentIDs, purpose, requested)
 	if err != nil {
 		var unsupported unsupportedAgentError
 		if errors.As(err, &unsupported) {
@@ -257,7 +261,7 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 		s.reconcileCodexDeviceCredentialForRecheck(ctx)
 	}
 	s.invalidateAgentAuthentication(agentID, readinessRecheckAuthentication)
-	readiness, err := s.EnsureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch)
+	readiness, err := s.ensureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll|readinessRecheckAuthentication)
 	if err != nil {
 		return ProbeResult{}, err
 	}

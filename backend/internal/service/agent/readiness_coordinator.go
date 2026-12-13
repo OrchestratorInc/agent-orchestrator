@@ -82,6 +82,7 @@ type readinessEntry struct {
 	checking        readinessInvalidation
 	installVersion  uint64
 	authVersion     uint64
+	verifiedVersion uint64
 	authEnvironment string
 	authConfig      string
 	configVerified  bool
@@ -434,7 +435,8 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		needed &^= readinessInvalidateAuthentication
 	}
 	joiningAuth := trackAuth && entry.checking&readinessInvalidateAuthentication != 0
-	if !joiningAuth && needed == 0 {
+	verificationDone := trackAuth && requested&readinessRecheckAuthentication != 0 && entry.verifiedVersion == entry.authVersion
+	if !joiningAuth && (needed == 0 || verificationDone) {
 		snapshot := c.snapshotLocked(entry, purpose)
 		c.mu.Unlock()
 		c.logDecision(id, purpose, "cache_hit", 0, snapshot, "", time.Time{})
@@ -502,7 +504,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 	call := &readinessCall{
 		key:            key,
 		done:           make(chan struct{}),
-		checks:         needed,
+		checks:         needed | (requested & readinessRecheckAuthentication),
 		installVersion: entry.installVersion,
 		authVersion:    entry.authVersion,
 	}
@@ -630,6 +632,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 				entry.invalidated &^= readinessInvalidateAuthentication
 			}
 		}
+	}
+	if openCodeV2 && call.checks&readinessRecheckAuthentication != 0 && call.authVersion == entry.authVersion {
+		entry.verifiedVersion = call.authVersion
 	}
 	entry.checking = 0
 	entry.preparingAuth = false
@@ -852,6 +857,13 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	if entry == nil {
 		return
 	}
+	if agentID == string(domain.HarnessOpenCodeV2) && invalidation == readinessRecheckAuthentication {
+		call := c.calls[readinessCallKey{id: agentID}]
+		const verification = readinessInvalidateAuthentication | readinessRecheckAuthentication
+		if call != nil && call.authVersion == entry.authVersion && call.checks&verification == verification {
+			return
+		}
+	}
 	entry.invalidate(invalidation)
 }
 
@@ -867,9 +879,6 @@ func recordAuthFingerprint(previous *string, sample string) bool {
 func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
 	resetAuth := invalidation == readinessInvalidateAuthentication
 	if invalidation == readinessRecheckAuthentication {
-		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) && entry.checking&readinessInvalidateAuthentication != 0 {
-			return
-		}
 		invalidation = readinessInvalidateAuthentication
 	}
 	entry.invalidated |= invalidation
