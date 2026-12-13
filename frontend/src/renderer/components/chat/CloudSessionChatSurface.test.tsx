@@ -828,6 +828,13 @@ describe("CloudSessionChatSurface", () => {
 			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.retryOfTurnId).toBe("t-1");
 		});
 
+		it("counts a retry on a branch not shown as its failed turn's retry", () => {
+			const events = [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })];
+			const snapshot = toSnapshot(session, events, "me", { branches: { hiddenTurnIds: new Set(["t-2"]), branchPoints: [], activeBranchId: "b-1" } });
+			expect(snapshot.turns.map((entry) => entry.id)).toEqual(["t-1"]);
+			expect(snapshot.turns[0]).toMatchObject({ state: "failed", hasRetryAttempt: true });
+		});
+
 		it("offers Retry on a failed automation turn, but not on a parked agent's wake", () => {
 			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted", { origin: "automation", authorUserId: undefined }),
 				...turn(4, "t-2", "chat.turn_aborted", { origin: "automation", authorUserId: undefined, agentWake: "w-1" })]);

@@ -1243,11 +1243,17 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (asideId && typeof key === "string" && key !== "") steerAsides.set(key, asideId);
 	}
 	let compactedAt: string | undefined;
+	const hiddenRetrySources = new Set<string>();
 	for (const event of events) {
 		// Comments are between people: they show in the comment pane, never in the conversation.
 		if (event.type === ASIDE_REPLY_EVENT || ASIDE_STATE_EVENTS.has(event.type)) continue;
-		// A branch not shown leaves the conversation, as a local chat's does.
-		if (branches?.hiddenTurnIds.size && branches.hiddenTurnIds.has(eventTurnID(event) ?? "")) continue;
+		// A branch not shown leaves the conversation, as a local chat's does. A retry there still
+		// used up its failed turn's one retry, which the control plane would answer with it again.
+		if (branches?.hiddenTurnIds.size && branches.hiddenTurnIds.has(eventTurnID(event) ?? "")) {
+			const retryOf = event.type === "chat.user_message" ? eventPayload(event).retryOfTurnId : undefined;
+			if (typeof retryOf === "string") hiddenRetrySources.add(retryOf);
+			continue;
+		}
 		if (event.type === CHAT_BRANCH_ACTIVATED_EVENT) continue;
 		if (event.type === CHAT_COMPACTED_EVENT) {
 			compactedAt = event.createdAt;
@@ -1665,6 +1671,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	// A withdrawn message shows nowhere: not its bubble, its files or its edits.
 	const shownItems = withdrawnTurns.size > 0 ? items.filter((item) => !item.turnId || !withdrawnTurns.has(item.turnId)) : items;
+	for (const source of hiddenRetrySources) {
+		const turn = turns.get(source);
+		if (turn) turn.hasRetryAttempt = true;
+	}
 	const orderedTurns = [...turns.values()];
 	// The first durable send may wait briefly for the worker to claim it. It is
 	// the active request; only later messages should appear in the queue. While
