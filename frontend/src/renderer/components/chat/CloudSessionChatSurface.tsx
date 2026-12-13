@@ -2807,33 +2807,31 @@ export function CloudSessionChatSurface({
 		() => modelApprovalModes(sessionApprovalModes, selectedModelApprovalModes ? { approvalModes: selectedModelApprovalModes } : undefined),
 		[sessionApprovalModes, selectedModelApprovalModes],
 	);
-	// Opening Chat wakes an idle-paused session once, the way opening its
-	// terminal does. It is not repeated while Chat stays open, so an open tab
-	// does not keep an idle session from pausing.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
 	// A wake the plan refused for its usage window or week (an older control
 	// plane says so only here): the limit nudge shows it, with its reset.
 	const [wakePlanPause, setWakePlanPause] = useState<{ sessionId: string; pause: CloudPlanPause }>();
 	// The control plane already says the plan holds the session paused (a wake
 	// would only be refused), or its auto-resume is off (the person resumes it
-	// from the limit nudge): opening Chat does not wake it.
+	// from the limit nudge): typing does not wake it.
 	const planHeld = planHoldsOpenWake(cloud);
-	useEffect(() => {
-		setWakeError(undefined);
-		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
-		let active = true;
-		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
-			if (!active || !(error instanceof CloudCpError)) return;
+	useEffect(() => setWakeError(undefined), [session.id]);
+	const preWokeRef = useRef("");
+	if (workerConnected && preWokeRef.current === session.id) preWokeRef.current = "";
+	// Opening a paused session only to read it does not wake it: typing does, once per pause.
+	const preWake = useCallback((text: string) => {
+		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.connected || liveRef.current.terminated || preWokeRef.current === session.id) return;
+		preWokeRef.current = session.id;
+		const wakingId = session.id;
+		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
+			if (!(error instanceof CloudCpError) || preWokeRef.current !== wakingId) return;
 			// A session deleted under this view says so, and a plan's usage limit
-			// shows in the limit nudge; any other refusal leaves the session's own
-			// lifecycle state to explain itself.
+			// shows in the limit nudge.
 			if (error.code === "SESSION_TERMINATED") setWakeError(error);
 			const pause = planPauseFromRefusal(error);
-			if (pause) setWakePlanPause({ sessionId: session.id, pause });
+			if (pause) setWakePlanPause({ sessionId: wakingId, pause });
 		});
-		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	}, [client, cloud, planHeld, ready, session.id]);
 	// The refusal was this pause's: once the session is seen running again, a
 	// later pause (idle, say) is not the plan's.
 	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
@@ -2951,6 +2949,11 @@ export function CloudSessionChatSurface({
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
 	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
+	const noteLeaseDraft = lease.noteDraft;
+	const onComposerInput = useCallback((text: string, caret?: number) => {
+		noteLeaseDraft(text, caret);
+		if (!readOnly) preWake(text);
+	}, [noteLeaseDraft, preWake, readOnly]);
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
 	const attachmentSource = useMemo(
@@ -4315,7 +4318,7 @@ export function CloudSessionChatSurface({
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
 				: lease.locked ? "" : undefined}
-			onComposerInput={lease.noteDraft}
+			onComposerInput={onComposerInput}
 			settingsLocked={settingsLocked}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
