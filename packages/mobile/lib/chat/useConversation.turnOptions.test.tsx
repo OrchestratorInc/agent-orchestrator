@@ -354,6 +354,21 @@ it("drops a read that a save of its own crossed", async () => {
 	expect(modeShown()).toBe("dontAsk");
 });
 
+it("applies a slow read even when the next poll comes before it lands", async () => {
+	fixture.options = [modeOption("default")];
+	await open("synced-slowly");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.options = [modeOption("dontAsk")];
+	let release!: () => void;
+	fixture.readGate = new Promise((resolve) => { release = resolve; });
+	await act(async () => { conversation.syncTurnSettings(); });
+	fixture.readGate = new Promise(() => {});
+	await act(async () => { conversation.syncTurnSettings(); });
+	await act(async () => { release(); });
+	await act(async () => {});
+	expect(modeShown()).toBe("dontAsk");
+});
+
 // A daemon that announces the change (turnSettings) has the options read again
 // at once, rather than at the next poll.
 it("reads the agent's options again when the daemon announces a change", async () => {
