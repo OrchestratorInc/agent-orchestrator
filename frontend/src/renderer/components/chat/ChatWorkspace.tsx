@@ -5,6 +5,8 @@ import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
 import { readRenderSelection } from "../../lib/render-frame";
+import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo";
+import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
 import { useChatFind } from "../../hooks/useChatFind";
@@ -24,6 +26,7 @@ import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShort
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
+import { useSubagentSessions } from "../../hooks/useSubagentSessions";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
@@ -135,6 +138,7 @@ import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
+	sessionAgentExited,
 	sessionIsActive,
 	STANDALONE_WORKSPACE_ID,
 	type SessionKind,
@@ -225,7 +229,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
-import { ChatLinkProvider } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -244,7 +248,7 @@ import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, sta
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, partitionSubagentSteps, readSubagent, withLaunchHarness, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
@@ -283,6 +287,8 @@ import {
 	type ChatEditOutcome,
 	type ConversationActivity,
 	type ConversationBranchPoint,
+	latestPendingInteraction,
+	providerLive,
 	type ConversationContentSummary,
 	type ConversationItem,
 	type ConversationMessage,
@@ -295,42 +301,6 @@ import {
 } from "../../types/conversation";
 
 const NO_SKILLS: ChatSkill[] = [];
-
-/** A request asked between turns is answerable only while the agent's process is. */
-function providerLive(snapshot: ConversationSnapshot): boolean {
-	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
-}
-
-/**
- * The newest pending approval or question the live turn is waiting on.
- *
- * A request with no turn id belongs to the session rather than a turn, so a
- * turn-scoped one always wins; between equals the later sequence is the live one.
- * It still shows when no turn is running, as long as the agent's process is
- * alive: an agent woken by its own background work (a CI watch, a timer) asks
- * between AO turns. Once the process is gone the request cannot be answered, and
- * it stays pending only until the next start closes it.
- */
-function latestPendingInteraction(
-	items: ConversationItem[],
-	activityKind: "approval" | "user_input",
-	turn: ConversationTurn | undefined,
-	live: boolean,
-): ConversationActivity | undefined {
-	return items.reduce<ConversationActivity | undefined>((latest, item) => {
-		if (
-			item.kind !== "activity" ||
-			item.activityKind !== activityKind ||
-			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
-		) {
-			return latest;
-		}
-		if (latest?.turnId && !item.turnId) return latest;
-		if (item.turnId && !latest?.turnId) return item;
-		return !latest || item.sequence > latest.sequence ? item : latest;
-	}, undefined);
-}
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
 
@@ -1191,6 +1161,12 @@ function ChatWorkspaceContent({
 	const suppressStopped = wakingFromHibernate.current && snapshot.controller.state === "stopped";
 	// A terminated session has no agent to resume: only a restore brings it back.
 	const terminated = Boolean(session && !sessionIsActive(session));
+	// While a move runs, the stopped agent is expected, not a failure.
+	const moving = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)] : undefined));
+	// Where a stopped session moved, or is still being moved, as MoveStateProbe reports it.
+	const [moveState, setMoveState] = useState<MoveProbeState>({});
+	const moveActions = useRef<MoveProbeActions>({});
+	const movedToLabel = terminated ? moveState.movedTo?.label : undefined;
 	// A message sent to an archived chat restores it first. The restore reads as one
 	// step until the agent is back, though the session turns live partway through it.
 	// Kept by session id: the Cloud surface shows several sessions in one workspace.
@@ -2386,6 +2362,7 @@ function ChatWorkspaceContent({
 		(openingStarting && !session && !followUpWhileOpening) ||
 		loadingQuietly ||
 		stoppedLocksComposer ||
+		Boolean(movedToLabel) ||
 		(controllerTransitioning && !accountMoveQueues) ||
 		(newWorkDisabled && sendBlockedReason === undefined) ||
 		composerLockedPlaceholder !== undefined
@@ -2565,11 +2542,24 @@ function ChatWorkspaceContent({
 		openingShell: openingShell,
 		shellError: shellError,
 		signInRequired: signInRequired,
+		moving: moving?.phase === "moving" || moving?.phase === "done" ? moving.targetLabel : undefined,
+		movedTo: movedToLabel && moveState.movedTo
+			? { ...moveState.movedTo, open: moveState.movedTo.canOpen ? () => moveActions.current.open?.() : undefined }
+			: undefined,
+		pendingMove: moveState.pending && !terminated
+			? {
+				label: moveState.pending.label,
+				keeping: moveState.pending.keeping,
+				finish: moveState.pending.canFinish ? () => moveActions.current.finish?.() : undefined,
+				keepHere: () => void moveActions.current.keepHere?.(),
+			}
+			: undefined,
 	};
 	useOpenElsewhereRecheck(controllerInput);
 	// An archived chat reads as an ordinary one: sending to it restores it, and the
 	// composer, not a notice, says so until the agent is back.
-	const controllerState = resumeHidden ? null : controllerNotice(controllerInput, t);
+	// A moved chat keeps a notice pointing to where it continues.
+	const controllerState = resumeHidden && !movedToLabel ? null : controllerNotice(controllerInput, t);
 	// Rebuilt only when what it shows or calls changes, so the memoized composer is
 	// not redrawn on every render. The notice's handlers close over only these two.
 	const controllerKey = controllerState && JSON.stringify(controllerState);
@@ -2723,6 +2713,7 @@ function ChatWorkspaceContent({
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
 					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
+					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
@@ -2988,6 +2979,10 @@ function ChatWorkspaceContent({
 												? t("chat.accountSwitching")
 												: controllerTransitioning || newWorkDisabled
 												? ""
+												: moving?.phase === "moving"
+												? t("moveSession.moving", { host: moving.targetLabel })
+												: movedToLabel
+												? t("moveSession.movedHeading", { host: movedToLabel })
 												: restoring
 												? t("shell.restoringSession")
 												: terminated
@@ -3693,6 +3688,12 @@ type ControllerNoticeInput = {
 	openingShell?: boolean;
 	shellError?: string;
 	signInRequired?: boolean;
+	/** The computer this session is moving to, while the move runs. */
+	moving?: string;
+	/** Where an archived session continues. */
+	movedTo?: { label: string; sessionId: string; open?: () => void };
+	/** A move that did not finish, which keeps the agent from resuming. */
+	pendingMove?: { label: string; keeping: boolean; finish?: () => void; keepHere: () => void };
 };
 
 type ControllerNotice = {
@@ -3713,9 +3714,30 @@ type ControllerNotice = {
  * Controller health and hibernation, or nothing when there is nothing to say. A
  * silent chat is indistinguishable from an agent that is simply thinking.
  */
-function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
+export function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
 	const { controller, provisionState, needsResume, transitioning, automaticWakePending, reconnecting, onResume, resuming,
-		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false } = input;
+		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false, moving, movedTo, pendingMove } = input;
+	// The move banner above the session shows a running move; the stopped agent is expected.
+	if (moving && controller.state === "stopped") return null;
+	if (movedTo) {
+		return {
+			kind: "stopped",
+			actionable: true,
+			title: t("moveSession.movedHeading", { host: movedTo.label }),
+			detail: t("moveSession.movedMessage", { sessionId: movedTo.sessionId }),
+			resume: movedTo.open ? { label: t("moveSession.open"), pending: false, onClick: movedTo.open } : undefined,
+		};
+	}
+	if (pendingMove && controller.state === "stopped") {
+		return {
+			kind: "stopped",
+			actionable: true,
+			title: t("moveSession.pendingHeading", { host: pendingMove.label }),
+			detail: t("moveSession.pendingBody"),
+			resume: { label: t("moveSession.finish"), pending: !pendingMove.finish, onClick: () => pendingMove.finish?.() },
+			shell: { label: t("moveSession.keepHere"), pending: pendingMove.keeping, onClick: pendingMove.keepHere },
+		};
+	}
 	// An earlier failure can outlive a later successful resume; only a stopped agent is still held elsewhere.
 	const openElsewhere = Boolean(input.resumeOpenElsewhere) && controller.state === "stopped";
 	// Startup failures use the checklist's Retry action.
@@ -3777,6 +3799,38 @@ function controllerNotice(input: ControllerNoticeInput, t: TFunction): Controlle
 			? { label: openingShell ? "Opening shell…" : "Open shell", pending: Boolean(openingShell), onClick: onOpenShell }
 			: undefined,
 	};
+}
+
+type MoveProbeState = {
+	movedTo?: { label: string; sessionId: string; canOpen: boolean };
+	pending?: { label: string; canFinish: boolean; keeping: boolean };
+};
+type MoveProbeActions = { open?: () => void; finish?: () => void; keepHere?: () => unknown };
+
+/**
+ * Reads where a stopped session moved, or is still being moved: only a stopped
+ * session needs it. It reports plain values, and keeps the handlers in a ref.
+ */
+function MoveStateProbe({ session, onChange, actions }: { session: WorkspaceSession; onChange: (state: MoveProbeState) => void; actions: { current: MoveProbeActions } }) {
+	const movedTo = useSessionMovedTo(session);
+	const pending = usePendingMove(session);
+	useEffect(() => {
+		actions.current = { open: movedTo?.open, finish: pending?.finish, keepHere: pending?.keepHere };
+	});
+	const movedLabel = movedTo?.label;
+	const movedSession = movedTo?.sessionId ?? "";
+	const canOpen = Boolean(movedTo?.open);
+	const pendingLabel = pending?.label;
+	const canFinish = Boolean(pending?.finish);
+	const keeping = Boolean(pending?.keeping);
+	useEffect(() => {
+		onChange({
+			movedTo: movedLabel ? { label: movedLabel, sessionId: movedSession, canOpen } : undefined,
+			pending: pendingLabel ? { label: pendingLabel, canFinish, keeping } : undefined,
+		});
+		return () => onChange({});
+	}, [movedLabel, movedSession, canOpen, pendingLabel, canFinish, keeping, onChange]);
+	return null;
 }
 
 /**
@@ -4274,7 +4328,7 @@ export function Timeline({
 		let count = 0;
 		for (const [key, value] of disclosureOverrideEntries) {
 			let belongs = key === turn.key || key.startsWith(prefix);
-			if (!belongs && workerUpdates) {
+			if (!belongs) {
 				if (!itemPrefixes) {
 					itemPrefixes = new Set(turn.items.map(itemKey));
 				}
@@ -4596,10 +4650,6 @@ export function Timeline({
 				JSON.stringify(item.snapshot?.renderedRange) === JSON.stringify(selectionAction.excerpt.snapshot?.renderedRange) &&
 				JSON.stringify(item.snapshot?.diagramRange) === JSON.stringify(selectionAction.excerpt.snapshot?.diagramRange),
 		);
-		if (!duplicate && current.length + (composer.fileReferences?.length ?? 0) >= 8) {
-			setDraftPersistenceError("chat.draft.annotationLimit");
-			return;
-		}
 		const order = Math.max(Date.now(), ...current.map(item => (item.order ?? 0) + 1), ...(composer.fileReferences ?? []).map(item => item.order + 1));
 		const next = duplicate
 			? current.map((item) => (item === duplicate && comment ? { ...item, comment } : item))
@@ -5273,10 +5323,11 @@ export function Timeline({
 		prevBatchedReports.current = next;
 		return next;
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
-	const workerUpdateIndex = useWorkerUpdateIndex(workerUpdates ? snapshot.items : undefined);
+	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(workerUpdates ? snapshot.items : undefined);
-	const childReports = useWorkerUpdateIndex(workerUpdates ? undefined : snapshot.items);
 	const workingChildren = useWorkingSpawns(workerUpdates ? undefined : snapshot.items);
+	const [subagentSessions, setSubagentSessions] = useState(NO_SUBAGENT_SESSIONS);
+	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const developerMode = useUiStore((state) => state.developerMode);
 	const grouped = useMemo(() => {
@@ -5288,7 +5339,8 @@ export function Timeline({
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
-		const items = withLaunchHarness(childReports ? withSpawnedSessions(carried, workingChildren, childReports.latest) : carried, find.gapBeforeSequence);
+		const reports = workerUpdateIndex?.latest;
+		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, workerUpdates ? undefined : workingChildren, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
 		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
@@ -5322,14 +5374,18 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, childReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
+	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
+	const unloaded = useMemo(
+		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
+		[snapshot.items, subagentSessions, workerUpdateIndex],
+	);
 	const subagents = useMemo(
-		() => (subagentPanelEnabled ? conversationSubagents(groups.flatMap(turnsIn)) : NO_SUBAGENTS),
-		[groups, subagentPanelEnabled],
+		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
+		[groups, subagentPanelEnabled, unloaded],
 	);
 	const [openSubagentId, setOpenSubagentId] = useState<string>();
 	const closeSubagent = useCallback(() => setOpenSubagentId(undefined), []);
@@ -5350,6 +5406,12 @@ export function Timeline({
 			: undefined,
 		[revealSubagents],
 	);
+	const openSubagentSession = useLatestCallback((sessionId: string) => {
+		const launch = subagents.find((ref) => launchedSession(ref.launch) === sessionId)?.launch;
+		if (!launch || !openSubagent) return false;
+		openSubagent(launch.id);
+		return true;
+	});
 	// Whether the reader opened a step from the live row, kept for the step's own row
 	// (LiveStepChoices). Read once, when that row mounts, so nothing re-renders on it.
 	const [liveStepChoices] = useState(() => new Map<string, boolean>());
@@ -6790,12 +6852,15 @@ export function Timeline({
 
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
+		<ChatSubagentLinks open={openSubagentSession}>
+		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
 		{subagentPanel?.container ? createPortal(
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
 			<RevealedChatActivity.Provider value={revealedActivity}>
 			<SubagentPanel
 				subagents={subagents}
+				sessions={subagentSessions}
 				openId={openSubagentId}
 				onOpen={setOpenSubagentId}
 				onBack={closeSubagent}
@@ -7174,6 +7239,7 @@ export function Timeline({
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
+		</ChatSubagentLinks>
 		</OpenSubagentContext.Provider>
 	);
 }
@@ -7500,14 +7566,10 @@ const TurnGroup = memo(function TurnGroup({
 	// Questions, errors, and system warnings stay readable after the turn settles, and
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
-	// So does a subagent team while a child still works past the turn; once every
-	// child is done, the team folds into "Worked for" with the rest of the work.
-	const teamWorking = (run: TimelineRun) =>
-		run.kind === "subagents" &&
-		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
+	// So does a subagent team, which says who did the work and opens each of them.
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7658,8 +7720,9 @@ const TurnGroup = memo(function TurnGroup({
 	);
 	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
-		if (!workerUpdates || !item) return renderRun(run);
-		const updates = workerUpdatesOf(item);
+		const updates = item ? workerUpdatesOf(item) : [];
+		// Any chat draws its subagents' results as that line.
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
 			const rows = <WorkerUpdateRows key={run.key} updates={updates} />;
@@ -8340,7 +8403,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 			? group.outcome ?? (queued?.has(group.turnId) || !known.has(group.turnId) ? { state: "completed" as const } : undefined)
 			: undefined;
 		const { steps, live, stopped } = groupSubagents(group);
-		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped).state === "working");
+		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && isUnfinished(readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped)));
 		// A turn stays in view while a worker it spawned has not answered, as one does while
 		// a subagent it launched works: the worker's line is under the reply until then. One
 		// that ended before it answered keeps it until the next turn, since that line is where
@@ -8643,6 +8706,16 @@ function groupSubagents(group: TimelineGroup): { steps: ReadonlyMap<string, Conv
 		live: group.subagents?.live ?? NO_LIVE_SUBAGENTS,
 		stopped: group.subagents?.stopped ?? false,
 	};
+}
+
+const NO_SUBAGENT_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
+const NO_REPORTS: ReadonlyMap<string, SessionReport> = new Map();
+
+/** Reads the chat's subagent sessions. Mounted only for a chat that has some, or history that may. */
+function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession>) => void }) {
+	const sessions = useSubagentSessions(sessionId, useContext(ChatHostId));
+	useEffect(() => onSessions(sessions), [onSessions, sessions]);
+	return null;
 }
 
 /**

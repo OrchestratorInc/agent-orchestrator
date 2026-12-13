@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 type promptSpawner struct{ prompts []string }
@@ -128,7 +128,7 @@ func TestCallChecksSignatureFiltersDedupesAndCaps(t *testing.T) {
 		t.Fatalf("enable: %v", err)
 	}
 	var queued domain.AutomationRunID
-	for i := range maxPendingCalledRun {
+	for i := range hookcall.MaxPending {
 		res, err := call(auto.HookKey, "q"+string(rune('a'+i)), opened, true)
 		if err != nil || res.Status != domain.AutomationCallAccepted {
 			t.Fatalf("queued call %d = %#v %v", i, res, err)
@@ -224,44 +224,5 @@ func TestCallReadsFormBodiesAndSkipsDedupeWithoutItsValue(t *testing.T) {
 	}
 	if res, err := svc.Call(ctx, scratch.HookKey, CallInput{Body: []byte(`{}`)}); err != nil || res.Status != domain.AutomationCallAccepted {
 		t.Fatalf("call without a project = %#v %v, want accepted", res, err)
-	}
-}
-
-func TestFillHookTemplateStopsPastThePromptLimit(t *testing.T) {
-	data := map[string]any{"body": strings.Repeat("x", 40<<10)}
-	out := fillHookTemplate(strings.Repeat("{{body}}", 1000), data, "t")
-	if len(out) <= maxHookPromptBytes || len(out) > 2*maxHookPromptBytes {
-		t.Fatalf("fill = %d bytes, want just past the limit", len(out))
-	}
-	if got := hookString(map[string]any{"html": "<b>&"}); got != `{"html":"<b>&"}` {
-		t.Fatalf("hookString = %s", got)
-	}
-}
-
-func TestHookDedupeKey(t *testing.T) {
-	big := map[string]any{"html": strings.Repeat("<>&", 400<<10)}
-	key := func(tmpl, body string) string {
-		var v any
-		_ = json.Unmarshal([]byte(body), &v)
-		data := map[string]any{"body": v, "headers": map[string]any{"x-delivery": "d1"}}
-		return hookDedupeKey(tmpl, data)
-	}
-	bigData := map[string]any{"body": big, "headers": map[string]any{"x-delivery": "d1"}}
-	if k := hookDedupeKey("{{body}}{{headers.X-Delivery}}", bigData); k == "" {
-		t.Fatal("large early value turned dedupe off")
-	}
-	if hookDedupeKey(" {{ headers.X-Delivery }} ", bigData) != hookDedupeKey("{{headers.X-Delivery}}", bigData) {
-		t.Fatal("a whitespace-only key edit changed the key")
-	}
-	if k := hookDedupeKey(strings.Repeat("{{body}}", 512), bigData); k != "" {
-		t.Fatal("dedupe hashed past its byte budget")
-	}
-	for _, body := range []string{`{"a":null,"b":"1"}`, `{"a":" ","b":"1"}`, `{"b":"1"}`} {
-		if k := key("{{body.a}}{{body.b}}", body); k != "" {
-			t.Fatalf("%s gave dedupe key %q, want none", body, k)
-		}
-	}
-	if key("{{body.a}}{{body.b}}", `{"a":"x1","b":"23"}`) == key("{{body.a}}{{body.b}}", `{"a":"x12","b":"3"}`) {
-		t.Fatal("different values joined to the same dedupe key")
 	}
 }
