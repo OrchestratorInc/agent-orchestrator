@@ -1600,7 +1600,33 @@ esac
 			t.Fatal(err)
 		}
 	}
-	<-svc.WarmReadiness()
+	prepared, resume := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var samples atomic.Int32
+	svc.readiness.storeFingerprint = func(ctx context.Context) string {
+		switch samples.Add(1) {
+		case 2:
+			close(prepared)
+			<-resume
+		case 3:
+			cancel()
+		}
+		return opencodev2.AuthStoreFingerprint(ctx)
+	}
+	warm := svc.WarmReadiness()
+	select {
+	case <-prepared:
+	case <-warm:
+		t.Fatal("warm-up did not reach the pre-command store read")
+	}
+	_, probeErr := svc.Probe(ctx, ids[0])
+	close(resume)
+	<-warm
+	svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
+	if !errors.Is(probeErr, context.Canceled) {
+		t.Fatalf("verify during migration returned %v", probeErr)
+	}
 	check(1, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
 	for range 9 {
 		now = now.Add(6 * time.Minute)
@@ -1953,10 +1979,9 @@ func TestOpenCodeV2DisplayJoinsLaunch(t *testing.T) {
 			<-release
 			return ports.AgentAuthStatusUnknown, nil
 		}
-		c := newReadinessCoordinator(readinessCoordinatorConfig{
-			Context: t.Context(),
-			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
-		})
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		c := svc.readiness
+		c.ctx = t.Context()
 		<-c.Warm()
 		time.Sleep(10 * time.Minute)
 		if _, err := c.EnsureInstallation(t.Context(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
@@ -1973,6 +1998,17 @@ func TestOpenCodeV2DisplayJoinsLaunch(t *testing.T) {
 		synctest.Wait()
 		go check(domain.AgentReadinessPurposeDisplay)
 		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancelled := make(chan error, 1)
+		go func() {
+			_, err := svc.Probe(ctx, "opencode-v2")
+			cancelled <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-cancelled; !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled Verify returned %v", err)
+		}
 		close(release)
 		synctest.Wait()
 		if got := a.authCalls.Load(); got != 2 {

@@ -851,20 +851,38 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 }
 
 func (c *readinessCoordinator) Invalidate(agentID string, invalidation readinessInvalidation) {
+	c.invalidate(c.ctx, agentID, invalidation)
+}
+
+func (c *readinessCoordinator) invalidate(ctx context.Context, agentID string, invalidation readinessInvalidation) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	entry := c.entries[agentID]
 	if entry == nil {
+		c.mu.Unlock()
 		return
 	}
 	if agentID == string(domain.HarnessOpenCodeV2) && invalidation == readinessRecheckAuthentication {
 		call := c.calls[readinessCallKey{id: agentID}]
-		const verification = readinessInvalidateAuthentication | readinessRecheckAuthentication
-		if call != nil && call.authVersion == entry.authVersion && call.checks&verification == verification {
-			return
+		if call != nil && call.authVersion == entry.authVersion && call.checks&readinessInvalidateAuthentication != 0 {
+			share := entry.preparingAuth || call.checks&readinessRecheckAuthentication != 0
+			c.mu.Unlock()
+			if share {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-call.done:
+			}
+			c.mu.Lock()
+			if entry.authVersion != call.authVersion || ctx.Err() != nil {
+				c.mu.Unlock()
+				return
+			}
 		}
 	}
 	entry.invalidate(invalidation)
+	c.mu.Unlock()
 }
 
 func recordAuthFingerprint(previous *string, sample string) bool {

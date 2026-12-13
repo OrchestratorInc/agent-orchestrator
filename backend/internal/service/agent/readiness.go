@@ -108,16 +108,16 @@ func (s *Service) InvalidateAgentInstallation(agentID string) {
 
 // InvalidateAgentAuthentication marks an agent's authentication observation stale.
 func (s *Service) InvalidateAgentAuthentication(agentID string) {
-	s.invalidateAgentAuthentication(agentID, readinessInvalidateAuthentication)
+	s.invalidateAgentAuthentication(s.readiness.ctx, agentID, readinessInvalidateAuthentication)
 }
 
-func (s *Service) invalidateAgentAuthentication(agentID string, mode readinessInvalidation) {
+func (s *Service) invalidateAgentAuthentication(ctx context.Context, agentID string, mode readinessInvalidation) {
 	if item, ok := s.agent(agentID); ok {
 		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {
 			cache.InvalidateAuthCache()
 		}
 	}
-	s.readiness.Invalidate(agentID, mode)
+	s.readiness.invalidate(ctx, agentID, mode)
 	s.InvalidateModelCatalogs(agentID)
 	if agentID == string(domain.HarnessCodex) && s.codexAccounts != nil {
 		if accountID := s.codexAccounts.activeAccountID(); accountID != "" {
@@ -260,7 +260,7 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 	if agentID == string(domain.HarnessCodex) {
 		s.reconcileCodexDeviceCredentialForRecheck(ctx)
 	}
-	s.invalidateAgentAuthentication(agentID, readinessRecheckAuthentication)
+	s.invalidateAgentAuthentication(ctx, agentID, readinessRecheckAuthentication)
 	readiness, err := s.ensureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll|readinessRecheckAuthentication)
 	if err != nil {
 		return ProbeResult{}, err
