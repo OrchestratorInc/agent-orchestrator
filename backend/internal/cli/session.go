@@ -88,6 +88,7 @@ type sessionDTO struct {
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 	Status        string               `json:"status"`
+	DisplayStatus string               `json:"displayStatus,omitempty"`
 	Branch        string               `json:"branch,omitempty"`
 	BranchState   *branchStateDTO      `json:"branchState,omitempty"`
 	PRs           []sessionPRDTO       `json:"prs"`
@@ -307,6 +308,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionForkCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
 	cmd.AddCommand(newSessionWaitCommand(ctx))
+	cmd.AddCommand(newSessionAnswerCommand(ctx))
 	return cmd
 }
 
@@ -1696,8 +1698,8 @@ func formatBranchState(sess sessionDTO) string {
 }
 
 func sessionRole(sess sessionDTO) string {
-	if sess.Kind == "orchestrator" {
-		return "orchestrator"
+	if sess.Kind == "orchestrator" || sess.Kind == "subagent" {
+		return sess.Kind
 	}
 	return "worker"
 }

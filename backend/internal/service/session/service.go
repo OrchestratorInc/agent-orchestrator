@@ -596,13 +596,30 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
-	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
+	if cfg.Kind == domain.KindSubagent {
+		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if !found {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PARENT_REQUIRED", "A subagent is started from a running session", nil)
+		}
+		// A token's grant was checked against the project it named.
+		if cfg.ProjectID != "" && cfg.ProjectID != parent.ProjectID {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PROJECT_MISMATCH", "The session it is for is in another project", nil)
+		}
+		cfg.ProjectID, cfg.Async = parent.ProjectID, true
+		if cfg.Harness == "" {
+			cfg.Harness = parent.Harness
+		}
+	}
+	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
 	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && !botHome {
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent && !botHome {
 		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
 	}
 	if cfg.Kind == domain.KindOrchestrator {
@@ -2024,8 +2041,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
+	subagents := s.subagentActivity(ctx)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
+		rec = withSubagentActivity(rec, subagents)
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
@@ -2066,7 +2085,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation {
+	if rec.IsTaskPreparation || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -2342,6 +2361,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
+		return apierr.Invalid("SUBAGENT_INVALID", strings.TrimPrefix(err.Error(), "spawn: "), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
@@ -2597,6 +2618,7 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
+	rec = withSubagentActivity(rec, s.subagentActivity(ctx))
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, errors.Errorf("pr facts %s: %w", rec.ID, err)
@@ -2628,6 +2650,57 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
+}
+
+type liveSubagentLister interface {
+	ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error)
+}
+
+// subagentActivity maps each session with working subagents to active, or to
+// the state of one that needs the user.
+func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
+	lister, ok := s.store.(liveSubagentLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list live subagents", "err", err)
+		}
+		return nil
+	}
+	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
+	for _, row := range rows {
+		parents[row.ID] = row.ParentSessionID
+	}
+	out := make(map[domain.SessionID]domain.ActivityState)
+	for _, row := range rows {
+		state := row.Activity
+		switch provision := row.ProvisionState.WithDefault(); {
+		case provision.IsProvisioning():
+			state = domain.ActivityActive
+		case provision != domain.SessionProvisionReady || (state != domain.ActivityActive && !state.NeedsInput()):
+			continue
+		}
+		for id := row.ParentSessionID; id != ""; id = parents[id] {
+			if !out[id].NeedsInput() {
+				out[id] = state
+			}
+		}
+	}
+	return out
+}
+
+// withSubagentActivity shows a chat as working, or as needing the user, while
+// its subagents are.
+func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
+	state := subagents[rec.ID]
+	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
+		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
+		rec.Activity.State = state
+	}
+	return rec
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
