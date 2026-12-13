@@ -10799,6 +10799,8 @@ export interface components {
         };
         DevicePlatformStatus: {
             available: boolean;
+            /** @description Set when only connected phones can be used: adb is installed but the emulator tools are not. */
+            phones?: boolean;
             /** @enum {string} */
             platform: "ios" | "android";
             reason?: string;
@@ -10817,11 +10819,18 @@ export interface components {
         };
         DeviceSummary: {
             booted: boolean;
-            /** @description Simulator UDID or emulator serial (AVD name while stopped). */
+            /** @description Simulator UDID, emulator serial (AVD name while stopped) or phone serial. */
             id: string;
             name: string;
+            /** @description A real phone connected to this machine, not a simulator or emulator. */
+            physical?: boolean;
             /** @enum {string} */
             platform: "ios" | "android";
+            /**
+             * @description Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule).
+             * @enum {string}
+             */
+            problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
             version?: string;
         };
         DomainActivity: {
