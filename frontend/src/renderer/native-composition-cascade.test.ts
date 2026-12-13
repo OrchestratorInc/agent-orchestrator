@@ -66,6 +66,37 @@ describe("native-composition transparency cascade", () => {
 		).toBe(true);
 	});
 
+	it("clears the new UI split inspector's unsettled fill only while it holds a live page", () => {
+		// The new desktop UI paints `--split-panel-fill` on the inspector container's
+		// `::before` while `data-settled="false"`, which stays set while the panel is
+		// open. The container's own background clear above never reaches that pseudo
+		// layer, so a toolbar tooltip or menu raising the shell blanked the page.
+		const all = rules().map((rule) => ({ ...rule, selector: rule.selector.replace(/\/\*[\s\S]*?\*\//g, "").trim() }));
+		const unsettled = '[data-slot="inspector-container"][data-settled="false"]';
+		const fill = all.findIndex(
+			(rule) => rule.selector.includes(`${unsettled}::before`) && /background-color:\s*var\(--split-panel-fill\)/.test(rule.body),
+		);
+		const clear = all.findIndex(
+			(rule) =>
+				/background(?:-color)?:\s*transparent/.test(rule.body) &&
+				rule.selector
+					.split(",")
+					.map((part) => part.trim())
+					.some(
+						(part) =>
+							part.startsWith(NATIVE_COMPOSITION) &&
+							part.includes("[data-new-desktop-ui]") &&
+							part.includes(unsettled) &&
+							part.includes(`:has(${LIVE_PAGE})`) &&
+							part.endsWith("::before"),
+					),
+		);
+		expect(fill).toBeGreaterThanOrEqual(0);
+		expect(clear).toBeGreaterThan(fill);
+		// Scoped to a live page: an empty, web or non-browser inspector keeps its fill.
+		for (const part of all[clear]!.selector.split(",")) expect(part).toContain(`:has(${LIVE_PAGE})`);
+	});
+
 	it("clears the app shell root on every platform, not just Windows/Linux", () => {
 		// _shell.tsx's shell wrapper carries an opaque `bg-sidebar`. It was only
 		// ever reachable through the `.platform-windows` / `.platform-linux`
