@@ -1171,14 +1171,14 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	return attachSession(ctx, d, reconnected, nil)
 }
 
-func newShutdownTestPool(t *testing.T, protocol Protocol, stdin io.WriteCloser) *providerPool {
+func newShutdownTestPool(ctx context.Context, t *testing.T, protocol Protocol, stdin io.WriteCloser) *providerPool {
 	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	owner := &host{ctx: t.Context(), listener: listener, stdin: stdin, shutdown: make(chan struct{})}
+	owner := &host{ctx: ctx, listener: listener, stdin: stdin, shutdown: make(chan struct{})}
 	owner.pool = newProviderPool(owner, t.TempDir(), Descriptor{Address: listener.Addr().String(), PID: os.Getpid(), Protocol: protocol})
 	t.Cleanup(owner.pool.close)
 	go func() { _ = owner.accept() }()
@@ -1193,7 +1193,7 @@ func newShutdownTestPool(t *testing.T, protocol Protocol, stdin io.WriteCloser) 
 func TestClaudeShutdownRetainsOwnershipUntilCloseConfirmed(t *testing.T) {
 	writer, reader := net.Pipe()
 	defer func() { _ = writer.Close(); _ = reader.Close() }()
-	pool := newShutdownTestPool(t, protocolClaudePool, writer)
+	pool := newShutdownTestPool(t.Context(), t, protocolClaudePool, writer)
 	d := awaitDescriptor(t, pool.dir, "blocked")
 	channel := pool.sessions[d.Token].channel
 
@@ -1236,7 +1236,7 @@ func TestClaudeShutdownRetainsOwnershipUntilCloseConfirmed(t *testing.T) {
 func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	pool := newShutdownTestPool(t, protocolCodexPool, nil)
+	pool := newShutdownTestPool(t.Context(), t, protocolCodexPool, nil)
 	owner, dir := pool.owner, pool.dir
 	server, client := net.Pipe()
 	defer func() { _ = client.Close() }()
