@@ -910,9 +910,103 @@ func TestUncheckedDiscardSurvivesRestart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(moved, "notes.txt")); err != nil {
 		t.Fatalf("restart removed unvalidated directory: %v", err)
 	}
-	ws.removeInBackground(moved)
+	if err := ws.removeInBackground(moved); err != nil {
+		t.Fatal(err)
+	}
 	ws.waitForDiscards()
 	if _, err := os.Stat(moved); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("approved removal did not finish: %v", err)
+	}
+}
+
+func TestValidatedDiscardRetriesAfterBlockedTrash(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "retry-trash", Branch: "feature/retry-trash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ws.discardedRoot(), []byte("temporary blocker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Destroy(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	ws.waitForDiscards()
+	if err := os.Remove(ws.discardedRoot()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	var leftover string
+	if err := filepath.WalkDir(ws.managedRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".git" {
+			leftover = path
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leftover != "" {
+		t.Fatalf("validated removal lost its restart retry: %s", leftover)
+	}
+}
+
+func TestSkippedCleanupLiftsOnlyStaleAddLocks(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		for _, force := range []bool{false, true} {
+			for _, reason := range []string{"initializing", "keep this worktree"} {
+				t.Run(fmt.Sprintf("absent=%v/force=%v/reason=%s", absent, force, reason), func(t *testing.T) {
+					git := requireGit(t)
+					tmp := t.TempDir()
+					repo := setupOriginClone(t, git, tmp)
+					ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "locked-skipped", Branch: "feature/locked-skipped"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+					runGit(t, git, repo, "worktree", "lock", "--reason", reason, info.Path)
+					if absent {
+						if err := os.RemoveAll(info.Path); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if force {
+						err = ws.ForceDestroy(context.Background(), info)
+					} else {
+						err = ws.Destroy(context.Background(), info)
+					}
+					ws.waitForDiscards()
+					records, listErr := ws.listRecords(context.Background(), repo)
+					if listErr != nil {
+						t.Fatal(listErr)
+					}
+					rec, registered := findWorktree(records, info.Path)
+					if reason == "initializing" {
+						if err != nil || registered {
+							t.Fatalf("stale add lock prevented cleanup: %v, registered=%v", err, registered)
+						}
+					} else if err == nil || !registered || !rec.Locked {
+						t.Fatalf("deliberate lock lost: err=%v registered=%v locked=%v", err, registered, rec.Locked)
+					}
+				})
+			}
+		}
 	}
 }

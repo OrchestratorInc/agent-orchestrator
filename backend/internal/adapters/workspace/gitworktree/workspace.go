@@ -1072,8 +1072,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 		if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
 			return errors.Join(errors.Errorf("gitworktree: worktree prune: %w", err), w.undiscard(discarded, path))
 		}
-		w.removeInBackground(discarded)
-		return nil
+		return w.removeInBackground(discarded)
 	}
 	// --force bypasses git's dirty check; errors here are advisory (the path may
 	// already be gone). We proceed to prune regardless.
@@ -1995,8 +1994,7 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 		if err := w.pruneWorktrees(ctx, repo); err != nil {
 			return errors.Join(err, w.undiscard(discarded, path))
 		}
-		w.removeInBackground(discarded)
-		return nil
+		return w.removeInBackground(discarded)
 	}
 	_, _ = w.run(ctx, w.binary, worktreeForceRemoveArgs(repo, path)...)
 	if err := w.pruneWorktrees(ctx, repo); err != nil {
@@ -2011,6 +2009,9 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 // pruneAbsentWorkspace never removes files: the root may be recreated after
 // any absence observation. Retain cleanup ownership if it has reappeared.
 func (w *Workspace) pruneAbsentWorkspace(ctx context.Context, repo, path string) error {
+	// Git's interrupted-add lock is metadata, so lifting only that lock does
+	// not weaken the prohibition on removing a recreated root's files.
+	w.liftStaleAddLock(ctx, repo, path)
 	if err := w.pruneWorktrees(ctx, repo); err != nil {
 		return err
 	}
@@ -2018,8 +2019,12 @@ func (w *Workspace) pruneAbsentWorkspace(ctx context.Context, repo, path string)
 	if err != nil {
 		return err
 	}
-	if _, registered := findWorktree(records, path); registered {
-		return errors.Errorf("gitworktree: workspace %q remains registered: %w", path, ports.ErrWorkspaceDirty)
+	if rec, registered := findWorktree(records, path); registered {
+		reason := ports.ErrWorkspaceDirty
+		if rec.Locked {
+			reason = ports.ErrWorkspaceLocked
+		}
+		return errors.Errorf("gitworktree: workspace %q remains registered: %w", path, reason)
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
