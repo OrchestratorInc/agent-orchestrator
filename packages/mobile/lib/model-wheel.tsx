@@ -184,7 +184,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 
 	return (
 		<View style={styles.panel} testID="model-wheel">
-			{/* The search, where the input bar is: a tap opens it full screen, typing at once. */}
 			<Pressable
 				onPress={() => { haptics.select(); onSearch?.(); }}
 				accessibilityRole="search"
@@ -195,7 +194,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 				<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
 				<Text style={styles.searchLabel} numberOfLines={1}>Search models</Text>
 			</Pressable>
-			{/* The agents as buttons, where the input bar is, the chosen model right under them. */}
 			{agents.length > 1 ? (
 				<AgentRail
 					agents={agents}
@@ -211,7 +209,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					}}
 				/>
 			) : null}
-			{/* Keyed by agent: each agent's list opens on its own model in force. */}
 			<ModelList
 				key={agent.id}
 				items={agent.models}
