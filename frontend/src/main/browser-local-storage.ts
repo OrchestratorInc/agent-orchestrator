@@ -1,4 +1,5 @@
 import type { CookiesSetDetails } from "electron";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
 export type CookiePartitionKey = { topLevelSite: string; hasCrossSiteAncestor: boolean };
 
@@ -76,12 +77,12 @@ function readVarint(buffer: Buffer, start: number): [number, number] {
 	let value = 0;
 	let pos = start;
 	for (let shift = 0; shift <= 63; shift += 7) {
-		if (pos >= buffer.length) throw new Error("LevelDB varint is truncated.");
+		if (pos >= buffer.length) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB varint is truncated.");
 		const byte = buffer[pos++]!;
 		value += (byte & 0x7f) * 2 ** shift;
 		if (byte < 0x80) return [value, pos];
 	}
-	throw new Error("LevelDB varint is invalid.");
+	throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB varint is invalid.");
 }
 
 const CRC32C_TABLE = (() => {
@@ -158,7 +159,7 @@ function readLogRecords(bytes: Buffer): { records: Buffer[]; corrupt: boolean } 
 }
 
 function readWriteBatch(batch: Buffer, entries: Map<string, LevelEntry>): void {
-	if (batch.length < 12) throw new Error("LevelDB batch is truncated.");
+	if (batch.length < 12) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB batch is truncated.");
 	const base = batch.readUInt32LE(0) + batch.readUInt32LE(4) * 2 ** 32;
 	const count = batch.readUInt32LE(8);
 	let pos = 12;
@@ -168,37 +169,37 @@ function readWriteBatch(batch: Buffer, entries: Map<string, LevelEntry>): void {
 		[keyLength, pos] = readVarint(batch, pos);
 		const key = batch.subarray(pos, pos + keyLength);
 		pos += keyLength;
-		if (key.length !== keyLength) throw new Error("LevelDB batch is truncated.");
+		if (key.length !== keyLength) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB batch is truncated.");
 		if (kind === 1) {
 			let valueLength: number;
 			[valueLength, pos] = readVarint(batch, pos);
 			const value = batch.subarray(pos, pos + valueLength);
 			pos += valueLength;
-			if (value.length !== valueLength) throw new Error("LevelDB batch is truncated.");
+			if (value.length !== valueLength) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB batch is truncated.");
 			remember(entries, key, { sequence: base + index, deleted: false, value });
 		} else if (kind === 0) {
 			remember(entries, key, { sequence: base + index, deleted: true, value: Buffer.alloc(0) });
 		} else {
-			throw new Error("LevelDB batch holds an unknown record.");
+			throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB batch holds an unknown record.");
 		}
 	}
 }
 
 function readBlock(table: Buffer, handle: { offset: number; size: number }): Buffer {
 	const end = handle.offset + handle.size;
-	if (end + 5 > table.length) throw new Error("LevelDB block is out of range.");
+	if (end + 5 > table.length) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block is out of range.");
 	const raw = table.subarray(handle.offset, end);
 	const compression = table[end];
 	if (compression === 0) return raw;
 	if (compression === 1) return snappyDecompress(raw);
-	throw new Error("LevelDB block uses an unsupported compression.");
+	throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block uses an unsupported compression.");
 }
 
 function* blockEntries(block: Buffer): Generator<[Buffer, Buffer]> {
-	if (block.length < 4) throw new Error("LevelDB block is truncated.");
+	if (block.length < 4) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block is truncated.");
 	const restarts = block.readUInt32LE(block.length - 4);
 	const limit = block.length - 4 - restarts * 4;
-	if (limit < 0) throw new Error("LevelDB block is invalid.");
+	if (limit < 0) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block is invalid.");
 	let pos = 0;
 	let previous = Buffer.alloc(0);
 	while (pos < limit) {
@@ -208,7 +209,7 @@ function* blockEntries(block: Buffer): Generator<[Buffer, Buffer]> {
 		[shared, pos] = readVarint(block, pos);
 		[unshared, pos] = readVarint(block, pos);
 		[valueLength, pos] = readVarint(block, pos);
-		if (shared > previous.length || pos + unshared + valueLength > limit) throw new Error("LevelDB block entry is invalid.");
+		if (shared > previous.length || pos + unshared + valueLength > limit) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block entry is invalid.");
 		const key = Buffer.concat([previous.subarray(0, shared), block.subarray(pos, pos + unshared)]);
 		pos += unshared;
 		const value = block.subarray(pos, pos + valueLength);
@@ -226,7 +227,7 @@ function readHandle(buffer: Buffer, start: number): [{ offset: number; size: num
 
 function readTable(table: Buffer, entries: Map<string, LevelEntry>): void {
 	if (table.length < 48 || table.readUInt32LE(table.length - 8) !== 0x8b80fb57 || table.readUInt32LE(table.length - 4) !== 0xdb477524) {
-		throw new Error("LevelDB table footer is invalid.");
+		throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB table footer is invalid.");
 	}
 	const footer = table.subarray(table.length - 48);
 	const [, afterMeta] = readHandle(footer, 0);
