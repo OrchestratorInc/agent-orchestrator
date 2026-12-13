@@ -400,13 +400,14 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
 		needed &^= readinessInvalidateAuthentication
 	}
-	if needed == 0 {
+	joiningAuth := trackAuth && entry.checking&readinessInvalidateAuthentication != 0
+	if !joiningAuth && needed == 0 {
 		snapshot := c.snapshotLocked(entry, purpose)
 		c.mu.Unlock()
 		c.logDecision(id, purpose, "cache_hit", 0, snapshot, "", time.Time{})
 		return snapshot, nil
 	}
-	if purpose == domain.AgentReadinessPurposeDisplay && !entry.nextRetryAt.IsZero() && c.now().Before(entry.nextRetryAt) {
+	if !joiningAuth && purpose == domain.AgentReadinessPurposeDisplay && !entry.nextRetryAt.IsZero() && c.now().Before(entry.nextRetryAt) {
 		snapshot := c.snapshotLocked(entry, purpose)
 		nextRetry := entry.nextRetryAt
 		c.mu.Unlock()

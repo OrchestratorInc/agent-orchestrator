@@ -1860,3 +1860,44 @@ func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeV2DisplayJoinsLaunch(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load() == 1 {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			<-release
+			return ports.AgentAuthStatusUnknown, nil
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
+		})
+		<-c.Warm()
+		time.Sleep(10 * time.Minute)
+		if _, err := c.EnsureInstallation(t.Context(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		check := func(purpose domain.AgentReadinessPurpose) {
+			items, err := c.Ensure(t.Context(), nil, purpose)
+			if err != nil || items[0].Authentication.State != domain.AgentAuthenticationUnknown ||
+				items[0].Authentication.Freshness != domain.AgentReadinessFresh {
+				t.Errorf("%s missed logout: %+v, %v", purpose, items, err)
+			}
+		}
+		go check(domain.AgentReadinessPurposeLaunch)
+		synctest.Wait()
+		go check(domain.AgentReadinessPurposeDisplay)
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if got := a.authCalls.Load(); got != 2 {
+			t.Fatalf("got %d auth checks, want warm-up and one shared check", got)
+		}
+	})
+}

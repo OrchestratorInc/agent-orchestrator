@@ -83,7 +83,9 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 		return null;
 	}
 	const noInstalled = !hasInstalledAgent(agents);
-	if (preferredAgentNeedsChecks(agents) || noInstalled) {
+	const checkAll = preferredAgentNeedsChecks(agents) || noInstalled;
+	const targets = checkAll ? agents : agents.filter((agent) => agent.id === "opencode-v2" && agent.installation.state === "installed");
+	if (checkAll || targets.length > 0) {
 		try {
 			// When the daemon already checked agents and cached them as not_installed or
 			// unauthorized, display ensure returns that cache for 5 min. Force a refresh
@@ -101,7 +103,7 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 					agents = refreshed.agents;
 				}
 			} else {
-				const checked = await ensureAgentReadiness(agents.map((agent) => agent.id), "display", hostId);
+				const checked = await ensureAgentReadiness(targets.map((agent) => agent.id), "display", hostId);
 				cacheAgentReadiness(queryClient, checked, hostId);
 				agents = mergeAgentReadiness({ agents }, checked).agents;
 			}

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { saveProjectDefaults } from "../lib/project-defaults";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 
 const { getMock, postMock } = vi.hoisted(() => ({
@@ -134,14 +135,23 @@ describe("project agent defaults", () => {
 		});
 	});
 
-	it("rechecks a stale OpenCode login before assigning project roles", async () => {
-		const aider = agentReadiness("aider");
-		getMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" }), aider] } });
-		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" }), aider] } });
+	it.each([
+		["authorized", "unknown", "codex"],
+		["unknown", "authorized", "opencode-v2"],
+	] as const)("rechecks saved OpenCode roles after a plugin changes from %s to %s", async (before, after, expected) => {
+		const codex = agentReadiness("codex");
+		const cached = agentReadiness("opencode-v2", "OpenCode 2", { authentication: before, freshness: "stale" });
+		getMock.mockResolvedValueOnce({ data: { agents: [codex, cached] } });
+		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: after })] } });
 
-		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
-			workerAgent: "aider", orchestratorAgent: "aider",
-		});
+		saveProjectDefaults({ workerAgent: "opencode-v2", orchestratorAgent: "opencode-v2" });
+		try {
+			await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+				workerAgent: expected, orchestratorAgent: expected,
+			});
+		} finally {
+			window.localStorage.clear();
+		}
 	});
 
 	it("forces a daemon refresh before falling back when cached agents are not installed", async () => {

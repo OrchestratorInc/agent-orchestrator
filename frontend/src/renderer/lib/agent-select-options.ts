@@ -116,8 +116,7 @@ export function preferredAgentNeedsChecks(agents: readonly AgentInfo[]): boolean
 	const first = agents
 		.filter(isLaunchableAgent)
 		.sort((a, b) => priority(a) - priority(b) || agentLabelCompare(a, b))[0];
-	return first !== undefined && (!isConfirmedAgent(first) ||
-		(first.id === "opencode-v2" && first.authentication.freshness === "stale"));
+	return first !== undefined && !isConfirmedAgent(first);
 }
 
 /**
