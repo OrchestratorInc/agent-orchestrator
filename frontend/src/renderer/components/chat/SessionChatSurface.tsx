@@ -670,10 +670,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")]
 		: skills;
 	const composerSkills = goal.supported ? [goalSkill, ...sideSkills.filter((skill) => skill.name !== "goal")] : sideSkills;
-	// /goal sets the agent's goal rather than messaging it, whether the composer
-	// would send the text or steer it into a running turn. The agent then works
-	// toward the goal in turns of its own, which arrive as usual. Reports whether
-	// the text was a goal command.
 	const runGoalCommand = async (text: string, withExtras: boolean): Promise<boolean> => {
 		const command = goal.supported ? /^\/goal(?:\s+|$)/i.exec(text) : null;
 		if (!command) return false;
@@ -1317,12 +1313,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
 				// A message for another agent is not guidance for the running turn, so it queues.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch
-					? async (text, attachments, clientMessageId, recoverOnly) => {
-						if (await runGoalCommand(text, Boolean(attachments?.length))) return;
-						return commands.steer(text, attachments, clientMessageId, recoverOnly);
-					}
-					: undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}

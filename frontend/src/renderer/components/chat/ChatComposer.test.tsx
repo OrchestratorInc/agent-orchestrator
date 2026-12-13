@@ -1146,6 +1146,19 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
 	});
 
+	it("sends an Orchestrator command instead of steering it into the running turn", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn();
+		const skills = [{ name: "goal", displayName: "goal", description: "Set a goal", source: "AO" }];
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue skills={skills} draftSessionId="composer-own-command-no-steer" />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "/goal pause");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSteer).not.toHaveBeenCalled();
+		expect(onSend.mock.calls[0]?.[0]).toBe("/goal pause");
+	});
+
 	it.each<[string, string, string?]>([
 		["CHAT_CONTROLLER_NOT_READY", "Request was rejected"],
 		["validation_error", "Request was rejected"],

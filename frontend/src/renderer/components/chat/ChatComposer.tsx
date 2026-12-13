@@ -2533,7 +2533,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !savingQueuedEdit && contextReferences.length === 0);
+		const ownCommand = /^\/(\S+)/.exec(body)?.[1];
+		const shouldSteer = Boolean(forceSteer && !savingQueuedEdit && contextReferences.length === 0 && !(ownCommand && ownCommandNames.has(ownCommand)));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
 		// A cloud file is kept under its reference, which its message's tile looks up.

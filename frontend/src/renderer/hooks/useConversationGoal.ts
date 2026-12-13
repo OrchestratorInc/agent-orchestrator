@@ -54,7 +54,8 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 				...path,
 				body: { objective: input.objective, tokenBudget: input.tokenBudget },
 			});
-			if (error || !data) throw apiErrorException(error);
+			if (error) throw error;
+			if (!data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: settle,
@@ -65,7 +66,8 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 				...path,
 				body: { status },
 			});
-			if (error || !data) throw apiErrorException(error);
+			if (error) throw error;
+			if (!data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: settle,
@@ -73,7 +75,8 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 	const clear = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).DELETE("/api/v1/sessions/{sessionId}/conversation/goal", path);
-			if (error || !data) throw apiErrorException(error);
+			if (error) throw error;
+			if (!data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: settle,

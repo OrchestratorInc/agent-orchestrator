@@ -596,7 +596,6 @@ export interface ChatWorkspaceProps {
 	onResumeAgent?: () => void | Promise<unknown>;
 	connectorsMenu?: ReactNode;
 	connectorDock?: ReactNode;
-	/** The chat's goal, above the composer, for agents that hold one. */
 	goalDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
