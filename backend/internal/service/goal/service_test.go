@@ -456,3 +456,32 @@ func TestGoalStepIDsWinOverKeys(t *testing.T) {
 		t.Fatalf("a step's key may be its own ID: %v", err)
 	}
 }
+
+func TestGoalStepWaitsForAReportedPR(t *testing.T) {
+	const url = "https://github.com/acme/app/pull/7"
+	done := []domain.ReportRecord{{State: domain.ReportDone, Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: url}}}}
+	if !reportsUnseenPR(done, nil) {
+		t.Fatal("a reported PR AO has not observed counts as seen")
+	}
+	if reportsUnseenPR(done, []domain.PRFacts{{URL: url}}) {
+		t.Fatal("an observed PR counts as unseen")
+	}
+	if reportsUnseenPR([]domain.ReportRecord{{State: domain.ReportDone}}, nil) {
+		t.Fatal("a done report without a PR counts as waiting")
+	}
+	step := domain.GoalStep{SessionID: "w", Resolution: domain.GoalStepOpen}
+	for _, tc := range []struct {
+		facts domain.GoalWorkerFacts
+		want  domain.GoalStepStatus
+	}{
+		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepWorking},
+		{domain.GoalWorkerFacts{Status: domain.StatusTerminated, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepWorking},
+		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone, HasOpenPR: true}, domain.StepInReview},
+		{domain.GoalWorkerFacts{Status: domain.StatusWorking, LatestReport: domain.ReportDone}, domain.StepDone},
+		{domain.GoalWorkerFacts{Status: domain.StatusMerged, LatestReport: domain.ReportDone, UnseenPR: true}, domain.StepDone},
+	} {
+		if got := domain.DeriveGoalStepStatus(step, domain.GoalRunning, true, &tc.facts); got != tc.want {
+			t.Fatalf("%+v = %s, want %s", tc.facts, got, tc.want)
+		}
+	}
+}

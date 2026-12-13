@@ -142,7 +142,8 @@ type WorkerView struct {
 	PR           *domain.PRFacts
 	LatestReport *domain.ReportRecord
 	// Gone is true when the worker's session was deleted; nothing else is known.
-	Gone bool
+	Gone     bool
+	unseenPR bool
 }
 
 // StepView is a step with its derived status.
@@ -709,8 +710,30 @@ func (s *Service) worker(ctx context.Context, id domain.SessionID) *WorkerView {
 				break
 			}
 		}
+		view.unseenPR = reportsUnseenPR(reports, sess.PRs)
 	}
 	return view
+}
+
+// reportsUnseenPR reports whether the worker reported a PR that AO has not observed yet.
+func reportsUnseenPR(reports []domain.ReportRecord, prs []domain.PRFacts) bool {
+	seen := make(map[string]bool, len(prs))
+	for _, pr := range prs {
+		if ref, err := domain.ParseChangeRequestURL(pr.URL); err == nil {
+			seen[ref.Key()] = true
+		}
+	}
+	for _, report := range reports {
+		for _, output := range report.Outputs {
+			if output.Kind != domain.ReportOutputPRCreated {
+				continue
+			}
+			if ref, err := domain.ParseChangeRequestURL(output.Reference); err == nil && !seen[ref.Key()] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func workerFacts(w *WorkerView) *domain.GoalWorkerFacts {
@@ -728,6 +751,7 @@ func workerFacts(w *WorkerView) *domain.GoalWorkerFacts {
 	if w.LatestReport != nil {
 		facts.LatestReport = w.LatestReport.State
 	}
+	facts.UnseenPR = w.unseenPR
 	facts.HasOpenPR = slices.ContainsFunc(w.Session.PRs, func(pr domain.PRFacts) bool { return !pr.Merged && !pr.Closed })
 	return facts
 }

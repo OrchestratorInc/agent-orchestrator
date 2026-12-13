@@ -414,7 +414,7 @@ func stepPrompt(view View, step StepView) string {
 	if len(deps) > 0 {
 		fmt.Fprintf(&b, "\nSteps this one builds on:\n%s\n", strings.Join(deps, "\n"))
 	}
-	b.WriteString("\nKeep to this step; other workers handle the other steps. When you finish, open a pull request for your change and run `ao report --done --note \"<one line>\"`. If you are blocked, run `ao report --stuck --note \"<why>\"`, or `ao report --needs-input --note \"<question>\"` when you need the user.")
+	b.WriteString("\nKeep to this step; other workers handle the other steps. When you finish, open a pull request for your change and run `ao report --done --pr-created <its URL> --note \"<one line>\"`. If you are blocked, run `ao report --stuck --note \"<why>\"`, or `ao report --needs-input --note \"<question>\"` when you need the user.")
 	return b.String()
 }
 

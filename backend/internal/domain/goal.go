@@ -276,6 +276,8 @@ type GoalWorkerFacts struct {
 	StartFailed bool
 	// Gone means the worker was deleted before the step's outcome was recorded.
 	Gone bool
+	// UnseenPR means the worker reported a PR that AO has not observed yet.
+	UnseenPR bool
 }
 
 // DeriveGoalStepStatus takes a nil worker when the step has none or it cannot be read.
@@ -303,6 +305,8 @@ func DeriveGoalStepStatus(step GoalStep, goalState GoalState, depsSatisfied bool
 	switch {
 	case worker.Status == StatusMerged:
 		return StepDone
+	case worker.LatestReport == ReportDone && worker.UnseenPR:
+		return StepWorking
 	case worker.LatestReport == ReportDone && !worker.HasOpenPR:
 		return StepDone
 	case worker.Status == StatusNeedsInput || worker.LatestReport == ReportNeedsInput || worker.LatestReport == ReportStuck:
