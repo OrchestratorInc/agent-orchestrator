@@ -2483,7 +2483,7 @@ export function CloudSessionChatSurface({
 	);
 	const [wakeError, setWakeError] = useState<CloudCpError>();
 	useEffect(() => setWakeError(undefined), [session.id]);
-	const preWokeRef = useRef("");
+	const preWokePausesRef = useRef(new Map<string, string>());
 	const shownSessionRef = useRef(session.id);
 	useLayoutEffect(() => {
 		shownSessionRef.current = session.id;
@@ -2492,12 +2492,12 @@ export function CloudSessionChatSurface({
 	const pauseKey = `${session.id}:${cloud?.workerEpoch ?? ""}`;
 	const connectedEditRef = useRef<{ sessionId: string; text: string; at: number } | undefined>(undefined);
 	const preWake = useCallback((text: string) => {
-		if (!cloud || !ready || text.trim() === "" || liveRef.current.terminated || preWokeRef.current === pauseKey) return;
+		if (!cloud || !ready || text.trim() === "" || liveRef.current.terminated || preWokePausesRef.current.get(session.id) === pauseKey) return;
 		if (liveRef.current.connected) {
 			connectedEditRef.current = { sessionId: session.id, text, at: Date.now() };
 			return;
 		}
-		preWokeRef.current = pauseKey;
+		preWokePausesRef.current.set(session.id, pauseKey);
 		const wakingId = session.id;
 		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
 			if (error instanceof CloudCpError && error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
