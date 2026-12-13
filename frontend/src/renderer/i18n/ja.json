@@ -893,7 +893,7 @@
 	"browser.signins.siteData": "サイトデータ",
 	"browser.signins.siteDataRefused": "この Orchestrator Cloud は Cookie を保存しましたが、サイトデータは保存しませんでした。",
 	"browser.signins.partitionedDropped": "この Orchestrator Cloud はパーティション分割された Cookie を受け付けないため、除外されました。",
-	"browser.signins.siteDataTooBig": "一部のサイトデータを除外しました。Orchestrator Cloud が受け取れるのは最大 16 MB です。",
+	"browser.signins.siteDataTooBig": "一部のサイトデータを除外しました。Orchestrator Cloud が受け取れるのは最大 1,000 サイト、合計 16 MB までです。",
 	"browser.signins.sharedNote": "Cloud セッションを共有した相手は、あなたとしてサインインしている間、そのブラウザを使用できます。",
 	"browser.signins.send_one": "{{count}} 件のサイトを送信",
 	"browser.signins.send_other": "{{count}} 件のサイトを送信",

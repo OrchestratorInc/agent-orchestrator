@@ -860,7 +860,7 @@
 	"browser.signins.siteData": "site verileri",
 	"browser.signins.siteDataRefused": "Bu Orchestrator Cloud çerezleri kaydetti ama site verilerini kaydetmedi.",
 	"browser.signins.partitionedDropped": "Bu Orchestrator Cloud bölümlenmiş çerezleri kabul etmiyor, bu yüzden dışarıda bırakıldılar.",
-	"browser.signins.siteDataTooBig": "Bazı site verileri dışarıda bırakıldı: Orchestrator Cloud en fazla 16 MB kabul eder.",
+	"browser.signins.siteDataTooBig": "Bazı site verileri dışarıda bırakıldı: Orchestrator Cloud en fazla 1.000 siteden en fazla 16 MB kabul eder.",
 	"browser.signins.sharedNote": "Bir Cloud oturumunu paylaştığın kişiler, senin adınla oturum açıkken onun tarayıcısını kullanabilir.",
 	"browser.signins.send_one": "{{count}} site gönder",
 	"browser.signins.send_other": "{{count}} site gönder",

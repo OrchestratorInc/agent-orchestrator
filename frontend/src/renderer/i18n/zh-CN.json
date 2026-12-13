@@ -893,7 +893,7 @@
 	"browser.signins.siteData": "网站数据",
 	"browser.signins.siteDataRefused": "此 Orchestrator Cloud 保存了 Cookie，但没有保存网站数据。",
 	"browser.signins.partitionedDropped": "此 Orchestrator Cloud 不接受分区 Cookie，因此已将其略去。",
-	"browser.signins.siteDataTooBig": "部分网站数据被略过：Orchestrator Cloud 最多接收 16 MB。",
+	"browser.signins.siteDataTooBig": "部分网站数据被略过：Orchestrator Cloud 最多接收 1,000 个网站、共 16 MB 的数据。",
 	"browser.signins.sharedNote": "与你共享 Cloud 会话的人，可以在其浏览器以你的身份登录期间使用它。",
 	"browser.signins.send_one": "发送 {{count}} 个网站",
 	"browser.signins.send_other": "发送 {{count}} 个网站",

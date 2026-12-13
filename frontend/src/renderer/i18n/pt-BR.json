@@ -912,7 +912,7 @@
 	"browser.signins.siteData": "dados do site",
 	"browser.signins.siteDataRefused": "Este Orchestrator Cloud salvou os cookies, mas não os dados de sites.",
 	"browser.signins.partitionedDropped": "Este Orchestrator Cloud não aceita cookies particionados, então eles foram deixados de fora.",
-	"browser.signins.siteDataTooBig": "Alguns dados de sites ficaram de fora: o Orchestrator Cloud aceita até 16 MB.",
+	"browser.signins.siteDataTooBig": "Alguns dados de sites ficaram de fora: o Orchestrator Cloud aceita até 16 MB de até 1.000 sites.",
 	"browser.signins.sharedNote": "As pessoas com quem você compartilha uma sessão do Cloud podem usar o navegador dela enquanto ele estiver conectado com seus logins.",
 	"browser.signins.send_one": "Enviar {{count}} site",
 	"browser.signins.send_other": "Enviar {{count}} sites",
