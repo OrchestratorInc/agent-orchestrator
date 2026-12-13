@@ -593,7 +593,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	out := ports.WorkspaceProjectInfo{SkippedChildren: skipped, Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos))}
 	fail := func(cause error) (ports.WorkspaceProjectInfo, error) {
 		if cfg.FreshBranch || len(skipped) > 0 {
-			return w.rollbackWorkspaceProject(ctx, out, touched, cause)
+			return w.rollbackWorkspaceProjectPreparation(ctx, out, touched, cause)
 		}
 		// A cancelled or expired start must still remove what it created, or a
 		// retry would treat the half-built root as existing on the next attempt.
@@ -657,7 +657,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	return out, nil
 }
 
-func (w *Workspace) rollbackWorkspaceProject(ctx context.Context, out ports.WorkspaceProjectInfo, touched []ports.WorkspaceRepoInfo, cause error) (ports.WorkspaceProjectInfo, error) {
+func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out ports.WorkspaceProjectInfo, touched []ports.WorkspaceRepoInfo, cause error) (ports.WorkspaceProjectInfo, error) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	keep := make(map[string]bool, len(out.Worktrees)+len(touched))
@@ -1016,6 +1016,9 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 // discards agent work. For interactive teardown (ao session kill, ao cleanup)
 // use Destroy, which refuses dirty worktrees via ErrWorkspaceDirty.
 func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
+	if len(info.SkippedChildren) > 0 {
+		return w.Destroy(ctx, info)
+	}
 	if info.Path == "" {
 		return errors.Errorf("%w: empty path", ErrUnsafePath)
 	}

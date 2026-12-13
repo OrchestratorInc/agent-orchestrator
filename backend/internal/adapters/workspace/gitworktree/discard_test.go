@@ -706,15 +706,24 @@ func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
 		}
 		return out, err
 	}
-	err = ws.DestroyWorkspaceProject(context.Background(), info)
-	ws.waitForDiscards()
-	if lists < 2 {
-		t.Fatal("late writer did not run")
-	}
-	if !errors.Is(err, ports.ErrWorkspaceDirty) {
-		t.Fatalf("teardown after the late write = %v", err)
-	}
-	if data, err := os.ReadFile(note); err != nil || string(data) != "keep these notes" {
-		t.Fatalf("late note lost: %q, %v", data, err)
+	for _, destroy := range []func() error{
+		func() error { return ws.DestroyWorkspaceProject(context.Background(), info) },
+		func() error { return ws.ForceDestroy(context.Background(), info.Root) },
+	} {
+		lists = 0
+		err = destroy()
+		ws.waitForDiscards()
+		if lists < 2 {
+			t.Fatal("late writer did not run")
+		}
+		if !errors.Is(err, ports.ErrWorkspaceDirty) {
+			t.Fatalf("teardown after the late write = %v", err)
+		}
+		if data, err := os.ReadFile(note); err != nil || string(data) != "keep these notes" {
+			t.Fatalf("late note lost: %q, %v", data, err)
+		}
+		if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
