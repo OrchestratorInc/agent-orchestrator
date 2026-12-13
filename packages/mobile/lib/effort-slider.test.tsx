@@ -445,7 +445,6 @@ describe("effort slider", () => {
 		expect(heading.findAll((node) => hostType(node) === "AppSymbol")[0].props.name).toBe("chevronForward");
 	});
 
-	// Fast mode as a bolt at the heading's right, filled while on, as desktop marks it.
 	it("flips fast mode from a bolt beside the heading, filled while it is on", async () => {
 		const toggle = vi.fn();
 		await act(async () => { renderer = create(<EffortSlider choices={levels("medium")} onChoose={() => {}} fast={{ on: false, toggle }} />); });

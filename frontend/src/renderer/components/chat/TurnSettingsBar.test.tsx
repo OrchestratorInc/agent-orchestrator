@@ -2193,8 +2193,6 @@ describe("composer add menu", () => {
 	});
 });
 
-// Claude's Don't Ask refuses what is not allowed. AO has no mode for it, so it
-// carries no permission mode, but it must not share Manual's hand.
 describe("Don't Ask's mark", () => {
 	it("draws Don't Ask with its own shield, and Manual with the hand", async () => {
 		const user = userEvent.setup();

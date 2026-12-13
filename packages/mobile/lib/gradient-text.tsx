@@ -42,7 +42,6 @@ export function GradientText({ children, style, testID, paused = false }: { chil
 
 	return (
 		<View testID={testID}>
-			{/* Sizes the gradient, and holds the text's place; never seen. */}
 			<Text style={[style, styles.measure]} numberOfLines={1} onLayout={(event) => setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
 				{children}
 			</Text>

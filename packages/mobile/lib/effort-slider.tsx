@@ -423,7 +423,6 @@ function FastBolt({ on, toggle }: FastToggle) {
 	);
 }
 
-// The card's pad around the track.
 const CARD_PAD = space.xs;
 // The bolt's room, and the reach of a touch past it, to a full touch target.
 const BOLT = 32;
@@ -433,10 +432,8 @@ const BOLT_SLOP = 6;
 const ULTRA_SLOT = 50;
 // The Ultracode gradient as a native gradient, blue through purple to pink.
 const ULTRA_FILL = `linear-gradient(to right, ${ultraGradient.slice(0, 3).join(", ")})`;
-// The lit dots over the gradient: white, as the blob is.
 const ULTRA_DOT = "rgba(255, 255, 255, 0.85)";
 const ULTRA_PILL = 24;
-// Between Ultra and the bolt.
 const TOGGLE_GAP = space.sm;
 
 const makeStyles = (t: Theme) =>

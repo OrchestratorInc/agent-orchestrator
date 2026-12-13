@@ -48,14 +48,12 @@ const REVEAL_OUT = { duration: 170, easing: easeInOutCubic };
 // Over the keyboard: how long the reveal waits for the overlay's first layout
 // before starting anyway.
 const FIRST_LAYOUT_WAIT_MS = 120;
-// The gap a floating overlay keeps above its `bottom` once revealed.
 const FLOAT_GAP = space.sm;
 // Over the keyboard: how far the content reaches down over the keys' top edge,
 // across the suggestion strip, as ChatGPT's slider does.
 const KEYS_OVERLAP = 32;
 // How far the veil fades down past the content, over the keys below it.
 const KEYS_FALL = 56;
-// With no keyboard up: the gap between the content and the screen's foot.
 const FOOT_GAP = space.sm;
 // The patched keyboard-controller window (patches/react-native-keyboard-controller+1.21.9.patch):
 // the view it ends at, the event it sends for a touch outside it, and the
@@ -390,8 +388,6 @@ const makeStyles = (t: Theme) =>
 			transform: [{ translateY: -FLOAT_GAP }],
 			alignItems: "center",
 		},
-		// The veil's own layer, over the overlay's whole box, so it fades on a
-		// stage of its own; its parts reach out past the box from there.
 		veil: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 },
 		// Over the keyboard: the layer the content fades and settles in on, as wide as the stack in it.
 		content: { maxWidth: "100%" },

@@ -13,14 +13,6 @@ import type { ActivityDetail, ApprovalMode, ChatConfigOption, ChatModel, Convers
  * each with the look of the mode it applies. Whether the picker is open lives
  * in its switch, not in the composer's state, as the effort slider's does.
  */
-/**
- * The permission row a conversation's settings make, and its choices as the
- * picker lists them: by the agent's own names where it reports its modes
- * (Claude's "Manual", "Accept Edits"), each with the look of the mode it
- * applies. New task lists its modes through this too, from the settings the
- * agent last reported in a chat (chatSettingsTemplate), so the two pickers
- * name a mode alike.
- */
 export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness" | "settings" | "capabilities" | "controller" | "modelReroute">, models: ChatModel[], options: ChatConfigOption[]): { row: TurnSettingRow | undefined; choices: (PermissionChoice & { permissionMode?: ApprovalMode })[] } {
 	const row = turnSettingsRows(snapshot as ConversationSnapshot, models, options).find((item) => item.kind === "select" && turnSettingTopic(item) === "permissions");
 	const choices = row?.choices.map((choice) => ({
@@ -35,11 +27,6 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 	return { row, choices };
 }
 
-/**
- * Another agent picked for the next message (desktop's pending switch): the
- * picker shows the mode it will start in, from its own modes, as the desktop's
- * does. `modes` is what that agent runs in, once read.
- */
 export type PendingSwitchPermissions = {
 	harness: string;
 	label: string;
@@ -48,11 +35,6 @@ export type PendingSwitchPermissions = {
 	onPick(mode: ApprovalMode): void;
 };
 
-/**
- * The picked agent's modes in its own words, each it cannot run marked so,
- * the one it will start in selected: the one picked for it, else the chat's
- * own, else, where it cannot run that, the first it can (and `note` says so).
- */
 export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode: ApprovalMode): { choices: PermissionChoice[]; mode: ApprovalMode; note?: string } {
 	const runs = (mode: ApprovalMode) => !pending.modes || pending.modes.includes(mode);
 	const wanted = pending.approvalMode ?? chatMode;
@@ -74,11 +56,7 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 	return { choices, mode, note };
 }
 
-/**
- * The mode the chat had before this agent was brought in, which the daemon
- * restores on the next switch while the agent still runs in the mode it
- * started in (switchPermissionsFrom; desktop's chatPermissionMode).
- */
+// The mode the daemon restores on the next switch (switchPermissionsFrom).
 export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode): ApprovalMode | undefined {
 	let detail: ActivityDetail | undefined;
 	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {

@@ -47,9 +47,7 @@ export type SpawnDraftSelections = {
 	/** Present only when a model was picked. */
 	model?: string;
 	effort?: string;
-	/** Present only when Fast mode was turned on and the task could start in it. */
 	fastMode?: boolean;
-	/** Present only when Ultracode was turned on, so a restored draft still asks for it. */
 	ultracode?: boolean;
 	approvalMode?: string;
 	mode?: string;

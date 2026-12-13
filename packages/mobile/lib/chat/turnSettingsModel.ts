@@ -481,11 +481,6 @@ function providerEffortRow(option: ChatConfigOption, sendAs = option.id): TurnSe
 	};
 }
 
-/**
- * An on/off the agent offers: a boolean option, or a select whose choices read
- * as on and off (Fast mode as On/Off, Cursor's thinking). Fast mode is told
- * apart from the rest, so the effort slider carries it as its bolt.
- */
 function planModeRow(option: ChatConfigOption): TurnSettingRow {
 	const on = isPlanMode(option);
 	return {

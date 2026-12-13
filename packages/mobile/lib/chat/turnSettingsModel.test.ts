@@ -44,7 +44,6 @@ const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapsho
 });
 
 describe("turnSettingsRows", () => {
-	// Desktop's Fast mode toggle, for a model that has a fast mode.
 	it("offers fast mode as an on/off for a model that has one, and none for one that does not", () => {
 		const models = [
 			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
@@ -56,12 +55,10 @@ describe("turnSettingsRows", () => {
 		expect(turnSettingWrite(on.settings, fast, false)).toEqual({ kind: "settings", settings: { model: "opus", fastMode: undefined } });
 		expect(turnSettingWrite({ model: "opus" }, fast, true)).toEqual({ kind: "settings", settings: { model: "opus", fastMode: true } });
 		expect(turnSettingsRows(snapshot({ capabilities: [], settings: { model: "sonnet" } }), models, []).some((row) => row.id === "fast")).toBe(false);
-		// A new model starts without the old one's fast mode.
 		const model = turnSettingsRows(on, models, []).find((row) => row.id === "model")!;
 		expect(turnSettingWrite(on.settings, model, "sonnet")).toEqual({ kind: "settings", settings: { model: "sonnet", reasoningEffort: undefined, fastMode: undefined } });
 	});
 
-	// As on desktop: Fast mode survives a model change only onto another model that has it.
 	it("keeps fast mode when the newly picked model has one too", () => {
 		const models = [
 			{ id: "gpt-5", displayName: "GPT-5", default: true, supportsFast: true },
