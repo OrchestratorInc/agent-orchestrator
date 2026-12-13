@@ -317,6 +317,15 @@ describe("CloudWorkspaceExplorer", () => {
 		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
 	});
 
+	it("shows a refused Files wake with a Retry that resumes again", async () => {
+		resumeSession.mockReset().mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue({});
+		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });
+		expect(await screen.findByText("Network unavailable")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.queryByText("Network unavailable")).not.toBeInTheDocument());
+	});
+
 	it("offers no Retry for a parked session that was then deleted", () => {
 		renderExplorer({
 			...session, runtimeConnected: false, isTerminated: true,

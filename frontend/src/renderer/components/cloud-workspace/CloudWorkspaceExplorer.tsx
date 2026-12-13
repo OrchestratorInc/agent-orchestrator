@@ -145,7 +145,10 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	useEffect(() => {
 		if (!wakeForFiles || !orgId || wokeForFilesRef.current === session.id) return;
 		wokeForFilesRef.current = session.id;
-		void resumeCloudSession(client, orgId, session.id).catch(() => {});
+		setRestartError(undefined);
+		void resumeCloudSession(client, orgId, session.id).catch((error: unknown) => {
+			if (wokeForFilesRef.current === session.id) setRestartError(error instanceof Error ? error.message : String(error));
+		});
 	}, [client, orgId, session.id, wakeForFiles]);
 	const changedFiles = useMemo(() => {
 		const data = summaryQuery.data;
@@ -192,7 +195,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-caption" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
 				})}
 			</div> : null}
-			{!enabled || (summaryQuery.isPending && !workerGone) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
+			{!enabled || (summaryQuery.isPending && !workerGone && !restartError) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
 				<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>{restartError ?? startupProblem?.message ?? t("inspector.filesUnavailable")}</PanelMessage>
 			) : summaryQuery.isError ? (
 				<PanelMessage action={<RetryButton disabled={summaryQuery.isFetching} onClick={() => void summaryQuery.refetch()} />}>
