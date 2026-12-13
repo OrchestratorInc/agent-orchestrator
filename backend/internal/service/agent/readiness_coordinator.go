@@ -382,16 +382,16 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
 	}
-	checkingAuth := entry.checking&readinessInvalidateAuthentication != 0
-	if trackAuth && (entry.authConfig != config || (!checkingAuth && entry.authStore != store)) {
-		entry.authConfig, entry.authStore = config, store
-		if checkingAuth || entry.snapshot.Authentication.AttemptedAt != nil {
+	if trackAuth && entry.authConfig != config {
+		entry.authConfig = config
+		if entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil {
 			entry.invalidate(readinessInvalidateAuthentication)
 		}
 	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
 	auth := entry.snapshot.Authentication
-	if passive && config != "" && store != "" && entry.invalidated == 0 && auth.CheckedAt != nil &&
+	// Session writes also change the store. Only extend reuse when it matches the pre-probe state.
+	if passive && config != "" && store != "" && entry.authStore == store && entry.invalidated == 0 && auth.CheckedAt != nil &&
 		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
 		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
 		needed &^= readinessInvalidateAuthentication
@@ -469,6 +469,9 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		authVersion:    entry.authVersion,
 	}
 	c.calls[key] = call
+	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
+		entry.authStore = store
+	}
 	entry.checking = needed
 	started := c.now()
 	c.mu.Unlock()
@@ -515,7 +518,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
-	var authStore string
 	previousInstallState := domain.AgentInstallationUnknown
 	if needed&readinessInvalidateInstallation != 0 {
 		c.mu.Lock()
@@ -544,10 +546,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
-					if openCodeV2 {
-						// The standalone CLI can update its own database during the check.
-						authStore = opencodev2.AuthStoreFingerprint()
-					}
 				}
 			case domain.AgentInstallationNotInstalled:
 				auth = skippedAuthentication(c.now())
@@ -576,9 +574,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else if openCodeV2 && entry.authVersion != call.authVersion {
 		authFailed = false
 	} else if auth.ReasonCode != "" {
-		if openCodeV2 && authStore != "" {
-			entry.authStore = authStore
-		}
 		if authFailed && !openCodeV2 {
 			preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 		} else {

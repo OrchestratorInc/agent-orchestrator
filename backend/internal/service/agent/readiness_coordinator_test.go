@@ -1564,8 +1564,11 @@ if [ "$1" = --version ]; then echo 2.0.0; exit; fi
 echo auth >> "$HOME/count"
 case "$XDG_DATA_HOME" in
   "$HOME/data/opencode-v2-home")
-    echo catalog >> "$XDG_DATA_HOME/opencode/opencode.db"
-    exec /bin/cat "$HOME/response" ;;
+    /bin/cat "$HOME/response"
+    if [ -f "$HOME/login" ]; then
+      /bin/mv "$HOME/login" "$HOME/response"
+      echo login >> "$XDG_DATA_HOME/opencode/opencode.db-wal"
+    fi ;;
   "$HOME/other/opencode-v2-home") echo '[]' ;;
   *) exit 98 ;;
 esac
@@ -1632,20 +1635,33 @@ esac
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(8, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
 	write(response, "[]")
+	write(filepath.Join(dir, "login"), connected)
 	write(config, "{}")
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(9, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
-	write(response, connected)
-	write(filepath.Join(store, "opencode.db-wal"), "changed")
+	now = now.Add(5 * time.Minute)
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
 	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	wal := filepath.Join(store, "opencode.db-wal")
+	for i := range 29 {
+		write(wal, strings.Repeat("message", i+1))
+		now = now.Add(10 * time.Second)
+		ensure(nil, domain.AgentReadinessPurposeDisplay)
+	}
+	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	now = now.Add(10 * time.Second)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(11, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
 	write(response, "invalid")
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
 	ensure(nil, domain.AgentReadinessPurposeDisplay)
-	check(11, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	write(response, connected)
+	write(wal, "next message")
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
 	ensure(ids, domain.AgentReadinessPurposeLaunch)
-	check(12, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	check(13, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
 }
 
 func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
