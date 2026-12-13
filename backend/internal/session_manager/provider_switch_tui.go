@@ -352,3 +352,11 @@ func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, 
 	}
 	return nil
 }
+
+// AugmentAgentRuntimeEnv adds harness's runtime environment to env, as that
+// agent's own launch would. A chat switch uses it for the target agent.
+func (m *Manager) AugmentAgentRuntimeEnv(harness domain.AgentHarness, env map[string]string) {
+	if agent, ok := m.agents.Agent(harness); ok {
+		m.augmentAgentRuntimeEnv(agent, env)
+	}
+}

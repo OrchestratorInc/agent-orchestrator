@@ -2891,3 +2891,34 @@ func switchAndSend(ctx context.Context, h *harness, id domain.SessionID, request
 	result, err := h.svc.SwitchProviderAndSend(ctx, id, request, msg)
 	return result.Turn, result.Switched, err
 }
+
+type recordingEnvAugmenter struct{ calls []domain.AgentHarness }
+
+func (r *recordingEnvAugmenter) AugmentAgentRuntimeEnv(harness domain.AgentHarness, env map[string]string) {
+	r.calls = append(r.calls, harness)
+	env["TARGET_RUNTIME_ENV"] = string(harness)
+}
+
+// A switch starts from the source agent's launch env. The target must also get
+// its own runtime env, or an agent signed in through AO (Claude Code's saved
+// setup token) reads as signed out and the switch fails as CHAT_DRIVER_UNAVAILABLE.
+func TestProviderSwitchGivesTheTargetItsOwnRuntimeEnv(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	augmenter := &recordingEnvAugmenter{}
+	h.svc.SetRuntimeEnvAugmenter(augmenter)
+
+	if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-env",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	target := lastStart(driver)
+	if got := target.Env["TARGET_RUNTIME_ENV"]; got != string(domain.HarnessClaudeCode) {
+		t.Fatalf("target env TARGET_RUNTIME_ENV = %q, want the Claude Code runtime env (calls %v)", got, augmenter.calls)
+	}
+	for _, harness := range augmenter.calls {
+		if harness != domain.HarnessClaudeCode {
+			t.Fatalf("augmented for %q, want only the target", harness)
+		}
+	}
+}

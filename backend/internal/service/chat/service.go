@@ -159,6 +159,7 @@ type Service struct {
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
+	runtimeEnv         RuntimeEnvAugmenter
 	botHomeSync        BotHomeSync
 }
 

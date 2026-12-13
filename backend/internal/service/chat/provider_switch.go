@@ -36,6 +36,19 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 	s.agentChoices = recorder
 }
 
+// RuntimeEnvAugmenter adds the per-agent runtime environment (an AO-saved
+// Claude setup token, an isolated profile) a launch of that agent carries. A
+// switch needs it for the target, because it starts from the source's launch.
+type RuntimeEnvAugmenter interface {
+	AugmentAgentRuntimeEnv(domain.AgentHarness, map[string]string)
+}
+
+// SetRuntimeEnvAugmenter gives the service where to add the target agent's
+// runtime environment on a switch.
+func (s *Service) SetRuntimeEnvAugmenter(augmenter RuntimeEnvAugmenter) {
+	s.runtimeEnv = augmenter
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -724,6 +737,10 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
+	// The env is the source agent's launch. Without the target's own runtime
+	// env, an agent signed in through AO (Claude Code's saved setup token) reads
+	// as signed out and the start fails as an unavailable driver.
+	s.augmentTargetEnv(&targetCfg)
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
@@ -864,5 +881,25 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 			s.log.Warn("save the switch target's own model", "session", id, "error", err)
 		}
 		return
+	}
+}
+
+// augmentTargetEnv adds the target agent's runtime environment to a switch's
+// start env, and to each env the controller prepares at launch.
+func (s *Service) augmentTargetEnv(cfg *StartConfig) {
+	if s.runtimeEnv == nil {
+		return
+	}
+	harness := cfg.Harness
+	s.runtimeEnv.AugmentAgentRuntimeEnv(harness, cfg.Env)
+	if prepare := cfg.PrepareControllerEnv; prepare != nil {
+		cfg.PrepareControllerEnv = func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
+			env, err := prepare(ctx, owner)
+			if err != nil {
+				return nil, err
+			}
+			s.runtimeEnv.AugmentAgentRuntimeEnv(harness, env)
+			return env, nil
+		}
 	}
 }
