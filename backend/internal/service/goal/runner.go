@@ -137,20 +137,25 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 		return err
 	}
 	active := view.Counts[domain.StepWorking] + view.Counts[domain.StepNeedsYou] + view.Counts[domain.StepInReview]
+	limit := goal.MaxParallel
 	var errs []error
 	for _, step := range view.Steps {
-		if active >= goal.MaxParallel {
+		if active >= limit {
 			break
 		}
 		key := fmt.Sprintf("step:%s:%d", step.ID, step.Attempt)
 		if step.Status != domain.StepReady || !s.due(key) {
 			continue
 		}
-		// Someone may have paused or cancelled the goal while a worker started.
-		if current, found, err := s.store.GetGoal(ctx, goal.ID); err != nil || !found || current.State != domain.GoalRunning {
+		// Someone may have paused the goal or lowered its limit while a worker started.
+		current, found, err := s.store.GetGoal(ctx, goal.ID)
+		if err != nil || !found || current.State != domain.GoalRunning {
 			return errors.Join(append(errs, err)...)
 		}
-		err := s.dispatch(ctx, view, step)
+		if limit = current.MaxParallel; active >= limit {
+			break
+		}
+		err = s.dispatch(ctx, view, step)
 		s.settle(key, err)
 		if err != nil {
 			errs = append(errs, err)

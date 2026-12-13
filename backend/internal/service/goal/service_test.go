@@ -27,6 +27,7 @@ type fakeSessions struct {
 	sendErr  error
 	failed   map[domain.SessionID]bool
 	gone     map[domain.SessionID]bool
+	onSpawn  func()
 }
 
 func (f *fakeSessions) create(kind domain.SessionKind) domain.SessionID {
@@ -64,6 +65,11 @@ func (f *fakeSessions) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.S
 	f.spawns = append(f.spawns, cfg)
 	id := f.create(domain.KindWorker)
 	f.sessions[cfg.ClientRequestID] = id
+	if f.onSpawn != nil {
+		f.mu.Unlock()
+		f.onSpawn()
+		f.mu.Lock()
+	}
 	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}}, 0, 0, nil
 }
 
@@ -391,5 +397,45 @@ func TestGoalRunnerHandlesFailuresAndFinishedWorkers(t *testing.T) {
 	sessions.gone[retried.SessionID] = true
 	if view, _ = svc.Get(ctx, created.ID); stepByKey(t, view, "a").Status != domain.StepFailed {
 		t.Fatalf("a step whose worker was deleted unfinished reads %s", stepByKey(t, view, "a").Status)
+	}
+}
+
+func TestGoalDispatchHonoursALimitLoweredMidPass(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		lowered *int
+		want    int
+	}{{"lowered to 1", new(1), 1}, {"unchanged", nil, 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := sqlitetest.MustOpen(t)
+			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}}
+			svc := New(Deps{Store: st, Sessions: sessions})
+			off := false
+			created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Two steps", RequireApproval: &off, MaxParallel: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Steps: []StepInput{{Key: "a", Title: "A"}, {Key: "b", Title: "B"}}}); err != nil {
+				t.Fatal(err)
+			}
+			sessions.onSpawn = func() {
+				sessions.onSpawn = nil
+				if tc.lowered != nil {
+					if _, err := svc.Update(ctx, created.ID, UpdateInput{MaxParallel: tc.lowered}); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if err := svc.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(sessions.spawns) != tc.want {
+				t.Fatalf("spawned %d workers, want %d", len(sessions.spawns), tc.want)
+			}
+		})
 	}
 }
