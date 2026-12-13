@@ -3370,7 +3370,7 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-actions-four");
+		expect(projectRow).toHaveAttribute("data-project-action-count", "4");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
 		// Lanes, graph, Gantt and the menu.
@@ -3405,13 +3405,13 @@ describe("Sidebar", () => {
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions");
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-single");
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(noActionRow).not.toHaveAttribute("data-project-action-count");
 		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
 
 		// A guest has no menu, but keeps the lanes, graph and Gantt buttons.
 		const viewsItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
 		const viewsRow = within(viewsItem).getByText("Shared Project").closest('button, [role="button"]');
-		expect(viewsRow).toHaveClass("pr-sidebar-project-actions-pinned");
-		expect(viewsRow).not.toHaveClass("pr-sidebar-project-actions");
+		expect(viewsRow).toHaveAttribute("data-project-action-count", "3");
 		const actionCluster = viewsItem.querySelector("[data-project-actions]") as HTMLElement;
 		expect(actionCluster).not.toBeNull();
 		expect(within(actionCluster).getAllByRole("button")).toHaveLength(3);
