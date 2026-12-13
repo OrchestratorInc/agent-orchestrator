@@ -296,6 +296,44 @@ describe("side delivery draft ownership", () => {
 		});
 	});
 
+	it("waits for a pasted file still staging before sending the question", async () => {
+		let staged!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { staged = resolve; }));
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "what is this?"));
+		let attaching!: Promise<void>;
+		let sending!: Promise<void>;
+		act(() => {
+			attaching = hook.result.current.attachFiles("side", [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+			sending = hook.result.current.send("side", "what is this?");
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		expect(post).not.toHaveBeenCalled();
+		await act(async () => { staged(["/scratch/notes.txt"]); await attaching; });
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.resources).toEqual([{ uri: "/scratch/notes.txt", name: "notes.txt" }]);
+		await act(async () => { accept({}); await sending; });
+	});
+
+	it("keeps the question unsent when a file staged before it fails", async () => {
+		let failStage!: (error: Error) => void;
+		const stage = vi.fn(() => new Promise<string[]>((_, fail) => { failStage = fail; }));
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "what is this?"));
+		let sending!: Promise<void>;
+		act(() => {
+			void hook.result.current.attachFiles("side", [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+			sending = hook.result.current.send("side", "what is this?");
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		await act(async () => { failStage(new Error("upload failed")); await sending; });
+		expect(post).not.toHaveBeenCalled();
+		expect(hook.result.current.error).toBeDefined();
+		await waitFor(() => expect(put.mock.calls.some(([, options]) => JSON.parse(options.body.contentJson).text === "what is this?")).toBe(true));
+	});
+
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));

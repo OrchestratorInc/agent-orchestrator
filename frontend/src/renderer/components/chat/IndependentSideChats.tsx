@@ -1170,17 +1170,22 @@ export function useIndependentSideChats(
 		} catch (cause) { if (available()) throw cause; }
 	}, [sessionId, operationCurrent, loadDraft]);
 
-	const attachFiles = useCallback(
-		async (sideId: string, files: File[]) => {
-			if (files.length === 0 || closingSidesRef.current.has(sideId) || closedSidesRef.current.has(sideId)) return;
+	// Uploads still staging per side; a send waits for them so pasted files join the question.
+	const stagingRef = useRef(new Map<string, Set<Promise<boolean>>>());
+	const settleStaging = useCallback(async (sideId: string) => {
+		const pending = [...(stagingRef.current.get(sideId) ?? [])];
+		return (await Promise.all(pending)).every(Boolean);
+	}, []);
+	const stageFiles = useCallback(
+		async (sideId: string, files: File[]): Promise<boolean> => {
 			const available = operationCurrent(sideId);
 			try {
 				await loadDraft(sideId);
-				if (!available()) return;
+				if (!available()) return false;
 				const payloads = await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })));
-				if (!available()) return;
+				if (!available()) return false;
 				const paths = await stageAttachments(payloads);
-				if (!available()) return;
+				if (!available()) return false;
 				if (paths.length !== files.length) throw new Error("Could not stage every attached file.");
 				setDrafts((current) => ({
 					...current,
@@ -1202,11 +1207,26 @@ export function useIndependentSideChats(
 					...current,
 					[sideId]: [...(current[sideId] ?? []), ...files.map((file, index) => ({ file, path: paths[index] }))],
 				}));
+				return true;
 			} catch (cause) {
 				if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause) });
+				return false;
 			}
 		},
 		[stageAttachments, operationCurrent, loadDraft],
+	);
+	const attachFiles = useCallback(
+		async (sideId: string, files: File[]) => {
+			if (files.length === 0 || closingSidesRef.current.has(sideId) || closedSidesRef.current.has(sideId)) return;
+			const staging = stageFiles(sideId, files);
+			const pending = stagingRef.current.get(sideId) ?? new Set<Promise<boolean>>();
+			pending.add(staging);
+			stagingRef.current.set(sideId, pending);
+			await staging;
+			pending.delete(staging);
+			if (pending.size === 0 && stagingRef.current.get(sideId) === pending) stagingRef.current.delete(sideId);
+		},
+		[stageFiles],
 	);
 
 	useEffect(() => {
@@ -1293,6 +1313,11 @@ export function useIndependentSideChats(
 			preparedReceipt?: SideDeliveryReceipt,
 			canDispatch?: () => boolean,
 		): Promise<void> => {
+			// Pasted or picked files still uploading belong to this question; a failed upload keeps it unsent.
+			if (!preparedReceipt && !(await settleStaging(sideId))) {
+				if (propagateError) throw new Error("Could not stage every attached file.");
+				return;
+			}
 			if (!preparedReceipt && draftsRef.current[sideId]?.pendingCommand?.cancelRequested) { await cancelHandoff(sideId); return; }
 			if (closingSidesRef.current.has(sideId) || closedSidesRef.current.has(sideId)) {
 				if (propagateError) throw new Error("Side chat is closing.");
@@ -1604,7 +1629,7 @@ export function useIndependentSideChats(
 				setSendingRevision((version) => version + 1);
 			}
 		},
-		[sessionId, attachments, stageAttachments, nativeImages, create, sides, cancelHandoff, refreshList, loadSubmissionDraft, acceptDelivery, acceptedDeliveries, backend],
+		[sessionId, attachments, stageAttachments, nativeImages, create, sides, cancelHandoff, refreshList, loadSubmissionDraft, acceptDelivery, acceptedDeliveries, backend, settleStaging],
 	);
 
 	const close = useCallback(async (sideId: string, requestId: string = crypto.randomUUID()) => {
@@ -2365,6 +2390,7 @@ export function useIndependentSideChats(
 		pending,
 		error: activeError,
 		send,
+		attachFiles,
 		cancelHandoff,
 		setQuestionDraft: updateDraft,
 		replaceDraft,
