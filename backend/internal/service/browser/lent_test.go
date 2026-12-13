@@ -87,8 +87,8 @@ func TestClickRoutesDirectlyToActiveBrowser(t *testing.T) {
 	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
 		t.Fatalf("lent click refused: %v", err)
 	}
-	if !reflect.DeepEqual(lender.actions, []string{"click"}) {
-		t.Fatalf("lender=%v", lender.actions)
+	if !reflect.DeepEqual(lender.actions, []string{"click"}) || panel.action != "" {
+		t.Fatalf("lender=%v panel=%q", lender.actions, panel.action)
 	}
 	lender.on = false
 	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
