@@ -1980,6 +1980,47 @@ func TestPoll_StoresDetailsReadForAnOtherwiseUnchangedPR(t *testing.T) {
 	}
 }
 
+// A relay of late details that fails stays pending, so a later poll that
+// carries no details still runs the lifecycle until it succeeds.
+func TestPoll_RetriesAFailedRelayOfLateDetails(t *testing.T) {
+	obsValue := testObs(1)
+	obsValue.PR.UpdatedAtProvider = time.Unix(50, 0).UTC()
+	store, provider, _ := detailsPollFixture(obsValue)
+	read := obsValue
+	read.PR.Details = &domain.PullRequestDetails{Description: "body"}
+	provider.observations[prKey(testRepo, 1)] = read
+	lc := &fakeLifecycle{err: errors.New("send failed")}
+	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("a failed relay of late details was not kept pending")
+	}
+	if got, ok := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; ok {
+		t.Fatalf("repo ETag advanced to %q with the relay still owed", got)
+	}
+	// The details are stored now, so the next read carries none.
+	provider.observations[prKey(testRepo, 1)] = obsValue
+	lc.err = nil
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times after the failure cleared, want once", len(lc.observed))
+	}
+	if obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("relay still pending after it succeeded")
+	}
+	// Nothing pending: an unchanged poll leaves the lifecycle alone.
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times on an unchanged poll, want once", len(lc.observed))
+	}
+}
+
 // Details still owed after a poll, because the read or the write failed, keep
 // the repository's cursor where it was, so the next poll comes back for them.
 func TestPoll_OwedDetailsKeepTheRepoCursor(t *testing.T) {
