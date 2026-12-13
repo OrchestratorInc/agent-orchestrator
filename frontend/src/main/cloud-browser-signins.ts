@@ -245,6 +245,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		if (keep && !keepVersions.has(key)) {
 			const { response, answer } = await write(orgId, projectId, undefined, "GET");
 			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+			if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
+				throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not confirm the current sign-in state. Try again.");
+			}
 		}
 		const version = keep ? keepVersions.get(key) : undefined;
 		const response = await call("PUT", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins/keep`, {

@@ -145,6 +145,10 @@ describe("browser sign-ins for Cloud", () => {
 			? Response.json({ message: "busy" }, { status: 503 })
 			: versioned(input, init)) as unknown as typeof fetch }).value);
 		await expect(down.keep({ ...at, keep: true })).rejects.toThrow(/busy/);
+		const garbled = createCloudSignins(deps({ fetch: (async (input: RequestInfo | URL, init?: RequestInit) => init?.method === "GET"
+			? new Response('{"keepFromSes', { status: 200, headers: { "content-type": "application/json" } })
+			: versioned(input, init)) as unknown as typeof fetch }).value);
+		await expect(garbled.keep({ ...at, keep: true })).rejects.toThrow(/did not confirm the current sign-in state/);
 		expect(sent.length).toBe(puts);
 
 		const fresh = createCloudSignins(deps({ fetch: versioned }).value);
