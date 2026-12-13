@@ -306,3 +306,30 @@ func TestReviewCommandExpandsTildeHostPiDir(t *testing.T) {
 		t.Fatalf("tilde host dir not seeded: %v", err)
 	}
 }
+
+func TestReviewCommandDropsDefaultsRemovedFromHostSettings(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	settings := filepath.Join(host, "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p","defaultModel":"m"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "defaultModel") || !strings.Contains(string(raw), "defaultProvider") {
+		t.Fatalf("stale default not removed: %s", raw)
+	}
+}

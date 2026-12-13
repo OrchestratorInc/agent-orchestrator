@@ -113,7 +113,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
-	if err := seedHostConfig(reviewEnv.ConfigRoot); err != nil {
+	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
 	}
 
@@ -207,7 +207,10 @@ You are running in Pi's interactive TUI with no built-in tools and no project or
 // (#10825). Files are copied, never linked, so the reviewer cannot modify the
 // user's originals; settings, extensions and other resources are not carried
 // over. Missing source files are skipped.
-func seedHostConfig(configRoot string) error {
+func seedHostConfig(ctx context.Context, configRoot string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	hostDir, ok := agentpi.ConfigDir()
 	if !ok {
 		return nil
@@ -231,12 +234,15 @@ func seedHostConfig(configRoot string) error {
 			return err
 		}
 	}
-	return seedDefaultModel(hostDir, dstDir)
+	return seedDefaultModel(ctx, hostDir, dstDir)
 }
 
 // seedDefaultModel carries only defaultProvider/defaultModel from the host
 // settings.json so the reviewer starts on the user's usual model.
-func seedDefaultModel(hostDir, dstDir string) error {
+func seedDefaultModel(ctx context.Context, hostDir, dstDir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -256,8 +262,13 @@ func seedDefaultModel(hostDir, dstDir string) error {
 	}
 	changed := false
 	for _, key := range []string{"defaultProvider", "defaultModel"} {
-		if v, ok := host[key]; ok && dst[key] != v {
-			dst[key] = v
+		if v, ok := host[key]; ok {
+			if dst[key] != v {
+				dst[key] = v
+				changed = true
+			}
+		} else if _, stale := dst[key]; stale {
+			delete(dst, key)
 			changed = true
 		}
 	}
