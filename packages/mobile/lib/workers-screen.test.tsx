@@ -330,8 +330,6 @@ describe("Workers filter menu", () => {
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	// Machines are filtered by the chips alone; with one project the filter
-	// holds Search alone.
 	it("holds Search alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
