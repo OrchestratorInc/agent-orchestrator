@@ -57,6 +57,10 @@ func piStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error
 	return status, ok, err
 }
 
+// ConfigDir returns the host Pi agent directory: PI_CODING_AGENT_DIR when set,
+// otherwise ~/.pi/agent.
+func ConfigDir() (string, bool) { return piConfigDir() }
+
 func piConfigDir() (string, bool) {
 	if configDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); configDir != "" {
 		return configDir, true

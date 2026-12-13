@@ -4,6 +4,7 @@ package pi
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +113,10 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
+	if err := seedHostConfig(reviewEnv.ConfigRoot); err != nil {
+		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
+	}
+
 	argv := []string{
 		binary,
 		"--no-builtin-tools",
@@ -193,3 +198,66 @@ func (*Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error) {
 const piPolicy = `Pi reviewer security policy
 
 You are running in Pi's interactive TUI with no built-in tools and no project or user resources. Use only the Orchestrator review tools supplied by the loaded Orchestrator extension. Use github_post_review instead of the task file's gh command, and use ao_review_submit instead of its ao CLI command. Those structured tools enforce the current review queue and do not provide arbitrary shell execution. Never ask for or attempt to enable other tools or resources.`
+
+// seedHostConfig copies the host user's Pi logins (auth.json), custom provider
+// definitions (models.json) and default provider/model selection into the
+// isolated reviewer home, so Pi can authenticate and resolve custom providers
+// (#10825). Files are copied, never linked, so the reviewer cannot modify the
+// user's originals; settings, extensions and other resources are not carried
+// over. Missing source files are skipped.
+func seedHostConfig(configRoot string) error {
+	hostDir, ok := agentpi.ConfigDir()
+	if !ok {
+		return nil
+	}
+	dstDir := filepath.Join(configRoot, ".pi", "agent")
+	if filepath.Clean(hostDir) == filepath.Clean(dstDir) {
+		return nil
+	}
+	if err := os.MkdirAll(dstDir, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{"auth.json", "models.json"} {
+		data, err := os.ReadFile(filepath.Join(hostDir, name))
+		if err != nil {
+			continue
+		}
+		if err := hookutil.AtomicWriteFile(filepath.Join(dstDir, name), data, 0o600); err != nil {
+			return err
+		}
+	}
+	return seedDefaultModel(hostDir, dstDir)
+}
+
+// seedDefaultModel carries only defaultProvider/defaultModel from the host
+// settings.json so the reviewer starts on the user's usual model.
+func seedDefaultModel(hostDir, dstDir string) error {
+	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json"))
+	if err != nil {
+		return nil
+	}
+	var host map[string]any
+	if json.Unmarshal(raw, &host) != nil {
+		return nil
+	}
+	dstPath := filepath.Join(dstDir, "settings.json")
+	dst := map[string]any{}
+	if existing, err := os.ReadFile(dstPath); err == nil {
+		_ = json.Unmarshal(existing, &dst)
+	}
+	changed := false
+	for _, key := range []string{"defaultProvider", "defaultModel"} {
+		if v, ok := host[key]; ok && dst[key] != v {
+			dst[key] = v
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.Marshal(dst)
+	if err != nil {
+		return err
+	}
+	return hookutil.AtomicWriteFile(dstPath, out, 0o600)
+}

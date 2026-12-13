@@ -223,3 +223,62 @@ func TestErrorOriginStack(t *testing.T) {
 	err := testReviewer("").ReviewPreflight(context.Background(), "/ws")
 	errorstest.RequireOriginStack(t, err, "adapters/reviewer/pi")
 }
+
+func TestReviewCommandSeedsHostPiConfigWithoutMutatingIt(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	files := map[string]string{
+		"auth.json":     `{"anthropic":{"type":"api_key","key":"sk-test"}}`,
+		"models.json":   `{"providers":{"easycliproxy":{}}}`,
+		"settings.json": `{"defaultProvider":"easycliproxy","defaultModel":"gpt-6.2-sol","theme":"x"}`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join(spec.Env["HOME"], ".pi", "agent")
+	for _, name := range []string{"auth.json", "models.json"} {
+		got, err := os.ReadFile(filepath.Join(agentDir, name))
+		if err != nil || string(got) != files[name] {
+			t.Fatalf("%s not seeded: %q err=%v", name, got, err)
+		}
+		if fi, _ := os.Lstat(filepath.Join(agentDir, name)); fi.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("%s must be a copy, not a symlink", name)
+		}
+	}
+	var settings map[string]any
+	raw, err := os.ReadFile(filepath.Join(agentDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["defaultProvider"] != "easycliproxy" || settings["defaultModel"] != "gpt-6.2-sol" {
+		t.Fatalf("defaults not seeded: %v", settings)
+	}
+	if _, leaked := settings["theme"]; leaked {
+		t.Fatalf("unrelated host settings leaked: %v", settings)
+	}
+	// Mutating the reviewer copy must not touch the host original.
+	if err := os.WriteFile(filepath.Join(agentDir, "auth.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(host, "auth.json")); string(got) != files["auth.json"] {
+		t.Fatalf("host auth.json mutated: %s", got)
+	}
+}
+
+func TestReviewCommandWithoutHostPiConfigStillLaunches(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "missing"))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+}
