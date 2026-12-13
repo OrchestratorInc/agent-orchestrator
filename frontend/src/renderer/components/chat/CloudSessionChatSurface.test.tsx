@@ -4229,6 +4229,11 @@ AssertionError: expected refusal telemetry to match
 		expect(rows(events)).toEqual([expect.objectContaining({ activityKind: "system", status: "running", summary: "Reconnecting... 2/5" })]);
 		const resumed = [...events, base(4, "chat.assistant_delta", { turnId: "turn-1", text: "Back" })] as CloudCpClientEvent[];
 		expect(rows(resumed)).toEqual([expect.objectContaining({ status: "completed" })]);
+		// A provider that keeps the answer's item after a retry continues that answer: it is the agent carrying on.
+		const continued = [base(1, "chat.turn_started", { turnId: "turn-1" }), base(2, "chat.assistant_delta", { turnId: "turn-1", itemId: "a", text: "Part" }),
+			retry(3, "Reconnecting... 1/5"), base(4, "chat.assistant_delta", { turnId: "turn-1", itemId: "a", text: " two" })] as CloudCpClientEvent[];
+		expect(rows(continued)).toEqual([expect.objectContaining({ status: "completed" })]);
+		expect(toSnapshot(session, continued).items.find((item) => item.kind === "message")).toMatchObject({ sequence: 2, text: "Part two" });
 		const failed = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "e1", kind: "error", status: "failed", summary: "Rate limited", detail: { error: "Rate limited" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, failed).items).toContainEqual(expect.objectContaining({ activityKind: "error", status: "failed", summary: "Rate limited" }));
 		// A terminal error is not the agent carrying on: the retry fails with its turn.

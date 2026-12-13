@@ -1219,6 +1219,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
+	// The last event that updated an answer or a step: its timeline sequence stays where it began.
+	const lastUpdated = new WeakMap<ConversationItem, number>();
 	// The latest turn that ran: agent artifact changes belong to it, also
 	// those that sync just after it ends (the worker never holds a turn's end
 	// for its artifact sync), until the next turn starts. A page of history
@@ -1560,6 +1562,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					previous.detail.outputMayBePartial = true;
 				}
 				previous.revision++;
+				lastUpdated.set(previous, event.sequence);
 			} else {
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence,
@@ -1693,6 +1696,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (previous) {
 			previous.text += text;
 			previous.revision += 1;
+			lastUpdated.set(previous, event.sequence);
 			continue;
 		}
 		const message: ConversationMessage = {
@@ -1717,7 +1721,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (retry.status !== "running" || !retry.turnId) continue;
 		const turnState = turns.get(retry.turnId)?.state;
 		// Only the agent's own progress counts: a later error or retry notice is not it carrying on.
-		const resumed = items.some((item) => item.turnId === retry.turnId && item.sequence > through && item !== retry
+		const resumed = items.some((item) => item.turnId === retry.turnId && (lastUpdated.get(item) ?? item.sequence) > through && item !== retry
 			&& !(item.kind === "message" && item.role === "user")
 			&& !(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")));
 		if (turnState === "running" && !resumed) continue;

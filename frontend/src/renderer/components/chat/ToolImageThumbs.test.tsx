@@ -144,6 +144,27 @@ describe("ToolImageThumbsRow in a Cloud chat", () => {
 		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "shots/home.png", scope: "combined", side: "after" });
 	});
 
+	// A source that failed to decode is not tried again, but a repaired image's new source is.
+	it("tries a changed source again after one failed to decode", async () => {
+		cloudCp.getWorkspaceReviewRevision.mockReset().mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "YnJva2Vu" });
+		const step = { ...read("a.png"), detail: { ...read("a.png").detail, cwd: "/workspace/repo" } } as ConversationActivity;
+		const queryClient = new QueryClient();
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+		fireEvent.error(container.querySelector("img")!);
+		expect(container.querySelector("img")).toBeNull();
+		await act(async () => {
+			queryClient.setQueryData(["cloud-workspace-image", "https://cloud.test", "org-1", "cloud-1", "a.png"], "data:image/png;base64,Zml4ZWQ=");
+		});
+		await vi.waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,Zml4ZWQ="));
+	});
+
 	it.each([
 		["not an image", { exists: true, binary: true, content: "" }],
 		["cut short", { exists: true, encoding: "base64", mediaType: "image/png", content: "aGVs", truncated: true }],

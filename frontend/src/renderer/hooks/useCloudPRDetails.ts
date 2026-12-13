@@ -51,9 +51,11 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined): { pr: SessionPRSummary | undefined; failed: boolean } {
 	const orgId = session?.cloud?.orgId;
 	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
+	// Only a control plane that serves the details (pull-request-actions) is asked for them.
+	const access = useCloudPRAccess(session);
 	const query = useQuery({
 		queryKey: [...cloudPRDetailsQueryKey(orgId, session?.id, pr?.url), baseUrl, pr?.headSha, pr?.updatedAt, pr?.state],
-		enabled: Boolean(orgId && session && ready && pr?.url && pr.provider === "github"),
+		enabled: Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github"),
 		staleTime: 30_000,
 		retry: 2,
 		queryFn: () => client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url),

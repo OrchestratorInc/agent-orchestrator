@@ -144,9 +144,10 @@ function CloudToolImageThumb({ path }: { path: string }) {
 
 function ToolImageThumbView({ path, src }: { path: string; src: string | undefined }) {
 	const { t } = useTranslation();
-	const [failed, setFailed] = useState(false);
+	// The source that failed, not a flag: a repaired image's new source gets its own attempt.
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
-	if (!src || failed) return null;
+	if (!src || src === failedSrc) return null;
 	const name = path.split("/").pop() || path;
 	return (
 		<>
@@ -166,7 +167,7 @@ function ToolImageThumbView({ path, src }: { path: string; src: string | undefin
 					loading="lazy"
 					decoding="async"
 					draggable={false}
-					onError={() => setFailed(true)}
+					onError={() => setFailedSrc(src)}
 					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
 			</Pressable>
