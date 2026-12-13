@@ -2999,8 +2999,8 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 		}
-		// The "Loading skills…" note closes the same way a menu does.
-		if (event.key === "Escape" && liveTrigger && ((skillsLoading && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
+		// The skills note closes the same way a menu does.
+		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
 			dismissedKeyRef.current = liveTrigger.key;
