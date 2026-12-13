@@ -10,7 +10,7 @@ import { createCloudConnectors, registerCloudConnectorsIpc } from "./cloud-conne
 const ORG = "11111111-1111-4111-8111-111111111111";
 const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 
-function setup(options: { stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean } = {}) {
+function setup(options: { stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean; refuseDelete?: () => boolean } = {}) {
 	const calls: Array<{ method: string; url: string; body?: string; token?: string }> = [];
 	let current = options.exported ?? [{ key: "docs", name: "Docs", transport: "http", url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer s" } }];
 	let user = "user-a";
@@ -24,6 +24,7 @@ function setup(options: { stateFile?: string; exported?: unknown[]; refuse?: (ur
 		}
 		calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined, token: (init?.headers as Record<string, string>).authorization });
 		if (init?.method === "PUT" && options.refuse?.(url)) return Response.json({ message: "refused" }, { status: 500 });
+		if (init?.method === "DELETE" && options.refuseDelete?.()) return Response.json({ message: "delete refused" }, { status: 503 });
 		return Response.json({ saved: init?.method === "PUT", connectors: [] });
 	});
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
@@ -53,11 +54,11 @@ function setup(options: { stateFile?: string; exported?: unknown[]; refuse?: (ur
 describe("cloud connectors", () => {
 	it("sends the daemon's export to the org and resends only when it changed", async () => {
 		const { connectors, calls, change } = setup();
-		expect(await connectors.status(ORG)).toEqual({ sending: false });
+		expect(await connectors.status(ORG)).toEqual({ sending: false, removalPending: false });
 		expect(await connectors.resync()).toBe(false);
 		expect(calls).toEqual([]);
 		await connectors.sync(ORG);
-		expect(await connectors.status(ORG)).toEqual({ sending: true });
+		expect(await connectors.status(ORG)).toEqual({ sending: true, removalPending: false });
 		const put = calls.find((call) => call.method === "PUT");
 		expect(put?.url).toBe(`https://cp.example.test/api/cloud/v1/orgs/${ORG}/me/connectors`);
 		expect(JSON.parse(put?.body ?? "{}").connectors[0].headers.Authorization).toBe("Bearer s");
@@ -75,7 +76,7 @@ describe("cloud connectors", () => {
 		await first.connectors.sync(ORG);
 		const second = setup();
 		expect(await second.connectors.resync()).toBe(false);
-		expect(await second.connectors.status(ORG)).toEqual({ sending: false });
+		expect(await second.connectors.status(ORG)).toEqual({ sending: false, removalPending: false });
 		expect(second.calls).toEqual([]);
 	});
 
@@ -85,13 +86,13 @@ describe("cloud connectors", () => {
 		expect(readFileSync(stateFile, "utf8")).not.toContain("Bearer");
 		const restarted = setup({ stateFile, exported: [] });
 		expect(await restarted.connectors.resync()).toBe(true);
-		expect(await restarted.connectors.status(OTHER_ORG)).toEqual({ sending: false });
+		expect(await restarted.connectors.status(OTHER_ORG)).toEqual({ sending: false, removalPending: false });
 		signInAs("user-b");
 		calls.length = 0;
 		restarted.signInAs("user-b");
 		restarted.change([{ key: "new", name: "New", transport: "stdio", command: "npx" }]);
 		expect(await restarted.connectors.resync()).toBe(false);
-		expect(await restarted.connectors.status(ORG)).toEqual({ sending: false });
+		expect(await restarted.connectors.status(ORG)).toEqual({ sending: false, removalPending: false });
 		expect(restarted.calls.filter((call) => call.token === "bearer-user-b")).toEqual([]);
 	});
 
@@ -137,6 +138,23 @@ describe("cloud connectors", () => {
 		refuseA = false;
 		expect(await connectors.resync()).toBe(true);
 		expect(puts()).toEqual(["A", "B", "A", "B", "A"]);
+	});
+
+	it("keeps a removal Cloud did not confirm owed, retries it, and never uploads meanwhile", async () => {
+		let down = true;
+		const { connectors, calls, change } = setup({ refuseDelete: () => down });
+		await connectors.sync(ORG);
+		await expect(connectors.stop(ORG)).rejects.toThrow(/delete refused/);
+		expect(await connectors.status(ORG)).toEqual({ sending: false, removalPending: true });
+		change([]);
+		await expect(connectors.resync()).rejects.toThrow(/delete refused/);
+		expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE", "DELETE"]);
+		down = false;
+		expect(await connectors.resync()).toBe(false);
+		expect(await connectors.status(ORG)).toEqual({ sending: false, removalPending: false });
+		expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE", "DELETE", "DELETE"]);
+		expect(await connectors.resync()).toBe(false);
+		expect(calls).toHaveLength(4);
 	});
 
 	it("refuses a sender outside the app window", async () => {

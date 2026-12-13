@@ -203,12 +203,15 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SettingsRow label={t("settings.connectors.cloud.use")} description={t("settings.connectors.cloud.useBody")}>
 						<Switch
 							aria-label={t("settings.connectors.cloud.use")}
-							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending}
+							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending || cloud.removalPending}
 							disabled={cloud.change.isPending}
 							onCheckedChange={(on) => cloud.change.mutate(on)}
 						/>
 					</SettingsRow>
 					{cloud.change.error ? <div className="settings-row-bar text-caption text-error" role="alert">{cloud.change.error.message}</div> : null}
+					{cloud.removalPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status" data-cloud-removal-pending>{t("settings.connectors.cloud.removalPending")}</div>
+					) : null}
 				</SettingsSection>
 			) : null}
 			{connectorShelves.map((shelf) => {

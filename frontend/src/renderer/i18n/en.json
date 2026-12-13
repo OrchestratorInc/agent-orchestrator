@@ -7324,6 +7324,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Not in Cloud: sign in first",
 	"settings.connectors.cloud.unavailable.signin_expired": "Not in Cloud: the sign-in expired; AO renews it while it is open if it can, otherwise sign in again",
 	"settings.connectors.cloud.unavailable.too_large": "Not in Cloud: its values are too large, or it is past the first 64 connectors",
+	"settings.connectors.cloud.removalPending": "Not removed from Cloud yet. AO keeps retrying; turn this off to retry now.",
 	"chat.connectors.cloudOwner": "Connectors of the person who started this session",
 	"chat.connectors.cloudInUse": "In use",
 	"chat.connectors.cloudUnavailable": "Not in Cloud"

@@ -7822,6 +7822,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Не в облаке: сначала войдите",
 	"settings.connectors.cloud.unavailable.signin_expired": "Не в Cloud: срок входа истёк; AO продлевает его, пока открыт, если может, иначе войдите снова",
 	"settings.connectors.cloud.unavailable.too_large": "Не в Cloud: его значения слишком велики или он идёт после первых 64 коннекторов",
+	"settings.connectors.cloud.removalPending": "Ещё не удалено из Cloud. AO продолжает попытки; выключите это, чтобы повторить сейчас.",
 	"chat.connectors.cloudOwner": "Коннекторы человека, который начал этот сеанс",
 	"chat.connectors.cloudInUse": "Используется",
 	"chat.connectors.cloudUnavailable": "Не в облаке"

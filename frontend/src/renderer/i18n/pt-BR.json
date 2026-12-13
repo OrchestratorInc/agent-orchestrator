@@ -7587,6 +7587,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Fora da nuvem: faça login primeiro",
 	"settings.connectors.cloud.unavailable.signin_expired": "Fora do Cloud: o login expirou; o AO o renova enquanto está aberto quando possível; caso contrário, entre novamente",
 	"settings.connectors.cloud.unavailable.too_large": "Fora do Cloud: seus valores são grandes demais ou ele vem depois dos primeiros 64 conectores",
+	"settings.connectors.cloud.removalPending": "Ainda não removido do Cloud. O AO continua tentando; desative isto para tentar agora.",
 	"chat.connectors.cloudOwner": "Conectores de quem iniciou esta sessão",
 	"chat.connectors.cloudInUse": "Em uso",
 	"chat.connectors.cloudUnavailable": "Fora da nuvem"

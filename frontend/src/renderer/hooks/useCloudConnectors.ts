@@ -104,15 +104,19 @@ export function useCloudConnectors() {
 		mutationFn: (on: boolean) => (on ? aoBridge.cloud.syncCloudConnectors(orgId) : aoBridge.cloud.stopCloudConnectors(orgId)),
 		onSuccess: (data, on) => {
 			queryClient.setQueryData(queryKey, data);
-			queryClient.setQueryData(sendingKey, { sending: on });
+			queryClient.setQueryData(sendingKey, { sending: on, removalPending: false });
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey: sendingKey }),
 	});
 	const on = sending.data?.sending === true;
+	// Cloud has not confirmed removing the connectors: main retries in the background, and turning the switch
+	// off again retries now.
+	const removalPending = sending.data?.removalPending === true;
 	return {
 		ready: enabled && query.data != null && !query.isError && sending.isSuccess,
 		supported: query.data !== null,
 		sending: on,
+		removalPending,
 		connectors: query.data?.connectors,
 		change,
 		/**

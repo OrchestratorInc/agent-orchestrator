@@ -7344,6 +7344,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "クラウドでは使えません: 先にサインインしてください",
 	"settings.connectors.cloud.unavailable.signin_expired": "Cloud では使えません: サインインの期限が切れています。可能な場合は AO が開いている間に更新します。できない場合はもう一度サインインしてください",
 	"settings.connectors.cloud.unavailable.too_large": "Cloud では使えません: 値が大きすぎるか、最初の 64 個のコネクタより後にあります",
+	"settings.connectors.cloud.removalPending": "まだ Cloud から削除されていません。AO は再試行を続けます。今すぐ再試行するにはこれをオフにしてください。",
 	"chat.connectors.cloudOwner": "このセッションを開始した人のコネクタ",
 	"chat.connectors.cloudInUse": "使用中",
 	"chat.connectors.cloudUnavailable": "クラウド外"

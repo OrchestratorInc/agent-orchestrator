@@ -7587,6 +7587,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Pas dans le Cloud : connectez-vous d'abord",
 	"settings.connectors.cloud.unavailable.signin_expired": "Pas dans Cloud : la connexion a expiré ; AO la renouvelle tant qu’il est ouvert s’il le peut, sinon reconnectez-vous",
 	"settings.connectors.cloud.unavailable.too_large": "Pas dans Cloud : ses valeurs sont trop grandes, ou il vient après les 64 premiers connecteurs",
+	"settings.connectors.cloud.removalPending": "Pas encore supprimé de Cloud. AO continue de réessayer ; désactivez ceci pour réessayer maintenant.",
 	"chat.connectors.cloudOwner": "Connecteurs de la personne qui a lancé cette session",
 	"chat.connectors.cloudInUse": "Utilisé",
 	"chat.connectors.cloudUnavailable": "Pas dans le Cloud"

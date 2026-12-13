@@ -7587,6 +7587,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "No en la nube: inicia sesión primero",
 	"settings.connectors.cloud.unavailable.signin_expired": "No en Cloud: el inicio de sesión caducó; AO lo renueva mientras está abierto si puede; si no, vuelve a iniciar sesión",
 	"settings.connectors.cloud.unavailable.too_large": "No en Cloud: sus valores son demasiado grandes o está después de los primeros 64 conectores",
+	"settings.connectors.cloud.removalPending": "Aún no se ha eliminado de Cloud. AO sigue reintentándolo; desactiva esto para reintentarlo ahora.",
 	"chat.connectors.cloudOwner": "Conectores de la persona que inició esta sesión",
 	"chat.connectors.cloudInUse": "En uso",
 	"chat.connectors.cloudUnavailable": "No en la nube"

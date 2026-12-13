@@ -7324,6 +7324,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Bulutta yok: önce oturum aç",
 	"settings.connectors.cloud.unavailable.signin_expired": "Cloud'da yok: oturum açmanın süresi doldu; AO açıkken mümkünse yeniler, aksi halde yeniden oturum açın",
 	"settings.connectors.cloud.unavailable.too_large": "Cloud'da yok: değerleri çok büyük veya ilk 64 bağlayıcıdan sonra geliyor",
+	"settings.connectors.cloud.removalPending": "Henüz Cloud'dan kaldırılmadı. AO denemeye devam ediyor; şimdi yeniden denemek için bunu kapatın.",
 	"chat.connectors.cloudOwner": "Bu oturumu başlatan kişinin bağlayıcıları",
 	"chat.connectors.cloudInUse": "Kullanımda",
 	"chat.connectors.cloudUnavailable": "Bulutta yok"

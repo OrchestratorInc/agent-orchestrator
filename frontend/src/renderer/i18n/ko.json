@@ -7344,6 +7344,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "클라우드에서 사용 불가: 먼저 로그인하세요",
 	"settings.connectors.cloud.unavailable.signin_expired": "Cloud에서 사용 불가: 로그인이 만료되었습니다. 가능하면 AO가 열려 있는 동안 갱신하고, 그렇지 않으면 다시 로그인하세요",
 	"settings.connectors.cloud.unavailable.too_large": "Cloud에서 사용 불가: 값이 너무 크거나 처음 64개 커넥터 이후에 있습니다",
+	"settings.connectors.cloud.removalPending": "아직 Cloud에서 제거되지 않았습니다. AO가 계속 재시도합니다. 지금 다시 시도하려면 이 옵션을 끄세요.",
 	"chat.connectors.cloudOwner": "이 세션을 시작한 사람의 커넥터",
 	"chat.connectors.cloudInUse": "사용 중",
 	"chat.connectors.cloudUnavailable": "클라우드 외"

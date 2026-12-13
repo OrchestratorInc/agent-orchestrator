@@ -7326,6 +7326,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "云端不可用:请先登录",
 	"settings.connectors.cloud.unavailable.signin_expired": "不在 Cloud 中：登录已过期；AO 在打开时会尽可能续期，否则请重新登录",
 	"settings.connectors.cloud.unavailable.too_large": "不在 Cloud 中：其值过大，或排在前 64 个连接器之后",
+	"settings.connectors.cloud.removalPending": "尚未从 Cloud 中移除。AO 会持续重试；关闭此项可立即重试。",
 	"chat.connectors.cloudOwner": "启动此会话的人的连接器",
 	"chat.connectors.cloudInUse": "使用中",
 	"chat.connectors.cloudUnavailable": "不在云端"

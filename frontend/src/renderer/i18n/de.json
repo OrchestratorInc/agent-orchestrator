@@ -7344,6 +7344,7 @@
 	"settings.connectors.cloud.unavailable.signin_missing": "Nicht in der Cloud: zuerst anmelden",
 	"settings.connectors.cloud.unavailable.signin_expired": "Nicht in Cloud: Die Anmeldung ist abgelaufen; AO erneuert sie, solange es geöffnet ist, sofern möglich, sonst melde dich erneut an",
 	"settings.connectors.cloud.unavailable.too_large": "Nicht in Cloud: Die Werte sind zu groß, oder er liegt nach den ersten 64 Connectors",
+	"settings.connectors.cloud.removalPending": "Noch nicht aus Cloud entfernt. AO versucht es weiter; schalte dies aus, um es jetzt erneut zu versuchen.",
 	"chat.connectors.cloudOwner": "Connectors der Person, die diese Sitzung gestartet hat",
 	"chat.connectors.cloudInUse": "Aktiv",
 	"chat.connectors.cloudUnavailable": "Nicht in der Cloud"

@@ -15,8 +15,11 @@ export const CLOUD_CONNECTORS_RESYNC_MS = 10 * 60 * 1_000;
 
 export type { CloudConnectors };
 
-/** Whether this desktop sends its connectors to the signed-in account in an org. */
-export type CloudConnectorsSending = { sending: boolean };
+/**
+ * Whether this desktop sends its connectors to the signed-in account in an org, and whether a removal from
+ * Cloud it asked for is not confirmed yet (retried in the background until it is).
+ */
+export type CloudConnectorsSending = { sending: boolean; removalPending: boolean };
 
 export type CloudConnectorsDeps = {
 	daemonUrl: () => string | null;
@@ -61,22 +64,39 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		return next;
 	};
 
-	const readSending = async (): Promise<string[]> => {
+	type State = { sending: string[]; removing: string[] };
+
+	const readState = async (): Promise<State> => {
+		const strings = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : []);
 		try {
-			const body = JSON.parse(await readFile(deps.stateFile, "utf8")) as { sending?: unknown };
-			return Array.isArray(body.sending) ? body.sending.filter((one): one is string => typeof one === "string") : [];
+			const body = JSON.parse(await readFile(deps.stateFile, "utf8")) as { sending?: unknown; removing?: unknown };
+			return { sending: strings(body.sending), removing: strings(body.removing) };
 		} catch {
-			return [];
+			return { sending: [], removing: [] };
 		}
 	};
 
-	const setSending = async (id: string, on: boolean): Promise<void> => {
-		const current = await readSending();
-		const next = on ? [...new Set([...current, id])] : current.filter((one) => one !== id);
+	/** Records whether this desktop sends to id, and whether a removal from Cloud is still owed for it. */
+	const setState = async (id: string, sending: boolean, removing: boolean): Promise<void> => {
+		const current = await readState();
+		const toggle = (list: string[], on: boolean) => (on ? [...new Set([...list, id])] : list.filter((one) => one !== id));
+		const next = { sending: toggle(current.sending, sending), removing: toggle(current.removing, removing) };
 		await mkdir(path.dirname(deps.stateFile), { recursive: true });
 		const temp = `${deps.stateFile}.${process.pid}.tmp`;
-		await writeFile(temp, JSON.stringify({ sending: next }), { mode: 0o600 });
+		await writeFile(temp, JSON.stringify(next), { mode: 0o600 });
 		await rename(temp, deps.stateFile);
+	};
+
+	const scopesOf = (ids: string[], cp: string, userId: string): Scope[] => ids
+		.map((id) => { try { return JSON.parse(id) as unknown; } catch { return null; } })
+		.filter((one): one is [string, string, string] => Array.isArray(one) && one[0] === cp && one[1] === userId && typeof one[2] === "string")
+		.map(([, , orgId]) => ({ base: cp, userId, orgId, id: JSON.stringify([cp, userId, orgId]) }));
+
+	/** Deletes from Cloud and forgets the owed removal only once Cloud confirms it. */
+	const remove = async (target: Scope): Promise<CloudConnectors> => {
+		const result = await call(target, "DELETE");
+		await setState(target.id, false, false);
+		return result;
 	};
 
 	const base = async (): Promise<string> => {
@@ -138,15 +158,25 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		const started = generation;
 		const cp = await base();
 		const userId = await account();
-		const targets = (await readSending())
-			.map((id) => { try { return JSON.parse(id) as unknown; } catch { return null; } })
-			.filter((one): one is [string, string, string] => Array.isArray(one) && one[0] === cp && one[1] === userId && typeof one[2] === "string")
-			.map(([, , orgId]) => ({ base: cp, userId, orgId, id: JSON.stringify([cp, userId, orgId]) }));
-		if (targets.length === 0) return false;
+		const state = await readState();
+		const failed: unknown[] = [];
+		// A removal Cloud has not confirmed is retried before anything is sent.
+		for (const target of scopesOf(state.removing, cp, userId)) {
+			try {
+				await remove(target);
+			} catch (error) {
+				if (error instanceof AoError && error.code === "CLOUD_ACCOUNT_CHANGED") throw error;
+				failed.push(error);
+			}
+		}
+		const targets = scopesOf(state.sending, cp, userId);
+		if (targets.length === 0) {
+			if (failed.length > 0) throw failed[0];
+			return false;
+		}
 		const body = await exported();
 		const hash = hashOf(body);
 		let changed = false;
-		const failed: unknown[] = [];
 		for (const target of targets) {
 			if (sent.get(target.id) === hash) continue;
 			if (started !== generation) break;
@@ -170,7 +200,8 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	return {
 		async status(orgId: unknown): Promise<CloudConnectorsSending> {
 			const target = await scope(orgId);
-			return { sending: (await readSending()).includes(target.id) };
+			const state = await readState();
+			return { sending: state.sending.includes(target.id), removalPending: state.removing.includes(target.id) };
 		},
 		sync(orgId: unknown): Promise<CloudConnectors> {
 			const started = ++generation;
@@ -179,7 +210,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 				const body = await exported();
 				if (started !== generation) throw superseded();
 				const result = await call(target, "PUT", body);
-				await setSending(target.id, true);
+				await setState(target.id, true, false);
 				sent.set(target.id, hashOf(body));
 				return result;
 			});
@@ -188,12 +219,16 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			++generation;
 			return serial(async () => {
 				const target = await scope(orgId);
-				await setSending(target.id, false);
+				// Uploads stop at once; the removal stays owed until Cloud confirms it, and resync retries it.
+				await setState(target.id, false, true);
 				sent.delete(target.id);
-				return call(target, "DELETE");
+				return remove(target);
 			});
 		},
-		/** Resends to every org this desktop sends to when the export changed. Calls made while one waits share it. */
+		/**
+		 * Retries removals Cloud has not confirmed, then resends to every org this desktop sends to when the
+		 * export changed. Calls made while one waits share it.
+		 */
 		resync(): Promise<boolean> {
 			if (queuedResync) return queuedResync;
 			const run = serial(async () => {
