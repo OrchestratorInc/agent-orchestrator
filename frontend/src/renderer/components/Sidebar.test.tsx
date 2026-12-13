@@ -5953,7 +5953,8 @@ describe("Sidebar pins in their home group", () => {
 		await user.click(screen.getByRole("button", { name: "View as tree" }));
 		expect(rowNames()).toEqual(["Open parent task", "Open child task"]);
 		const childRow = screen.getByRole("button", { name: "Open child task" }).closest("li")!;
-		expect(childRow.style.paddingInlineStart).toContain("12px");
+		expect(childRow).toHaveAttribute("data-session-depth");
+		expect(childRow.style.getPropertyValue("--session-depth")).toBe("1");
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(true);
 
 		await user.click(screen.getByRole("button", { name: "View as list" }));
@@ -5981,9 +5982,9 @@ describe("Sidebar pins in their home group", () => {
 		// No row for the live orchestrator: its sessions sit directly under the
 		// project. An archived orchestrator is a parent row like any archived session.
 		expect(rowNames).toEqual(["Open orchestrator task", "Open old orchestrator", "Open older generation task", "Open archived lead", "Open lead's task"]);
-		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")!.style.paddingInlineStart).toBe("");
-		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
-		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
+		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")).not.toHaveAttribute("data-session-depth");
+		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")).toHaveAttribute("data-session-depth");
+		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")).toHaveAttribute("data-session-depth");
 		// The archived parent is shown for its live child, with nothing to pin or archive.
 		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
 		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();

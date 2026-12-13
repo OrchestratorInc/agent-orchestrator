@@ -61,6 +61,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentProps,
 	type CSSProperties,
 	type DragEvent as ReactDragEvent,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -227,6 +228,20 @@ const CHAT_PREFETCH_REST_MS = 100;
 const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-sm";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
+
+/** A project row's hover action for a view it opens, marked while that view is open. */
+function ProjectRowViewAction({ active, ...props }: ComponentProps<typeof Button> & { active: boolean }) {
+	return (
+		<Button
+			aria-current={active ? "page" : undefined}
+			className={cn(HOVER_ACTION_CLASS, active && "text-foreground")}
+			size="icon-xs"
+			type="button"
+			variant="quiet"
+			{...props}
+		/>
+	);
+}
 
 // Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
 // Plain fill stays for non-interactive status rows; interactive rows use
@@ -2488,21 +2503,17 @@ const ProjectItem = memo(function ProjectItem({
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
-													<Button
-														size="icon-xs"
-														variant="quiet"
+													<ProjectRowViewAction
+														active={graphActive}
 														data-telemetry-id="sidebar.project_graph"
-														aria-current={graphActive ? "page" : undefined}
 														aria-label={t("shell.openProjectGraph", { name: nameWithHost })}
-														className={cn(HOVER_ACTION_CLASS, graphActive && "text-foreground")}
 														onClick={openGraph}
-														type="button"
 													>
 														<GitFork
 															aria-hidden="true"
 															strokeWidth={graphActive ? 2.5 : 2}
 														/>
-													</Button>
+													</ProjectRowViewAction>
 												</span>
 											</TooltipTrigger>
 											<TooltipContent>{t("board.view.graph")}</TooltipContent>
@@ -2512,11 +2523,9 @@ const ProjectItem = memo(function ProjectItem({
 											<Tooltip>
 												<TooltipTrigger asChild>
 													<span className="inline-flex">
-														<Button
-															size="icon-xs"
-															variant="quiet"
+														<ProjectRowViewAction
+															active={orchestratorActive}
 															data-telemetry-id="sidebar.project_orchestrator"
-															aria-current={orchestratorActive ? "page" : undefined}
 															aria-label={orchestratorReplyLabel(
 																orchestrator
 																	? t("shell.openProjectOrchestrator", {
@@ -2528,17 +2537,15 @@ const ProjectItem = memo(function ProjectItem({
 																orchestratorReply,
 																t,
 															)}
-																className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
 																disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
 															onClick={() => void openOrchestrator()}
-															type="button"
 														>
 															<OrchestratorReplyIcon
 																reply={orchestratorReply}
 																strokeWidth={orchestratorActive ? 2.5 : 2}
 																surface="sidebar"
 															/>
-														</Button>
+														</ProjectRowViewAction>
 													</span>
 												</TooltipTrigger>
 													<TooltipContent>
@@ -3396,10 +3403,6 @@ const SessionRow = memo(function SessionRow({
 	}, [rename.begin, renamable]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
-	// A nested row starts 12px further in per level, on top of its usual inset.
-	const depthStyle = depth > 0
-		? { paddingInlineStart: `calc(${tree ? "var(--tree-indent)" : indented ? "0.125rem" : "0px"} + ${depth * 12}px)` }
-		: undefined;
 
 	if (rename.isEditing) {
 		const editor = (
@@ -3441,7 +3444,15 @@ const SessionRow = memo(function SessionRow({
 		);
 		return insideSortableItem
 			? editor
-			: <SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")} style={depthStyle}>{editor}</SidebarMenuSubItem>;
+			: (
+				<SidebarMenuSubItem
+					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
+					data-session-depth={depth > 0 ? "" : undefined}
+					style={{ "--session-depth": depth, "--session-indent": indented ? "0.125rem" : "0px" } as CSSProperties}
+				>
+					{editor}
+				</SidebarMenuSubItem>
+			);
 	}
 
 	const rowBody = (
@@ -3610,9 +3621,12 @@ const SessionRow = memo(function SessionRow({
 				) : (
 					<SidebarMenuSubItem
 						// An archived row is only the tree's parent for live ones, so it sits back.
-						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", session.isTerminated && "opacity-60")}
+						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
+						// A nested row starts 12px further in per level, and an archived one is dimmed (styles.css).
+						data-session-archived={session.isTerminated ? "" : undefined}
+						data-session-depth={depth > 0 ? "" : undefined}
 						ref={preview.rowRef}
-						style={depthStyle}
+						style={{ "--session-depth": depth, "--session-indent": indented ? "0.125rem" : "0px" } as CSSProperties}
 						{...preview.triggerProps}
 					>
 						{rowBody}
