@@ -111,9 +111,10 @@ function remember(entries: Map<string, LevelEntry>, key: Buffer, entry: LevelEnt
 	if (!current || current.sequence <= entry.sequence) entries.set(id, entry);
 }
 
-function readLogRecords(bytes: Buffer): Buffer[] {
+function readLogRecords(bytes: Buffer): { records: Buffer[]; corrupt: boolean } {
 	const BLOCK = 32 * 1024;
 	const records: Buffer[] = [];
+	let corrupt = false;
 	let pending: Buffer[] | null = null;
 	let pos = 0;
 	while (pos + 7 <= bytes.length) {
@@ -134,6 +135,7 @@ function readLogRecords(bytes: Buffer): Buffer[] {
 		const valid = unmaskCrc(bytes.readUInt32LE(pos)) === crc32c(bytes.subarray(pos + 6, end));
 		pos = end;
 		if (!valid) {
+			corrupt = true;
 			pending = null;
 			continue;
 		}
@@ -152,7 +154,7 @@ function readLogRecords(bytes: Buffer): Buffer[] {
 			pending = null;
 		}
 	}
-	return records;
+	return { records, corrupt };
 }
 
 function readWriteBatch(batch: Buffer, entries: Map<string, LevelEntry>): void {
@@ -252,7 +254,9 @@ export function readLevelDB(files: LevelDBFile[]): LevelDBRead {
 	for (const file of files) {
 		try {
 			if (file.name.endsWith(".log")) {
-				for (const record of readLogRecords(file.bytes)) readWriteBatch(record, entries);
+				const log = readLogRecords(file.bytes);
+				for (const record of log.records) readWriteBatch(record, entries);
+				if (log.corrupt) unreadable += 1;
 			} else if (file.name.endsWith(".ldb") || file.name.endsWith(".sst")) {
 				readTable(file.bytes, entries);
 			}

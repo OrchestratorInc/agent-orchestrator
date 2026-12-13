@@ -16,9 +16,22 @@ import {
 	readMacChromiumPassword,
 } from "./browser-profile-import";
 import { BrowserProfileStore } from "./browser-profile-store";
+import { chromiumLocalStorage, readLevelDB } from "./browser-local-storage";
 import { BROWSER_PROFILE_MAX_COUNT } from "../shared/browser-profiles";
 
 const temporaryDirectories: string[] = [];
+
+describe("Chromium localStorage logs", () => {
+	it("keeps the records before a damaged one and reports the read as incomplete", () => {
+		const clean = readLevelDB([{ name: "000003.log", bytes: Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64") }]);
+		expect(clean.unreadable).toBe(0);
+		const damaged = Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64");
+		damaged[damaged.length - 2]! ^= 0xff;
+		const read = readLevelDB([{ name: "000003.log", bytes: damaged }]);
+		expect(read.unreadable).toBe(1);
+		expect(chromiumLocalStorage(read.entries).origins[0]?.items.find((item) => item.key === "token")?.value).toBe("abc123");
+	});
+});
 
 describe("Linux Chromium cookies", () => {
 	const encrypt = (prefix: string, password: string, plaintext: Buffer) => {
