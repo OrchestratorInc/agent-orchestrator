@@ -19,7 +19,9 @@ import (
 
 const reportDeliveryPrefix = "report-batch:"
 
-func (e apiResponseError) APIStatus() (int, string) { return e.StatusCode, e.ErrorBody.Code }
+func (e apiResponseError) APIError() (int, string, string) {
+	return e.StatusCode, e.ErrorBody.Code, e.ErrorBody.Message
+}
 
 type localDaemon struct {
 	caller *http.Request
@@ -64,7 +66,7 @@ func daemonTaskStatus(r *http.Request, root http.Handler, sessionID, turn string
 	obs := c.observeTask(ctx, id)
 	res := obs.result
 	switch {
-	case obs.readFailed:
+	case obs.readFailed || refusedByGrant(res.cause):
 		if res.cause != nil {
 			return domain.TaskStatus{}, res.cause
 		}
@@ -120,7 +122,7 @@ func (c *commandContext) observeTaskRoute(ctx context.Context, id taskID) (taskO
 	}
 	err := c.getJSON(ctx, "sessions/"+url.PathEscape(id.session)+"/task?"+url.Values{"turn": {turn}}.Encode(), &got)
 	var apiErr apiResponseError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.ErrorBody.Code != "SESSION_NOT_FOUND" {
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.ErrorBody.Code == "ROUTE_NOT_FOUND" {
 		c.noTaskRoute = true
 	}
 	if err != nil {

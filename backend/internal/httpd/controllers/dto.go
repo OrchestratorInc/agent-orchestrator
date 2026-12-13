@@ -6375,9 +6375,7 @@ type TaskStatusQuery struct {
 	Turn string `query:"turn,omitempty" description:"A turn id, first (a worker's task), or latest (default): the newest turn that is not a worker report delivery."`
 }
 
-// TaskStatusResponse is one reading of a Chat session's task, by the rule
-// `ao task wait --until done` uses: the turn, the workers it started, their
-// reports and the turns those reports caused, and background tasks.
+// TaskStatusResponse is one reading of a task by the `ao task wait --until done` rule.
 type TaskStatusResponse struct {
 	Status     string   `json:"status" enum:"starting,queued,running,needs_input,failed,done"`
 	TaskID     string   `json:"taskId" description:"session:turn; pass it to ao task wait."`

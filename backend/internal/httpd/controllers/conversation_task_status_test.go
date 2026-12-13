@@ -15,8 +15,10 @@ import (
 
 type statusError struct{ status int }
 
-func (e statusError) Error() string            { return "refused" }
-func (e statusError) APIStatus() (int, string) { return e.status, "SESSION_MODE_MISMATCH" }
+func (e statusError) Error() string { return "refused" }
+func (e statusError) APIError() (int, string, string) {
+	return e.status, "SESSION_MODE_MISMATCH", "refused"
+}
 
 func TestTaskStatusRoute(t *testing.T) {
 	root := http.NotFoundHandler()

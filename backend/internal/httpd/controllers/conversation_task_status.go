@@ -10,8 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
-// TaskStatusFunc reads a Chat session's task the way `ao task status` does,
-// through root as r's caller. turn is a turn id, "first", or "latest" ("").
+// TaskStatusFunc reads a task as `ao task status` does, through root as r's caller.
 type TaskStatusFunc func(r *http.Request, root http.Handler, sessionID, turn string) (domain.TaskStatus, error)
 
 func (c *ConversationsController) taskStatus(w http.ResponseWriter, r *http.Request) {
@@ -21,13 +20,13 @@ func (c *ConversationsController) taskStatus(w http.ResponseWriter, r *http.Requ
 	}
 	status, err := c.Tasks(r, c.Root, string(sessionID(r)), r.URL.Query().Get("turn"))
 	if err != nil {
-		var api interface{ APIStatus() (int, string) }
+		var api interface{ APIError() (int, string, string) }
 		if !errors.As(err, &api) {
 			envelope.WriteAPIError(w, r, http.StatusBadGateway, "bad_gateway", "TASK_STATUS_UNREADABLE", err.Error(), nil)
 			return
 		}
-		code, name := api.APIStatus()
-		envelope.WriteAPIError(w, r, code, strings.ReplaceAll(strings.ToLower(http.StatusText(code)), " ", "_"), name, err.Error(), nil)
+		status, code, message := api.APIError()
+		envelope.WriteAPIError(w, r, status, strings.ReplaceAll(strings.ToLower(http.StatusText(status)), " ", "_"), code, message, nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskStatusResponse(status))

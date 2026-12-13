@@ -1,7 +1,6 @@
 package domain
 
-// TaskStatus is one reading of a task: a Chat session's turn, the workers it
-// started, their reports and the turns those reports caused.
+// TaskStatus is one reading of a task and the workers it started.
 type TaskStatus struct {
 	Status     string
 	TaskID     string

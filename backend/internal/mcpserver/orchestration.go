@@ -310,7 +310,7 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 					err = errors.New(`the Orchestrator on this machine is too old for until "done"; update it, or call session_wait without until`)
 				}
 				round = append(round, map[string]any{"id": id, "error": err.Error()})
-				if !answered || status.status >= 500 {
+				if !answered || status.status >= 500 && status.status != http.StatusNotImplemented {
 					settled = false
 				}
 				continue
