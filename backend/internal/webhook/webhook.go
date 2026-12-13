@@ -363,8 +363,19 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if p.SessionID == "" || owners == nil {
 		return
 	}
-	route := p.SessionID
-	owner := owners(ctx, route)
+	group := p.SessionID
+	if p.RequestID != "" && p.requestSessionID != "" {
+		p.SessionID = p.requestSessionID
+	}
+	recipient := func() string {
+		if p.SessionID != group {
+			if owner := owners(ctx, p.SessionID); owner != "" {
+				return owner
+			}
+		}
+		return owners(ctx, group)
+	}
+	owner := recipient()
 	if owner == "" {
 		return
 	}
@@ -376,15 +387,12 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 		return
 	}
 	if bot, ok := bots[owner]; ok {
-		if p.RequestID != "" && p.requestSessionID != "" {
-			p.SessionID = p.requestSessionID
-		}
 		go d.deliver(ctx, ctx, d.bots, bot, p, func() bool {
 			d.mu.Lock()
 			now, err := loadBots(d.dataDir)
 			d.mu.Unlock()
 			return err == nil && now[owner] == bot &&
-				(botActive == nil || botActive(ctx, owner)) && owners(ctx, route) == owner
+				(botActive == nil || botActive(ctx, owner)) && recipient() == owner
 		})
 	}
 }

@@ -6361,6 +6361,25 @@ func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.Session
 	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
 }
 
+// SendBotAutomationPrompt admits a prompt to Chat without deferring it across an interface switch.
+func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+	if store, ok := m.store.(interfaceTransitionStore); ok {
+		if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
+			return err
+		} else if active {
+			return ErrInterfaceTransitionInProgress
+		}
+	}
+	handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
+	if err != nil {
+		return err
+	}
+	if !handled {
+		return ports.ErrChatUnsupported
+	}
+	return nil
+}
+
 type semanticDeliveryStore interface {
 	SemanticDeliveryAccepted(ctx context.Context, id domain.SessionID, runtimeLaunchID, deliveryID string) (bool, error)
 }

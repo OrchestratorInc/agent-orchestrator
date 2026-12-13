@@ -123,10 +123,6 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		Trigger: req.Trigger, HookSecret: req.HookSecret, HookSignatureHeader: req.HookSignatureHeader,
 		HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey, ContinueSession: req.ContinueSession,
 	})
-	c.writeMutation(w, r, http.StatusCreated, rec, owner, err)
-}
-
-func (c *AutomationsController) writeMutation(w http.ResponseWriter, r *http.Request, status int, rec domain.Automation, owner PutSessionOwnerRequest, err error) {
 	if err == nil && owner.WebhookURL != "" {
 		err = c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey})
 	}
@@ -134,7 +130,7 @@ func (c *AutomationsController) writeMutation(w http.ResponseWriter, r *http.Req
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, status, AutomationEnvelope{Automation: automationResponse(rec)})
+	envelope.WriteJSON(w, http.StatusCreated, AutomationEnvelope{Automation: automationResponse(rec)})
 }
 
 func (c *AutomationsController) get(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +211,14 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		input.Harness = &value
 	}
 	rec, err := c.Svc.Update(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")), input)
-	c.writeMutation(w, r, http.StatusOK, rec, owner, err)
+	if err == nil && owner.WebhookURL != "" {
+		err = c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey})
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, AutomationEnvelope{Automation: automationResponse(rec)})
 }
 
 func (c *AutomationsController) delete(w http.ResponseWriter, r *http.Request) {

@@ -291,9 +291,16 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
+	childBot, childSrv := newReceiver(t)
+	if err := d.SaveBot("key-2", Config{URL: childSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
 	d.SetOwners(func(_ context.Context, id string) string {
 		if id == "s-1" {
 			return "key-1"
+		}
+		if id == "claimed-child" {
+			return "key-2"
 		}
 		return ""
 	})
@@ -311,6 +318,14 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 	}
 	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.SessionID != "s-1" || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
 		t.Fatalf("person hits = %+v", hits)
+	}
+	repeated.ChatRequestID, repeated.ChatRequestSessionID = "d", "claimed-child"
+	d.QuestionRepeated(repeated)
+	if hits := childBot.wait(t, 1); hits[0].body.SessionID != "claimed-child" || hits[0].body.RequestID != "d" {
+		t.Fatalf("child bot hits = %+v", hits)
+	}
+	if hits := bot.wait(t, 0); len(hits) != 2 {
+		t.Fatalf("parent bot hits = %+v", hits)
 	}
 }
 

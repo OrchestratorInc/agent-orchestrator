@@ -57,9 +57,10 @@ func (s automationSessions) ResumeAgent(ctx context.Context, id domain.SessionID
 }
 
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
-	send := func() error { return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID) }
 	if ownerID == "" {
-		return send()
+		return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID)
 	}
-	return s.WithSessionOwner(ctx, id, ownerID, send)
+	return s.WithSessionOwner(ctx, id, ownerID, func() error {
+		return s.manager.SendBotAutomationPrompt(ctx, id, message, clientMessageID)
+	})
 }
