@@ -23,7 +23,7 @@ export type LocalDictationDeps = {
 	/** The system language, for a model whose language follows it. */
 	systemLanguage(): string | null;
 	isDownloaded(repo: string): Promise<boolean>;
-	openMicrophone(microphoneId: string | null, onChunk: (samples: Float32Array) => void): Promise<{ close(): void }>;
+	openMicrophone(microphoneId: string | null, onChunk: (samples: Float32Array) => void): Promise<{ close(): void; flush?(): Promise<void> }>;
 	/** Loads the model into memory ahead of the first pass. */
 	warm(repo: string): Promise<void>;
 	transcribe(repo: string, audio: Float32Array, language: string | null): Promise<string>;
@@ -35,7 +35,7 @@ type Run = {
 	id: number;
 	repo: string;
 	language: string | null;
-	mic: { close(): void } | null;
+	mic: { close(): void; flush?(): Promise<void> } | null;
 	timer: unknown;
 	/** Audio of the segment still being spoken. */
 	chunks: Float32Array[];
@@ -148,10 +148,12 @@ export function createLocalDictation(deps: LocalDictationDeps): DictationTranspo
 			run.stopping = true;
 			if (run.timer !== undefined) deps.clearInterval(run.timer);
 			run.timer = undefined;
-			run.mic?.close();
-			run.mic = null;
 			emit(run.id, { type: "finishing" });
 			try {
+				await run.mic?.flush?.();
+				if (run.ended) return;
+				run.mic?.close();
+				run.mic = null;
 				await run.pass;
 				if (run.ended) return;
 				await runPass(run, true);
@@ -186,12 +188,12 @@ export function createLocalDictation(deps: LocalDictationDeps): DictationTranspo
 			run.language = whisperLanguage(repo, settings.language ?? deps.systemLanguage());
 			void deps.warm(repo).catch(() => undefined);
 			const mic = await deps.openMicrophone(settings.microphoneId, (samples) => {
-				if (run.ended || run.stopping) return;
+				if (run.ended) return;
 				run.chunks.push(samples);
 				run.samples += samples.length;
-				emit(run.id, { type: "levels", values: levelsFromSamples(samples, WHISPER_SAMPLE_RATE) });
+				if (!run.stopping) emit(run.id, { type: "levels", values: levelsFromSamples(samples, WHISPER_SAMPLE_RATE) });
 			});
-			if (run.ended) {
+			if (run.ended || run.stopping) {
 				mic.close();
 				return;
 			}
@@ -220,17 +222,26 @@ export function createDictationRouter(
 	local: DictationTransport,
 	chooseLocal: () => Promise<boolean>,
 ): DictationTransport {
+	let generation = 0;
 	let active: DictationTransport | null = null;
 	return {
 		async start(run) {
+			const request = ++generation;
 			const next = (await chooseLocal().catch(() => false)) ? local : native;
+			if (request !== generation) return false;
 			// Switching engines between runs: the other one may still be listening.
 			if (active && active !== next) void active.cancel();
 			active = next;
 			return next.start(run);
 		},
-		stop: async () => active?.stop(),
-		cancel: async () => active?.cancel(),
+		async stop() {
+			generation++;
+			await active?.stop();
+		},
+		async cancel() {
+			generation++;
+			await active?.cancel();
+		},
 		onEvent(listener) {
 			const offNative = native.onEvent(listener);
 			const offLocal = local.onEvent(listener);

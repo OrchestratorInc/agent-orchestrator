@@ -64,6 +64,7 @@ describe("resolveVoiceRepo and whisperLanguage", () => {
 	it("passes Whisper a base language code, and none to an English-only build", () => {
 		expect(whisperLanguage("onnx-community/whisper-base.en", "en-US")).toBeNull();
 		expect(whisperLanguage("onnx-community/whisper-base", "de-DE")).toBe("de");
+		expect(whisperLanguage("onnx-community/whisper-base", "nb-NO")).toBe("no");
 		expect(whisperLanguage("onnx-community/whisper-base", null)).toBeNull();
 	});
 });

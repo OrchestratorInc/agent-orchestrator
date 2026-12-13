@@ -11,6 +11,8 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 	throw new Error("Open the desktop app to add an issue artifact.");
 }
 
+let browserVoiceSettings = { ...DEFAULT_VOICE_SETTINGS };
+
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
@@ -28,8 +30,11 @@ export const aoBridge: AoBridge =
 			onEvent: () => () => undefined,
 		},
 		voice: {
-			getSettings: async () => ({ ...DEFAULT_VOICE_SETTINGS }),
-			setSettings: async (patch) => ({ ...DEFAULT_VOICE_SETTINGS, ...patch }),
+			getSettings: async () => ({ ...browserVoiceSettings }),
+			setSettings: async (patch) => {
+				browserVoiceSettings = { ...browserVoiceSettings, ...patch };
+				return { ...browserVoiceSettings };
+			},
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",

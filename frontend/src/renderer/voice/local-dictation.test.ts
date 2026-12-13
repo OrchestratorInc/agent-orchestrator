@@ -49,6 +49,22 @@ function setup(overrides: Partial<LocalDictationDeps> = {}, settings: Partial<Vo
 }
 
 describe("createLocalDictation", () => {
+	it("includes the last buffered samples when stopping", async () => {
+		const run = setup({
+			openMicrophone: async (_, chunk) => ({
+				close: () => undefined,
+				flush: async () => {
+					chunk(speech());
+					chunk(new Float32Array(768).fill(0.2));
+				},
+			}),
+		});
+		await run.transport.start(1);
+		await run.flush();
+		await run.transport.stop();
+		expect(run.events.at(-1)).toMatchObject({ type: "end", text: "heard 8768" });
+	});
+
 	it("listens, streams partial text and ends with the final wording", async () => {
 		const run = setup();
 		await run.transport.start(7);
@@ -152,6 +168,17 @@ describe("dictation engine routing", () => {
 		expect(usesLocalDictation(DEFAULT_VOICE_SETTINGS, true)).toBe(false);
 		expect(usesLocalDictation({ ...DEFAULT_VOICE_SETTINGS, modelId: "base" }, true)).toBe(true);
 		expect(usesLocalDictation(DEFAULT_VOICE_SETTINGS, false)).toBe(true);
+	});
+
+	it.each(["stop", "cancel"] as const)("does not start an engine after %s during selection", async (action) => {
+		const native = fakeTransport();
+		const local = fakeTransport();
+		const router = createDictationRouter(native, local, async () => true);
+		const starting = router.start(1);
+		await router[action]();
+		expect(await starting).toBe(false);
+		expect(local.start).not.toHaveBeenCalled();
+		expect(native.start).not.toHaveBeenCalled();
 	});
 
 	it("runs on the chosen engine, cancels the other on a switch, and listens to both", async () => {

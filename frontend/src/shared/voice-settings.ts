@@ -73,5 +73,5 @@ export function resolveVoiceRepo(settings: VoiceSettings, systemLanguage: string
 export function whisperLanguage(repo: string, language: string | null): string | null {
 	if (/\.en$/i.test(repo)) return null;
 	const base = language?.split(/[-_]/)[0]?.toLowerCase();
-	return base || null;
+	return base === "nb" ? "no" : base || null;
 }

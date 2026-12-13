@@ -6,6 +6,7 @@ import { listMicrophones, resolveMicrophoneId } from "../../shared/voice-microph
 export type MicCapture = {
 	/** The device actually opened. */
 	deviceId: string | null;
+	flush(): Promise<void>;
 	close(): void;
 };
 
@@ -52,15 +53,20 @@ export async function openMicrophone(storedId: string | null, onChunk: (samples:
 		throw new MicrophoneError("The microphone could not be opened.", "failed");
 	}
 
-	const context = new AudioContext({ sampleRate: WHISPER_SAMPLE_RATE });
+	let context: AudioContext | undefined;
 	const stopStream = () => {
 		for (const track of stream.getTracks()) track.stop();
 	};
 	try {
+		context = new AudioContext({ sampleRate: WHISPER_SAMPLE_RATE });
 		await context.audioWorklet.addModule(processorUrl);
 		const source = context.createMediaStreamSource(stream);
 		const node = new AudioWorkletNode(context, "ao-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
-		node.port.onmessage = (event: MessageEvent<Float32Array>) => onChunk(event.data);
+		let finishFlush: (() => void) | undefined;
+		node.port.onmessage = (event: MessageEvent<Float32Array | "flushed">) => {
+			if (event.data === "flushed") finishFlush?.();
+			else onChunk(event.data);
+		};
 		// A silent output keeps the node in the rendered graph.
 		const mute = context.createGain();
 		mute.gain.value = 0;
@@ -70,15 +76,26 @@ export async function openMicrophone(storedId: string | null, onChunk: (samples:
 		if (context.state === "suspended") await context.resume();
 		return {
 			deviceId,
+			flush() {
+				return new Promise<void>((resolve) => {
+					const timeout = setTimeout(resolve, 500);
+					finishFlush = () => {
+						clearTimeout(timeout);
+						resolve();
+					};
+					node.port.postMessage("flush");
+				});
+			},
 			close() {
+				finishFlush?.();
 				node.port.onmessage = null;
 				stopStream();
-				void context.close().catch(() => undefined);
+				void context?.close().catch(() => undefined);
 			},
 		};
 	} catch {
 		stopStream();
-		void context.close().catch(() => undefined);
+		void context?.close().catch(() => undefined);
 		throw new MicrophoneError("The microphone could not be opened.", "failed");
 	}
 }

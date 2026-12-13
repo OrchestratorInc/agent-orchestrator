@@ -41,11 +41,12 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 	const settings = useVoiceSettings();
 	const { microphones, permission, requestAccess } = useMicrophones();
 	const [downloaded, setDownloaded] = useState<Set<string>>(new Set());
-	const [download, setDownload] = useState<DownloadState>({ status: "idle" });
+	const [downloads, setDownloads] = useState<Record<string, DownloadState>>({});
+	const operations = useRef(new Map<string, symbol>());
 	const [customDraft, setCustomDraft] = useState("");
 	const [testLevel, setTestLevel] = useState<number | null>(null);
 	const [testError, setTestError] = useState<string | null>(null);
-	const testCapture = useRef<MicCapture | null>(null);
+	const testCapture = useRef<{ capture?: MicCapture } | null>(null);
 
 	const systemLanguage = typeof navigator === "undefined" ? null : navigator.language || null;
 	const repo = settings ? resolveVoiceRepo(settings, settings.language ?? systemLanguage) : null;
@@ -66,24 +67,32 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 	}, [settings?.customRepo]);
 
 	const stopTest = useCallback(() => {
-		testCapture.current?.close();
+		testCapture.current?.capture?.close();
 		testCapture.current = null;
 		setTestLevel(null);
 	}, []);
-	useEffect(() => stopTest, [stopTest]);
+	useEffect(() => stopTest, [stopTest, settings?.microphoneId]);
 
 	if (!settings) return null;
 
 	const startDownload = async () => {
 		if (!repo) return;
-		setDownload({ status: "downloading", progress: null });
+		const operation = Symbol();
+		operations.current.set(repo, operation);
+		const update = (state: DownloadState) => {
+			if (operations.current.get(repo) === operation) setDownloads((all) => ({ ...all, [repo]: state }));
+		};
+		update({ status: "downloading", progress: null });
 		try {
-			await loadWhisperModel(repo, (progress) => setDownload({ status: "downloading", progress }));
-			setDownload({ status: "idle" });
+			await loadWhisperModel(repo, (progress) => update({ status: "downloading", progress }));
+			if (operations.current.get(repo) !== operation) return;
+			await refreshDownloaded();
+			update({ status: "idle" });
 		} catch (error) {
-			setDownload({ status: "error", message: error instanceof Error ? error.message : String(error) });
+			update({ status: "error", message: error instanceof Error ? error.message : String(error) });
+		} finally {
+			if (operations.current.get(repo) === operation) operations.current.delete(repo);
 		}
-		await refreshDownloaded();
 	};
 
 	const removeDownload = async () => {
@@ -95,18 +104,25 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 
 	const toggleTest = async () => {
 		if (testCapture.current) return stopTest();
+		const test: { capture?: MicCapture } = {};
+		testCapture.current = test;
+		setTestLevel(0);
 		setTestError(null);
 		try {
-			testCapture.current = await openMicrophone(settings.microphoneId, (samples) => setTestLevel(levelForRms(rms(samples))));
-			setTestLevel(0);
+			const capture = await openMicrophone(settings.microphoneId, (samples) => {
+				if (testCapture.current === test) setTestLevel(levelForRms(rms(samples)));
+			});
+			if (testCapture.current !== test) return capture.close();
+			test.capture = capture;
 			if (permission !== "granted") void requestAccess();
 		} catch (error) {
+			if (testCapture.current !== test) return;
+			stopTest();
 			setTestError(error instanceof Error ? error.message : String(error));
 		}
 	};
 
 	const chooseModel = (value: string) => {
-		setDownload({ status: "idle" });
 		void setVoiceSettings({ modelId: value === NONE ? null : (value as VoiceModelChoice) });
 	};
 
@@ -115,7 +131,8 @@ export function VoiceSettingsSection({ titleHidden }: { titleHidden: boolean }) 
 		if (isValidRepoId(value) && value !== settings.customRepo) void setVoiceSettings({ customRepo: value });
 	};
 
-	const isDownloaded = repo ? downloaded.has(repo) : false;
+	const download = (repo && downloads[repo]) || { status: "idle" as const };
+	const isDownloaded = repo && downloaded.has(repo) && download.status === "idle";
 	const progress = download.status === "downloading" ? download.progress : null;
 	const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.loaded / progress.total) * 100)) : null;
 	const customInvalid = settings.modelId === "custom" && customDraft.trim() !== "" && !isValidRepoId(customDraft.trim());
