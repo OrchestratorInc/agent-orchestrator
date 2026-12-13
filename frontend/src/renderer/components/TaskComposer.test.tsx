@@ -4461,6 +4461,17 @@ describe("useTaskLaunch agent choices", () => {
 			.toEqual(["agy: Not installed", "claude-code"]));
 	});
 
+	it("REPRO ready agy", async () => {
+		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
+		h.agentCatalog = { agents: [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("agy", "Antigravity"),
+		] };
+		render(<Wrap><Choices /></Wrap>);
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort())
+			.toEqual(["agy", "claude-code"]));
+	});
+
 	it("offers any agent the host has a Chat driver for, not installed, dimmed for setup", async () => {
 		h.get.mockImplementation(async (path: string) => path === "/api/v1/settings"
 			? { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "agy"] } }
