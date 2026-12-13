@@ -212,7 +212,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 		const local = src.startsWith("blob:");
 		void fetch(rawTextUrl(src), {
 			signal: controller.signal,
-			headers: local ? undefined : { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` },
+			headers: local ? undefined : { Range: `bytes=0-${TEXT_PREVIEW_BYTES}` },
 		})
 			.then((response) => {
 				if (!response.ok) throw new Error(`Preview failed: ${response.status}`);

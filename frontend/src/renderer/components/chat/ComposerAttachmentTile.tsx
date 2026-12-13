@@ -236,7 +236,7 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 			: url
 				? fetch(`${url}${url.includes("?") ? "&" : "?"}raw=true`, {
 					signal: controller.signal,
-					headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` },
+					headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES}` },
 				}).then((response) => (response.ok ? readTextPrefix(response) : undefined))
 				: undefined;
 		void read?.then((value) => {

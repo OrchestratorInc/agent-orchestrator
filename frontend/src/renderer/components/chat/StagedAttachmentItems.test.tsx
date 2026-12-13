@@ -119,7 +119,7 @@ describe("AttachmentStrip", () => {
 const VIEWER_BYTES = 4 * 1024 * 1024;
 
 function tileRead(init?: RequestInit): boolean {
-	return (init?.headers as Record<string, string> | undefined)?.Range === "bytes=0-2047";
+	return (init?.headers as Record<string, string> | undefined)?.Range === "bytes=0-2048";
 }
 
 describe("StagedAttachmentItems opening a text file", () => {

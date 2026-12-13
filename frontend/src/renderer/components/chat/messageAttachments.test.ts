@@ -45,6 +45,8 @@ describe("file chip details", () => {
 		expect(decodeTextBytes(utf16le)).toBe("Get-Date");
 		expect(decodeTextBytes(utf16be)).toBe("echo");
 		expect(decodeTextBytes(new TextEncoder().encode("\ufeffWrite-Host é"))).toBe("Write-Host é");
+		const cutEmoji = Uint8Array.from([0xff, 0xfe, 0x61, 0x00, 0x3d, 0xd8]);
+		expect(decodeTextBytes(cutEmoji, true)).toBe("a");
 	});
 
 	it("scales a size to the unit that reads best", () => {
