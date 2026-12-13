@@ -485,7 +485,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const chatConnectors = useChatConnectors({ enabled: connectorsOn, sessionId: session.id, hostId, agentName: connectorAgent, servers: connectorServers, ownSignIn, ownToggle, onSignedIn: offerConnectorRestart });
-	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
+	const connectorDock = <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} />;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
 	// That is not the agent working, so a switch then runs at once and the daemon keeps the queue.
 	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&

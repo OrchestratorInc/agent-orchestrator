@@ -34,8 +34,8 @@ func TestListPreviewSessionsReturnsLiveWorkersOnly(t *testing.T) {
 		t.Fatalf("ListPreviewSessions = %v, %v; want one session", got, err)
 	}
 	g := got[0]
-	if g.ID != want.ID || g.Kind != domain.KindWorker || g.Metadata.WorkspacePath != "/ws" ||
-		g.Metadata.PreviewURL != want.Metadata.PreviewURL || g.Metadata.PreviewRevision != 3 {
+	if g.ID != want.ID || g.Kind != domain.KindWorker || g.WorkspacePath != "/ws" ||
+		g.PreviewURL != want.Metadata.PreviewURL || g.PreviewRevision != 3 {
 		t.Fatalf("ListPreviewSessions = %+v, want %s with its preview fields", g, want.ID)
 	}
 }

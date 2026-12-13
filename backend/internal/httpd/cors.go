@@ -150,6 +150,8 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/settings/computer-use",
 			"/api/v1/remote-computer-use",
 		}},
+		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
+		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
 	} {
 		for _, prefix := range area.prefixes {
 			if path == prefix || strings.HasPrefix(path, prefix+"/") {

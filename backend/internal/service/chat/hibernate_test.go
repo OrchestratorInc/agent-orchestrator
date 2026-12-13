@@ -938,6 +938,43 @@ func TestFailedBackgroundWakeSettlesAllQueuedMessagesOnce(t *testing.T) {
 	t.Fatalf("queued turns were not settled after wake failure; wake attempts=%d", wakeCalls.Load())
 }
 
+// A launch-change restart is not something the user asked for, so a failed
+// start keeps what they queued for the chat's next start.
+func TestFailedWakeAfterLaunchChangeKeepsQueuedMessages(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	wakeStarted := make(chan struct{}, 2)
+	releaseWake := make(chan struct{})
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		wakeStarted <- struct{}{}
+		<-releaseWake
+		return errors.New("provider conversation is unavailable")
+	})
+	if stopped, err := h.svc.RestartForLaunchChange(ctx, testSession); err != nil || !stopped {
+		t.Fatalf("restart = %v, %v", stopped, err)
+	}
+	select {
+	case <-wakeStarted:
+	case <-time.After(time.Second):
+		t.Fatal("background start did not run")
+	}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "during restart", ClientMessageID: "launch-0"})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send during restart = %+v, %v", turn, err)
+	}
+	close(releaseWake)
+	// The failed start settles within milliseconds; watch well past it.
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		snapshot, err := h.svc.Snapshot(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := snapshot.Turns[len(snapshot.Turns)-1]; last.State != domain.TurnStateQueued {
+			t.Fatalf("queued message became %q after a failed launch-change restart", last.State)
+		}
+	}
+}
+
 // errSlowWake is how the provider reports AO's own deadline cutting a history
 // load short: a history-load failure, not a context error.
 var errSlowWake = errors.New(`chat conversation history load failed: ACP session/load: {"code":-32603,"message":"Internal error","data":{"error":"context deadline exceeded"}}`)
@@ -1541,6 +1578,41 @@ func TestProviderSwitchWakesASleepingChatFirst(t *testing.T) {
 // A relay queued for a hibernated session keeps the sender facts the live
 // controller path records: transcript attribution and the orchestrator's
 // interaction with its worker.
+func TestBotAutomationChatAdmission(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := t.Context()
+	if ok, err := h.st.SetSessionOwner(ctx, testSession, "b", "Bot B", h.now()); err != nil || !ok {
+		t.Fatalf("set owner: %v %v", ok, err)
+	}
+	send := func(owner, id string) error {
+		_, err := h.svc.RelaySessionChatTurn(ctx, testSession, "check", id, ports.MessageDeliveryOptions{ExpectedOwnerID: owner})
+		return err
+	}
+	if err := send("a", "claimed"); err == nil {
+		t.Fatal("former owner sent to an active chat")
+	}
+	if ok, err := h.svc.HibernateChat(ctx, testSession); err != nil || !ok {
+		t.Fatalf("hibernate: %v %v", ok, err)
+	}
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error { <-ctx.Done(); return ctx.Err() })
+	if err := send("b", "asleep"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+		ID: "switch", SessionID: testSession, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeTUI,
+		Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+		Phase: domain.SessionInterfaceTransitionRequested, CreatedAt: h.now(), UpdatedAt: h.now(),
+	}); err != nil || !ok {
+		t.Fatalf("switch: %v %v", ok, err)
+	}
+	if err := send("b", "switching"); err == nil {
+		t.Fatal("bot queued a prompt after the interface switch started")
+	}
+	if err := send("", "regular"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
 	ctx := context.Background()

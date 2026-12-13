@@ -53,7 +53,7 @@ func TestHiddenTopLevelCommands(t *testing.T) {
 			hidden = append(hidden, cmd.Name())
 		}
 	}
-	want := []string{"agent-process", "browser-host", "chat-host", "claude-login", "codex-login", "daemon", "dev", "hooks", "launch", "pty-host", "remote-host", "unreal-provider"}
+	want := []string{"agent-process", "browser-host", "chat-host", "claude-login", "codex-login", "daemon", "dev", "hooks", "launch", "opencode-v2-auth", "pty-host", "remote-host", "unreal-provider"}
 	if !slices.Equal(hidden, want) {
 		t.Fatalf("hidden top-level commands = %v, want %v", hidden, want)
 	}
