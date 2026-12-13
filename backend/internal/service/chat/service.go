@@ -2254,6 +2254,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	if !ok {
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
+		delete(s.switchEnvBases, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 		var stopErr error
@@ -2295,6 +2296,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 			delete(s.controllers, id)
 		}
 		delete(s.startConfigs, owner)
+		delete(s.switchEnvBases, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 	default:
@@ -2318,6 +2320,7 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	if errors.Is(err, ErrNoController) {
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
+		delete(s.switchEnvBases, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 		return nil
@@ -2332,6 +2335,7 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		if s.ownerControllers[owner] == controller {
 			delete(s.ownerControllers, owner)
 			delete(s.startConfigs, owner)
+			delete(s.switchEnvBases, owner)
 			delete(s.awakeInterrupted, owner)
 			if owner.Kind == domain.ConversationOwnerSession {
 				delete(s.controllers, controller.sessionID)
@@ -2420,6 +2424,7 @@ func (s *Service) StopAll(ctx context.Context) {
 			if current, ok := s.ownerControllers[target.owner]; ok && current == target.controller {
 				delete(s.ownerControllers, target.owner)
 				delete(s.startConfigs, target.owner)
+				delete(s.switchEnvBases, target.owner)
 				if target.owner.Kind == domain.ConversationOwnerSession {
 					delete(s.controllers, target.id)
 				}
