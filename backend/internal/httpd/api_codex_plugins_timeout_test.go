@@ -13,14 +13,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 )
 
+// noDeadline marks a request that reached the service with no deadline at all.
+const noDeadline time.Duration = -1
+
 // timeoutProbePlugins reports how long each request had left when it reached
-// the service.
+// the service, or noDeadline.
 type timeoutProbePlugins struct{ budget chan time.Duration }
 
 func (p *timeoutProbePlugins) record(ctx context.Context) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		p.budget <- time.Hour
+		p.budget <- noDeadline
 		return
 	}
 	p.budget <- time.Until(deadline)
@@ -87,7 +90,11 @@ func TestCodexPluginRoutesOutlastTheRESTBudget(t *testing.T) {
 		router.ServeHTTP(response, req)
 		select {
 		case budget := <-svc.budget:
-			if budget < codexplugins.RequestBudget-time.Second {
+			// A route with no deadline could hang on a stuck app-server forever.
+			if budget == noDeadline {
+				t.Fatalf("%s reached the service with no deadline, want about %s", tc.path, codexplugins.RequestBudget)
+			}
+			if budget < codexplugins.RequestBudget-time.Second || budget > codexplugins.RequestBudget {
 				t.Fatalf("%s budget = %s, want about %s", tc.path, budget, codexplugins.RequestBudget)
 			}
 		case <-time.After(time.Second):
