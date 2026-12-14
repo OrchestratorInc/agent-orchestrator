@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
+import { useUiStore } from "../stores/ui-store";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
+
+const { captureRendererEventMock } = vi.hoisted(() => ({
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("./telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
+}));
 
 const t = appI18n.t.bind(appI18n);
 
@@ -65,7 +75,8 @@ describe("palette registry", () => {
 			expect(developerMac).toContain(`setting:${id}`);
 		}
 		expect(regular).toContain("setting:cli-link");
-		expect(regular).toContain("setting:interface-v2");
+		expect(regular).not.toContain("setting:interface-v2");
+		expect(regular).toContain("setting:pointer-cursor");
 		expect(regular).toContain("setting:open-orchestrator-on-project-click");
 		expect(buildSettingsCommands(t, { developerMode: false, diagnostics: false, windows: true }).map((command) => command.id)).not.toContain("setting:cli-link");
 		// Side chats have no setting: they are always on.
@@ -108,6 +119,7 @@ describe("palette registry", () => {
 		locale: "en",
 		terminalClickMode: "app",
 		chatSendKeyMode: "enter",
+		chatFollowUpMode: "queue",
 		toggles: { "render-math": true, sound: false },
 	};
 
@@ -119,12 +131,55 @@ describe("palette registry", () => {
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
 	});
 
+	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {
+		captureRendererEventMock.mockClear();
+		useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		try {
+			const offCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": true } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(offCmd?.action?.kind).toBe("run");
+			if (offCmd?.action?.kind === "run") offCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "cmdk",
+			});
+
+			const onCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": false } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(onCmd?.action?.kind).toBe("run");
+			if (onCmd?.action?.kind === "run") onCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(true);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "cmdk",
+			});
+		} finally {
+			useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		}
+	});
+
 	it("opens a choice list from its setting, naming the current choice", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(items.find((item) => item.id === "setting:theme")).toMatchObject({
 			state: t("settings.theme.dark"),
 			action: { kind: "open-view", view: { mode: "choices", menu: "theme" } },
 		});
+		expect(items.find((item) => item.id === "setting:chat-follow-up")).toMatchObject({
+			state: t("settings.chatFollowUp.queue"),
+			action: { kind: "open-view", view: { mode: "choices", menu: "chat-follow-up" } },
+		});
+		const followUpChoices = buildChoiceCommands("chat-follow-up", t, prefs);
+		expect(followUpChoices.map((choice) => ({ id: choice.id, checked: choice.checked }))).toEqual([
+			{ id: "choice:chat-follow-up:queue", checked: true },
+			{ id: "choice:chat-follow-up:steer", checked: false },
+		]);
 		expect(items.find((item) => item.id === "setting:color-theme")?.state).toBe("Nord");
 	});
 

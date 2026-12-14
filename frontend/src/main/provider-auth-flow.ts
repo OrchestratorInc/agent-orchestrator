@@ -6,6 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { app, shell } from "electron";
 import crypto from "node:crypto";
+import {
+	AGY_LOOPBACK_PATH,
+	AGY_OAUTH_CLIENT_ID,
+	AGY_OAUTH_SCOPES,
+	agyLoopbackRedirect,
+	buildAgyAuthorizeUrl,
+} from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
@@ -630,40 +637,12 @@ const githubAuthFlow: ProviderAuthFlow = {
 
 // agy (Google Antigravity CLI) signs in with Google through its own OAuth
 // client. agy has no login command (its sign-in lives in its TUI), so, as for
-// Claude, the desktop runs the same PKCE loopback flow itself and does not need
-// agy installed. Google's token exchange also needs the client's secret, which
-// only the control plane holds: the desktop sends it the code, and it answers
-// with the sign-in to save.
-export const AGY_OAUTH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const AGY_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-// The scopes agy itself asks for; Cloud Code refuses a token without them.
-export const AGY_OAUTH_SCOPES = [
-	"https://www.googleapis.com/auth/cloud-platform",
-	"https://www.googleapis.com/auth/userinfo.email",
-	"https://www.googleapis.com/auth/userinfo.profile",
-	"https://www.googleapis.com/auth/cclog",
-	"https://www.googleapis.com/auth/experimentsandconfigs",
-	"https://www.googleapis.com/auth/aicode",
-	"openid",
-] as const;
-
-// Build the Google authorize URL for agy's PKCE loopback login. offline access
-// with consent makes Google return the refresh token the control plane keeps
-// the login alive with.
-export function buildAgyAuthorizeUrl(redirectUri: string, codeChallenge: string, state: string): string {
-	const params = new URLSearchParams({
-		client_id: AGY_OAUTH_CLIENT_ID,
-		response_type: "code",
-		redirect_uri: redirectUri,
-		scope: AGY_OAUTH_SCOPES.join(" "),
-		code_challenge: codeChallenge,
-		code_challenge_method: "S256",
-		access_type: "offline",
-		prompt: "consent",
-		state,
-	});
-	return `${AGY_OAUTH_AUTHORIZE_URL}?${params.toString()}`;
-}
+// Claude, the desktop runs the PKCE loopback flow itself and does not need agy
+// installed. The flow's protocol is shared with the phone
+// (packages/shared/cloud/agy-sign-in.ts). Google's token exchange also needs
+// the client's secret, which only the control plane holds: the desktop sends
+// it the code, and it answers with the sign-in to save.
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
 
 const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
@@ -720,7 +699,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 
 			server = createServer((req, res) => {
 				const url = new URL(req.url ?? "/", "http://127.0.0.1");
-				if (url.pathname !== "/oauth-callback") {
+				if (url.pathname !== AGY_LOOPBACK_PATH) {
 					res.writeHead(404, { "Content-Type": "text/plain" });
 					res.end("Not found");
 					return;
@@ -782,7 +761,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 					reject(new AoError("AGY_SIGNIN_CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
 					return;
 				}
-				redirectUri = `http://127.0.0.1:${addr.port}/oauth-callback`;
+				redirectUri = agyLoopbackRedirect(addr.port);
 				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((err: unknown) => {
 					if (finished) return;
 					finished = true;

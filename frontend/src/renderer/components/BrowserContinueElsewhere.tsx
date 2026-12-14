@@ -146,7 +146,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 					role="status"
 					transition={prefersReducedMotion ? { duration: 0 } : { duration: MOTION_S.moderate, ease: EASE_OUT }}
 				>
-					<ShieldAlert aria-hidden="true" className="size-icon-base shrink-0 text-status-needs-you" />
+					<ShieldAlert aria-hidden="true" className="size-icon-md shrink-0 text-status-needs-you" />
 					<span className="min-w-0 flex-1 truncate" title={message}>
 						{state.status === "opened"
 							? state.name
@@ -177,7 +177,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 						type="button"
 						variant="quiet"
 					>
-						<X aria-hidden="true" className="size-icon-base" />
+						<X aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</motion.div>
 			) : null}

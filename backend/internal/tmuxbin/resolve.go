@@ -3,12 +3,13 @@
 package tmuxbin
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 var errTmuxNotFound = errors.New("tmux executable not found")

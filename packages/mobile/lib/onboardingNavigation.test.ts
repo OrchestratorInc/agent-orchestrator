@@ -1,23 +1,32 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { StackRouter } from "expo-router/build/react-navigation/routers/StackRouter.js";
 import { completeOnboarding } from "./onboardingNavigation";
 
 describe("completeOnboarding", () => {
+	// The installed router, not a stand-in: React Navigation 8 ignores a reset
+	// it does not like, and an action that is only sent says nothing of that.
 	it.each([
 		["first pairing", ["onboarding", "pair"]],
-		["skipping onboarding", ["onboarding"]],
+		["signing in", ["onboarding"]],
 	])("makes Workers the only root route after %s", (_flow, initialRoutes) => {
-		let routes = initialRoutes;
-		let actionType = "";
+		const options = { routeNames: ["(tabs)", "onboarding", "pair", "connect"], routeParamList: {}, routeGetIdList: {} };
+		const router = StackRouter({});
+		const before = {
+			key: "root", type: "stack" as const, stale: false as const, index: initialRoutes.length - 1, routeKeySeq: 2,
+			routeNames: options.routeNames, preloadedRoutes: [], routes: initialRoutes.map((name) => ({ name, key: `${name}:1` })),
+		};
+		let after: { index: number; routes: { name: string; key?: string }[] } | null = null;
 		completeOnboarding({
+			getState: () => before,
 			dispatch: (action) => {
-				actionType = action.type;
-				routes = action.payload.routes.map((route) => route.name);
+				const result = router.getStateForAction(before, action as never, options) as unknown as { state?: typeof after } | null;
+				after = result?.state ?? null;
 			},
 		});
-		expect(actionType).toBe("RESET");
-		expect(routes).toEqual(["(tabs)"]);
+		expect(after).toMatchObject({ index: 0, routes: [{ name: "(tabs)", key: expect.any(String) }] });
+		expect(after!.routes).toHaveLength(1);
 	});
 
 	// Onboarding has no skip: pairing or signing in are the ways on, and each completes it.

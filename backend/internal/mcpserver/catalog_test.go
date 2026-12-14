@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,7 @@ func checkStructuredContent(t *testing.T, tool, text string, isError bool, struc
 
 func TestCatalogToolsListTheShapeOfTheirResult(t *testing.T) {
 	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	outputs := map[string]map[string]any{}
 	for _, tool := range replies[0].Result.Tools {
@@ -266,6 +268,7 @@ func TestAReadActionOverTheCapThroughCallIsAnError(t *testing.T) {
 
 func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	listed := map[string]bool{}
 	for _, tool := range replies[0].Result.Tools {
@@ -295,7 +298,8 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions": fixed(200, `{"total":2,"sessions":[{"id":"ao-2","status":"working","activity":{"state":"active"},"artifactFiles":["big"],"provisionSteps":[1,2]},`+
-			`{"id":"ao-3","status":"idle","activity":{"state":"idle"},"lastTurnError":"Insufficient balance"}]}`),
+			`{"id":"ao-3","status":"idle","activity":{"state":"idle"},"lastTurnError":"Insufficient balance"},`+
+			`{"id":"ao-4","status":"terminated","isTerminated":true,"lastTurnError":"old limit","provisionError":"old failure"}]}`),
 	})
 	text, isError := callTool(t, "session_list", map[string]any{"projectId": "proj", "active": true})
 	if isError {
@@ -305,7 +309,8 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 		t.Errorf("query = %q", got)
 	}
 	if strings.Contains(text, "artifactFiles") || !strings.Contains(text, `"activity":"active"`) || !strings.Contains(text, `"id":"ao-2"`) ||
-		!strings.Contains(text, `"lastTurnError":"Insufficient balance"`) {
+		!strings.Contains(text, `"lastTurnError":"Insufficient balance"`) || !strings.Contains(text, `"id":"ao-4"`) ||
+		strings.Contains(text, "old limit") || strings.Contains(text, "old failure") {
 		t.Errorf("answer = %s", text)
 	}
 	if len(daemon.seen()) != 1 {
@@ -348,6 +353,84 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
+	const auto, plan = `{"settings":{"approvalMode":"auto"}}`, `{"settings":{"approvalMode":"auto","planMode":true}}`
+	for _, tc := range []struct {
+		name, conversation, tool string
+		args                     map[string]any
+		want                     string
+	}{
+		{"start", auto, "subagent_start", map[string]any{"task": "review it", "agent": "codex", "title": "Review"}, "POST /api/v1/sessions"},
+		{"start while planning", plan, "subagent_start", map[string]any{"task": "review it"}, ""},
+		{"start a session", auto, "session_spawn", map[string]any{"prompt": "fix it", "projectId": "proj"}, "POST /api/v1/sessions"},
+		{"start a session while planning", plan, "session_spawn", map[string]any{"prompt": "fix it", "projectId": "proj"}, ""},
+		{"message its subagent", auto, "session_send", map[string]any{"sessionId": "ao-9", "message": "also check x"}, "POST /api/v1/sessions/ao-9/send"},
+		{"message its subagent while planning", plan, "session_send", map[string]any{"sessionId": "ao-9", "message": "also check x"}, ""},
+		{"stop its subagent", auto, "session_interrupt", map[string]any{"sessionId": "ao-9"}, "POST /api/v1/sessions/ao-9/stop-turn"},
+		{"message another's subagent", auto, "session_send", map[string]any{"sessionId": "ao-8", "message": "x"}, ""},
+		{"message a worker it started", auto, "session_send", map[string]any{"sessionId": "ao-7", "message": "x"}, ""},
+		{"answer its subagent's question", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "action": "decline"}, "POST /api/v1/sessions/ao-9/conversation/inputs/r/resolve"},
+		{"approve for its subagent", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "decisionId": "allow"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation":                      fixed(200, tc.conversation),
+				"GET /api/v1/sessions/ao-9":                                   fixed(200, `{"session":{"id":"ao-9","kind":"subagent","parentSessionId":"ao-1"}}`),
+				"GET /api/v1/sessions/ao-8":                                   fixed(200, `{"session":{"id":"ao-8","kind":"subagent","parentSessionId":"ao-2"}}`),
+				"GET /api/v1/sessions/ao-7":                                   fixed(200, `{"session":{"id":"ao-7","kind":"worker","parentSessionId":"ao-1"}}`),
+				"POST /api/v1/sessions":                                       fixed(201, `{"session":{"id":"ao-9","harness":"codex","displayName":"Review"}}`),
+				"POST /api/v1/sessions/ao-9/send":                             fixed(200, `{"ok":true}`),
+				"POST /api/v1/sessions/ao-9/stop-turn":                        fixed(200, `{"ok":true}`),
+				"POST /api/v1/sessions/ao-9/conversation/inputs/r/resolve":    fixed(200, `{"ok":true}`),
+				"POST /api/v1/sessions/ao-9/conversation/approvals/r/resolve": fixed(200, `{"ok":true}`),
+			})
+			text, isError := callTool(t, tc.tool, tc.args)
+			got := ""
+			for _, call := range daemon.seen() {
+				if call.method == "POST" {
+					got = call.method + " " + call.path
+				}
+			}
+			if got != tc.want || isError != (tc.want == "") {
+				t.Fatalf("called %q, want %q; isError = %v, text = %s", got, tc.want, isError, text)
+			}
+			if tc.tool == "subagent_start" && tc.want != "" {
+				body := daemon.last(t, "POST", "/api/v1/sessions").body
+				for _, field := range []string{`"kind":"subagent"`, `"parentSessionId":"ao-1"`, `"prompt":"review it"`, `"harness":"codex"`} {
+					if !strings.Contains(body, field) {
+						t.Errorf("body = %s, want %s", body, field)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAnOutsideAgentStartsASubagentForTheSessionItNames(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","projectId":"proj"}}`),
+		"POST /api/v1/sessions":     fixed(201, `{"session":{"id":"ao-9","harness":"codex","displayName":"Review"}}`),
+	})
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv("AO_TOKEN", testAgentToken)
+	if text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it"}); !isError || !strings.Contains(text, "sessionId is required") {
+		t.Fatalf("with no session: %s", text)
+	}
+	text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it", "sessionId": "ao-2"})
+	var body map[string]any
+	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"kind": "subagent", "parentSessionId": "ao-2", "senderSessionId": "", "projectId": "proj", "prompt": "review it"}
+	if isError || !reflect.DeepEqual(body, want) || !strings.Contains(text, "session_wait") {
+		t.Fatalf("posted %v, want %v; text = %s", body, want, text)
+	}
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	if text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it", "sessionId": "ao-2"}); !isError {
+		t.Fatalf("a session started one for another session: %s", text)
 	}
 }
 
@@ -535,10 +618,15 @@ func TestCapabilitiesLeavesOutAccountDetails(t *testing.T) {
 }
 
 func TestLongTurnsAreCutOnACharacterBoundary(t *testing.T) {
-	long := strings.Repeat("é", maxTurnTextChars)
+	long := strings.Repeat("é", maxToolResultChars)
+	whole := strings.Repeat("é", 2*maxTurnTextChars)
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"agentResponse":"`+long+`"}]}`),
+		"GET /api/v1/sessions/ao-3/history": fixed(200, `{"total":1,"turns":[{"agentResponse":"`+whole+`"}]}`),
 	})
+	if text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-3"}); isError || !strings.Contains(text, whole) {
+		t.Fatalf("isError = %v, a single turn was cut", isError)
+	}
 	text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2"})
 	if isError || !strings.Contains(text, "[cut: ") || strings.Contains(text, "\ufffd") || strings.ContainsRune(text, '\uFFFD') {
 		t.Fatalf("isError = %v, text tail = %q", isError, text[len(text)-80:])
@@ -642,6 +730,72 @@ func TestReviewTriggerSendsWhatTheCLISends(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("trigger body lacks %s: %s", want, body)
 		}
+	}
+}
+
+func TestSessionRestoreResumesAnAgentThatExitedLikeTheCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, want string
+	}{
+		{"agent exited", `{"isTerminated":false,"provisionState":"ready","activity":{"state":"exited"}}`, "/resume-agent"},
+		{"start failed", `{"isTerminated":false,"provisionState":"failed","activity":{"state":"idle"}}`, "/resume-agent"},
+		{"terminated", `{"isTerminated":true,"provisionState":"ready","activity":{"state":"exited"}}`, "/restore"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation":  fixed(200, bypassConversation),
+				"GET /api/v1/sessions/ao-2":               fixed(200, `{"session":`+tc.session+`}`),
+				"POST /api/v1/sessions/ao-2/resume-agent": fixed(200, `{"ok":true,"sessionId":"ao-2","resumeMode":"native","session":{"id":"ao-2","status":"working"}}`),
+				"POST /api/v1/sessions/ao-2/restore":      fixed(200, `{"ok":true,"sessionId":"ao-2","restoreMode":"native","session":{"id":"ao-2","status":"working"}}`),
+			})
+			text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"})
+			if isError {
+				t.Fatalf("session_restore: %s", text)
+			}
+			var posts []string
+			for _, call := range daemon.seen() {
+				if call.method == http.MethodPost {
+					posts = append(posts, call.path)
+				}
+			}
+			if len(posts) != 1 || posts[0] != "/api/v1/sessions/ao-2"+tc.want {
+				t.Fatalf("posts = %v, want only %s", posts, tc.want)
+			}
+			if !strings.Contains(text, `"restoreMode":"native"`) || !strings.Contains(text, `"status":"working"`) {
+				t.Fatalf("result = %s", text)
+			}
+		})
+	}
+}
+
+func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, settled, want string
+		wantError           bool
+	}{
+		{"start succeeds", `{"id":"ao-2","isTerminated":false,"provisionState":"ready","status":"idle","activity":{"state":"idle"}}`, `"provisionState":"ready"`, false},
+		{"start fails again", `{"id":"ao-2","isTerminated":false,"provisionState":"failed","provisionError":"worktree setup failed"}`, "session ao-2 failed to start: worktree setup failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+				"GET /api/v1/sessions/ao-2": func() (int, string) {
+					if reads.Add(1) == 1 {
+						return 200, `{"session":{"isTerminated":false,"provisionState":"failed","activity":{"state":"idle"}}}`
+					}
+					return 200, `{"session":` + tc.settled + `}`
+				},
+				"POST /api/v1/sessions/ao-2/resume-agent": fixed(200, `{"ok":true,"sessionId":"ao-2","resumeMode":"fresh","session":{"id":"ao-2","provisionState":"provisioning"}}`),
+			})
+			text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"})
+			if isError != tc.wantError || !strings.Contains(text, tc.want) {
+				t.Fatalf("isError = %v, result = %s", isError, text)
+			}
+			if reads.Load() < 2 {
+				t.Fatalf("session reads = %d, want a re-read after the retried start: %+v", reads.Load(), daemon.seen())
+			}
+		})
 	}
 }
 
@@ -1210,5 +1364,155 @@ func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
 	})
 	if text, isError := callTool(t, "project_instructions_get", map[string]any{"projectId": "proj-1"}); !isError || !strings.Contains(text, "degraded") || !strings.Contains(text, "path missing") {
 		t.Fatalf("degraded get: isError=%v text=%s", isError, text)
+	}
+}
+
+// The agent asks to move only its own session, and hears that the user decides.
+func TestSessionMoveAsksForTheCallersOwnSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/move-request": fixed(200, `{"request":{"host":"MacBook B","at":"2026-12-08T00:00:00Z"}}`),
+	})
+	text, isError := callTool(t, "session_move", map[string]any{"host": "MacBook B", "reason": "Leaving for the day", "sessionId": "ao-7"})
+	if isError || !strings.Contains(text, `"proposed"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/move-request").body; !strings.Contains(body, `"host":"MacBook B"`) || strings.Contains(body, "ao-7") {
+		t.Errorf("request body = %s", body)
+	}
+}
+
+func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		session, token string
+		shell          bool
+		hidden, listed []string
+	}{
+		"agent token": {token: "aoa_test",
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose"},
+			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
+		"terminal tab of a chat": {session: "aa-47", shell: true,
+			hidden: []string{"session_rename", "session_move", "pr_claim", "report", "connector_propose"},
+			listed: []string{"html_preview", "html_render", "media_post", "connector_list", "session_list"}},
+		"no session and no token": {
+			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "report", "connector_propose"},
+			listed: []string{"connector_list", "session_list"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", tc.session)
+			t.Setenv("AO_TOKEN", tc.token)
+			if tc.shell {
+				t.Setenv("AO_SHELL_TERMINAL", "1")
+			}
+			listed := map[string]bool{}
+			for _, tool := range runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools {
+				listed[tool.Name] = true
+			}
+			for _, name := range tc.hidden {
+				if listed[name] {
+					t.Errorf("%s is listed", name)
+				}
+			}
+			for _, name := range tc.listed {
+				if !listed[name] {
+					t.Errorf("%s is not listed", name)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionSearchKeepsWhatAnAgentNeeds(t *testing.T) {
+	coverage := `{"state":"ready","indexedSources":3,"unsupportedSources":0,"unavailableSources":0}`
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/search/sessions": func() (int, string) {
+			return 200, `{"query":"calc","total":1,"limit":20,"sort":"relevance","group":"session","coverage":` + coverage + `,"results":[{"sessionId":"ao-7","sessionName":"Add divide","projectId":"proj",` +
+				`"harness":"codex","sessionState":"terminated","snippet":"…divide…","createdAt":"2026-12-05T23:11:51Z","messageId":"m1","seq":13,` +
+				`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true},` +
+				`{"sessionId":"ao-8","sessionName":"Fix calc","projectId":"proj","harness":"claude-code","sessionState":"idle","snippet":"…calc…",` +
+				`"createdAt":"2026-12-06T08:00:00Z","messageId":"r5","reviewId":"rv-1","seq":2},` +
+				`{"sessionId":"ao-8","sessionName":"Fix calc","sessionState":"idle","snippet":"sign in","createdAt":"2026-12-06T08:01:00Z","reviewId":"rv-1"}]}`
+		},
+	})
+	text, isError := callTool(t, "session_search", map[string]any{"query": "calc"})
+	want := `{"results":[{"createdAt":"2026-12-05T23:11:51Z","harness":"codex","projectId":"proj","sessionId":"ao-7","sessionName":"Add divide",` +
+		`"sessionState":"terminated","snippet":"…divide…"},{"createdAt":"2026-12-06T08:00:00Z","harness":"claude-code","messageId":"r5","projectId":"proj",` +
+		`"reviewId":"rv-1","sessionId":"ao-8","sessionName":"Fix calc","sessionState":"idle","snippet":"…calc…"},` +
+		`{"createdAt":"2026-12-06T08:01:00Z","reviewId":"rv-1","sessionId":"ao-8","sessionName":"Fix calc","sessionState":"idle","snippet":"sign in"}],"total":1}`
+	if isError || text != want {
+		t.Fatalf("answer = %s, want %s", text, want)
+	}
+	coverage = `{"state":"ready","indexedSources":3,"unsupportedSources":2,"unavailableSources":0,"unindexedHarnesses":["agy"]}`
+	if text, _ := callTool(t, "session_search", map[string]any{"query": "calc"}); !strings.Contains(text, `"unindexedHarnesses":["agy"]`) {
+		t.Fatalf("answer with skipped sources = %s, want the coverage", text)
+	}
+}
+
+func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
+		"POST /api/v1/sessions/ao-2/reviews/trigger": fixed(201, `{"created":true,"reviews":[],"runs":[]}`),
+	})
+	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9"}); isError {
+		t.Fatalf("review_trigger failed: %s", text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestSessionWaitUntilDoneWaitsForTheTask(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	reads := 0
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2/task": func() (int, string) {
+			if reads++; reads < 3 {
+				return 200, `{"status":"running","taskId":"ao-2:t1","sessionIds":["ao-2","ao-3"],"reason":"a report from worker ao-3 has not reached the orchestrator yet","fix":""}`
+			}
+			return 200, `{"status":"done","taskId":"ao-2:t1","sessionIds":["ao-2","ao-3"],"reason":"the orchestrator and its 1 worker(s) finished","fix":"","reply":"PR #7 is open"}`
+		},
+	})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "until": "done"})
+	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"taskStatus":"done"`) || !strings.Contains(text, `"reply":"PR #7 is open"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	if reads != 3 {
+		t.Errorf("reads = %d, want 3", reads)
+	}
+}
+
+func TestSessionWaitUntilDoneFitsEscapedReplies(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	done := fixed(200, `{"status":"done","taskId":"x","sessionIds":["x"],"reason":"finished","fix":"","reply":"`+strings.Repeat(`\u0001`, 6000)+`"}`)
+	startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions/ao-2/task": done, "GET /api/v1/sessions/ao-3/task": done})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2", "ao-3"}, "until": "done"})
+	var out struct {
+		Sessions []struct{ TaskStatus, Reply string } `json:"sessions"`
+	}
+	if isError || json.Unmarshal([]byte(text), &out) != nil || len(out.Sessions) != 2 || out.Sessions[1].TaskStatus != "done" || !strings.Contains(out.Sessions[1].Reply, "[cut:") {
+		t.Fatalf("isError = %v, %d bytes: %.200s", isError, len(text), text)
+	}
+}
+
+func TestSessionWaitUntilDoneTimesOutWhileRunning(t *testing.T) {
+	fastWait(t, 10*time.Millisecond)
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2/task": fixed(200, `{"status":"running","taskId":"ao-2:t1","sessionIds":["ao-2"],"reason":"the agent is working on it","fix":""}`),
+	})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "until": "done", "timeoutSec": 1})
+	if isError || !strings.Contains(text, `"timedOut":true`) || !strings.Contains(text, `"taskStatus":"running"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+}
+
+func TestSessionWaitUntilDoneRefusals(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2/task": fixed(409, `{"code":"SESSION_MODE_MISMATCH","message":"session ao-2 is a terminal session; task status needs a Chat session"}`),
+		"GET /api/v1/sessions/ao-3/task": fixed(404, `{"code":"ROUTE_NOT_FOUND","message":"GET /api/v1/sessions/ao-3/task has no handler"}`),
+	})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2", "ao-3"}, "until": "done"})
+	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, "terminal session") || !strings.Contains(text, "too old for until") {
+		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
 }

@@ -1,4 +1,5 @@
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { isAppLink } from "./app-links";
 import { decodePath } from "./workspace-file-path";
 
 export type SessionLinkTarget = { projectId: string; sessionId: string };
@@ -10,8 +11,10 @@ export type SessionLinkWorkspace = {
 };
 
 const SESSION_LINK_PREFIX = "ao://sessions/";
+const WEB_SESSION_LINK_PREFIX = "https://orchestrator.inc/open/session/";
 const ARTIFACT_SEGMENT = "artifacts";
-const RAW_SESSION_LINK = /ao:\/\/sessions\/\S+/g;
+// Session and artifact links, and in-app place links (app-links.ts).
+const RAW_SESSION_LINK = /ao:\/\/(?:sessions|settings|artifacts|automations|projects)\b\S*/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const TRAILING_DELIMITERS = [
 	["(", ")"],
@@ -52,6 +55,22 @@ export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined
 /** The canonical session route, `ao://sessions/{project}/{session}`, with each id percent-encoded. */
 export function sessionLink(projectId: string, sessionId: string): string {
 	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`;
+}
+
+export function cloudSessionWebLink(projectId: string, sessionId: string, orgId: string): string {
+	return `${WEB_SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
+}
+
+export function isWebSessionLink(value: string): boolean {
+	return value.startsWith(WEB_SESSION_LINK_PREFIX);
+}
+
+export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: string; sessions: Array<{ id: string; url?: string }> }>): string | undefined {
+	for (const workspace of workspaces) {
+		const session = workspace.sessions.find((entry) => entry.url === value);
+		if (session) return sessionLink(workspace.id, session.id);
+	}
+	return undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */
@@ -150,9 +169,9 @@ export function sessionArtifactPath(path: string, sessionId: string): string | u
 	return artifact.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..") ? artifact : undefined;
 }
 
-/** True for either in-app route: a session or one of its artifacts. */
+/** True for any in-app route: a session, one of its artifacts, or a place in the app (app-links.ts). */
 export function isAoLink(value: string): boolean {
-	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined;
+	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined || isAppLink(value);
 }
 
 function linkSegments(value: string): string[] | undefined {

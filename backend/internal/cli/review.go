@@ -290,7 +290,7 @@ func newReviewListCommand(ctx *commandContext) *cobra.Command {
 			return writeReviewList(cmd, session, res)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output reviews as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -316,7 +316,7 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.bodyJSON, "body-json", "", "Review body as one JSON string (a path, or - to read from stdin), so a shell-restricted reviewer can escape any character")
 	cmd.Flags().StringVar(&opts.reviewID, "review-id", "", "Id of the GitHub PR review just posted (the .id from the gh api POST that created the review)")
 	cmd.Flags().StringVar(&opts.reviews, "reviews", "", "JSON review results array or object: a path, or - to read from stdin")
-	return cmd
+	return markJSON(cmd)
 }
 
 func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts reviewSubmitOptions) error {
@@ -384,8 +384,7 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if strings.TrimSpace(res.Review.ID) == "" || strings.TrimSpace(res.Review.Verdict) == "" {
 		return fmt.Errorf("daemon returned empty review result for %s", session)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "recorded %s review for %s\n", res.Review.Verdict, session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session))
 }
 
 func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, opts reviewSubmitOptions) error {
@@ -418,8 +417,7 @@ func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, o
 	if count == 0 {
 		count = len(reviews)
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "recorded %d review(s) for %s\n", count, session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %d review(s) for %s", count, session))
 }
 
 // postReviewJSON retries only transport-level daemon unavailability. The
@@ -471,7 +469,7 @@ func newReviewCancelCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Worker session id (or pass it as the positional argument)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newReviewTriggerCommand(ctx *commandContext) *cobra.Command {
@@ -520,7 +518,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -620,8 +618,7 @@ func (c *commandContext) stopReview(cmd *cobra.Command, args []string, opts revi
 	if err := c.postJSON(cmd.Context(), path, struct{}{}, nil); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "cancelled review for %s\n", session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), map[string]any{"sessionId": session, "cancelled": true}, "cancelled review for "+session)
 }
 
 func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse) error {

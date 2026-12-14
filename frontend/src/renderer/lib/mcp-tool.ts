@@ -125,6 +125,7 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
+	if (tool === "media_post") return mediaPostView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
 
 	const copy = computerUseCopy(tool, args);
@@ -275,6 +276,23 @@ function pageCheckView(state: AOToolState, texts: string[], error: string | unde
 function pageShowView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
 	const copy = { running: "Showing the page", done: "Showed the page", failed: "Couldn't show the page" };
 	if (state === "completed" && texts.length > 0 && !texts.some((text) => /\(render [^)\s]+\)/.test(text))) {
+		return { label: copy.failed, state: "failed", error };
+	}
+	return {
+		label: labelFor(copy, state),
+		state,
+		hidden: state === "completed",
+		error: state === "failed" ? error : undefined,
+	};
+}
+
+/**
+ * media_post. A posted photo or video needs no tool row once shown: AO records
+ * the inline media row right after, and the tool's answer is a note to the agent.
+ */
+function mediaPostView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
+	const copy = { running: "Posting media", done: "Posted media", failed: "Couldn't post media" };
+	if (state === "completed" && texts.length > 0 && !texts.some((text) => /\(media [^)\s]+\)/.test(text))) {
 		return { label: copy.failed, state: "failed", error };
 	}
 	return {
@@ -612,4 +630,161 @@ export function summarizeCanvasRun(activities: ConversationActivity[]): string |
 	const said = verbs.map((verb, index) => (index === 0 ? verb : verb.toLowerCase()));
 	const phrase = said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
 	return `${phrase} ${subject}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* External MCP tool display formatting                                        */
+/* -------------------------------------------------------------------------- */
+
+export type McpIconKind = "pr" | "issue" | "database" | "search" | "delete" | "edit" | "web" | "read" | "git" | "tool";
+
+export interface McpToolDisplay {
+	label: string;
+	serverLabel?: string;
+	target?: string;
+	targetTitle?: string;
+	iconKind: McpIconKind;
+}
+
+const MCP_ACRONYMS = new Set(["pr", "prs", "mr", "mrs", "url", "urls", "id", "ids", "sql", "api", "ci", "ui", "html", "json", "mcp", "http", "https", "ssh", "db", "ai"]);
+
+const MCP_SERVER_BRANDS = new Map<string, string>([
+	["github", "GitHub"],
+	["gitlab", "GitLab"],
+	["linear", "Linear"],
+	["slack", "Slack"],
+	["notion", "Notion"],
+	["figma", "Figma"],
+	["jira", "Jira"],
+	["confluence", "Confluence"],
+	["postgres", "Postgres"],
+	["postgresql", "Postgres"],
+	["sqlite", "SQLite"],
+	["mysql", "MySQL"],
+	["supabase", "Supabase"],
+	["sentry", "Sentry"],
+	["vercel", "Vercel"],
+	["stripe", "Stripe"],
+	["playwright", "Playwright"],
+	["context7", "Context7"],
+	["datadog", "Datadog"],
+	["cloudflare", "Cloudflare"],
+	["aws", "AWS"],
+	["gcp", "GCP"],
+]);
+
+/** Humanize a raw MCP tool identifier (`create_issue`, `getPullRequest` → `Create issue`, `Get pull request`). */
+export function humanizeMcpTool(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed) return "Use tool";
+	// Already prose with spaces: keep as written.
+	if (/\s/.test(trimmed)) return trimmed;
+	const words = trimmed
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+		.replace(/[_-]+/g, " ")
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+	if (words.length === 0) return trimmed;
+	return words
+		.map((word, index) => {
+			const lower = word.toLowerCase();
+			if (MCP_ACRONYMS.has(lower)) return lower.toUpperCase();
+			if (index === 0) return lower[0]!.toUpperCase() + lower.slice(1);
+			return lower;
+		})
+		.join(" ");
+}
+
+/** Humanize an MCP server identifier (`claude_ai_Claude_Docs` → `Claude Docs`, `linear` → `Linear`). */
+export function humanizeMcpServer(raw: string): string {
+	const stripped = raw
+		.trim()
+		.replace(/^(?:claude_ai_|mcp[_-])+/i, "")
+		.replace(/(?:[_-]mcp|[_-]server)+$/i, "")
+		.trim();
+	const source = stripped || raw.trim();
+	const brand = MCP_SERVER_BRANDS.get(source.toLowerCase());
+	if (brand) return brand;
+	const words = source.replace(/[_-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return raw.trim();
+	return words
+		.map((word) => {
+			const known = MCP_SERVER_BRANDS.get(word.toLowerCase());
+			if (known) return known;
+			if (MCP_ACRONYMS.has(word.toLowerCase())) return word.toUpperCase();
+			return word[0]!.toUpperCase() + word.slice(1);
+		})
+		.join(" ");
+}
+
+function mcpIconKind(tool: string, server?: string): McpIconKind {
+	const name = tool
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase();
+	const srv = (server ?? "").toLowerCase();
+	if (/(?:^|[_-])(?:pr|pull.?request|merge.?request)(?:$|[_-])/.test(name)) return "pr";
+	if (/(?:^|[_-])(?:issue|issues|ticket|tickets|bug)(?:$|[_-])/.test(name)) return "issue";
+	if (/(?:^|[_-])(?:sql|database|db|table|tables|schema|postgres|sqlite|mysql)(?:$|[_-])/.test(name) || /(?:postgres|sqlite|mysql|supabase)/.test(srv)) return "database";
+	if (/(?:^|[_-])(?:search|find|grep|query|lookup)(?:$|[_-])/.test(name)) return "search";
+	if (/(?:^|[_-])(?:delete|remove|drop|destroy|archive|close)(?:$|[_-])/.test(name)) return "delete";
+	if (/(?:^|[_-])(?:create|add|new|write|edit|update|post|send|comment|reply|set|patch)(?:$|[_-])/.test(name)) return "edit";
+	if (/(?:^|[_-])(?:fetch|browse|navigate|open.?url|scrape|web)(?:$|[_-])/.test(name)) return "web";
+	if (/(?:^|[_-])(?:get|read|list|view|show|describe|guide|doc|docs|info|status)(?:$|[_-])/.test(name)) return "read";
+	if (/(?:^|[_-])(?:branch|commit|repo|repository|diff|git)(?:$|[_-])/.test(name)) return "git";
+	return "tool";
+}
+
+const MCP_REF_KEYS = ["pull_number", "pullNumber", "pr_number", "prNumber", "issue_number", "issueNumber"] as const;
+const MCP_URL_KEYS = ["url", "href"] as const;
+const MCP_PATH_KEYS = ["file_path", "path", "file"] as const;
+const MCP_TEXT_KEYS = ["title", "query", "q", "pattern", "search", "repo", "repository", "channel", "subject", "name", "topic", "table", "identifier"] as const;
+
+function extractMcpTarget(args: Record<string, unknown>): { target?: string; targetTitle?: string } {
+	for (const key of MCP_REF_KEYS) {
+		const value = args[key];
+		if (typeof value === "number" && Number.isFinite(value)) return { target: `#${value}` };
+		if (typeof value === "string" && /^\d+$/.test(value.trim())) return { target: `#${value.trim()}` };
+	}
+	for (const key of MCP_URL_KEYS) {
+		const value = text(args[key]);
+		if (value && /^https?:\/\//i.test(value)) {
+			try {
+				return { target: new URL(value).host, targetTitle: value };
+			} catch {
+				// fall through
+			}
+		}
+	}
+	for (const key of MCP_PATH_KEYS) {
+		const value = text(args[key]);
+		if (value && !value.includes("\n")) {
+			const base = value.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || value;
+			return base === value ? { target: base } : { target: base, targetTitle: value };
+		}
+	}
+	for (const key of MCP_TEXT_KEYS) {
+		const value = text(args[key]);
+		if (value && !value.includes("\n") && value.length <= 80) {
+			return { target: value };
+		}
+	}
+	return {};
+}
+
+export function formatMcpToolDisplay(activity: ConversationActivity): McpToolDisplay {
+	const name = mcpToolName(activity);
+	const label = humanizeMcpTool(name.tool);
+	const serverLabel = name.server ? humanizeMcpServer(name.server) : undefined;
+	const args = asRecord(mcpToolArguments(activity));
+	const { target, targetTitle } = extractMcpTarget(args);
+	return {
+		label,
+		serverLabel,
+		target,
+		targetTitle,
+		iconKind: mcpIconKind(name.tool, name.server),
+	};
 }

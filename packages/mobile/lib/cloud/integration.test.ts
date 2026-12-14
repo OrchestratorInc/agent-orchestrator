@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { boardZoneOf, isArchived } from "../agentsView";
+import { CLOUD_AGENTS } from "./agents";
 import { rankAgents } from "../agentPicker";
 import { hostedProjectSections } from "../hostedRows";
 import { workerContextActions } from "../worker-action-model";
@@ -684,7 +685,8 @@ describe("spawn sheet sources", () => {
 
 	it("offers only the agents this account has connected", () => {
 		const catalog = cloudAgentCatalog([connection("codex"), connection("claude-code")]);
-		expect(catalog.supported.map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode"]);
+		// Every agent Cloud runs (the desktop's list), connected or not.
+		expect(catalog.supported.map((agent) => agent.id)).toEqual([...CLOUD_AGENTS]);
 		expect(catalog.authorized.map((agent) => agent.id)).toEqual(["claude-code", "codex"]);
 		// The picker lists selectable agents only: an unconnected one is not offered.
 		expect(rankAgents(catalog).filter((agent) => agent.selectable).map((agent) => agent.id)).toEqual(["claude-code", "codex"]);

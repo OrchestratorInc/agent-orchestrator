@@ -498,9 +498,6 @@ func slicesContain(values []string, want string) bool {
 	return false
 }
 
-// permissionEffect returns the last matching rule's effect. OpenCode can match
-// with or without case folding, so the policy must give the same effect both
-// ways; a difference is reported as "case-dependent" and fails every check.
 // jsonEscapeShellChars writes each character the printf denies as its JSON
 // unicode escape, as the OpenCode 2 review prompt instructs.
 func jsonEscapeShellChars(s string) string {
@@ -515,6 +512,9 @@ func jsonEscapeShellChars(s string) string {
 	return b.String()
 }
 
+// permissionEffect returns the last matching rule's effect. OpenCode can match
+// with or without case folding, so the policy must give the same effect both
+// ways; a difference is reported as "case-dependent" and fails every check.
 func permissionEffect(rules []permissionRule, action, resource string) string {
 	folded := lastEffect(rules, action, resource, true)
 	if exact := lastEffect(rules, action, resource, false); exact != folded {
@@ -556,7 +556,7 @@ func globMatches(pattern, value string, foldCase bool) bool {
 func dropDataHome(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	for _, arg := range argv {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") && arg != "OPENCODE_DB=opencode.db" {
 			out = append(out, arg)
 		}
 	}
