@@ -931,6 +931,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
+								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
 								approvalPending={deciding}
 								inputPending={false}
