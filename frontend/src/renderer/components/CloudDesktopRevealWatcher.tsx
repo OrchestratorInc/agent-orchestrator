@@ -8,17 +8,20 @@ const UNAVAILABLE_POLL_MS = 30_000;
 export type CloudDesktopStatsProbe = {
 	running: boolean;
 	available: boolean;
+	known: boolean;
 };
 
 async function fetchCloudDesktopStats(baseUrl: string, orgId: string, sessionId: string): Promise<CloudDesktopStatsProbe> {
 	const endpoint = await aoBridge.cloudCp.desktopEndpoint(baseUrl, orgId, sessionId);
-	if (!endpoint) return { running: false, available: false };
+	if (!endpoint) return { running: false, available: false, known: false };
 	const res = await fetch(`${endpoint.httpUrl}/stats`).catch(() => null);
-	if (!res || !res.ok) return { running: false, available: false };
+	if (!res || !res.ok) return { running: false, available: false, known: false };
 	const body = (await res.json().catch(() => null)) as { running?: unknown; available?: unknown } | null;
+	if (!body) return { running: false, available: false, known: false };
 	return {
-		running: body?.running === true,
-		available: body?.available !== false,
+		running: body.running === true,
+		available: body.available !== false,
+		known: true,
 	};
 }
 
@@ -71,6 +74,7 @@ export function CloudDesktopRevealWatcher({
 		enabled && !terminated,
 	);
 	const running = probe.data?.running === true;
+	const known = probe.data?.known === true;
 	const baselineRef = useRef<{ sessionId: string; initialized: boolean; running: boolean }>({
 		sessionId: "",
 		initialized: false,
@@ -89,7 +93,7 @@ export function CloudDesktopRevealWatcher({
 	const pending = probe.isPending;
 
 	useEffect(() => {
-		if (!enabled || terminated || pending || updatedAt < enteredRef.current.at) return;
+		if (!enabled || terminated || pending || !known || updatedAt < enteredRef.current.at) return;
 		const prev = baselineRef.current;
 		if (!prev.initialized || prev.sessionId !== uiSessionId) {
 			baselineRef.current = { sessionId: uiSessionId, initialized: true, running };
@@ -100,7 +104,7 @@ export function CloudDesktopRevealWatcher({
 		if (transitionedToRunning) {
 			onRevealRef.current();
 		}
-	}, [enabled, pending, running, terminated, uiSessionId, updatedAt]);
+	}, [enabled, known, pending, running, terminated, uiSessionId, updatedAt]);
 
 	return null;
 }

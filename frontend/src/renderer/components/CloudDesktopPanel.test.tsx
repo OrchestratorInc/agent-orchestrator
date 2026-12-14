@@ -186,6 +186,38 @@ describe("CloudDesktopPanel", () => {
 		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
 	});
 
+	it("does not re-reveal Desktop after a transient failed stats probe", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) })
+			.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+
+		render(
+			<QueryClientProvider client={client}>
+				<CloudDesktopRevealWatcher
+					baseUrl="https://cloud.example.test"
+					enabled
+					onReveal={onReveal}
+					orgId="org-1"
+					sessionId="ses-transient"
+					terminated={false}
+					uiSessionId="ses-transient"
+				/>
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+		expect(onReveal).not.toHaveBeenCalled();
+	});
+
 	it("serializes dirty-rect frame draws in arrival order even when decodes finish out of order", async () => {
 		const fetchMock = vi.fn()
 			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
