@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agent"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Hỏi bất cứ điều gì về tài liệu"
+
 msgid "Back to the docs home"
 msgstr "Quay lại trang chủ tài liệu"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Tính năng tích hợp sẵn"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Tính năng"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Sao chép mã"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Sao chép cho LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Sao chép liên kết đến mục này"
 
-msgid "Copy Markdown"
-msgstr "Sao chép Markdown"
-
 msgid "Docs"
 msgstr "Tài liệu"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Tải xuống"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Ẩn thanh bên"
 
 msgid "Main site"
 msgstr "Trang chính"
+
+msgctxt "header"
+msgid "More"
+msgstr "Thêm"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Trên trang này"
 
-msgid "Open in"
-msgstr "Mở trong"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Mở trong {0}"
 
 msgid "Open in {name}"
 msgstr "Mở trong {name}"
@@ -118,6 +136,10 @@ msgstr "Mở tìm kiếm"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Mở thanh bên"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Tổng quan"
 
 msgid "Page not found"
 msgstr "Không tìm thấy trang"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Tìm kiếm"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Tìm trong tài liệu"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Các phần"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Hiện thanh bên"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Đổi giao diện"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Trình theo dõi"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Sử dụng Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Xem dưới dạng Markdown"
 
 msgid "View on GitHub"
 msgstr "Xem trên GitHub"

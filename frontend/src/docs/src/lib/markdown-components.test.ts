@@ -88,6 +88,49 @@ describe("expandComponents", () => {
     expect(expandComponents(card)).toBe("- [Quickstart](https://docs.orchestrator.inc/quickstart.md)");
   });
 
+  it("turns the overview's landing components into plain Markdown", () => {
+    const input = [
+      '<Hero title="Get started">',
+      "",
+      "**Lead:** more.",
+      "",
+      "</Hero>",
+      "",
+      "<Actions>",
+      '\t<Pill href="/installation" variant="primary">Download</Pill>',
+      '\t<Pill href="https://github.com/x/y" variant="text">GitHub</Pill>',
+      "</Actions>",
+      "",
+      '<SectionHeader id="s" title="What it does" href="/quickstart" label="Quickstart" />',
+      "",
+      "<FeatureGrid>",
+      '\t<FeatureCard title="Review loop" description="Route changes back." href="/guides/review-loop" image="/docs/images/card-review.jpg" alt="A review" />',
+      '\t<FeatureCard title="CLI" description="Drive the daemon." href="/cli">',
+      '\t\t<TerminalArt title="Terminal" lines={["ao setup --json"]} />',
+      "\t</FeatureCard>",
+      "</FeatureGrid>",
+      "",
+      '<AgentColumns agents={[{ id: "codex", name: "Codex", href: "/plugins/agents/codex" }]} />',
+      "",
+      "Tail.",
+    ].join("\n");
+    expect(expandComponents(input).replace(/\n{3,}/g, "\n\n").trim()).toBe(
+      [
+        "**Lead:** more.",
+        "",
+        "- [Download](https://docs.orchestrator.inc/installation.md)",
+        "- [GitHub](https://github.com/x/y)",
+        "",
+        "## What it does",
+        "",
+        "- [Review loop](https://docs.orchestrator.inc/guides/review-loop.md): Route changes back.",
+        "- [CLI](https://docs.orchestrator.inc/cli.md): Drive the daemon.",
+        "",
+        "Tail.",
+      ].join("\n"),
+    );
+  });
+
   it("keeps other Markdown and components unchanged", () => {
     const input = '## Heading\n\n<Steps>\n  <Step>\n    Do it.\n  </Step>\n</Steps>\n\n- a\n\n- b';
     expect(expandComponents(input)).toBe(input);

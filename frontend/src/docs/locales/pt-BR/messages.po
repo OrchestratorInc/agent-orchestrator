@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agentes"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Pergunte qualquer coisa sobre a documentação"
+
 msgid "Back to the docs home"
 msgstr "Voltar ao início da documentação"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Recursos integrados"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Recursos"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Copiar código"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Copiar para LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Copiar link para esta seção"
 
-msgid "Copy Markdown"
-msgstr "Copiar Markdown"
-
 msgid "Docs"
 msgstr "Documentação"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Baixar"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Ocultar barra lateral"
 
 msgid "Main site"
 msgstr "Site principal"
+
+msgctxt "header"
+msgid "More"
+msgstr "Mais"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Nesta página"
 
-msgid "Open in"
-msgstr "Abrir no"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Abrir no {0}"
 
 msgid "Open in {name}"
 msgstr "Abrir no {name}"
@@ -118,6 +136,10 @@ msgstr "Abrir pesquisa"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Abrir barra lateral"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Visão geral"
 
 msgid "Page not found"
 msgstr "Página não encontrada"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Pesquisar"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Pesquisar na documentação"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Seções"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Mostrar barra lateral"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Alternar tema"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Rastreadores"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Como usar o Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Ver como Markdown"
 
 msgid "View on GitHub"
 msgstr "Ver no GitHub"

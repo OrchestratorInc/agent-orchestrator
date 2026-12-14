@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "代理程式"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "關於文件，儘管提問"
+
 msgid "Back to the docs home"
 msgstr "返回文件首頁"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "內建功能"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "功能"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "複製程式碼"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "複製給 LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "複製此章節的連結"
 
-msgid "Copy Markdown"
-msgstr "複製 Markdown"
-
 msgid "Docs"
 msgstr "文件"
+
+msgctxt "header"
+msgid "Download"
+msgstr "下載"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "隱藏側邊欄"
 
 msgid "Main site"
 msgstr "官方網站"
+
+msgctxt "header"
+msgid "More"
+msgstr "更多"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "本頁內容"
 
-msgid "Open in"
-msgstr "開啟方式"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "在 {0} 中開啟"
 
 msgid "Open in {name}"
 msgstr "在 {name} 中開啟"
@@ -118,6 +136,10 @@ msgstr "開啟搜尋"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "開啟側邊欄"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "概覽"
 
 msgid "Page not found"
 msgstr "找不到頁面"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "搜尋"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "搜尋文件"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "章節"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "顯示側邊欄"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "切換主題"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "追蹤器"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "使用 Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "以 Markdown 檢視"
 
 msgid "View on GitHub"
 msgstr "在 GitHub 上檢視"

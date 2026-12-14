@@ -3,11 +3,12 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Children, cloneElement, isValidElement, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
-import { ArrowUpRight, ChevronDown, CircleAlert, Download, Info, TriangleAlert } from "./icons";
+import { ArrowRight, ChevronDown, CircleAlert, Download, Info, TriangleAlert } from "./icons";
 import { LocalizedCodeBlock } from "./code-block";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
+import { Actions, AgentColumns, FeatureCard, FeatureGrid, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, SectionLead, Showcase, ShowcaseItem, TerminalArt } from "./landing";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -66,32 +67,19 @@ export function Logo({ name, size = 20, className }: { name: string; size?: numb
 
   return (
     <span aria-hidden="true" className={className} style={{ width: size, height: size }}>
-      <span className="grid size-full place-items-center rounded-md bg-secondary text-[0.6em] font-medium uppercase text-foreground">
+      <span className="grid size-full place-items-center rounded-md bg-inset text-[0.6em] font-medium uppercase text-foreground">
         {name.charAt(0)}
       </span>
     </span>
   );
 }
 
-// One accent per meaning, from the app's palette: brand blue for notes, the
-// review amber for warnings and the destructive red for errors. Each tone
-// pairs its color with its own icon.
-const CALLOUT_TONE: Record<string, { icon: typeof Info; frame: string; mark: string }> = {
-  info: {
-    icon: Info,
-    frame: "border-[color-mix(in_oklab,var(--color-brand-logo)_22%,transparent)] bg-[color-mix(in_oklab,var(--color-brand-logo)_8%,transparent)]",
-    mark: "text-[var(--color-brand-logo-text)]",
-  },
-  warn: {
-    icon: TriangleAlert,
-    frame: "border-[color-mix(in_oklab,var(--color-status-in-review)_24%,transparent)] bg-[color-mix(in_oklab,var(--color-status-in-review)_7%,transparent)]",
-    mark: "text-[var(--color-status-in-review)]",
-  },
-  error: {
-    icon: CircleAlert,
-    frame: "border-[color-mix(in_oklab,var(--destructive)_26%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_8%,transparent)]",
-    mark: "text-[var(--destructive)]",
-  },
+// One accent per meaning: blue for notes, amber for warnings and red for
+// errors. Each tone pairs its colour with its own icon on a raised card.
+const CALLOUT_TONE: Record<string, { icon: typeof Info; mark: string; surface: string }> = {
+  info: { icon: Info, mark: "text-[var(--note)]", surface: "bg-[var(--note-surface)]" },
+  warn: { icon: TriangleAlert, mark: "text-[var(--warning)]", surface: "bg-[var(--warning-surface)]" },
+  error: { icon: CircleAlert, mark: "text-[var(--danger)]", surface: "bg-[var(--danger-surface)]" },
 };
 CALLOUT_TONE.warning = CALLOUT_TONE.warn;
 
@@ -99,11 +87,11 @@ export function Callout({ type = "info", title, children }: { type?: string; tit
   const tone = Object.hasOwn(CALLOUT_TONE, type) ? CALLOUT_TONE[type] : CALLOUT_TONE.info;
   const Icon = tone.icon;
   return (
-    <div className={`not-prose my-6 flex gap-3 rounded-[var(--radius-control)] border px-4 py-3 ${tone.frame}`}>
-      <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${tone.mark}`} />
+    <div className={`not-prose my-6 flex gap-3 rounded-[14px] border border-[var(--border)] px-4 py-3.5 ${tone.surface}`}>
+      <Icon aria-hidden="true" className={`mt-[3px] size-4 shrink-0 ${tone.mark}`} />
       <div className="min-w-0 flex-1">
-        {title && <div className="mb-1 text-sm font-medium text-foreground">{title}</div>}
-        <div className="docs-callout-body text-sm leading-relaxed text-foreground/80">
+        {title && <div className="mb-1 text-[15px] font-medium leading-6 text-foreground">{title}</div>}
+        <div className="docs-callout-body text-[14px] leading-[22px] text-body">
           {children}
         </div>
       </div>
@@ -120,21 +108,21 @@ export function Accordions({ children, expandAll = false }: { children: ReactNod
     : children;
 
   return (
-    <div className="my-6 overflow-hidden rounded-[var(--radius-control)] border border-[var(--docs-line)]">{items}</div>
+    <div className="not-prose my-6 overflow-hidden rounded-[14px] border border-[var(--border)] bg-card">{items}</div>
   );
 }
 
 export function Accordion({ title, children, open = false }: { title: ReactNode; children: ReactNode; open?: boolean }) {
   return (
-    <details open={open} className="group border-b border-[var(--docs-line-quiet)] last:border-b-0">
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm font-medium text-foreground hover:bg-[var(--color-interactive-hover)] focus-visible:bg-[var(--color-interactive-hover)] focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+    <details open={open} className="group border-b border-[var(--border)] last:border-b-0">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 text-[15px] font-medium text-foreground hover:bg-[var(--hover)] focus-visible:bg-[var(--hover)] focus-visible:outline-none [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">{title}</span>
         <ChevronDown
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
         />
       </summary>
-      <div className="docs-flow px-4 pb-4 text-sm text-foreground/80">{children}</div>
+      <div className="docs-flow docs-callout-body px-5 pb-4 text-[14px] leading-[22px] text-body">{children}</div>
     </details>
   );
 }
@@ -148,7 +136,7 @@ export function Step({ children }: { children: ReactNode }) {
 }
 
 export function Cards({ children }: { children: ReactNode }) {
-  return <div className="not-prose my-6 grid gap-3 sm:grid-cols-2">{children}</div>;
+  return <div className="not-prose my-8 grid gap-3 sm:grid-cols-2">{children}</div>;
 }
 
 export function Card({
@@ -165,13 +153,13 @@ export function Card({
   const body = (
     <>
       <span className="flex items-start gap-3">
-        <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{title}</span>
-        {href && <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />}
+        <span className="min-w-0 flex-1 text-[17px] font-medium leading-6 tracking-[-0.01em] text-foreground">{title}</span>
+        {href && <ArrowRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />}
       </span>
-      <span className="mt-1 block text-[0.8125rem] leading-relaxed text-muted-foreground">{description ?? children}</span>
+      <span className="mt-1.5 block text-[14px] leading-[22px] text-body">{description ?? children}</span>
     </>
   );
-  const cls = "docs-tile group block p-4 no-underline";
+  const cls = "docs-tile group block px-6 py-5 no-underline";
 
   return href ? (
     <Link href={href} className={cls}>
@@ -202,17 +190,17 @@ export function PluginCard({
   return (
     <Link
       href={href}
-      className="docs-tile flex items-start gap-3.5 p-4 no-underline"
+      className="docs-tile flex items-start gap-4 px-5 py-4 no-underline"
     >
-      <span className="grid size-9 shrink-0 place-items-center rounded-[var(--radius-md)] bg-[var(--docs-fill)]">
+      <span className="grid size-10 shrink-0 place-items-center rounded-[12px] border border-[var(--border)] bg-card">
         <Logo name={logo} size={22} />
       </span>
       <span className="flex min-w-0 flex-col gap-1">
-        <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+        <span className="inline-flex items-center gap-2 text-[15px] font-medium text-foreground">
           {name}
           {badge}
         </span>
-        <span className="text-[0.8125rem] leading-normal text-muted-foreground">{description}</span>
+        <span className="text-[14px] leading-[21px] text-body">{description}</span>
       </span>
     </Link>
   );
@@ -222,8 +210,8 @@ type Status = PlatformStatus;
 
 // The app's status colors: ready green for supported, review amber for limited.
 const STATUS_DOT: Record<Status, string> = {
-  full: "bg-[var(--color-status-ready)]",
-  partial: "bg-[var(--color-status-in-review)]",
+  full: "bg-[var(--success)]",
+  partial: "bg-[var(--warning)]",
   none: "bg-muted-foreground",
 };
 
@@ -231,10 +219,10 @@ function PlatformCell({ platform, status }: { platform: "macos" | "linux" | "win
   const title = platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows";
 
   return (
-    <div className="docs-tile flex min-w-0 flex-1 items-center px-4 py-3">
+    <div className="docs-tile flex min-w-0 flex-1 items-center px-5 py-4">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-[0.8125rem] font-medium text-foreground">{title}</span>
-        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="text-[15px] font-medium text-foreground">{title}</span>
+        <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <span className={`inline-block size-1.5 rounded-full ${STATUS_DOT[status]}`} />
           {STATUS_LABEL[status]}
         </span>
@@ -261,7 +249,7 @@ export function PlatformSupport({
         <PlatformCell platform="linux" status={linux} />
         <PlatformCell platform="windows" status={windows} />
       </div>
-      {note && <p className="mt-2 text-[0.8125rem] text-muted-foreground">{note}</p>}
+      {note && <p className="mt-3 text-[13px] text-muted-foreground">{note}</p>}
     </div>
   );
 }
@@ -272,8 +260,8 @@ export function InstallDownloads() {
   return (
     <div role="group" aria-label="Download the latest Orchestrator desktop release" className="not-prose my-6 grid gap-3 sm:grid-cols-2">
       {downloads.map(({ platform, assets }) => (
-        <div key={platform} className="docs-tile p-4">
-          <div className="text-sm font-medium text-foreground">{platform}</div>
+        <div key={platform} className="docs-tile px-6 py-5">
+          <div className="text-[17px] font-medium text-foreground">{platform}</div>
           <div className="mt-3 flex flex-wrap gap-2">
             {assets.map(([label, asset]) => (
               <a
@@ -314,6 +302,20 @@ export function getMDXComponents(components?: MDXComponents) {
     PluginGrid,
     PlatformSupport,
     InstallDownloads,
+    Actions,
+    AgentColumns,
+    FeatureCard,
+    FeatureGrid,
+    Hero,
+    InDepth,
+    LogoArt,
+    Pill,
+    Screenshot,
+    SectionHeader,
+    SectionLead,
+    Showcase,
+    ShowcaseItem,
+    TerminalArt,
     ...components,
   } satisfies MDXComponents;
 }

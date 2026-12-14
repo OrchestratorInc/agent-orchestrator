@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agen"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Tanyakan apa saja tentang dokumentasi"
+
 msgid "Back to the docs home"
 msgstr "Kembali ke beranda dokumentasi"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Kemampuan bawaan"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Kemampuan"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Salin kode"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Salin untuk LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Salin tautan ke bagian ini"
 
-msgid "Copy Markdown"
-msgstr "Salin Markdown"
-
 msgid "Docs"
 msgstr "Dokumentasi"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Unduh"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Sembunyikan bilah samping"
 
 msgid "Main site"
 msgstr "Situs utama"
+
+msgctxt "header"
+msgid "More"
+msgstr "Lainnya"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Di halaman ini"
 
-msgid "Open in"
-msgstr "Buka di"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Buka di {0}"
 
 msgid "Open in {name}"
 msgstr "Buka di {name}"
@@ -118,6 +136,10 @@ msgstr "Buka pencarian"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Buka bilah samping"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Ikhtisar"
 
 msgid "Page not found"
 msgstr "Halaman tidak ditemukan"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Cari"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Cari dokumentasi"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Bagian"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Tampilkan bilah samping"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Ganti tema"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Pelacak"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Menggunakan Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Lihat sebagai Markdown"
 
 msgid "View on GitHub"
 msgstr "Lihat di GitHub"

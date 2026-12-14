@@ -1,8 +1,9 @@
 // The desktop app's icons, so the docs draw the same glyphs. Paths are copied
 // from the app's editorial set (frontend/src/renderer/components/icons/editorial.tsx,
-// rules in ICONS.md) and, for Download, from Myna UI (@mynaui/icons-react
-// 0.4.11, MIT) with the crop the app's `fromMyna` applies. Add an icon by
-// copying it from there; never draw a new one here or import an icon library.
+// rules in ICONS.md); Download, Menu, Sun and Moon from Myna UI
+// (@mynaui/icons-react 0.4.11, MIT) with the crop the app's `fromMyna` applies;
+// Ellipsis from the app's Lucide set. Add an icon by copying it from there;
+// never draw a new one here or import an icon library.
 import type { ReactNode, SVGProps } from "react";
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
@@ -98,4 +99,75 @@ export const TriangleAlert = icon(
     <path d="M10 7.6V10.8" />
     <path d="M10 13.25H10.01" strokeWidth="2.0" />
   </>,
+);
+
+export const ArrowRight = icon(
+  "arrow-right",
+  <>
+    <path d="M4.4 10H15.4" />
+    <path d="M10.9 5.5L15.4 10L10.9 14.5" />
+  </>,
+);
+
+export const ArrowUp = icon(
+  "arrow-up",
+  <>
+    <path d="M10 15.6V4.6" />
+    <path d="M5.5 9.1L10 4.6L14.5 9.1" />
+  </>,
+);
+
+export const ChevronRight = icon("chevron-right", <path d="M7.8 5.6L12.2 10L7.8 14.4" />);
+
+export const FileText = icon(
+  "file-text",
+  <>
+    <path d="M6.6 2.7H12.1L15.6 6.2V15.1C15.6 16.3 14.6 17.3 13.4 17.3H6.6C5.4 17.3 4.4 16.3 4.4 15.1V4.9C4.4 3.7 5.4 2.7 6.6 2.7Z" />
+    <path d="M7.4 9.2H12.6" />
+    <path d="M7.4 12.2H12.6" />
+    <path d="M7.4 15.0H10.4" />
+  </>,
+);
+
+export const Search = icon(
+  "search",
+  <>
+    <circle cx="9.1" cy="9.1" r="5.6" />
+    <path d="M13.2 13.2L16.75 16.75" />
+  </>,
+);
+
+export const Close = icon(
+  "x",
+  <>
+    <path d="M5.2 5.2L14.8 14.8" />
+    <path d="M14.8 5.2L5.2 14.8" />
+  </>,
+);
+
+export const Ellipsis = icon(
+  "ellipsis",
+  <>
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+    <circle cx="5" cy="12" r="1" />
+  </>,
+  "0 0 24 24",
+  2,
+);
+
+export const Menu = icon("menu", <path d="M4.5 6.5h15M4.5 12h15m-15 5.5h15" />, MYNA_VIEWBOX, MYNA_STROKE);
+
+export const Sun = icon(
+  "sun",
+  <path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0m-4-9v2m0 14.004v2M5 12H3m18 0h-2m0-7-2 2M5 5l2 2m0 10-2 2m14 0-2-2" />,
+  MYNA_VIEWBOX,
+  MYNA_STROKE,
+);
+
+export const Moon = icon(
+  "moon",
+  <path d="M21 12.808c-.5 5.347-5.849 9.14-11.107 7.983C-.078 18.6 1.15 3.909 11.11 3 6.395 9.296 14.619 17.462 21 12.808" />,
+  MYNA_VIEWBOX,
+  MYNA_STROKE,
 );

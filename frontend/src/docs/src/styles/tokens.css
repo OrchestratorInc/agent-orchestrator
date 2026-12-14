@@ -1,79 +1,141 @@
-/* The desktop app's default dark palette (Orchestrate), copied from
-   frontend/src/styles/tokens.css so the docs read as part of the app. When
-   the app's palette changes, copy the new values here. */
+/* The docs palette: a warm paper light theme by default and a near-black
+   dark theme, chosen with the header's theme switch. Text runs in four
+   strengths (foreground for titles and active rows, body for reading,
+   muted for secondary text, passive for hints); surfaces in three (the page,
+   the inset tray behind showcases, and the raised card). */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --background: oklch(0.222 0.002 75);
-  --foreground: oklch(0.970 0.002 85);
-  --card: oklch(0.260 0.002 75);
-  --card-foreground: oklch(0.970 0.002 85);
-  --popover: oklch(0.308 0.002 75);
-  --popover-foreground: oklch(0.970 0.002 85);
-  --primary: oklch(0.905 0.002 85);
-  --primary-foreground: oklch(0.222 0.002 75);
-  --secondary: oklch(0.303 0.002 75);
-  --secondary-foreground: oklch(0.970 0.002 85);
-  --muted: oklch(0.303 0.002 75);
-  --muted-foreground: oklch(0.730 0.003 80);
-  --accent: oklch(0.303 0.002 75);
-  --accent-foreground: oklch(0.970 0.002 85);
-  --destructive: #fb4934;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --background: #f8f8f6;
+  --foreground: #0a0a0a;
+  --body: #4d4d4c;
+  --muted-foreground: #818180;
+  --passive: #a3a3a1;
+  --card: #fdfcfb;
+  --card-foreground: #0a0a0a;
+  --inset: #f1f0ee;
+  --inset-hover: #eae8e5;
+  --popover: #fdfcfb;
+  --popover-foreground: #0a0a0a;
+  --primary: #0a0a0a;
+  --primary-hover: #333333;
+  --primary-foreground: #fdfcfb;
+  --secondary: #f1f0ee;
+  --secondary-foreground: #0a0a0a;
+  --muted: #f1f0ee;
+  --accent: #eae8e5;
+  --accent-foreground: #0a0a0a;
+  --destructive: #c74545;
   --destructive-foreground: #ffffff;
-  --border: oklch(1 0 0 / 7%);
-  --input: oklch(1 0 0 / 4%);
-  --ring: oklch(0.620 0.002 75);
-  --chart-1: oklch(0.84 0 0);
-  --chart-2: oklch(0.6 0 0);
-  --chart-3: oklch(0.48 0 0);
-  --chart-4: oklch(0.4 0 0);
-  --chart-5: oklch(0.29 0 0);
-  --sidebar: oklch(0.192 0.002 75);
-  --sidebar-background: var(--sidebar);
-  --sidebar-foreground: oklch(0.970 0.002 85);
-  --sidebar-primary: oklch(0.905 0.002 85);
-  --sidebar-primary-foreground: oklch(0.222 0.002 75);
-  --sidebar-accent: oklch(0.303 0.002 75);
-  --sidebar-accent-foreground: oklch(0.970 0.002 85);
-  --sidebar-border: var(--border);
-  --sidebar-ring: oklch(0.62 0 0);
+  --border: #e5e4e1;
+  --border-strong: #d6d4d0;
+  --input: #e5e4e1;
+  --ring: #0a0a0a;
+  --header: rgb(248 248 246 / 0.92);
+  --hover: rgb(10 10 10 / 0.05);
+  --code-inline: rgb(10 10 10 / 0.05);
+  --shadow-card: 0 1px 2px rgb(10 10 10 / 0.04), 0 4px 16px -6px rgb(10 10 10 / 0.08);
+  --shadow-popover: 0 8px 28px -8px rgb(10 10 10 / 0.18), 0 1px 3px rgb(10 10 10 / 0.06);
+  --shadow-dock: 0 10px 30px -10px rgb(10 10 10 / 0.18), 0 1px 2px rgb(10 10 10 / 0.05);
 
-  /* Brand blue and its text shade, and the status colors. */
+  --note: #3e5bb3;
+  --note-surface: rgb(62 91 179 / 0.06);
+  --warning: #9c7111;
+  --warning-surface: rgb(214 160 30 / 0.09);
+  --danger: #a5323c;
+  --danger-surface: rgb(199 69 69 / 0.07);
+  --success: #3f9b51;
+
+  --syntax-keyword: #f2706a;
+  --syntax-string: #00a89a;
+  --syntax-function: #4b55c9;
+  --syntax-constant: #2c62a0;
+  --syntax-property: #08479a;
+  --syntax-comment: #a09595;
+  --syntax-plain: #33393f;
+
   --color-brand-logo: #338ad3;
-  --color-brand-logo-text: #66a4de;
-  --color-text-markdown-link: var(--color-brand-logo-text);
-  --color-text-markdown-link-hover: #88b8e5;
-  --color-status-working: #60a5fa;
-  --color-status-in-review: #f59e0b;
-  --color-status-ready: #4ade80;
 
-  /* Interactive overlays. */
-  --color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
-  --color-interactive-active: color-mix(in oklch, var(--foreground) 7%, transparent);
-
-  /* Corners and control heights (Interface v2 on macOS). */
-  --radius: 0.625rem;
-  --radius-md: calc(var(--radius) * 0.8);
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
   --radius-control: 10px;
-  --radius-overlay-row: var(--radius-md);
-  --radius-overlay: calc(var(--radius-overlay-row) + 5px);
-  --radius-dialog: 14px;
+  --radius-card: 16px;
+  --radius-tray: 28px;
+  --radius-dialog: 16px;
+  --radius-overlay: 14px;
+  --radius-overlay-row: 9px;
   --size-control-md: 28px;
   --size-control-form: 32px;
-  --shadow-popover: 0 4px 12px -4px oklch(0 0 0 / 14%);
+
+  --header-height: 56px;
+  --sidebar-width: 264px;
+  --toc-width: 240px;
+  --article-width: 672px;
 }
 
-@theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-serif: Georgia, "Times New Roman", Times, serif;
-  --font-mono: ui-monospace, monospace;
+.dark {
+  color-scheme: dark;
+
+  --background: #0d0d0d;
+  --foreground: #fafaf9;
+  --body: #d4d3d2;
+  --muted-foreground: #9c9b9a;
+  --passive: #6b6a69;
+  --card: #141414;
+  --card-foreground: #fafaf9;
+  --inset: #121212;
+  --inset-hover: #1b1b1b;
+  --popover: #171717;
+  --popover-foreground: #fafaf9;
+  --primary: #fafaf9;
+  --primary-hover: #e9e8e7;
+  --primary-foreground: #0d0d0d;
+  --secondary: #1d1d1d;
+  --secondary-foreground: #fafaf9;
+  --muted: #1d1d1d;
+  --accent: #242424;
+  --accent-foreground: #fafaf9;
+  --destructive: #e06b6b;
+  --border: #262626;
+  --border-strong: #363636;
+  --input: #262626;
+  --ring: #fafaf9;
+  --header: rgb(13 13 13 / 0.9);
+  --hover: rgb(250 250 249 / 0.06);
+  --code-inline: rgb(250 250 249 / 0.08);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-popover: 0 10px 30px -8px rgb(0 0 0 / 0.6);
+  --shadow-dock: 0 10px 30px -10px rgb(0 0 0 / 0.7);
+
+  --note: #8ea4f2;
+  --note-surface: rgb(142 164 242 / 0.08);
+  --warning: #ffd27a;
+  --warning-surface: rgb(255 210 122 / 0.07);
+  --danger: #f08a92;
+  --danger-surface: rgb(240 138 146 / 0.08);
+  --success: #5cc56f;
+
+  --syntax-keyword: #ff8f87;
+  --syntax-string: #7fd6a6;
+  --syntax-function: #9aa6ff;
+  --syntax-constant: #7cb3ec;
+  --syntax-property: #8cc1ff;
+  --syntax-comment: #757070;
+  --syntax-plain: #e4e3e2;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-body: var(--body);
+  --color-passive: var(--passive);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-inset: var(--inset);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -85,67 +147,21 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-background: var(--sidebar-background);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
-  html,
   body {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-
-  html::-webkit-scrollbar,
-  body::-webkit-scrollbar {
-    display: none;
-  }
-
-  body {
-    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    letter-spacing: -0.5px;
+    font-family: var(--font-sans);
+    font-feature-settings: "ss01", "cv11";
     background: var(--background);
     color: var(--foreground);
-  }
-
-  code,
-  pre,
-  kbd,
-  samp,
-  .font-mono,
-  .font-serif {
-    letter-spacing: normal;
   }
 
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
-  }
-
-  button,
-  [role="button"] {
-    user-select: none;
-    -webkit-user-select: none;
-  }
-}
-
-@utility scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
   }
 }

@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Агенты"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Задайте любой вопрос о документации"
+
 msgid "Back to the docs home"
 msgstr "Вернуться на главную страницу документации"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Встроенные возможности"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Возможности"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Копировать код"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Копировать для LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Копировать ссылку на этот раздел"
 
-msgid "Copy Markdown"
-msgstr "Копировать Markdown"
-
 msgid "Docs"
 msgstr "Документация"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Скачать"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Скрыть боковую панель"
 
 msgid "Main site"
 msgstr "Основной сайт"
+
+msgctxt "header"
+msgid "More"
+msgstr "Ещё"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "На этой странице"
 
-msgid "Open in"
-msgstr "Открыть в"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Открыть в {0}"
 
 msgid "Open in {name}"
 msgstr "Открыть в {name}"
@@ -118,6 +136,10 @@ msgstr "Открыть поиск"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Открыть боковую панель"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Обзор"
 
 msgid "Page not found"
 msgstr "Страница не найдена"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Поиск"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Поиск по документации"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Разделы"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Показать боковую панель"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Сменить тему"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Трекеры"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Работа с Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Открыть как Markdown"
 
 msgid "View on GitHub"
 msgstr "Открыть на GitHub"

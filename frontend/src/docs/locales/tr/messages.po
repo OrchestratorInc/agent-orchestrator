@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Ajanlar"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Belgeler hakkında her şeyi sorun"
+
 msgid "Back to the docs home"
 msgstr "Belgelerin ana sayfasına dön"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Yerleşik özellikler"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Yetenekler"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Kodu kopyala"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "LLM için kopyala"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Bu bölümün bağlantısını kopyala"
 
-msgid "Copy Markdown"
-msgstr "Markdown'ı kopyala"
-
 msgid "Docs"
 msgstr "Belgeler"
+
+msgctxt "header"
+msgid "Download"
+msgstr "İndir"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Kenar çubuğunu gizle"
 
 msgid "Main site"
 msgstr "Ana site"
+
+msgctxt "header"
+msgid "More"
+msgstr "Daha fazla"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Bu sayfada"
 
-msgid "Open in"
-msgstr "Şurada aç"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "{0} içinde aç"
 
 msgid "Open in {name}"
 msgstr "{name} ile aç"
@@ -118,6 +136,10 @@ msgstr "Aramayı aç"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Kenar çubuğunu aç"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Genel bakış"
 
 msgid "Page not found"
 msgstr "Sayfa bulunamadı"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Ara"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Belgelerde ara"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Bölümler"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Kenar çubuğunu göster"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Temayı değiştir"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Takip araçları"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Orchestrator'ı kullanma"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Markdown olarak görüntüle"
 
 msgid "View on GitHub"
 msgstr "GitHub'da görüntüle"

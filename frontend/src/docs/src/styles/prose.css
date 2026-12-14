@@ -1,137 +1,344 @@
-.prose {
-  --tw-prose-body: rgb(255 255 255 / 0.7);
-  --tw-prose-headings: rgb(255 255 255);
-  --tw-prose-links: rgb(96 165 250);
-  --tw-prose-bold: rgb(255 255 255);
-  --tw-prose-counters: rgb(255 255 255 / 0.5);
-  --tw-prose-bullets: rgb(255 255 255 / 0.4);
-  --tw-prose-hr: rgb(255 255 255 / 0.1);
-  --tw-prose-quotes: rgb(255 255 255 / 0.6);
-  --tw-prose-quote-borders: rgb(255 255 255 / 0.2);
-  --tw-prose-code: rgb(255 255 255 / 0.9);
-  --tw-prose-pre-bg: rgb(255 255 255 / 0.03);
-  --tw-prose-pre-code: rgb(255 255 255 / 0.8);
+/* Article typography: 15px body on 24px lines in body strength, titles in
+   full strength at medium weight, links as underlined text, code in raised
+   cards. Unlayered, so it wins over fumadocs' typography plugin. */
+
+.docs-prose {
+  --tw-prose-body: var(--body);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--passive);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--body);
+  --tw-prose-quote-borders: var(--border-strong);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+  max-width: none;
+  margin-top: 28px;
+  color: var(--body);
+  font-size: 15px;
+  line-height: 24px;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
-.prose h1 {
-  font-size: 2rem;
-  font-weight: 700;
-  margin-top: 3rem;
-  margin-bottom: 1.25rem;
-  scroll-margin-top: 6rem;
+.docs-page[data-full] .docs-prose {
+  margin-top: 0;
 }
 
-.prose h2 {
-  font-size: 1.5rem;
-  font-weight: 600;
-  margin-top: 2.5rem;
-  margin-bottom: 1rem;
-  scroll-margin-top: 6rem;
+.docs-prose > :first-child {
+  margin-top: 0;
 }
 
-.prose h3 {
-  font-size: 1.25rem;
-  font-weight: 600;
-  margin-top: 2rem;
-  margin-bottom: 0.75rem;
-  scroll-margin-top: 6rem;
+.docs-prose p {
+  margin-block: 16px;
 }
 
-.prose p {
-  margin-top: 1.25rem;
-  margin-bottom: 1.25rem;
-  line-height: 1.75;
+.docs-prose :is(h2, h3, h4) {
+  color: var(--foreground);
+  scroll-margin-top: calc(var(--header-height) + 24px);
+  text-wrap: balance;
 }
 
-.prose ul,
-.prose ol {
-  margin-top: 1.25rem;
-  margin-bottom: 1.25rem;
-  padding-left: 1.5rem;
+.docs-prose h2 {
+  margin-top: 56px;
+  margin-bottom: 16px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 
-.prose li {
-  margin-top: 0.5rem;
-  margin-bottom: 0.5rem;
+.docs-prose h3 {
+  margin-top: 36px;
+  margin-bottom: 12px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
-.prose a {
+.docs-prose h4 {
+  margin-top: 28px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.docs-prose :is(h2, h3, h4) a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-prose strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.docs-prose :is(ul, ol) {
+  margin-block: 16px;
+  padding-inline-start: 22px;
+}
+
+.docs-prose li {
+  margin-block: 6px;
+  padding-inline-start: 4px;
+}
+
+.docs-prose li > p {
+  margin-block: 6px;
+}
+
+.docs-prose ul > li::marker {
+  color: var(--passive);
+}
+
+.docs-prose ol > li::marker {
+  color: var(--muted-foreground);
+}
+
+.docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill) {
+  color: var(--foreground);
+  font-weight: 400;
   text-decoration: underline;
-  text-decoration-color: rgb(255 255 255 / 0.3);
-  text-underline-offset: 2px;
-  transition: text-decoration-color 0.15s;
+  text-decoration-color: var(--border-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
-.prose a:hover {
-  text-decoration-color: rgb(255 255 255 / 0.6);
+.docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill):hover {
+  text-decoration-color: var(--foreground);
 }
 
-.prose code:not(pre code) {
-  background: rgb(255 255 255 / 0.05);
-  padding: 0.2em 0.4em;
-  border-radius: 0.25rem;
-  font-size: 0.875em;
-  color: rgb(255 255 255 / 0.9);
+.docs-prose code:not(pre code) {
+  padding: 0.1em 0.32em;
+  border: 0;
+  border-radius: 5px;
+  background: var(--code-inline);
+  color: var(--foreground);
   font-family: var(--font-mono);
+  font-size: 0.86em;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
 }
 
-.prose code::before,
-.prose code::after {
+.docs-prose code::before,
+.docs-prose code::after {
   content: none;
 }
 
-.prose pre {
-  background: rgb(255 255 255 / 0.05);
-  border: 1px solid rgb(255 255 255 / 0.1);
-  border-radius: 0.5rem;
-  padding: 1rem;
-  overflow-x: auto;
-  color: rgb(255 255 255 / 0.85);
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
-  line-height: 1.7;
+.docs-prose hr {
+  margin-block: 48px;
+  border-color: var(--border);
 }
 
-.prose pre code {
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-  font-size: inherit;
-  color: inherit;
-  font-family: inherit;
-}
-
-.prose table {
-  width: 100%;
-  margin-top: 1.5rem;
-  margin-bottom: 1.5rem;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-
-.prose thead {
-  border-bottom: 1px solid rgb(255 255 255 / 0.15);
-}
-
-.prose th {
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-  font-weight: 600;
-  color: rgb(255 255 255);
-}
-
-.prose td {
-  padding: 0.5rem 0.75rem;
-  color: rgb(255 255 255 / 0.7);
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-}
-
-.prose tbody tr:first-child td {
-  border-top: none;
-}
-
-.prose blockquote {
+.docs-prose blockquote {
+  margin-block: 20px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--body);
   font-style: normal;
-  border-left-color: rgb(255 255 255 / 0.2);
+}
+
+.docs-prose blockquote p::before,
+.docs-prose blockquote p::after {
+  content: none;
+}
+
+.docs-prose img {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+/* ── Code ─────────────────────────────────────────────────────────────────
+ * A raised card with a 14px corner and a hairline edge; a title bar for
+ * named blocks, the copy button in the corner. */
+
+.docs-prose figure.shiki,
+figure.shiki {
+  margin-block: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: none;
+}
+
+figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) {
+  height: 40px;
+  border-bottom: 0;
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+figure.shiki pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+figure.shiki pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+figure.shiki [role="region"] {
+  padding-block: 14px;
+  background: transparent !important;
+  border: 0 !important;
+  outline: none !important;
+}
+
+figure.shiki .line {
+  padding-inline: 18px;
+}
+
+figure.shiki > div:has(> button[aria-label]) {
+  backdrop-filter: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+figure.shiki:is(:hover, :focus-within) > div:has(> button[aria-label]) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  figure.shiki > div:has(> button[aria-label]) {
+    opacity: 1;
+  }
+}
+
+figure.shiki button[aria-label] {
+  border-radius: 8px;
+  background: var(--card);
+  backdrop-filter: none;
+  color: var(--muted-foreground);
+}
+
+figure.shiki button[aria-label]:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+/* ── Tables ───────────────────────────────────────────────────────────────
+ * A raised card with a quiet header row and hairline rows. */
+
+.docs-prose table {
+  display: table;
+  width: 100%;
+  margin-block: 24px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.docs-prose thead th {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.docs-prose td,
+.docs-prose tbody th {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--body);
+  vertical-align: top;
+}
+
+.docs-prose tbody tr:first-child :is(td, th) {
+  border-top: 0;
+}
+
+.docs-prose td:first-child,
+.docs-prose tbody th {
+  color: var(--foreground);
+}
+
+/* ── Callouts, accordions, steps ─────────────────────────────────────── */
+
+:is(.docs-callout-body, .docs-flow) > :first-child {
+  margin-top: 0;
+}
+
+:is(.docs-callout-body, .docs-flow) > :last-child {
+  margin-bottom: 0;
+}
+
+.docs-callout-body p {
+  margin-block: 6px;
+}
+
+.docs-callout-body a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+.docs-callout-body a:hover {
+  text-decoration-color: currentColor;
+}
+
+.docs-callout-body code:not(pre code) {
+  padding: 0.1em 0.32em;
+  border-radius: 5px;
+  background: var(--code-inline);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+.docs-steps {
+  counter-reset: docs-step;
+  margin-inline-start: 13px;
+  padding-inline-start: 30px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.docs-steps > * {
+  position: relative;
+  margin-bottom: 32px;
+}
+
+.docs-steps > *:last-child {
+  margin-bottom: 0;
+}
+
+.docs-steps > *::before {
+  position: absolute;
+  top: 0;
+  left: -44px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  color: var(--foreground);
+  content: counter(docs-step);
+  counter-increment: docs-step;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }

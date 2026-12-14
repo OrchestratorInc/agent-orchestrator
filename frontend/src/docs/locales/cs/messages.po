@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agenti"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Zeptejte se na cokoli v dokumentaci"
+
 msgid "Back to the docs home"
 msgstr "Zpět na úvod dokumentace"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Vestavěné funkce"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Funkce"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Kopírovat kód"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Kopírovat pro LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Kopírovat odkaz na tuto sekci"
 
-msgid "Copy Markdown"
-msgstr "Kopírovat Markdown"
-
 msgid "Docs"
 msgstr "Dokumentace"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Stáhnout"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Skrýt postranní panel"
 
 msgid "Main site"
 msgstr "Hlavní web"
+
+msgctxt "header"
+msgid "More"
+msgstr "Více"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Na této stránce"
 
-msgid "Open in"
-msgstr "Otevřít v"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Otevřít v {0}"
 
 msgid "Open in {name}"
 msgstr "Otevřít v {name}"
@@ -118,6 +136,10 @@ msgstr "Otevřít vyhledávání"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Otevřít postranní panel"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Přehled"
 
 msgid "Page not found"
 msgstr "Stránka nenalezena"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Hledat"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Hledat v dokumentaci"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Sekce"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Zobrazit postranní panel"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Přepnout motiv"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Sledování úkolů"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Používání Orchestratoru"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Zobrazit jako Markdown"
 
 msgid "View on GitHub"
 msgstr "Zobrazit na GitHubu"

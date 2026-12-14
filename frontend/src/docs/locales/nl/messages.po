@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agents"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "Vraag alles over de documentatie"
+
 msgid "Back to the docs home"
 msgstr "Terug naar de startpagina van de documentatie"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Ingebouwde functies"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Mogelijkheden"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Code kopiëren"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "Kopiëren voor LLM"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Link naar deze sectie kopiëren"
 
-msgid "Copy Markdown"
-msgstr "Markdown kopiëren"
-
 msgid "Docs"
 msgstr "Documentatie"
+
+msgctxt "header"
+msgid "Download"
+msgstr "Downloaden"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "Zijbalk verbergen"
 
 msgid "Main site"
 msgstr "Hoofdsite"
+
+msgctxt "header"
+msgid "More"
+msgstr "Meer"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Op deze pagina"
 
-msgid "Open in"
-msgstr "Openen in"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "Openen in {0}"
 
 msgid "Open in {name}"
 msgstr "Openen in {name}"
@@ -118,6 +136,10 @@ msgstr "Zoeken openen"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Zijbalk openen"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Overzicht"
 
 msgid "Page not found"
 msgstr "Pagina niet gevonden"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Zoeken"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Documentatie doorzoeken"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Secties"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Zijbalk tonen"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Thema wisselen"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "Trackers"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Orchestrator gebruiken"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Bekijken als Markdown"
 
 msgid "View on GitHub"
 msgstr "Bekijken op GitHub"

@@ -94,8 +94,53 @@ function tagComplete(tag: string): boolean {
   return false;
 }
 
+/** Whether an opening tag is complete: it ends with ">" outside any quoted attribute value. */
+function openingComplete(tag: string): boolean {
+  let quote: string | undefined;
+  let depth = 0;
+  for (let i = 0; i < tag.length; i++) {
+    const char = tag[i]!;
+    if (quote) {
+      if (char === "\\") i++;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === "{") depth++;
+    else if (char === "}") depth--;
+    else if (char === ">" && depth === 0) return i + 1 === tag.length;
+  }
+  return false;
+}
+
+function decodeEntities(text: string): string {
+  return text.replace(/&#x22;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+}
+
 /** Components whose whole tag is converted. A tag may span several lines. */
-const TAG_START = /^<(PlatformSupport|Card)\b/;
+const TAG_START = /^<(PlatformSupport|Card|FeatureCard|Screenshot|SectionHeader|AgentColumns|InDepth)\b/;
+
+/** Layout wrappers: the tags go and their content stays, dedented. */
+const WRAPPER = /^<\/?(Hero|Actions|Showcase|ShowcaseItem|FeatureGrid)\b[^]*>$/;
+
+function convertTag(name: string, tag: string): string | null {
+  const attrs = attributes(tag);
+  switch (name) {
+    case "Card":
+    case "FeatureCard":
+      return cardMarkdown(tag);
+    case "PlatformSupport":
+      return platformSupportMarkdown(tag);
+    case "Screenshot":
+      return `![${attrs.alt ?? ""}](${attrs.src?.startsWith("/") ? `${COMPANY.DOCS_URL}${attrs.src}` : (attrs.src ?? "")})`;
+    case "SectionHeader":
+      return attrs.title ? `## ${attrs.title}` : null;
+    case "InDepth": {
+      const links = [...decodeEntities(tag).matchAll(/\[\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\]/g)];
+      return links.length > 0 ? ["In depth:", "", ...links.map(([, text, href]) => `- [${text}](${docsHref(href!)})`)].join("\n") : null;
+    }
+    default:
+      return null;
+  }
+}
 
 /** Turns MDX components into Markdown, leaving fenced code blocks untouched. */
 export function expandComponents(markdown: string): string {
@@ -103,9 +148,17 @@ export function expandComponents(markdown: string): string {
   const out: string[] = [];
   let fence: Fence | undefined;
   let inCards = false;
+  let wrapperDepth = 0;
+  let skipUntil: string | undefined;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!;
+    const indent = " ".repeat(wrapperDepth * 2);
+    const raw = lines[index]!;
+    const line = raw.startsWith(indent) ? raw.slice(indent.length) : raw.trimStart();
     const trimmed = line.trim();
+    if (skipUntil) {
+      if (trimmed === skipUntil) skipUntil = undefined;
+      continue;
+    }
     if (fence) {
       if (closesFence(line, fence)) fence = undefined;
       out.push(line);
@@ -118,14 +171,35 @@ export function expandComponents(markdown: string): string {
       continue;
     }
 
+    if (WRAPPER.test(trimmed)) {
+      const closing = trimmed.startsWith("</");
+      wrapperDepth = Math.max(0, wrapperDepth + (closing ? -1 : 1));
+      if (/^<\/?(FeatureGrid|Actions)\b/.test(trimmed)) inCards = !closing;
+      continue;
+    }
+
+    if (trimmed.startsWith("<Pill")) {
+      let tag = trimmed;
+      let end = index;
+      while (!tag.includes("</Pill>") && end + 1 < lines.length) tag += ` ${lines[++end]!.trim()}`;
+      const text = tag.replace(/^<Pill\b[^>]*>/, "").replace(/<\/Pill>$/, "").trim();
+      const href = attributes(tag).href;
+      out.push(href ? `- [${text}](${docsHref(href)})` : text);
+      index = end;
+      continue;
+    }
+
     const tagName = TAG_START.exec(trimmed)?.[1];
     if (tagName) {
       // Collect the rest of a tag the serializer split across lines, e.g. a note with a line break.
       let tag = trimmed;
       let end = index;
-      while (!tagComplete(tag) && end + 1 < lines.length) tag += `\n${lines[++end]!.trim()}`;
-      if (tagComplete(tag)) {
-        out.push(tagName === "Card" ? cardMarkdown(tag) : platformSupportMarkdown(tag));
+      while (!tagComplete(tag) && !openingComplete(tag) && end + 1 < lines.length) tag += `\n${lines[++end]!.trim()}`;
+      if (tagComplete(tag) || openingComplete(tag)) {
+        const converted = convertTag(tagName, tag);
+        if (converted !== null) out.push(converted);
+        // A card with an illustration inside: the illustration has no text worth keeping.
+        if (!tagComplete(tag)) skipUntil = `</${tagName}>`;
         index = end;
         continue;
       }

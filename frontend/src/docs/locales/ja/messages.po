@@ -17,12 +17,20 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "エージェント"
 
+msgctxt "ask box"
+msgid "Ask anything about the docs"
+msgstr "ドキュメントについて何でも質問"
+
 msgid "Back to the docs home"
 msgstr "ドキュメントのトップへ戻る"
 
 msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "組み込み機能"
+
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "機能"
 
 msgctxt "language switcher"
 msgid "Choose a language"
@@ -56,15 +64,20 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "コードをコピー"
 
+msgctxt "page actions"
+msgid "Copy for LLM"
+msgstr "LLM 用にコピー"
+
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "このセクションへのリンクをコピー"
 
-msgid "Copy Markdown"
-msgstr "Markdown をコピー"
-
 msgid "Docs"
 msgstr "ドキュメント"
+
+msgctxt "header"
+msgid "Download"
+msgstr "ダウンロード"
 
 msgctxt "sidebar section"
 msgid "Getting Started"
@@ -84,6 +97,10 @@ msgstr "サイドバーを隠す"
 
 msgid "Main site"
 msgstr "メインサイト"
+
+msgctxt "header"
+msgid "More"
+msgstr "その他"
 
 msgctxt "pagination"
 msgid "Next"
@@ -105,8 +122,9 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "このページの内容"
 
-msgid "Open in"
-msgstr "開く"
+#. placeholder {0}: claude.name
+msgid "Open in {0}"
+msgstr "{0} で開く"
 
 msgid "Open in {name}"
 msgstr "{name} で開く"
@@ -118,6 +136,10 @@ msgstr "検索を開く"
 msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "サイドバーを開く"
+
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "概要"
 
 msgid "Page not found"
 msgstr "ページが見つかりません"
@@ -141,9 +163,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "検索"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "ドキュメントを検索"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "セクション"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "サイドバーを表示"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "テーマを切り替え"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +204,10 @@ msgstr "トラッカー"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Orchestrator の使い方"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Markdown で表示"
 
 msgid "View on GitHub"
 msgstr "GitHub で見る"
