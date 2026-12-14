@@ -2057,16 +2057,22 @@ export const ChatComposer = memo(function ChatComposer({
 
 	// Cloud Desktop region selections attach the cropped screenshot file and
 	// append the region coordinates + user comment so both reach the agent on send.
-	const desktopAttachRef = useRef<{ attach: (files: File[]) => Promise<unknown>; accepts: () => boolean }>({
+	const desktopAttachRef = useRef<{ attach: (files: File[]) => Promise<unknown>; accepts: () => boolean; hasRoom: () => boolean }>({
 		attach: async () => [],
 		accepts: () => false,
+		hasRoom: () => false,
 	});
-	desktopAttachRef.current = { attach: attachFiles, accepts: acceptsFiles };
+	desktopAttachRef.current = {
+		attach: attachFiles,
+		accepts: acceptsFiles,
+		hasRoom: () =>
+			Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads) > 0,
+	};
 	useEffect(() => {
 		if (!draftSessionId || !draftScope) return;
 		return subscribeChatComposerDesktopAnnotation(draftSessionId, (annotation) => {
 			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
-			if (annotation.file && !desktopAttachRef.current.accepts()) return false;
+			if (annotation.file && (!desktopAttachRef.current.accepts() || !desktopAttachRef.current.hasRoom())) return false;
 			const browse = historyBrowse.current;
 			if (browse) {
 				historyBrowse.current = null;

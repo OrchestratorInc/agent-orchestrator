@@ -137,6 +137,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const { t } = useTranslation();
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const canvasInitializedRef = useRef(false);
 	const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 	const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
 	const wsRef = useRef<WebSocket | null>(null);
@@ -154,6 +155,21 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const [canControl, setCanControl] = useState(false);
 	const [owner, setOwner] = useState<"none" | "person">("none");
 	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
+	const dimensionsRef = useRef(dimensions);
+	dimensionsRef.current = dimensions;
+
+	const bindCanvasRef = useCallback((node: HTMLCanvasElement | null) => {
+		canvasRef.current = node;
+		if (!node) {
+			canvasInitializedRef.current = false;
+			return;
+		}
+		if (!canvasInitializedRef.current) {
+			canvasInitializedRef.current = true;
+			node.width = dimensionsRef.current.width;
+			node.height = dimensionsRef.current.height;
+		}
+	}, []);
 
 	// Stream controls & live telemetry HUD state
 	const [trackpadMode, setTrackpadMode] = useState(true);
@@ -747,7 +763,6 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 									selecting && "cursor-crosshair",
 								)}
 								data-testid="cloud-desktop-canvas"
-								height={dimensions.height}
 								onContextMenu={(event) => { if (holding || selecting) event.preventDefault(); }}
 								onKeyDown={handleKeyDown}
 								onKeyUp={handleKeyUp}
@@ -755,9 +770,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 								onPointerMove={handlePointerMove}
 								onPointerUp={handlePointerUp}
 								onWheel={handleWheel}
-								ref={canvasRef}
+								ref={bindCanvasRef}
 								tabIndex={0}
-								width={dimensions.width}
 							/>
 							<canvas
 								aria-hidden="true"
