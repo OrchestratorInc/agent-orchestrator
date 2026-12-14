@@ -232,14 +232,20 @@ func (m *Manager) SupportsChat(harness domain.AgentHarness) bool {
 }
 
 // CanRunInChat reports whether an agent can run in Chat here: it has a Chat
-// driver, and readiness does not say it is missing or signed out.
-func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool {
+// driver, and readiness does not say it is missing or signed out. A readiness
+// check that fails says nothing either way, so it returns the error rather
+// than false: a caller must not retire or replace an orchestrator over a
+// probe that went wrong once.
+func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness) (bool, error) {
 	if m.chat == nil || !m.chat.SupportsChat(harness) {
-		return false
+		return false, nil
 	}
 	if m.agentReadiness == nil {
-		return true
+		return true, nil
 	}
 	snapshot, err := m.agentReadiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
-	return err == nil && snapshot.EffectiveReadiness != domain.AgentReadinessNotReady
+	if err != nil {
+		return false, errors.Errorf("check %s readiness: %w", harness, err)
+	}
+	return snapshot.EffectiveReadiness != domain.AgentReadinessNotReady, nil
 }

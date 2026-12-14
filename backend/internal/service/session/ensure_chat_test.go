@@ -25,8 +25,10 @@ type ensureChatCommander struct {
 	// noDriver lists agents with no Chat driver at all; the rest have one,
 	// though only chatAgents can run in Chat here.
 	noDriver map[domain.AgentHarness]bool
-	busy     bool
-	store    *fakeStore
+	// readinessErr makes every readiness check fail, as a probe that went wrong.
+	readinessErr error
+	busy         bool
+	store        *fakeStore
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -53,8 +55,11 @@ func (c *ensureChatCommander) SupportsChat(h domain.AgentHarness) bool {
 	return !c.noDriver[h]
 }
 
-func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarness) bool {
-	return c.chatAgents[h]
+func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarness) (bool, error) {
+	if c.readinessErr != nil {
+		return false, c.readinessErr
+	}
+	return c.chatAgents[h], nil
 }
 
 func (c *ensureChatCommander) RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error {
@@ -281,6 +286,37 @@ func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
 	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
 	if err != nil || got.State != EnsureChatReady || store.saved.Orchestrator.Harness != domain.HarnessCodex || fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("first start: %+v, %v, saved %q; want a Chat orchestrator on codex", got, err, store.saved.Orchestrator.Harness)
+	}
+}
+
+// A readiness check that fails says nothing about the agent, so ensure-chat
+// waits and asks again: it never retires the orchestrator or changes the
+// project's agent over one failed probe.
+func TestEnsureChatWaitsWhenReadinessCannotBeChecked(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+	store := &settingsSavingStore{fakeStore: st}
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
+		chatAgents: map[domain.AgentHarness]bool{domain.HarnessCodex: true}, readinessErr: errors.New("probe timed out")}
+	fc.store = st
+	fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+		return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: c.RequestedMode}
+	}
+	svc := &Service{manager: fc, store: store}
+	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	if err != nil || got.State != EnsureChatWaiting || got.ReasonCode != "AGENT_READINESS_UNKNOWN" {
+		t.Fatalf("result %+v, err %v; want waiting on an unknown readiness", got, err)
+	}
+	if len(fc.retired) != 0 || fc.spawned || store.saved.Orchestrator.Harness != "" {
+		t.Fatalf("retired %v, spawned %v, saved %q; want nothing changed", fc.retired, fc.spawned, store.saved.Orchestrator.Harness)
+	}
+
+	// Once the check answers, the same ask replaces it as before.
+	fc.readinessErr = nil
+	got, err = svc.EnsureChatOrchestrator(context.Background(), "mer")
+	if err != nil || got.State != EnsureChatReady || !got.Replaced || store.saved.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("after the check answers: %+v, %v, saved %q; want a replacement on codex", got, err, store.saved.Orchestrator.Harness)
 	}
 }
 

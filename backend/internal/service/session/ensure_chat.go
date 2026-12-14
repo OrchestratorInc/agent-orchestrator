@@ -44,7 +44,7 @@ type EnsureChatResult struct {
 
 // chatHarnessChecker reports whether an agent can run in Chat on this machine.
 type chatHarnessChecker interface {
-	CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool
+	CanRunInChat(ctx context.Context, harness domain.AgentHarness) (bool, error)
 }
 
 // chatDriverChecker reports whether an agent has a Chat driver at all.
@@ -323,8 +323,11 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {
 		return domain.Session{}, false
 	}
-	if needChat && !s.canRunInChat(ctx, last.Harness) {
-		return domain.Session{}, false
+	if needChat {
+		// Restored only on a clear yes; a failed check leaves it for the next ask.
+		if canRun, err := s.canRunInChat(ctx, last.Harness); err != nil || !canRun {
+			return domain.Session{}, false
+		}
 	}
 	outcome, err := s.Restore(ctx, last.ID)
 	if err != nil {
@@ -352,7 +355,20 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 	if current != "" && !s.hasChatDriver(current) {
 		return chatUnsupported(old, current), nil
 	}
-	switchAgent := current != "" && !s.canRunInChat(ctx, current)
+	switchAgent := false
+	if current != "" {
+		canRun, err := s.canRunInChat(ctx, current)
+		if err != nil {
+			// A readiness check that failed once is no reason to retire the
+			// orchestrator or change its agent: wait and ask again.
+			if s.logger != nil {
+				s.logger.Warn("ensure-chat: agent readiness unknown", "project", project.ID, "harness", current, "err", err)
+			}
+			return EnsureChatResult{State: EnsureChatWaiting, Session: old, ReasonCode: "AGENT_READINESS_UNKNOWN",
+				Reason: "Couldn't check whether this orchestrator's agent can run in Chat yet. Trying again."}, nil
+		}
+		switchAgent = !canRun
+	}
 	if switchAgent {
 		// Changing the orchestrator agent is a settings change, so a token
 		// caller needs the level project settings need.
@@ -445,9 +461,14 @@ func projectSettingsRefusal(ctx context.Context, projectID string) string {
 	return ""
 }
 
-func (s *Service) canRunInChat(ctx context.Context, harness domain.AgentHarness) bool {
+// canRunInChat reports whether harness can run in Chat here. An error means
+// its readiness could not be checked, which is neither yes nor no.
+func (s *Service) canRunInChat(ctx context.Context, harness domain.AgentHarness) (bool, error) {
 	checker, ok := s.manager.(chatHarnessChecker)
-	return ok && checker.CanRunInChat(ctx, harness)
+	if !ok {
+		return false, nil
+	}
+	return checker.CanRunInChat(ctx, harness)
 }
 
 // chatHarnessFor picks the agent a Chat orchestrator runs on: the project's
@@ -455,7 +476,10 @@ func (s *Service) canRunInChat(ctx context.Context, harness domain.AgentHarness)
 // that can.
 func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord) domain.AgentHarness {
 	for _, candidate := range []domain.AgentHarness{project.Config.Worker.Harness, domain.HarnessClaudeCode, domain.HarnessCodex} {
-		if candidate != "" && s.canRunInChat(ctx, candidate) {
+		if candidate == "" {
+			continue
+		}
+		if canRun, err := s.canRunInChat(ctx, candidate); err == nil && canRun {
 			return candidate
 		}
 	}
