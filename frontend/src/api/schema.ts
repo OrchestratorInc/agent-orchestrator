@@ -13351,6 +13351,7 @@ export interface components {
             harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
         };
         SetShareLinkRequest: {
+            from?: string;
             key: string;
             record: components["schemas"]["ShareLinkRecord"];
         };
