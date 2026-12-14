@@ -3,6 +3,7 @@ package orchestratorevent
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,8 +21,8 @@ const (
 
 // HealthStore is what the health loop reads, with no model or network call.
 type HealthStore interface {
+	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
-	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListWorkerTurns(ctx context.Context) (map[domain.SessionID]domain.WorkerTurn, error)
 	CreateReport(ctx context.Context, rec domain.ReportRecord) (domain.ReportRecord, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
@@ -29,20 +30,29 @@ type HealthStore interface {
 	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	NextFollowUpDueAt(ctx context.Context) (time.Time, bool, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
-	ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
+	FireOrchestratorFollowUp(ctx context.Context, id, reportID string, at time.Time) (bool, error)
+	ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]domain.ReportRecord, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
 	ListWaitingDoneReports(ctx context.Context) ([]domain.ReportRecord, error)
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error)
+	ListHeldReports(ctx context.Context) ([]domain.ReportRecord, error)
+	ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error)
+	ListOrchestratorRoutineRuns(ctx context.Context) ([]domain.OrchestratorRoutineRun, error)
+	PutOrchestratorRoutineRun(ctx context.Context, run domain.OrchestratorRoutineRun) error
 }
 
-// HealthLoop turns silent stops, idle projects and due follow-ups into events for the filter.
+// HealthLoop turns silent stops, idle projects, due follow-ups, due routines and unpauses into events for the filter.
 type HealthLoop struct {
 	store  HealthStore
 	handle func(context.Context, domain.OrchestratorEvent) error
 	mode   func(context.Context) domain.OrchestratorMode
 	now    func() time.Time
+	loc    *time.Location
 	logger *slog.Logger
-	poke   chan struct{}
+	// wasPaused holds projects seen paused whose unpause wake has not gone out.
+	wasPaused map[domain.ProjectID]bool
+	poke      chan struct{}
 }
 
 // NewHealthLoop constructs a HealthLoop. now defaults to time.Now; logger to slog.Default.
@@ -53,7 +63,14 @@ func NewHealthLoop(store HealthStore, handle func(context.Context, domain.Orches
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, logger: logger, poke: make(chan struct{}, 1)}
+	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, loc: time.Local, logger: logger, wasPaused: map[domain.ProjectID]bool{}, poke: make(chan struct{}, 1)}
+}
+
+// SetLocation sets the time zone routine schedules are read in; the default is the machine's.
+func (h *HealthLoop) SetLocation(loc *time.Location) {
+	if loc != nil {
+		h.loc = loc
+	}
 }
 
 // Start runs a tick every HealthInterval until ctx ends, and returns its completion signal.
@@ -102,36 +119,84 @@ func (h *HealthLoop) NextWait(ctx context.Context) time.Duration {
 	return HealthInterval
 }
 
+type tickState struct {
+	now          time.Time
+	projects     []domain.ProjectRecord
+	sessions     []domain.SessionRecord
+	orchestrated map[domain.ProjectID]bool
+	// inTurn holds projects whose orchestrator is working now, so a due follow-up need not wait the gather window.
+	inTurn map[domain.ProjectID]bool
+	paused map[domain.ProjectID]bool
+	// skip holds projects the regular checks leave alone this tick: paused, or given their unpause wake.
+	skip map[domain.ProjectID]bool
+	runs map[string]domain.OrchestratorRoutineRun
+}
+
+func (t *tickState) project(id domain.ProjectID) (domain.ProjectRecord, bool) {
+	for _, p := range t.projects {
+		if domain.ProjectID(p.ID) == id {
+			return p, true
+		}
+	}
+	return domain.ProjectRecord{}, false
+}
+
 // Tick runs one pass of the health checks.
 func (h *HealthLoop) Tick(ctx context.Context) error {
 	now := h.now().UTC()
-	sweepErr := h.sweepRideAlong(ctx, now)
-	if h.mode == nil || h.mode(ctx).WithDefault() != domain.OrchestratorModeV2 {
-		return sweepErr
-	}
-	sessions, err := h.store.ListAllSessions(ctx)
-	if err != nil {
-		return errors.Join(sweepErr, err)
-	}
-	orchestrated := map[domain.ProjectID]bool{}
-	inTurn := map[domain.ProjectID]bool{}
-	for _, rec := range sessions {
-		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.Activity.State != domain.ActivityExited {
-			orchestrated[rec.ProjectID] = true
-			inTurn[rec.ProjectID] = inTurn[rec.ProjectID] || rec.Activity.State != domain.ActivityIdle
-		}
-	}
-	return errors.Join(sweepErr, h.checkSilentStops(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, inTurn, now),
-		h.checkWorkersIdle(ctx, sessions, orchestrated, now))
-}
-
-func (h *HealthLoop) sweepRideAlong(ctx context.Context, now time.Time) error {
-	ids, err := h.store.ListRideAlongReportsCreatedBefore(ctx, now.Add(-RideAlongLimit))
+	v2 := h.mode != nil && h.mode(ctx).WithDefault() == domain.OrchestratorModeV2
+	projects, err := h.store.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if _, err := h.store.RetireFilteredReport(ctx, id, domain.ReportFilterHold, "no wake picked it up within a day", now); err != nil {
+	paused := map[domain.ProjectID]bool{}
+	for _, p := range projects {
+		if v2 && p.Config.Paused {
+			paused[domain.ProjectID(p.ID)] = true
+		}
+	}
+	if !v2 {
+		return h.sweepRideAlong(ctx, paused, now)
+	}
+	sessions, err := h.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	runs, err := h.routineRuns(ctx)
+	if err != nil {
+		return err
+	}
+	t := &tickState{now: now, projects: projects, sessions: sessions, orchestrated: map[domain.ProjectID]bool{}, inTurn: map[domain.ProjectID]bool{}, paused: paused, skip: map[domain.ProjectID]bool{}, runs: runs}
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.Activity.State != domain.ActivityExited {
+			t.orchestrated[rec.ProjectID] = true
+			t.inTurn[rec.ProjectID] = t.inTurn[rec.ProjectID] || rec.Activity.State != domain.ActivityIdle
+		}
+	}
+	for id := range paused {
+		h.wasPaused[id] = true
+		t.skip[id] = true
+	}
+	silentErr := h.checkSilentStops(ctx, t)
+	unpauseErr := h.unpause(ctx, t)
+	keep := maps.Clone(t.skip)
+	for id := range h.wasPaused {
+		keep[id] = true
+	}
+	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t))
+}
+
+// sweepRideAlong retires waiting checkpoints no wake picked up within a day, except in projects in keep.
+func (h *HealthLoop) sweepRideAlong(ctx context.Context, keep map[domain.ProjectID]bool, now time.Time) error {
+	reports, err := h.store.ListRideAlongReportsCreatedBefore(ctx, now.Add(-RideAlongLimit))
+	if err != nil {
+		return err
+	}
+	for _, rec := range reports {
+		if keep[rec.ProjectID] {
+			continue
+		}
+		if _, err := h.store.RetireFilteredReport(ctx, rec.ID, domain.ReportFilterHold, "no wake picked it up within a day", now); err != nil {
 			return err
 		}
 	}
@@ -139,16 +204,16 @@ func (h *HealthLoop) sweepRideAlong(ctx context.Context, now time.Time) error {
 }
 
 // checkSilentStops reports each turn that ended mid-task without a report; the silent report itself ends the match.
-func (h *HealthLoop) checkSilentStops(ctx context.Context, sessions []domain.SessionRecord, orchestrated map[domain.ProjectID]bool, now time.Time) error {
+// In a paused project the filter holds the report like any other.
+func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 	turns, err := h.store.ListWorkerTurns(ctx)
 	if err != nil {
 		return err
 	}
-	modes := map[domain.ProjectID]domain.SilentWorkersMode{}
 	var errs []error
-	for _, rec := range sessions {
+	for _, rec := range t.sessions {
 		turn, ok := turns[rec.ID]
-		if !ok || !h.stoppedSilently(rec, turn, orchestrated, now) {
+		if !ok || !h.stoppedSilently(rec, turn, t.orchestrated, t.now) {
 			continue
 		}
 		latest, found, err := h.store.GetLatestReportBySession(ctx, rec.ID)
@@ -165,23 +230,14 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, sessions []domain.Ses
 			}
 			continue
 		}
-		mode, cached := modes[rec.ProjectID]
-		if !cached {
-			project, found, err := h.store.GetProject(ctx, string(rec.ProjectID))
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			mode = domain.SilentWorkersLog
-			if found {
-				mode = project.Config.SilentWorkers.WithDefault()
-			}
-			modes[rec.ProjectID] = mode
+		mode := domain.SilentWorkersLog
+		if project, found := t.project(rec.ProjectID); found {
+			mode = project.Config.SilentWorkers.WithDefault()
 		}
 		if mode == domain.SilentWorkersOff {
 			continue
 		}
-		if err := h.reportSilentStop(ctx, rec, turn, now); err != nil {
+		if err := h.reportSilentStop(ctx, rec, turn, t.now); err != nil {
 			errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
 		}
 	}
@@ -220,31 +276,40 @@ func (h *HealthLoop) handleReport(ctx context.Context, rec domain.ReportRecord) 
 	return h.handle(ctx, event)
 }
 
-// fireTimers wakes each project with a due follow-up, after the gather window when its orchestrator is idle; the wake carries and closes all due ones.
-func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated, inTurn map[domain.ProjectID]bool, now time.Time) error {
+func (h *HealthLoop) dueFollowUps(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
 	timers, err := h.store.ListDueOrchestratorTimers(ctx, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	return append(timers, watches...), nil
+}
+
+// fireTimers wakes each project with a due follow-up, after the gather window when its orchestrator is idle; the wake carries and closes all due ones.
+func (h *HealthLoop) fireTimers(ctx context.Context, t *tickState) error {
+	due, err := h.dueFollowUps(ctx, t.now)
 	if err != nil {
 		return err
 	}
 	fired := map[domain.ProjectID]bool{}
 	var errs []error
-	for _, f := range append(timers, watches...) {
-		if !orchestrated[f.ProjectID] || fired[f.ProjectID] || (!inTurn[f.ProjectID] && f.DueAt.Add(domain.WakeGatherWindow).After(now)) {
+	for _, f := range due {
+		if !t.orchestrated[f.ProjectID] || t.skip[f.ProjectID] || fired[f.ProjectID] ||
+			(!t.inTurn[f.ProjectID] && f.DueAt.Add(domain.WakeGatherWindow).After(t.now)) {
 			continue
 		}
 		fired[f.ProjectID] = true
-		if err := h.handle(ctx, domain.FollowUpDueEvent(f, now)); err != nil {
+		if err := h.handle(ctx, domain.FollowUpDueEvent(f, t.now)); err != nil {
 			errs = append(errs, errors.Errorf("follow-up %s: %w", f.ID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (h *HealthLoop) checkWorkersIdle(ctx context.Context, sessions []domain.SessionRecord, orchestrated map[domain.ProjectID]bool, now time.Time) error {
+func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	waiting, err := h.store.ListWaitingDoneReports(ctx)
 	if err != nil {
 		return err
@@ -254,7 +319,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, sessions []domain.Ses
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
 	}
 	working := map[domain.ProjectID]bool{}
-	for _, rec := range sessions {
+	for _, rec := range t.sessions {
 		if rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation &&
 			(rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
 			working[rec.ProjectID] = true
@@ -263,7 +328,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, sessions []domain.Ses
 	var errs []error
 	for projectID, done := range byProject {
 		last := done[len(done)-1]
-		if !orchestrated[projectID] || working[projectID] || now.Sub(last.CreatedAt) < domain.ReportEarlyFlushDebounce {
+		if !t.orchestrated[projectID] || t.skip[projectID] || working[projectID] || t.now.Sub(last.CreatedAt) < domain.ReportEarlyFlushDebounce {
 			continue
 		}
 		scheduled, err := h.timerSet(ctx, projectID)
@@ -274,7 +339,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, sessions []domain.Ses
 		if scheduled {
 			continue
 		}
-		if err := h.handle(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), now)); err != nil {
+		if err := h.handle(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), t.now)); err != nil {
 			errs = append(errs, errors.Errorf("project %s workers idle: %w", projectID, err))
 		}
 	}

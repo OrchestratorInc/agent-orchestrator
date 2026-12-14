@@ -131,6 +131,12 @@ type ProjectConfig struct {
 	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
 	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
 	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
+
+	// Paused holds every wake of a V2 orchestrator except the user's own messages.
+	Paused bool `json:"paused,omitempty"`
+
+	// Routines wake a V2 orchestrator on a schedule.
+	Routines []OrchestratorRoutine `json:"routines,omitempty"`
 }
 
 // SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
@@ -389,7 +395,7 @@ func (c ProjectConfig) Validate() error {
 	if m := c.SilentWorkers; m != "" && m != SilentWorkersLog && m != SilentWorkersWake && m != SilentWorkersOff {
 		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
 	}
-	return nil
+	return ValidateRoutines(c.Routines)
 }
 
 func validEnvName(name string) bool {

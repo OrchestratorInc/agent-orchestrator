@@ -208,8 +208,9 @@ SET repeat_count = repeat_count + sqlc.arg(repeats)
 WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 
 -- name: ListRideAlongReportsCreatedBefore :many
-SELECT id FROM reports
-WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= ?
+SELECT id, project_id FROM reports
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= sqlc.arg(cutoff)
+  AND filter_reason IS NOT sqlc.arg(held_reason)
 ORDER BY created_at, id;
 
 -- name: ListWaitingDoneReports :many
@@ -223,3 +224,21 @@ WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery
   AND acknowledged_at >= sqlc.arg(since) AND filter_decision IS NOT 'hold'
 ORDER BY acknowledged_at DESC, id DESC
 LIMIT 1;
+
+-- name: HoldPendingProjectReports :execrows
+UPDATE reports
+SET filter_decision = 'ride_along',
+    filter_reason = CASE WHEN filter_decision = 'ride_along' THEN filter_reason ELSE sqlc.arg(filter_reason) END,
+    available_at = sqlc.arg(available_at),
+    delivery_batch_id = ''
+WHERE project_id = sqlc.arg(project_id) AND target_session_id = '' AND delivery_state = 'pending';
+
+-- name: ListHeldReports :many
+SELECT * FROM reports
+WHERE delivery_state = 'pending' AND filter_reason = sqlc.arg(filter_reason)
+ORDER BY project_id, created_at, id;
+
+-- name: ListReportIDsByProjectSince :many
+SELECT id FROM reports
+WHERE project_id = ? AND created_at > ?
+ORDER BY created_at, id;

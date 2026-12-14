@@ -85,6 +85,7 @@ type Coordinator struct {
 	maxDeliveryAttempts int
 	expiry              time.Duration
 	onBatchFailed       func(context.Context, PreparedBatch, error)
+	held                func(context.Context, domain.ProjectID) bool
 	failureSeq          map[domain.ReportLane]int
 	failureAckedSeq     map[domain.ReportLane]int
 	wake                chan struct{}
@@ -192,6 +193,8 @@ type CoordinatorDeps struct {
 	// failed state. It executes under the coordinator mutex; implementations
 	// must not call Coordinator methods or perform blocking operations.
 	OnBatchFailed func(context.Context, PreparedBatch, error)
+	// Held reports a project whose orchestrator is paused: its reports wait and nothing wakes it.
+	Held func(context.Context, domain.ProjectID) bool
 }
 
 // NewCoordinator constructs an idle report delivery coordinator.
@@ -222,6 +225,7 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 		maxDeliveryAttempts: d.MaxDeliveryAttempts,
 		expiry:              d.Expiry,
 		onBatchFailed:       d.OnBatchFailed,
+		held:                d.Held,
 		failureSeq:          make(map[domain.ReportLane]int),
 		failureAckedSeq:     make(map[domain.ReportLane]int),
 		wake:                make(chan struct{}, 1),
@@ -314,6 +318,7 @@ func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	heldThisPass := map[domain.ProjectID]bool{}
 	for {
 		pending, err := c.store.ListPendingReportSchedule(ctx, 1)
 		if err != nil {
@@ -338,6 +343,16 @@ func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
 				return delay, nil
 			}
 			lane = early
+		}
+		if lane.Target == "" && c.isHeld(ctx, lane.ProjectID) {
+			if heldThisPass[lane.ProjectID] {
+				return c.retryDelay, errors.Errorf("held reports of paused project %s are still due", lane.ProjectID)
+			}
+			heldThisPass[lane.ProjectID] = true
+			if err := c.holdLane(ctx, lane); err != nil {
+				return c.retryDelay, err
+			}
+			continue
 		}
 		// Held until a batch of the lane is delivered (see deliverLane).
 		c.earlyHold[lane] = now.Add(OrchestratorBusyRetry)
@@ -405,6 +420,26 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 		}
 	}
 	return domain.ReportLane{}, false, wait, nil
+}
+
+func (c *Coordinator) isHeld(ctx context.Context, projectID domain.ProjectID) bool {
+	return c.held != nil && c.held(ctx, projectID)
+}
+
+type reportHolder interface {
+	HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error)
+}
+
+func (c *Coordinator) holdLane(ctx context.Context, lane domain.ReportLane) error {
+	holder, ok := c.store.(reportHolder)
+	if !ok {
+		return errors.New("report store cannot hold reports for a paused orchestrator")
+	}
+	n, err := holder.HoldPendingProjectReports(ctx, lane.ProjectID)
+	if err == nil && n == 0 {
+		err = errors.Errorf("no pending reports of paused project %s to hold", lane.ProjectID)
+	}
+	return err
 }
 
 // claimsDone reports whether the next claim for a project takes a done report.
@@ -526,7 +561,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			}
 		}
 		if !interrupted && !batch.hasState(domain.ReportNeedsInput) {
-			if c.isExpired(batch) {
+			if c.isExpired(ctx, batch) {
 				return c.fail(ctx, batch, errors.New("repeated stuck report expired"))
 			}
 			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, nextInterrupt, "repeated stuck report coalesced inside interrupt window")
@@ -552,7 +587,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	}
 	if err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
-			if c.isExpired(batch) {
+			if c.isExpired(ctx, batch) {
 				return c.fail(ctx, batch, err)
 			}
 			// Released, the batch would stay the earliest due and every retry would
@@ -678,6 +713,9 @@ func (c *Coordinator) firedFollowUps(ctx context.Context, reports []domain.Repor
 // ErrNoActiveOrchestrator refuses an event wake for a project without a live orchestrator.
 var ErrNoActiveOrchestrator = errors.New("project has no active orchestrator")
 
+// ErrOrchestratorPaused refuses an event wake for a project whose orchestrator is paused.
+var ErrOrchestratorPaused = errors.New("project orchestrator is paused")
+
 // DeliverEvent wakes a project's orchestrator with an event, taking its pending reports along.
 func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.ProjectID, message, idempotencyKey string) error {
 	if c == nil || c.store == nil || c.delivery == nil {
@@ -685,6 +723,9 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.isHeld(ctx, projectID) {
+		return ErrOrchestratorPaused
+	}
 	target, ok, err := c.activeOrchestrator(ctx, projectID)
 	if err != nil {
 		return err
@@ -787,7 +828,7 @@ func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch,
 }
 
 func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause error) error {
-	if c.isExpired(batch) {
+	if c.isExpired(ctx, batch) {
 		return c.fail(ctx, batch, cause)
 	}
 	_, releaseErr := c.store.ReleaseReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), cause.Error())
@@ -801,7 +842,7 @@ func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause er
 // due. Schedule selection takes the earliest pending report across projects,
 // so an orchestrator that keeps refusing must not hold that place.
 func (c *Coordinator) retryLater(ctx context.Context, batch PreparedBatch, cause error) error {
-	if c.isExpired(batch) {
+	if c.isExpired(ctx, batch) {
 		return c.fail(ctx, batch, cause)
 	}
 	retryAt := c.now().UTC().Add(c.backoffDelay(batch))
@@ -856,8 +897,8 @@ func (c *Coordinator) recordFailedBatch(ctx context.Context, batch PreparedBatch
 	}
 }
 
-func (c *Coordinator) isExpired(batch PreparedBatch) bool {
-	if c == nil || c.expiry <= 0 {
+func (c *Coordinator) isExpired(ctx context.Context, batch PreparedBatch) bool {
+	if c == nil || c.expiry <= 0 || (batch.Target == "" && c.isHeld(ctx, batch.ProjectID)) {
 		return false
 	}
 	now := c.now().UTC()

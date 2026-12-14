@@ -1,0 +1,103 @@
+package domain
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCronNextFollowsLocalWallClock(t *testing.T) {
+	kolkata := time.FixedZone("IST", 5*3600+30*60)
+	cases := []struct {
+		expr  string
+		after time.Time
+		want  time.Time
+	}{
+		{"0 9 * * *", time.Date(2026, 12, 14, 8, 59, 0, 0, kolkata), time.Date(2026, 12, 14, 9, 0, 0, 0, kolkata)},
+		{"0 9 * * *", time.Date(2026, 12, 14, 9, 0, 0, 0, kolkata), time.Date(2026, 12, 15, 9, 0, 0, 0, kolkata)},
+		{"*/15 * * * *", time.Date(2026, 12, 14, 10, 7, 30, 0, kolkata), time.Date(2026, 12, 14, 10, 15, 0, 0, kolkata)},
+		{"30 18 * * mon-fri", time.Date(2026, 12, 18, 19, 0, 0, 0, kolkata), time.Date(2026, 12, 21, 18, 30, 0, 0, kolkata)},
+		{"0 0 1 jan *", time.Date(2026, 12, 14, 0, 0, 0, 0, kolkata), time.Date(2027, 1, 1, 0, 0, 0, 0, kolkata)},
+		{"0 12 13 * 5", time.Date(2026, 12, 14, 0, 0, 0, 0, kolkata), time.Date(2026, 12, 18, 12, 0, 0, 0, kolkata)},
+		{"0 8 * * 7", time.Date(2026, 12, 14, 0, 0, 0, 0, kolkata), time.Date(2026, 12, 20, 8, 0, 0, 0, kolkata)},
+	}
+	for _, c := range cases {
+		schedule, err := ParseCron(c.expr)
+		if err != nil {
+			t.Fatalf("%q: %v", c.expr, err)
+		}
+		if got := schedule.Next(c.after); !got.Equal(c.want) {
+			t.Fatalf("%q after %v = %v, want %v", c.expr, c.after, got, c.want)
+		}
+	}
+}
+
+func TestCronLatestReturnsOnlyTheNewestMissedRun(t *testing.T) {
+	schedule, err := ParseCron("0 * * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := schedule.Latest(time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 14, 11, 0, 30, 0, time.UTC))
+	if !ok || !got.Equal(time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)) {
+		t.Fatalf("latest = %v %v, want 11:00", got, ok)
+	}
+	if _, ok := schedule.Latest(time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC), time.Date(2026, 12, 14, 11, 59, 0, 0, time.UTC)); ok {
+		t.Fatal("a run already taken came due again")
+	}
+}
+
+func TestRoutineScheduleMustBeValidAndAtMostEvery15Minutes(t *testing.T) {
+	for _, ok := range []string{"0 9 * * *", "*/15 * * * *", "0,30 * * * 1-5", "45 23 * * *"} {
+		if err := ValidateRoutineSchedule(ok); err != nil {
+			t.Fatalf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"* * * * *", "*/5 * * * *", "0,10 9 * * *", "5,55 0,23 * * *", "0 9 * *", "61 * * * *", "0 9 30 2 *", "0 9 * * funday"} {
+		if err := ValidateRoutineSchedule(bad); err == nil {
+			t.Fatalf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestValidateRoutines(t *testing.T) {
+	good := OrchestratorRoutine{ID: "rt_abc123", Name: "Morning brief", Schedule: "0 9 * * *", Instruction: "Summarize"}
+	if err := ValidateRoutines([]OrchestratorRoutine{good}); err != nil {
+		t.Fatal(err)
+	}
+	for name, routines := range map[string][]OrchestratorRoutine{
+		"bad id":          {{ID: "brief", Name: "x", Schedule: "0 9 * * *", Instruction: "x"}},
+		"duplicate id":    {good, good},
+		"no name":         {{ID: "rt_a", Schedule: "0 9 * * *", Instruction: "x"}},
+		"no instruction":  {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *"}},
+		"too often":       {{ID: "rt_a", Name: "x", Schedule: "*/10 * * * *", Instruction: "x"}},
+		"multi-line name": {{ID: "rt_a", Name: "a\nb", Schedule: "0 9 * * *", Instruction: "x"}},
+	} {
+		if err := (ProjectConfig{Routines: routines}).Validate(); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+}
+
+func TestOrchestratorYAMLAlwaysShowsPausedAndRoutineDefaults(t *testing.T) {
+	project := ProjectRecord{ID: "proj", Config: ProjectConfig{Routines: []OrchestratorRoutine{
+		{ID: "rt_a", Name: "Morning brief", Schedule: "0 9 * * *", Instruction: "Summarize"},
+	}}}
+	out, err := OrchestratorIdentityYAML(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, want := range []string{"\npaused: false\n", "onlyIfChanged: true", "schedule: 0 9 * * *"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("orchestrator.yaml lacks %q:\n%s", want, text)
+		}
+	}
+	project.Config.Paused = true
+	out, err = OrchestratorIdentityYAML(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), "paused:") != 1 || !strings.Contains(string(out), "paused: true") {
+		t.Fatalf("paused project yaml:\n%s", out)
+	}
+}

@@ -55,12 +55,15 @@ These wake you:
 - A follow-up you set: a timer, a watch on a worker's state, or a condition the worker confirms. A condition watch also wakes you at its timeout if the worker never confirms.
 - Done reports, once no worker is running and no timer is set (when ` + "`doneReports`" + ` is ` + "`log`" + `, the default).
 - Silent workers, only when ` + "`silentWorkers`" + ` is ` + "`wake`" + `. A silent worker is one whose turn ended mid-task with no report and that the user isn't talking to.
+- Routines in orchestrator.yaml, on their cron schedule (the machine's local time), with "Routine '<name>' is due: <instruction>". With ` + "`onlyIfChanged`" + ` (the default) a routine is skipped when nothing in the project changed since its last run, and a run missed while Orchestrator was off happens once when it starts again. The user manages them with ` + "`ao routine add|list|remove`" + `.
 
 These do not wake you. They come with your next wake or the user's next message:
 - checkpoints (only the latest from each worker)
 - done reports while other workers are still running
 - silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `)
 - repeats of a report you already have
+
+When ` + "`paused`" + ` in orchestrator.yaml is true, nothing wakes you except the user's messages, which still bring waiting reports along. Reports, due follow-ups and routines are held, not lost. On unpause you get one message that starts "While paused:" with a summary, followed by everything that was held. Pausing takes effect at once, without a restart, so the orchestrator.yaml shown in your prompt can be older.
 
 When you start a worker whose result you must act on before the others finish (a review, a merge, a task that depends on it), set a watch on it in the same turn. When you need to come back to something, set a follow-up before your turn ends, because nothing else brings you back. Cancel follow-ups you no longer need. The commands and which one to use are in the using-ao skill's commands/follow-up.md.
 

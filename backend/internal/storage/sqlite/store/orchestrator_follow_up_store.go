@@ -101,6 +101,19 @@ func (s *Store) CloseOrchestratorFollowUp(ctx context.Context, id string, status
 	return n > 0, nil
 }
 
+// FireOrchestratorFollowUp closes an open follow-up as fired by a report that was already delivered.
+func (s *Store) FireOrchestratorFollowUp(ctx context.Context, id, reportID string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
+		Status: string(domain.FollowUpFired), ClosedAt: nullTime(at.UTC()), FiredReportID: reportID, ID: id,
+	})
+	if err != nil {
+		return false, errors.Errorf("fire follow-up %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
 // FiredFollowUpsByReports returns the watches each report fired.
 func (s *Store) FiredFollowUpsByReports(ctx context.Context, reportIDs []string) (map[string][]domain.OrchestratorFollowUp, error) {
 	if len(reportIDs) == 0 {

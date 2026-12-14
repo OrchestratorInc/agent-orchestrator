@@ -42,6 +42,12 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 	settings := project.Config
 	settings.DoneReports = settings.DoneReports.WithDefault()
 	settings.SilentWorkers = settings.SilentWorkers.WithDefault()
+	settings.Routines = make([]OrchestratorRoutine, len(project.Config.Routines))
+	for i, r := range project.Config.Routines {
+		onlyIfChanged := r.ChangesOnly()
+		r.OnlyIfChanged = &onlyIfChanged
+		settings.Routines[i] = r
+	}
 	config, err := jsonAsYAML(settings)
 	if err != nil {
 		return nil, errors.Errorf("render project config: %w", err)
@@ -54,6 +60,9 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 			}
 			doc.Content = append(doc.Content, config.Content[i], config.Content[i+1])
 		}
+	}
+	if !settings.Paused {
+		addScalar(doc, "paused", false)
 	}
 
 	repoList := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}

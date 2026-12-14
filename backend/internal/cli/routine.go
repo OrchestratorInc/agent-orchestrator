@@ -1,0 +1,205 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type routineListEntry struct {
+	ProjectID string `json:"projectId"`
+	routineConfig
+}
+
+type routineListResult struct {
+	Routines []routineListEntry `json:"routines"`
+}
+
+func newRoutineCommand(ctx *commandContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "routine",
+		Short: "Wake a project's orchestrator on a schedule (Orchestrator V2)",
+		Long: "A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n" +
+			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.",
+	}
+
+	var addJSON, onlyIfChanged bool
+	var name, schedule string
+	add := &cobra.Command{
+		Use:     "add <project> <instruction>",
+		Short:   "Add a routine",
+		Example: `  ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" "Summarize what each worker did overnight and what needs me"`,
+		Args:    usageArgs(cobra.MinimumNArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			project := strings.TrimSpace(args[0])
+			r := routineConfig{
+				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
+				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
+			}
+			if r.Name == "" || r.Schedule == "" {
+				return usageError{errors.New("usage: --name and --schedule are required")}
+			}
+			if err := domain.ValidateRoutineSchedule(r.Schedule); err != nil {
+				return usageError{err}
+			}
+			id, err := newRoutineID()
+			if err != nil {
+				return err
+			}
+			now := time.Now().UTC().Truncate(time.Second)
+			r.ID, r.CreatedAt, r.OnlyIfChanged = id, &now, &onlyIfChanged
+			if err := ctx.editRoutines(cmd.Context(), project, func(routines []routineConfig) ([]routineConfig, error) {
+				return append(routines, r), nil
+			}); err != nil {
+				return err
+			}
+			if addJSON {
+				return writeJSON(cmd.OutOrStdout(), routineListEntry{ProjectID: project, routineConfig: r})
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "added routine %s to project %s\n", r.ID, project)
+			return err
+		},
+	}
+	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
+	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
+	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", true, "Skip a run when nothing in the project changed since the last one")
+	ctx.bindJSON(add, &addJSON)
+
+	var listJSON bool
+	list := &cobra.Command{
+		Use:   "list [project]",
+		Short: "List routines of one project, or of every project",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var projects []string
+			if len(args) == 1 {
+				projects = []string{strings.TrimSpace(args[0])}
+			}
+			entries, err := ctx.listRoutines(cmd.Context(), projects)
+			if err != nil {
+				return err
+			}
+			if listJSON {
+				return writeJSON(cmd.OutOrStdout(), routineListResult{Routines: entries})
+			}
+			return writeRoutineTable(cmd.OutOrStdout(), entries)
+		},
+	}
+	ctx.bindJSON(list, &listJSON)
+
+	var removeProject string
+	var removeJSON bool
+	remove := &cobra.Command{
+		Use:   "remove <id>",
+		Short: "Remove a routine",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			project := strings.TrimSpace(removeProject)
+			if project == "" {
+				entries, err := ctx.listRoutines(cmd.Context(), nil)
+				if err != nil {
+					return err
+				}
+				i := slices.IndexFunc(entries, func(e routineListEntry) bool { return e.ID == id })
+				if i < 0 {
+					return fmt.Errorf("no routine %s", id)
+				}
+				project = entries[i].ProjectID
+			}
+			if err := ctx.editRoutines(cmd.Context(), project, func(routines []routineConfig) ([]routineConfig, error) {
+				i := slices.IndexFunc(routines, func(r routineConfig) bool { return r.ID == id })
+				if i < 0 {
+					return nil, fmt.Errorf("project %s has no routine %s", project, id)
+				}
+				return slices.Delete(routines, i, i+1), nil
+			}); err != nil {
+				return err
+			}
+			if removeJSON {
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"id": id, "projectId": project, "removed": true})
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "removed routine %s from project %s\n", id, project)
+			return err
+		},
+	}
+	remove.Flags().StringVar(&removeProject, "project", "", "Project the routine belongs to (default: find it)")
+	ctx.bindJSON(remove, &removeJSON)
+
+	cmd.AddCommand(add, list, remove)
+	return cmd
+}
+
+func newRoutineID() (string, error) {
+	b := make([]byte, 5)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("make routine id: %w", err)
+	}
+	return "rt_" + hex.EncodeToString(b), nil
+}
+
+func (c *commandContext) editRoutines(ctx context.Context, project string, edit func([]routineConfig) ([]routineConfig, error)) error {
+	if project == "" {
+		return usageError{errors.New("usage: project id is required")}
+	}
+	cfg, err := c.currentProjectConfig(ctx, project)
+	if err != nil {
+		return err
+	}
+	if cfg.Routines, err = edit(cfg.Routines); err != nil {
+		return err
+	}
+	var res projectResult
+	return c.putJSON(ctx, "projects/"+url.PathEscape(project)+"/config", setConfigRequest{Config: cfg}, &res)
+}
+
+func (c *commandContext) listRoutines(ctx context.Context, projects []string) ([]routineListEntry, error) {
+	if projects == nil {
+		var res projectListResult
+		if err := c.getJSON(ctx, "projects", &res); err != nil {
+			return nil, err
+		}
+		for _, p := range res.Projects {
+			if p.ResolveError == "" {
+				projects = append(projects, p.ID)
+			}
+		}
+	}
+	entries := []routineListEntry{}
+	for _, project := range projects {
+		cfg, err := c.currentProjectConfig(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range cfg.Routines {
+			entries = append(entries, routineListEntry{ProjectID: project, routineConfig: r})
+		}
+	}
+	return entries, nil
+}
+
+func writeRoutineTable(w io.Writer, entries []routineListEntry) error {
+	if len(entries) == 0 {
+		_, err := fmt.Fprintln(w, "no routines")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tPROJECT\tNAME\tSCHEDULE\tONLY IF CHANGED\tINSTRUCTION")
+	for _, e := range entries {
+		onlyIfChanged := e.OnlyIfChanged == nil || *e.OnlyIfChanged
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, e.Schedule, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
+	}
+	return tw.Flush()
+}

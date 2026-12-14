@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -158,6 +160,18 @@ type projectConfig struct {
 	Identity      *orchestratorIdentity `json:"identity,omitempty"`
 	DoneReports   string                `json:"doneReports,omitempty"`
 	SilentWorkers string                `json:"silentWorkers,omitempty"`
+	Paused        bool                  `json:"paused,omitempty"`
+	Routines      []routineConfig       `json:"routines,omitempty"`
+}
+
+// routineConfig mirrors domain.OrchestratorRoutine.
+type routineConfig struct {
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Schedule      string     `json:"schedule"`
+	Instruction   string     `json:"instruction"`
+	OnlyIfChanged *bool      `json:"onlyIfChanged,omitempty"`
+	CreatedAt     *time.Time `json:"createdAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.
@@ -200,6 +214,7 @@ type projectSetConfigOptions struct {
 	reviewers             []string
 	doneReports           string
 	silentWorkers         string
+	paused                string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -428,6 +443,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
 	f.StringVar(&opts.silentWorkers, "silent-workers", "", "Orchestrator V2: when a worker stops mid-task without reporting: log (default), wake or off")
 	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: log (default) or wake")
+	f.StringVar(&opts.paused, "paused", "", "Orchestrator V2: true holds every wake except your own messages until set to false")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
 	ctx.bindJSON(cmd, &opts.json)
@@ -440,7 +456,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
-	"done-reports", "silent-workers",
+	"done-reports", "silent-workers", "paused",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -494,6 +510,13 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
 	setIfChanged("done-reports", &cfg.DoneReports, opts.doneReports)
 	setIfChanged("silent-workers", &cfg.SilentWorkers, opts.silentWorkers)
+	if changed("paused") {
+		paused, err := strconv.ParseBool(strings.TrimSpace(opts.paused))
+		if err != nil {
+			return projectConfig{}, usageError{fmt.Errorf("--paused must be true or false, not %q", opts.paused)}
+		}
+		cfg.Paused = paused
+	}
 	if changed("tracker-intake") {
 		cfg.TrackerIntake.Enabled = opts.trackerIntake
 	}

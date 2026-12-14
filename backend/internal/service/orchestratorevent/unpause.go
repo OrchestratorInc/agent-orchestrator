@@ -1,0 +1,171 @@
+package orchestratorevent
+
+import (
+	"context"
+	"slices"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// PausedCheck reports, from the store on every call, whether a project's V2 orchestrator is paused.
+func PausedCheck(store interface {
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+}, mode func(context.Context) domain.OrchestratorMode) func(context.Context, domain.ProjectID) bool {
+	return func(ctx context.Context, id domain.ProjectID) bool {
+		if mode == nil || mode(ctx).WithDefault() != domain.OrchestratorModeV2 {
+			return false
+		}
+		project, ok, err := store.GetProject(ctx, string(id))
+		return err == nil && ok && project.Config.Paused
+	}
+}
+
+// unpause sends each unpaused project that has something held its one wake, before any other check runs for it.
+func (h *HealthLoop) unpause(ctx context.Context, t *tickState) error {
+	held, err := h.store.ListHeldReports(ctx)
+	if err != nil {
+		return err
+	}
+	candidates := map[domain.ProjectID]bool{}
+	for id := range h.wasPaused {
+		candidates[id] = true
+	}
+	for _, rec := range held {
+		candidates[rec.ProjectID] = true
+	}
+	for _, project := range t.projects {
+		for _, r := range project.Config.Routines {
+			if t.runs[r.ID].LastResult == domain.RoutineRunHeldPaused {
+				candidates[domain.ProjectID(project.ID)] = true
+			}
+		}
+	}
+	var errs []error
+	for _, project := range t.projects {
+		projectID := domain.ProjectID(project.ID)
+		if !candidates[projectID] || t.paused[projectID] || !t.orchestrated[projectID] {
+			continue
+		}
+		t.skip[projectID] = true
+		if err := h.unpauseProject(ctx, project, t); err != nil {
+			errs = append(errs, errors.Errorf("project %s unpause: %w", projectID, err))
+		}
+	}
+	for id := range h.wasPaused {
+		if !slices.ContainsFunc(t.projects, func(p domain.ProjectRecord) bool { return domain.ProjectID(p.ID) == id }) {
+			delete(h.wasPaused, id)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectRecord, t *tickState) error {
+	projectID := domain.ProjectID(project.ID)
+	if _, err := h.store.HoldPendingProjectReports(ctx, projectID); err != nil {
+		return err
+	}
+	all, err := h.store.ListHeldReports(ctx)
+	if err != nil {
+		return err
+	}
+	var held []domain.ReportRecord
+	for _, rec := range all {
+		if rec.ProjectID == projectID {
+			held = append(held, rec)
+		}
+	}
+	var payload domain.UnpausedPayload
+	payload.Reports = summarizeHeld(held)
+	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	payload.Watches = matchedWatches(followUps, held)
+	matched := map[string]bool{}
+	for _, w := range payload.Watches {
+		matched[w.FollowUpID] = true
+	}
+	due, err := h.dueFollowUps(ctx, t.now)
+	if err != nil {
+		return err
+	}
+	for _, f := range due {
+		if f.ProjectID == projectID && !matched[f.ID] {
+			payload.FollowUps = append(payload.FollowUps, domain.FollowUpDuePayloadOf(f))
+		}
+	}
+	routines, err := h.dueRoutines(ctx, project, t)
+	if err != nil {
+		return err
+	}
+	var waking []dueRoutine
+	for _, d := range routines {
+		if !d.changed {
+			if err := h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t); err != nil {
+				return err
+			}
+			continue
+		}
+		waking = append(waking, d)
+		payload.Routines = append(payload.Routines, d.due)
+	}
+	if payload.Empty() {
+		delete(h.wasPaused, projectID)
+		return nil
+	}
+	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil {
+		return err
+	}
+	delete(h.wasPaused, projectID)
+	var errs []error
+	for _, w := range payload.Watches {
+		if _, err := h.store.FireOrchestratorFollowUp(ctx, w.FollowUpID, w.ReportID, t.now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, d := range waking {
+		errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunWoke, t))
+	}
+	return errors.Join(errs...)
+}
+
+// summarizeHeld counts held reports per worker and state, repeats included; confirmations are named by their watch instead.
+func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
+	var out []domain.HeldReportSummary
+	index := map[[2]string]int{}
+	for _, rec := range held {
+		if rec.State == domain.ReportCheckpoint || rec.State == "" {
+			continue
+		}
+		count := max(int(rec.RepeatCount), 1)
+		key := [2]string{string(rec.SessionID), string(rec.State)}
+		if i, ok := index[key]; ok {
+			out[i].Count += count
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, domain.HeldReportSummary{SessionID: rec.SessionID, State: rec.State, Count: count})
+	}
+	return out
+}
+
+// matchedWatches pairs each open event watch with the first held report it matches.
+func matchedWatches(followUps []domain.OrchestratorFollowUp, held []domain.ReportRecord) []domain.FiredWatch {
+	var out []domain.FiredWatch
+	for _, f := range followUps {
+		if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+			continue
+		}
+		for _, rec := range held {
+			if rec.SessionID == f.TargetSessionID && f.Matches(rec) {
+				out = append(out, domain.FiredWatch{
+					FollowUpID: f.ID, SessionID: rec.SessionID, ReportID: rec.ID, ReportState: rec.State,
+					Instruction: f.Instruction, Conditional: f.Conditional(),
+				})
+				break
+			}
+		}
+	}
+	return out
+}
