@@ -155,6 +155,9 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 		if err := toml.Unmarshal([]byte(removeKimiManagedHooks(string(data))), &parsed); err != nil {
 			return errors.Errorf("%s is not valid TOML; fix it or remove the AO-managed copy: %w", path, err)
 		}
+		if list, ok := parsed["hooks"].([]any); ok && len(list) == 0 {
+			delete(parsed, "hooks")
+		}
 		normalized, err := toml.Marshal(parsed)
 		if err != nil {
 			return errors.Errorf("normalize hooks in %s: %w", path, err)

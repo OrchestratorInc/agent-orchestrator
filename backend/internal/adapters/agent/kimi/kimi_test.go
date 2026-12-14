@@ -1304,3 +1304,32 @@ func TestGetAgentHooksRejectsUnparseableManagedConfigWithoutWriting(t *testing.T
 		t.Fatalf("config was modified:\n%s", got)
 	}
 }
+
+func TestGetAgentHooksMergesIntoProfileWithEmptyHooksList(t *testing.T) {
+	userHome, aoHome := t.TempDir(), t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	profile := "api_key = \"user-key\"\nhooks = []\n\n[loop_control]\nmax_steps = 7\n"
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	for range 2 {
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatalf("GetAgentHooks err = %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			APIKey string           `toml:"api_key"`
+			Hooks  []map[string]any `toml:"hooks"`
+		}
+		if err := toml.Unmarshal(data, &parsed); err != nil {
+			t.Fatalf("managed config is invalid TOML: %v\n%s", err, data)
+		}
+		if parsed.APIKey != "user-key" || len(parsed.Hooks) != 11 || !strings.Contains(string(data), "max_steps = 7") {
+			t.Fatalf("unexpected merge (hooks=%d):\n%s", len(parsed.Hooks), data)
+		}
+	}
+}
