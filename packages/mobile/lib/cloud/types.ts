@@ -181,8 +181,22 @@ export type CloudSession = {
 	/** How many artifact files it holds, and when they last changed; absent on an older control plane. */
 	artifactCount?: number;
 	artifactsUpdatedAt?: string;
+	/** The turn its coding agent stopped on at its own usage limit, held with the queue behind it; absent on an older control plane. */
+	agentUsageLimit?: CloudAgentUsageLimit;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** A turn the control plane holds at its agent's usage limit (not the plan's) until it runs again. */
+export type CloudAgentUsageLimit = {
+	turnId: string;
+	heldAt: string;
+	/** Absent when the provider did not say, and while accountChanged. */
+	resetsAt?: string;
+	autoResume: boolean;
+	/** The session moved to another account or agent since: Resume, not auto-resume. */
+	accountChanged?: boolean;
+	resumeError?: string;
 };
 
 // ---- Pull requests and AO reviews (the control plane's pull_request_handlers.go)
