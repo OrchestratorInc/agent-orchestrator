@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -25,6 +27,8 @@ type Skill struct {
 	Description string `json:"description"`
 	// Path is the skill's own folder: an index holds no copies.
 	Path string `json:"path"`
+	// Folder is the name the skill is listed under, which a link may give it.
+	Folder string `json:"folder,omitempty"`
 }
 
 // Catalog is one listing of a session's skills: the names it already has and
@@ -71,6 +75,81 @@ func (c *Catalog) Missing() ([]Skill, error) {
 		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real})
 	}
 	return skills, nil
+}
+
+// List returns the loadable skills in roots, the first of each name or folder.
+func List(ctx context.Context, roots []string) []Skill {
+	found, _ := listSkills(ctx, roots)
+	skills, _ := sortSkills(found, map[string]error{})
+	return skills
+}
+
+// ListWithUnreadable is List and, by folder, the skill folders whose SKILL.md
+// cannot be read and that no loadable skill lists. It fails rather than leave
+// out a root or folder it could not look in, so what it returns is complete.
+func ListWithUnreadable(ctx context.Context, roots []string) ([]Skill, map[string]error, error) {
+	found, err := listSkills(ctx, roots)
+	if err != nil {
+		return nil, nil, err
+	}
+	unreadable := map[string]error{}
+	for _, root := range roots {
+		if err := uncheckedFolders(root, unreadable); err != nil {
+			return nil, nil, err
+		}
+	}
+	skills, unreadable := sortSkills(found, unreadable)
+	return skills, unreadable, nil
+}
+
+// uncheckedFolders adds to unreadable the folders in root whose SKILL.md
+// cannot be looked at, and fails when root exists but cannot be listed.
+func uncheckedFolders(root string, unreadable map[string]error) error {
+	if _, ok := readSkill(root); ok {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("list the skills in %s: %w", root, err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		_, err := os.Stat(filepath.Join(root, entry.Name(), skillFile))
+		if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if _, seen := unreadable[entry.Name()]; !seen {
+			unreadable[entry.Name()] = errors.New("SKILL.md cannot be read")
+		}
+	}
+	return nil
+}
+
+func sortSkills(found []skill, unreadable map[string]error) ([]Skill, map[string]error) {
+	taken := nameSet{}
+	var skills []Skill
+	for _, candidate := range found {
+		if candidate.err != nil {
+			if _, seen := unreadable[candidate.folder]; !seen {
+				unreadable[candidate.folder] = candidate.err
+			}
+			continue
+		}
+		if taken.has(candidate) {
+			continue
+		}
+		taken.add(candidate)
+		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real, Folder: candidate.folder})
+	}
+	for _, skill := range skills {
+		delete(unreadable, skill.Folder)
+	}
+	return skills, unreadable
 }
 
 // IndexDocument is the file an agent reads to find a session's skills.
