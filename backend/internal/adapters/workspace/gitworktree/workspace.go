@@ -791,6 +791,9 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 		if wt.Path == "" {
 			continue
 		}
+		if wt.RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return firstErr
+		}
 		repoPath := wt.RepoPath
 		if repoPath == "" {
 			if firstErr == nil {

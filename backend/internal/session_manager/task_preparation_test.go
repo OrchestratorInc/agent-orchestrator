@@ -1223,6 +1223,36 @@ func TestRestoreAll_WorkspaceProjectUnavailableChildKeepsHealthyRepos(t *testing
 						t.Fatalf("unrestored child lost its recovery state: %+v", row)
 					}
 				}
+				resolvedRows, _, err := m.workspaceProjectRows(ctx, st.sessions["mer-1"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				lateNote := filepath.Join(info.Root.Path, "api", "during-cleanup.txt")
+				if err := os.WriteFile(lateNote, []byte("keep child work"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				movedAPI := filepath.Join(t.TempDir(), "moved-api")
+				if err := os.Rename(filepath.Join(root, "api"), movedAPI); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(root, "api"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.destroyWorkspaceProjectRows(ctx, resolvedRows); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					t.Fatalf("cleanup after resolving a now-unavailable child: %v", err)
+				}
+				if data, err := os.ReadFile(lateNote); err != nil || string(data) != "keep child work" {
+					t.Fatalf("root cleanup removed the failed child's files: %q, %v", data, err)
+				}
+				if err := os.Remove(filepath.Join(root, "api")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(movedAPI, filepath.Join(root, "api")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(lateNote); err != nil {
+					t.Fatal(err)
+				}
 				note := filepath.Join(info.Root.Path, "missing", "recovered.txt")
 				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
 					t.Fatal(err)
@@ -1241,6 +1271,89 @@ func TestRestoreAll_WorkspaceProjectUnavailableChildKeepsHealthyRepos(t *testing
 					t.Fatalf("recovery data lost after restart: %q, %v", data, err)
 				}
 			})
+		}
+	}
+}
+
+func TestSaveAndTeardownWorkspaceProjectPreservesFailedChild(t *testing.T) {
+	ctx := context.Background()
+	m, st, ws, root := newGitTaskPreparationManager(t)
+	child := filepath.Join(root, "api")
+	if err := os.Rename(newManagerGitRepo(t), child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/api\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, root, "add", ".gitignore")
+	runManagerGit(t, root, "commit", "-m", "ignore child repository")
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	m.workspace = workspacerouter.New(workspacerouter.Deps{Git: ws, Projects: st})
+	info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+		ProjectID: "mer", SessionID: "mer-1", Branch: "ao/save-child", RootRepoPath: root, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: child, BaseBranch: "main"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{WorkspacePath: info.Root.Path, Branch: info.Root.Branch, RuntimeHandleID: "h1"}}
+	st.sessions[rec.ID] = rec
+	if err := os.WriteFile(filepath.Join(info.Root.Path, "api", "before-save.txt"), []byte("captured work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lateNote := filepath.Join(info.Root.Path, "api", "after-save.txt")
+	moved := filepath.Join(t.TempDir(), "moved-api")
+	rt := m.runtime.(*fakeRuntime)
+	rt.onDestroy = func(int, ports.RuntimeHandle) {
+		if err := os.Rename(child, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(child, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lateNote, []byte("work after save"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = m.saveAndTeardownWorkspaceProject(ctx, rec, info.Worktrees)
+	if data, readErr := os.ReadFile(lateNote); readErr != nil || string(data) != "work after save" {
+		t.Fatalf("save teardown removed the failed child's later work: %q, %v (teardown error: %v)", data, readErr, err)
+	}
+	if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		t.Fatalf("save teardown = %v, want unavailable child", err)
+	}
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, child); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	for _, row := range st.worktrees[rec.ID] {
+		if row.RepoName == "api" {
+			saved = row.PreservedRef
+		}
+	}
+	if saved == "" || runManagerGit(t, child, "show", saved+":before-save.txt") != "captured work" {
+		t.Fatal("initial save did not capture the child's earlier work")
+	}
+	if err := exec.Command("git", "-C", child, "cat-file", "-e", saved+":after-save.txt").Run(); err == nil {
+		t.Fatal("later work was already present in the earlier snapshot")
+	}
+	rt.onDestroy = nil
+	if err := m.saveAndTeardownWorkspaceProject(ctx, rec, info.Worktrees); err != nil {
+		t.Fatalf("retry with restored child: %v", err)
+	}
+	if _, err := os.Lstat(info.Root.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("healthy retry did not remove the root: %v", err)
+	}
+	for _, row := range st.worktrees[rec.ID] {
+		if row.RepoName == "api" && runManagerGit(t, child, "show", row.PreservedRef+":after-save.txt") != "work after save" {
+			t.Fatal("retry did not capture the child's later work")
 		}
 	}
 }

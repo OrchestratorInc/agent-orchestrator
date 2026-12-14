@@ -1370,32 +1370,98 @@ func TestWorkspaceIntegrationWorkspaceProjectCreateRecoversExistingPreparation(t
 	}
 }
 
-func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesDirtyChild(t *testing.T) {
+func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesChildAfterTeardownFailure(t *testing.T) {
 	git := requireGit(t)
-	tmp := t.TempDir()
-	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
-	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
-	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
-		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/dirty-child",
-		RootRepoPath: rootRepo,
-		Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: childRepo}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirtyFile := filepath.Join(info.Worktrees[1].Path, "user-change.txt")
-	if err := os.WriteFile(dirtyFile, []byte("keep me"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
-		t.Fatalf("destroy dirty workspace project = %v, want ErrWorkspaceDirty", err)
-	}
-	if content, err := os.ReadFile(dirtyFile); err != nil || string(content) != "keep me" {
-		t.Fatalf("dirty child was lost: %q, %v", content, err)
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"dirty", ports.ErrWorkspaceDirty},
+		{"source_missing", ports.ErrWorkspaceRepoUnavailable},
+		{"empty_former_source", ports.ErrWorkspaceRepoUnavailable},
+		{"locked", ports.ErrWorkspaceLocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tmp := t.TempDir()
+			rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+			childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+			if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/child\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, rootRepo, "add", ".gitignore")
+			runGit(t, git, rootRepo, "commit", "-m", "ignore nested child")
+			runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(ws.discards.Wait)
+			info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+				ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/dirty-child",
+				RootRepoPath: rootRepo,
+				Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: childRepo}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dirtyFile := filepath.Join(info.Worktrees[1].Path, "user-change.txt")
+			if err := os.WriteFile(dirtyFile, []byte("keep me"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if status := gitOutput(t, git, info.Root.Path, "status", "--porcelain"); status != "" {
+				t.Fatalf("root exposes the ignored child before teardown: %q", status)
+			}
+			moved := filepath.Join(tmp, "moved-source")
+			switch tc.name {
+			case "source_missing", "empty_former_source":
+				if err := os.Rename(childRepo, moved); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "empty_former_source" {
+					if err := os.Mkdir(childRepo, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "locked":
+				runGit(t, git, childRepo, "worktree", "lock", "--reason", "keep child", info.Worktrees[1].Path)
+			}
+			if err := ws.DestroyWorkspaceProject(ctx, info); !errors.Is(err, tc.want) {
+				t.Fatalf("destroy workspace project = %v, want %v", err, tc.want)
+			}
+			ws.discards.Wait()
+			if content, err := os.ReadFile(dirtyFile); err != nil || string(content) != "keep me" {
+				t.Fatalf("child was lost after failed teardown: %q, %v", content, err)
+			}
+			if registered, _, conclusive := ws.worktreeRegistration(ctx, rootRepo, info.Root.Path); !conclusive || !registered {
+				t.Fatal("failed child teardown lost the root registration")
+			}
+			switch tc.name {
+			case "empty_former_source":
+				if err := os.Remove(childRepo); err != nil {
+					t.Fatal(err)
+				}
+				fallthrough
+			case "source_missing":
+				if err := os.Rename(moved, childRepo); err != nil {
+					t.Fatal(err)
+				}
+			case "locked":
+				runGit(t, git, childRepo, "worktree", "unlock", info.Worktrees[1].Path)
+			}
+			if err := os.Remove(dirtyFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.DestroyWorkspaceProject(ctx, info); err != nil {
+				t.Fatalf("retry with healthy clean child: %v", err)
+			}
+			if _, err := os.Lstat(info.Root.Path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("healthy root not removed on retry: %v", err)
+			}
+			if registered, _, conclusive := ws.worktreeRegistration(ctx, childRepo, info.Worktrees[1].Path); !conclusive || registered {
+				t.Fatal("healthy retry left the child registered")
+			}
+		})
 	}
 }
 

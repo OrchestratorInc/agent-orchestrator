@@ -6376,9 +6376,16 @@ func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domai
 		}
 	}
 	rootDestroyed := false
+	var firstErr error
 	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return firstErr
+		}
 		info := workspaceInfoFromRepoInfo(rows[i])
 		if err := m.workspace.ForceDestroy(ctx, info); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			m.logger.Warn("save-teardown-all: force destroy failed", "sessionID", rec.ID, "repo", rows[i].RepoName, "error", err)
 		} else if info.Path == rec.Metadata.WorkspacePath {
 			rootDestroyed = true
@@ -6387,7 +6394,7 @@ func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domai
 	if rootDestroyed {
 		m.cleanupAgentWorkspace(ctx, rec, rec.Metadata.WorkspacePath)
 	}
-	return nil
+	return firstErr
 }
 
 func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) (ports.WorkspaceReclaim, error) {
@@ -6397,6 +6404,9 @@ func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].Path == "" {
 			continue
+		}
+		if rows[i].RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return aggregate, firstErr
 		}
 		info := workspaceInfoFromRepoInfo(rows[i])
 		reclaim := ports.WorkspaceReclaimRemoved
