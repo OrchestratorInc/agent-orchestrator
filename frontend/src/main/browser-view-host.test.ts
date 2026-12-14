@@ -4107,6 +4107,25 @@ describe("agent browser runtime", () => {
 		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
 	});
 
+	it("keeps a visible browser panel open on __destroy-session while still tearing down agent automation", async () => {
+		const { emit, host, invoke, runtime, views } = setupTabHost();
+		const nav = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId: nav.viewId, url: "https://github.com/OrchestratorInc/agent-orchestrator/pull/11369" });
+		emit("browser:setBounds", {
+			viewId: nav.viewId,
+			revision: 1,
+			rect: { x: 24, y: 32, width: 640, height: 420 },
+			visible: true,
+		});
+
+		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
+		expect(runtime.closeSession).toHaveBeenCalledWith("sess-1");
+		expect(views[0]!.webContents.close).not.toHaveBeenCalled();
+
+		const tabs = (await invoke("browser:getTabs", nav.viewId)) as BrowserTabsState;
+		expect(tabs.tabs[0]?.url).toBe("https://github.com/OrchestratorInc/agent-orchestrator/pull/11369");
+	});
+
 	it("opens tabs beyond the former session cap", async () => {
 		const { host, mainContentView } = setupHost();
 		await host.execute("sess-1", "tabs");

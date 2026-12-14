@@ -73,14 +73,13 @@ type UseBrowserViewOptions = {
 	active: boolean;
 	poppedOut: boolean;
 	/**
-	 * When true, the view is cleared and the daemon-driven preview is suppressed.
-	 * Use when the session is terminated: the old preview content should not
-	 * remain visible even if the DB still carries a preview_url.
+	 * When true, daemon-driven preview URLs are suppressed and remote preview
+	 * proxies are retired, while manual browsing stays available.
 	 */
-	terminated?: boolean;
+	previewUnavailable?: boolean;
 	/** Destroy this view on unmount instead of retaining it for a session switch. */
 	transient?: boolean;
-	/** The daemon tears down native targets when the session ends, even for durable artifacts. */
+	/** True when the owning session has ended; stops agent-only integrations and resyncs after daemon teardown. */
 	sessionEnded?: boolean;
 	/**
 	 * Preview target driven by the daemon (via `ao preview`, streamed over CDC).
@@ -345,15 +344,20 @@ export function useBrowserView({
 	cloudAgentBrowser,
 	active,
 	poppedOut,
-	terminated,
+	previewUnavailable,
 	transient,
 	sessionEnded,
 	previewUrl,
 	previewRevision,
 }: UseBrowserViewOptions): BrowserViewModel {
-	const lifecycleRef = useRef({ sessionId, terminated });
-	lifecycleRef.current = { sessionId, terminated };
+	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
+	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
 	const transientClosedRef = useRef(false);
+	const [lifecycleSync, setLifecycleSync] = useState(() => ({
+		sessionId,
+		sessionEnded: Boolean(sessionEnded),
+	}));
+	const prevLifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	const [viewId, setViewId] = useState("");
 	const [navState, setNavState] = useState<BrowserNavState>(EMPTY_NAV_STATE);
 	const [annotationMode, setAnnotationModeState] = useState(false);
@@ -559,12 +563,13 @@ export function useBrowserView({
 		// switches, so seed from the per-session consumed trigger to avoid
 		// reasserting previewUrl over manual navigation on switch-back.
 		previewTriggerRef.current = hasNativeBrowser ? (consumedPreviewTriggers.get(sessionId) ?? null) : null;
-		const cached = hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
+		const cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 		// The view this run owns, so its cleanup never hides or clears the next
 		// session's view, which the switch below may already have shown.
 		let ownViewId = cached?.viewId ?? "";
 		if (cached) viewIdRef.current = cached.viewId;
 		setStateSessionId(sessionId);
+		setLifecycleSync({ sessionId, sessionEnded: lifecycleRef.current.sessionEnded });
 		setViewId(cached?.viewId ?? "");
 		setNavState(cached?.navState ?? EMPTY_NAV_STATE);
 		setTabsState(cached?.tabsState ?? EMPTY_TABS_STATE);
@@ -586,12 +591,6 @@ export function useBrowserView({
 		if (tabNoticeTimerRef.current !== null) {
 			window.clearTimeout(tabNoticeTimerRef.current);
 			tabNoticeTimerRef.current = null;
-		}
-		if (terminated) {
-			consumedPreviewTriggers.delete(sessionId);
-			closedTabsBySession.delete(sessionId);
-			nativeViewBySession.delete(sessionId);
-			return;
 		}
 		if (!hasNativeBrowser) {
 			const state = {
@@ -620,7 +619,7 @@ export function useBrowserView({
 		}
 		window.ao?.browser.ensure(sessionId, false).then((state) => {
 			if (disposed) {
-				if (transient || (lifecycleRef.current.sessionId === sessionId && lifecycleRef.current.terminated)) {
+				if (transient) {
 					window.ao?.browser.destroy(state.viewId);
 				}
 				return;
@@ -666,7 +665,7 @@ export function useBrowserView({
 					});
 					setAnnotationModeState(false);
 				}
-				if (transient || (lifecycleRef.current.sessionId === sessionId && lifecycleRef.current.terminated)) {
+				if (transient) {
 					window.ao?.browser.destroy(id);
 				} else if (viewIdRef.current === id) {
 					// Otherwise a session switch already took over this view and
@@ -677,14 +676,70 @@ export function useBrowserView({
 			if (viewIdRef.current === id) viewIdRef.current = "";
 		};
 	}, [
-		sessionEnded,
-		terminated,
 		hasNativeBrowser,
 		scheduleSettleMeasure,
 		sendHiddenBounds,
 		sessionId,
 		transient,
 	]);
+
+	useEffect(() => {
+		const prev = prevLifecycleRef.current;
+		const endedNow = Boolean(sessionEnded);
+		prevLifecycleRef.current = { sessionId, sessionEnded: endedNow };
+		if (prev.sessionId !== sessionId || prev.sessionEnded === endedNow) return;
+		if (!endedNow) {
+			setLifecycleSync({ sessionId, sessionEnded: false });
+			return;
+		}
+		if (annotationModeRef.current && viewIdRef.current) {
+			void window.ao?.browser.setAnnotationMode({
+				viewId: viewIdRef.current,
+				enabled: false,
+			});
+			setAnnotationModeState(false);
+		}
+		if (!hasNativeBrowser) {
+			setLifecycleSync({ sessionId, sessionEnded: true });
+			return;
+		}
+		let cancelled = false;
+		void window.ao?.browser.ensure(sessionId, false).then((state) => {
+			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+			viewIdRef.current = state.viewId;
+			setViewId(state.viewId);
+			setNavState(state);
+			if (!state.url) {
+				consumedPreviewTriggers.delete(sessionId);
+				previewTriggerRef.current = null;
+				closedTabsBySession.delete(sessionId);
+				setClosedTabs([]);
+			}
+			void window.ao?.browser
+				.getProfile(state.viewId)
+				.then((profile) => {
+					if (!cancelled && viewIdRef.current === profile.viewId) setProfileState(profile);
+				})
+				.catch(() => undefined);
+			void window.ao?.browser
+				.getTabs(state.viewId)
+				.then((tabs) => {
+					if (!cancelled && viewIdRef.current === tabs.viewId) setTabsState(tabs);
+				})
+				.catch(() => undefined);
+			void window.ao?.browser
+				.getFindState(state.viewId)
+				.then((find) => {
+					if (!cancelled && viewIdRef.current === find.viewId) setFindState(find);
+				})
+				.catch(() => undefined);
+			setLifecycleSync({ sessionId, sessionEnded: true });
+			scheduleSettleMeasure();
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [hasNativeBrowser, scheduleSettleMeasure, sessionEnded, sessionId]);
 
 	// Swap native views as the destination session first paints: show its
 	// cached view, then hide the departing one, so no frame shows neither.
@@ -695,7 +750,7 @@ export function useBrowserView({
 	useLayoutEffect(() => {
 		if (shownSessionRef.current === sessionId) return;
 		shownSessionRef.current = sessionId;
-		const cached = hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
+		const cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 		if (!cached) return;
 		const previous = viewIdRef.current;
 		viewIdRef.current = cached.viewId;
@@ -712,12 +767,12 @@ export function useBrowserView({
 			window.cancelAnimationFrame(frame);
 			if (previous && previous !== cached.viewId) sendHiddenBounds(previous);
 		};
-	}, [active, hasNativeBrowser, measureAndSend, sendHiddenBounds, sessionId, terminated]);
+	}, [active, hasNativeBrowser, measureAndSend, sendHiddenBounds, sessionId]);
 
 	useEffect(() => {
-		if (!hasNativeBrowser || stateSessionId !== sessionId || !viewId || terminated) return;
+		if (!hasNativeBrowser || stateSessionId !== sessionId || !viewId) return;
 		nativeViewBySession.set(sessionId, { viewId, navState, tabsState });
-	}, [hasNativeBrowser, navState, sessionId, stateSessionId, tabsState, terminated, viewId]);
+	}, [hasNativeBrowser, navState, sessionId, stateSessionId, tabsState, viewId]);
 
 	useEffect(() => {
 		return window.ao?.browser.onNavState((state) => {
@@ -1240,11 +1295,17 @@ export function useBrowserView({
 	// A Cloud session's localhost is its sandbox's, not this computer's. An
 	// address typed for it loads in the agent's browser tab, which drives the
 	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
-	const cloudSession = Boolean(cloudAgentBrowser);
+	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
 	const navigateFromAddress = useCallback(
 		async (url: string) => {
-			if (!cloudSession || !hasNativeBrowser || !hostLoopbackUrl(url)) return navigate(url);
+			if (!hasNativeBrowser) return navigate(url);
 			const id = viewIdRef.current;
+			if (sessionEnded) {
+				const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
+				if (tabs?.find((tab) => tab.active)?.remote) return openTab(url);
+				return navigate(url);
+			}
+			if (!cloudSession || !hostLoopbackUrl(url)) return navigate(url);
 			const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
 			if (tabs?.find((tab) => tab.active)?.remote) return navigate(url);
 			const agentTab = tabs?.find((tab) => tab.remote);
@@ -1255,7 +1316,7 @@ export function useBrowserView({
 			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
 			return navigate(url);
 		},
-		[cloudSession, hasNativeBrowser, navigate, selectTab, showTabNotice],
+		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
 	);
 
 	// A preview never lands in an agent tab: it goes to the person's preview
@@ -1286,7 +1347,7 @@ export function useBrowserView({
 			: cloudAgentBrowser
 				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
 				: undefined;
-		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId || terminated) return;
+		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId || sessionEnded) return;
 		let cancelled = false;
 		let retry = 0;
 		// ponytail: polls every 15 s at most while nothing shows; main could
@@ -1310,7 +1371,7 @@ export function useBrowserView({
 			cancelled = true;
 			window.clearTimeout(retry);
 		};
-	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, terminated, viewId]);
+	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, sessionEnded, viewId]);
 
 	const clear = useCallback(() => {
 		if (!hasNativeBrowser) {
@@ -1356,12 +1417,12 @@ export function useBrowserView({
 	// Clearing or terminating a remote preview must also retire its viewer-only
 	// origin, even when the native browser view has already been destroyed.
 	useEffect(() => {
-		if (!origin || (!terminated && previewUrl?.trim())) return;
+		if (!origin || (!previewUnavailable && previewUrl?.trim())) return;
 		void aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, "").catch(() => {
 			// A disconnected proxy is already closed, so there is nothing to revoke.
 		});
 		return undefined;
-	}, [origin?.hostId, origin?.sessionId, origin?.proxyBase, previewUrl, terminated]);
+	}, [origin?.hostId, origin?.sessionId, origin?.proxyBase, previewUnavailable, previewUrl]);
 
 	// Drive the view from the daemon-set preview target. Current daemons key
 	// this on previewRevision (bumped on every `ao preview` call); older daemons
@@ -1370,7 +1431,8 @@ export function useBrowserView({
 		// During a session switch React still renders once with the prior
 		// viewId state, while the cleanup has already cleared viewIdRef. Do not
 		// consume the new session's preview revision against that stale view.
-		if (!viewId || viewIdRef.current !== viewId || terminated) return;
+		if (!viewId || viewIdRef.current !== viewId || previewUnavailable) return;
+		if (lifecycleSync.sessionId !== sessionId || lifecycleSync.sessionEnded !== Boolean(sessionEnded)) return;
 		const target = previewUrl?.trim() ?? "";
 		const source = origin ? `${origin.hostId}:${origin.sessionId}:${origin.proxyBase}` : "local";
 		const revision = typeof previewRevision === "number" ? previewRevision : null;
@@ -1396,7 +1458,7 @@ export function useBrowserView({
 			void clear();
 		}
 		return undefined;
-	}, [clear, hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUrl, sessionEnded, sessionId, showPreview, terminated, viewId]);
+	}, [clear, hasNativeBrowser, lifecycleSync.sessionEnded, lifecycleSync.sessionId, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUnavailable, previewUrl, sessionEnded, sessionId, showPreview, viewId]);
 
 	const destroy = useCallback(() => {
 		const id = viewIdRef.current;
@@ -1422,7 +1484,7 @@ export function useBrowserView({
 	const stateBelongsToSession = stateSessionId === sessionId;
 	// That render may still show the destination's own cached page, which is
 	// already on screen, so the panel stays transparent over it.
-	const switchingTo = !stateBelongsToSession && hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
+	const switchingTo = !stateBelongsToSession && hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 
 	const modelViewId = stateBelongsToSession ? viewId : (switchingTo?.viewId ?? "");
 	const modelNavState = stateBelongsToSession ? navState : (switchingTo?.navState ?? EMPTY_NAV_STATE);

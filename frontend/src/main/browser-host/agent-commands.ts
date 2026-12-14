@@ -78,6 +78,7 @@ export type AgentCommandContext = {
   options: BrowserViewHostOptions;
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
+  getSession: (viewId: string) => BrowserSessionEntry | undefined;
   destroy: (viewId: string) => void;
   resolveProjectTemporary: (sessionId: string) => Promise<void>;
   agentProfileResult: (sessionId: string) => Record<string, unknown>;
@@ -133,6 +134,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     options,
     sessionTeardowns,
     viewIdsBySessionId,
+    getSession,
     destroy,
     resolveProjectTemporary,
     agentProfileResult,
@@ -163,6 +165,14 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     const viewId = viewIdsBySessionId.get(sessionId);
     await options.agentBrowserRuntime?.closeSession(sessionId);
     options.credentialFiller?.forget(sessionId);
+    const session = viewId ? getSession(viewId) : undefined;
+    if (viewId && session?.visible) {
+      if (session.agentIdleTimer) {
+        clearTimeout(session.agentIdleTimer);
+        session.agentIdleTimer = undefined;
+      }
+      return { destroyed: false };
+    }
     if (viewId) destroy(viewId);
     return { destroyed: Boolean(viewId) };
   }

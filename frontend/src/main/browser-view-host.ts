@@ -3820,6 +3820,7 @@ export function createBrowserViewHost(
       options,
       sessionTeardowns,
       viewIdsBySessionId,
+      getSession: (viewId) => entries.get(viewId),
       destroy,
       resolveProjectTemporary,
       agentProfileResult,
