@@ -1,13 +1,55 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Plus } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import * as hostClients from "../../lib/host-clients";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
-import { ChatConnectorsMenu, connectorRowState } from "./ChatConnectorsMenu";
+import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
+import { ConnectorsMenuEntry, ConnectorsMenuPanel, connectorRowState, useChatConnectors } from "./ChatConnectorsMenu";
 import type { McpServer } from "../../types/conversation";
+
+/** The composer's + menu as it holds connectors: its row, the list it opens in place, and the sign-in dialog. */
+function ChatConnectorsMenu(props: Parameters<typeof useChatConnectors>[0]) {
+	const { connectors, dialog } = useChatConnectors(props);
+	const [open, setOpen] = useState(false);
+	const [view, setView] = useState<"root" | "connectors">("root");
+	return (
+		<>
+			{connectors ? (
+				<OptionMenu
+					open={open}
+					onOpenChange={(next) => {
+						setOpen(next);
+						if (!next) setView("root");
+					}}
+				>
+					<OptionMenuTrigger variant="ghost" showCaret={false} aria-label="Add">
+						<Plus aria-hidden="true" />
+					</OptionMenuTrigger>
+					<OptionMenuContent>
+						{view === "connectors" ? (
+							<ConnectorsMenuPanel
+								connectors={connectors}
+								onBack={() => setView("root")}
+								onClose={() => {
+									setOpen(false);
+									setView("root");
+								}}
+							/>
+						) : (
+							<ConnectorsMenuEntry connectors={connectors} onOpen={() => setView("connectors")} />
+						)}
+					</OptionMenuContent>
+				</OptionMenu>
+			) : null}
+			{dialog}
+		</>
+	);
+}
 
 function renderMenu(servers: Parameters<typeof ChatConnectorsMenu>[0]["servers"] = []) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -17,6 +59,19 @@ function renderMenu(servers: Parameters<typeof ChatConnectorsMenu>[0]["servers"]
 		</QueryClientProvider>,
 	);
 }
+
+/** Opens the + menu and returns its Connectors row, named by its count. */
+async function connectorsRow(user: ReturnType<typeof userEvent.setup>, count: RegExp | string) {
+	await user.click(await screen.findByRole("button", { name: "Add" }));
+	return screen.getByRole("menuitem", { name: typeof count === "string" ? new RegExp(`^Connectors\\s*(?:.+ · )?${count}$`) : count });
+}
+
+/** Opens the + menu's connector list. */
+async function openConnectors(user: ReturnType<typeof userEvent.setup>, count: string) {
+	await user.click(await connectorsRow(user, count));
+}
+
+afterEach(() => vi.restoreAllMocks());
 
 const three = {
 	data: {
@@ -37,10 +92,9 @@ it("does not offer this computer's connector settings in a chat on another machi
 			<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentName="Claude Code" servers={[]} />
 		</QueryClientProvider>,
 	);
-	await userEvent.setup().click(await screen.findByRole("button"));
+	await openConnectors(userEvent.setup(), "1 connector in this chat");
 	expect(await screen.findByText("Linear")).toBeInTheDocument();
 	expect(screen.queryByRole("menuitem", { name: "Manage connectors" })).not.toBeInTheDocument();
-	vi.restoreAllMocks();
 });
 
 describe("ChatConnectorsMenu", () => {
@@ -62,8 +116,7 @@ describe("ChatConnectorsMenu", () => {
 		const { container } = renderMenu([{ name: "sentry", status: "needs-auth" }, { name: "github", status: "ready" }]);
 		expect(container).toBeEmptyDOMElement();
 		answer({ data: { connectors: [three.data.connectors[1]] } });
-		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
-		await userEvent.setup().click(chip);
+		await openConnectors(userEvent.setup(), "2 connectors in this chat");
 		expect(within(screen.getByRole("list", { name: "From Orchestrator" })).getByRole("listitem")).toHaveTextContent("Sentry");
 		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubLoaded");
 	});
@@ -72,9 +125,10 @@ describe("ChatConnectorsMenu", () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue(three as never);
 		const user = userEvent.setup();
 		renderMenu([{ name: "linear", status: "ready" }, { name: "files", status: "failed", error: "spawn npx ENOENT" }, { name: "ao", status: "ready" }]);
-		const chip = await screen.findByRole("button", { name: "3 connectors in this chat" });
-		expect(chip).toHaveTextContent("3");
-		await user.click(chip);
+		const row = await connectorsRow(user, "3 connectors in this chat");
+		expect(row.querySelector("svg")).toHaveClass("text-warning");
+		expect(row).toHaveTextContent("Needs sign-in · 3 connectors in this chat");
+		await user.click(row);
 		const rows = screen.getAllByRole("listitem");
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toHaveTextContent("Linear4 calls · create_issueLoaded");
@@ -96,9 +150,7 @@ describe("ChatConnectorsMenu", () => {
 			{ name: "plugin:docs:docs", status: "failed", error: "spawn docs ENOENT" },
 			{ name: "paused", status: "disabled" },
 		]);
-		const chip = await screen.findByRole("button", { name: "5 connectors in this chat" });
-		expect(chip).toHaveTextContent("5");
-		await user.click(chip);
+		await openConnectors(user, "5 connectors in this chat");
 		const ours = within(screen.getByRole("list", { name: "From Orchestrator" })).getAllByRole("listitem");
 		expect(ours.map((row) => row.textContent)).toEqual(["Linear4 calls · create_issueLoaded", "SentryNo calls yetNeeds sign-in"]);
 		const own = within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getAllByRole("listitem");
@@ -112,7 +164,7 @@ describe("ChatConnectorsMenu", () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
 		const user = userEvent.setup();
 		renderMenu([{ name: "ao", status: "ready" }, { name: "github", status: "starting" }]);
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await openConnectors(user, "1 connector in this chat");
 		expect(screen.queryByText("From Orchestrator")).not.toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubStarting");
 	});
@@ -133,7 +185,7 @@ describe("ChatConnectorsMenu", () => {
 				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentName="Codex" servers={[{ name: "sentry", status: "failed" }]} onSignedIn={signedIn} />
 			</QueryClientProvider>,
 		);
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await openConnectors(user, "1 connector in this chat");
 		await user.click(screen.getByRole("button", { name: "Sign in to Sentry" }));
 		expect(await screen.findByRole("heading", { name: "Sign in to Sentry" })).toBeInTheDocument();
 		await vi.waitFor(() => expect(remote.POST).toHaveBeenCalledWith("/api/v1/connectors/{connectorId}/connect", { params: { path: { connectorId: "sentry" } } }));
@@ -162,14 +214,18 @@ describe("ChatConnectorsMenu", () => {
 			</QueryClientProvider>
 		);
 		const view = render(menu("needs-auth", false));
-		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
+		await openConnectors(user, "2 connectors in this chat");
 		expect(screen.queryByRole("button", { name: "Sign in to tracker" })).not.toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["trackerNeeds sign-in", "notesFailed"]);
+		await user.click(screen.getByRole("menuitem", { name: "Connectors" }));
+		const failed = screen.getByRole("menuitem", { name: /2 connectors in this chat/ });
+		expect(failed.querySelector("svg")).toHaveClass("text-warning");
+		expect(failed).toHaveTextContent("Failed · 2 connectors in this chat");
 		await user.keyboard("{Escape}");
-		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).not.toHaveClass("text-warning");
 		view.rerender(menu("needs-auth", true));
-		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).toHaveClass("text-warning");
-		await user.click(screen.getByRole("button", { name: "2 connectors in this chat" }));
+		const row = await connectorsRow(user, "2 connectors in this chat");
+		expect(row.querySelector("svg")).toHaveClass("text-warning");
+		await user.click(row);
 		expect(screen.queryByRole("button", { name: "Sign in to notes" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
 		expect(await screen.findByRole("heading", { name: "Sign in to tracker" })).toBeInTheDocument();
@@ -207,7 +263,7 @@ describe("ChatConnectorsMenu", () => {
 			</QueryClientProvider>
 		);
 		const view = render(menu({ name: "tracker", status: "needs-auth" }));
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await openConnectors(user, "1 connector in this chat");
 		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
 		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
 		view.rerender(menu({ name: "tracker", status: "failed", error: "token exchange failed" }));
@@ -234,7 +290,7 @@ describe("ChatConnectorsMenu", () => {
 				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "tracker", status: "ready" }, { name: "notes", status: "disabled" }]} ownSignIn ownToggle />
 			</QueryClientProvider>,
 		);
-		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
+		await openConnectors(user, "2 connectors in this chat");
 		expect(screen.getByRole("switch", { name: "Use notes in this project" })).not.toBeChecked();
 		expect(screen.getByText("Off")).toBeInTheDocument();
 		await user.click(screen.getByRole("switch", { name: "Use tracker in this project" }));
@@ -250,9 +306,10 @@ describe("ChatConnectorsMenu", () => {
 				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "claude.ai Slack", status: "needs-auth", failureReason: "signInElsewhere" }]} ownSignIn />
 			</QueryClientProvider>,
 		);
-		const trigger = await screen.findByRole("button", { name: "1 connector in this chat" });
-		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
-		await user.click(trigger);
+		const row = await connectorsRow(user, "1 connector in this chat");
+		expect(row.querySelector("svg")).not.toHaveClass("text-warning");
+		expect(row).not.toHaveTextContent("Needs sign-in");
+		await user.click(row);
 		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Sign in to claude.ai Slack" })).not.toBeInTheDocument();
 	});
@@ -269,7 +326,7 @@ describe("ChatConnectorsMenu", () => {
 				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentName="Codex" servers={[{ name: "tracker", status: "needs-auth" }]} ownSignIn />
 			</QueryClientProvider>,
 		);
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await openConnectors(user, "1 connector in this chat");
 		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
 		await user.type(await screen.findByLabelText("Page did not load after you approved? Paste its address."), "http://127.0.0.1:52136/callback?code=c1");
 		await user.click(screen.getByRole("button", { name: "Finish" }));
@@ -285,10 +342,18 @@ describe("ChatConnectorsMenu", () => {
 		vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { connector: { signedIn: true } } } as never);
 		const user = userEvent.setup();
 		renderMenu();
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await openConnectors(user, "1 connector in this chat");
 		await user.click(screen.getByRole("button", { name: "Sign in to Sentry" }));
 		expect(await screen.findByText("Signed in.")).toBeInTheDocument();
 		expect(screen.queryByText("This server needs no sign-in.")).not.toBeInTheDocument();
+	});
+
+	it("names a failed connector on its row when none needs a sign-in", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [three.data.connectors[2]] } } as never);
+		renderMenu([{ name: "files", status: "failed", error: "spawn npx ENOENT" }]);
+		const row = await connectorsRow(userEvent.setup(), "1 connector in this chat");
+		expect(row.querySelector("svg")).toHaveClass("text-warning");
+		expect(row).toHaveTextContent("Failed · 1 connector in this chat");
 	});
 
 	it("does not claim an agent loaded a server it has not reported", () => {
