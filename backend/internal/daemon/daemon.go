@@ -195,7 +195,7 @@ func daemonShutdownContext() (ctx context.Context, cancelWorkers, stopSignals co
 
 // Run starts the daemon and blocks until it exits. SIGINT/SIGTERM drive
 // graceful shutdown through the HTTP server and background workers.
-func Run(buildVersion string) (retErr error) {
+func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr error) {
 	// ao.daemon.ready's steps start here, so config loading and data
 	// directory preparation count toward the prepare step.
 	steps := newStartupSteps(time.Now(), time.Now)
@@ -987,6 +987,17 @@ func Run(buildVersion string) (retErr error) {
 	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
+	lcStack.LCM.SetArchiveOnMergeEnabled(settingsSvc.ArchiveOnMergeEnabled)
+	settingsSvc.SetArchiveOnMergeObserver(func() {
+		go func() {
+			sessions, err := store.ListAllSessions(ctx)
+			if err != nil {
+				log.Warn("archive on merge: list sessions", "err", err)
+				return
+			}
+			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
+		}()
+	})
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
 	// pane writes. Holding it here deadlocked every reaction to a hibernated
@@ -1611,6 +1622,7 @@ func Run(buildVersion string) (retErr error) {
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		ConversationSearch: store,
+		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
@@ -2077,7 +2089,7 @@ func telemetryAppVersion(configured, buildVersion string) string {
 }
 
 type reportSemanticSession interface {
-	SendSemantic(context.Context, domain.SessionID, string, string) error
+	SendSemantic(context.Context, domain.SessionID, string, string) (string, error)
 	InterruptTUI(context.Context, domain.SessionID) error
 }
 
@@ -2162,21 +2174,21 @@ type reportSemanticDelivery struct {
 	}
 }
 
-func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) error {
+func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
-		return reportsvc.ErrReportDeliveryModeUnsupported
+		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
-	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
-		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
-		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
 	}
 	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
-		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 	}
-	return err
+	return turnID, err
 }
 
 func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.SessionID) error {
@@ -2260,7 +2272,8 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 			return ""
 		}
 		snapshot := readiness.Agents
-		noInstalled := domain.PreferredInstalledProjectAgent(snapshot) == ""
+		preferred := domain.PreferredInstalledProjectAgent(snapshot)
+		noInstalled := preferred == ""
 		if domain.PreferredProjectAgentNeedsChecks(snapshot) || noInstalled {
 			if noInstalled {
 				for _, item := range snapshot {
@@ -2273,7 +2286,11 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 				}
 			}
 			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			checked, err := agents.EnsureReadiness(checkCtx, nil, domain.AgentReadinessPurposeDisplay)
+			ids := make([]string, len(snapshot))
+			for i, agent := range snapshot {
+				ids[i] = agent.ID
+			}
+			checked, err := agents.EnsureReadiness(checkCtx, ids, domain.AgentReadinessPurposeDisplay)
 			cancel()
 			if err == nil && len(checked.Agents) > 0 {
 				snapshot = checked.Agents
@@ -2281,6 +2298,18 @@ func preferredProjectAgent(agents *agentsvc.Service) func(context.Context) domai
 				// The checks keep running after the wait ends and record each
 				// agent as it finishes, so rank what they found so far.
 				snapshot = latest.Agents
+			}
+		} else if preferred == domain.HarnessOpenCodeV2 {
+			for i, item := range snapshot {
+				if item.ID != string(preferred) || item.Authentication.Freshness == domain.AgentReadinessFresh {
+					continue
+				}
+				checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				checked, err := agents.EnsureAgentReadiness(checkCtx, item.ID, domain.AgentReadinessPurposeDisplay)
+				cancel()
+				if err == nil {
+					snapshot[i] = checked
+				}
 			}
 		}
 		return domain.PreferredInstalledProjectAgent(snapshot)

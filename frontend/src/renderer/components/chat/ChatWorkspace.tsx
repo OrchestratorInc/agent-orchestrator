@@ -729,6 +729,8 @@ export interface ChatWorkspaceProps {
 	skills?: ChatSkill[];
 	/** The agent's skills are still being read; the `/` menu says so instead of staying shut. */
 	skillsLoading?: boolean;
+	/** The agent's skills could not be read and none are cached. */
+	skillsFailed?: boolean;
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
@@ -1066,6 +1068,7 @@ function ChatWorkspaceContent({
 	activateBranchError,
 	skills,
 	skillsLoading,
+	skillsFailed,
 	filePaths,
 	filePathsTruncated,
 	filePathsLoading,
@@ -1862,6 +1865,17 @@ function ChatWorkspaceContent({
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);
+	// The agent can stop offering rollback while the confirmation is open, such as
+	// after a switch to another provider; Confirm would then do nothing.
+	const canRollback = Boolean(onRollback);
+	// Counts rollback attempts; a failed one reopens its confirmation only while
+	// it is still the latest, so one the agent stopped offering stays closed.
+	const rollbackAttemptRef = useRef(0);
+	useEffect(() => {
+		if (canRollback) return;
+		rollbackAttemptRef.current += 1;
+		setConfirming(undefined);
+	}, [canRollback]);
 	const previewRollback = useStableCallback(onPreviewRollback);
 	const surfaceRef = useRef<HTMLElement | null>(null);
 	const ownComposerRef = useRef<ChatComposerHandle>(null);
@@ -2998,6 +3012,7 @@ function ChatWorkspaceContent({
 										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
+										skillsFailed={skillsFailed}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
@@ -3057,16 +3072,17 @@ function ChatWorkspaceContent({
 			</div>
 
 			<RollbackConfirmation
-				open={Boolean(confirming) && !reviewerActive && !shellActive}
+				open={Boolean(confirming) && canRollback && !reviewerActive && !shellActive}
 				turnId={confirming}
 				busy={rollbackPending}
 				error={rollbackError}
 				onPreview={onPreviewRollback ? previewRollback : undefined}
 				onConfirm={(turnId, filePlanId) => {
 					setConfirming(undefined);
+					const attempt = ++rollbackAttemptRef.current;
 					void Promise.resolve(onRollback?.(turnId, filePlanId)).catch(() => {
 						// Open it again so the error shows; this also reads the file list fresh.
-						setConfirming(turnId);
+						if (rollbackAttemptRef.current === attempt) setConfirming(turnId);
 					});
 				}}
 				onClose={() => setConfirming(undefined)}
@@ -9942,7 +9958,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}

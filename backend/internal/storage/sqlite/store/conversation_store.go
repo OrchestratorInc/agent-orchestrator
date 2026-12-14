@@ -1288,6 +1288,18 @@ func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversat
 	return row.State == domain.TurnStateFailed, nil
 }
 
+// HasDispatchedConversationTurn reports whether the active branch lineage keeps
+// a turn the provider accepted: one not rolled back that it gave an id. A turn
+// still queued, cancelled, or failed before it reached the provider is no
+// history of the provider's.
+func (s *Store) HasDispatchedConversationTurn(ctx context.Context, conversationID string) (bool, error) {
+	dispatched, err := s.conversationReader(ctx).HasDispatchedConversationTurn(ctx, conversationID)
+	if err != nil {
+		return false, errors.Errorf("check dispatched turns of %s: %w", conversationID, err)
+	}
+	return dispatched, nil
+}
+
 // TurnByProviderID is the conversation's turn the provider knows as
 // providerTurnID.
 func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error) {
@@ -1609,6 +1621,20 @@ func (s *Store) ConversationMessages(ctx context.Context, conversationID string)
 		messages = append(messages, messageToDomain(row))
 	}
 	return messages, nil
+}
+
+// ConversationActivities is the conversation's activities the agent still
+// holds: the active branch's, without rolled-back turns, like ConversationMessages.
+func (s *Store) ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error) {
+	rows, err := s.qr.SelectConversationActivities(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	activities := make([]domain.ConversationActivity, 0, len(rows))
+	for _, row := range rows {
+		activities = append(activities, activityToDomain(row))
+	}
+	return activities, nil
 }
 
 // AdoptProviderTurn records a turn the provider started that AO never dispatched.
@@ -2697,6 +2723,16 @@ func (s *Store) RecordThreadState(
 			ID:              conversationID,
 		}); err != nil {
 		return errors.Errorf("record thread state for %s: %w", conversationID, err)
+	}
+	return nil
+}
+
+// NoteConfigOptionsChanged bumps the revision the settings trigger announces.
+func (s *Store) NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.BumpConversationConfigOptionsRevision(ctx, gen.BumpConversationConfigOptionsRevisionParams{UpdatedAt: now, ID: conversationID}); err != nil {
+		return errors.Errorf("note config options changed for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -4286,6 +4322,18 @@ func (s *Store) RollbackTurns(
 			return errors.Errorf("mark turns rolled back: %w", markErr)
 		}
 		discarded = rows
+
+		// The provider may hand the discarded items' ids to its next replies.
+		if err := q.RetireRolledBackMessageProviderItems(ctx, gen.RetireRolledBackMessageProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back message provider items: %w", err)
+		}
+		if err := q.RetireRolledBackActivityProviderItems(ctx, gen.RetireRolledBackActivityProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back activity provider items: %w", err)
+		}
 
 		if err := q.InterruptRolledBackQueuedTurns(ctx,
 			gen.InterruptRolledBackQueuedTurnsParams{

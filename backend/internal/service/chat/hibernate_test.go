@@ -30,6 +30,7 @@ type hibernationConversation struct {
 	shutdownErr       error
 	hostShutdownErr   error
 	backgroundRunning bool
+	idleTimeout       time.Duration
 	backgroundErr     error
 	backgroundChecks  atomic.Int32
 	onBackgroundCheck func(context.Context)
@@ -65,6 +66,34 @@ func (s *hibernationSessionStore) LatestVisibleUserTurnSettled(ctx context.Conte
 		s.conversation.onEligibilityRead()
 	}
 	return settled, err
+}
+
+func (c *hibernationConversation) IdleTimeout() time.Duration { return c.idleTimeout }
+
+func TestProviderIdleTimeoutKeepsBusyChatAlive(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Activity.LastActivityAt = h.now().Add(-119 * time.Second)
+	if err = h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	conv.idleTimeout = 2 * time.Minute
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || stopped || conv.backgroundChecks.Load() != 0 {
+		t.Fatalf("early release: %v %v", stopped, err)
+	}
+	h.advance(time.Second)
+	conv.backgroundRunning = true
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || stopped || conv.backgroundChecks.Load() != 1 {
+		t.Fatalf("busy release: %v %v", stopped, err)
+	}
+	conv.backgroundRunning = false
+	if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || !stopped {
+		t.Fatalf("idle release: %v %v", stopped, err)
+	}
 }
 
 func (c *hibernationConversation) CanHibernate(ctx context.Context) (bool, error) {
@@ -1665,5 +1694,31 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	if err != nil || !found || outside.SenderDisplayName != "ao send on mac-pro" || outside.SenderSessionID != "" {
 		t.Fatalf("outside message sender = %q/%q (found=%v err=%v), want the given name and no session",
 			outside.SenderSessionID, outside.SenderDisplayName, found, err)
+	}
+}
+
+func TestRelayRetryWhileHibernatedReturnsTheQueuedTurn(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		select {
+		case <-release:
+			return errors.New("test finished")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
+		t.Fatalf("HibernateChat = %v, %v", slept, err)
+	}
+	first, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-h1")
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	again, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-h1")
+	if err != nil || again != first {
+		t.Fatalf("retried relay = %q, %v; want the queued turn %q", again, err, first)
 	}
 }
