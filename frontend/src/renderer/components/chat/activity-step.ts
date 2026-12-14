@@ -333,7 +333,7 @@ function untitledToolStep(
 			webSearchPageURL(detail) ??
 			(/^https?:\/\/\S+$/i.test(title) ? title : undefined);
 		if (url) return urlStep(url);
-		const query = webSearchDetailQuery(detail, input);
+		const query = webSearchDetailQuery(detail);
 		if (query) return webSearchStep(query);
 	}
 	if (input("variant") === "WebSearch" || /^Web search:?$/i.test(title)) {
@@ -376,10 +376,10 @@ const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", searc
  */
 function webSearchDetailQuery(
 	detail: ConversationActivity["detail"] | undefined,
-	input: (key: string) => string | undefined,
+	input?: (key: string) => string | undefined,
 ): string | undefined {
 	return (
-		input("query") ??
+		input?.("query") ??
 		(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
 		(detail?.outputTruncated ? undefined : webSearchActionFromOutput(detail?.output)?.query)
 	);
