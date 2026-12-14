@@ -235,14 +235,12 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				{/* A failed upload says why under the fields it asks to change. */}
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
 				{error && installationNeeded ? (
-					<>
-						<CloudGitHubConnectCard
-							connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
-							disabled={false}
-						/>
-						{connectedHere ? <CloudGitHubConnectionStatus connection={github} /> : null}
-					</>
+					<CloudGitHubConnectCard
+						connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
+						disabled={false}
+					/>
 				) : null}
+				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
 					<Button
 						size="sm"

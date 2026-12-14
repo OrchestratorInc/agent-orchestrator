@@ -21,7 +21,12 @@ vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 vi.mock("../CloudProjectSetup", () => ({
 	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: connecting, connect, cancelConnect, error: connectError }),
 	CloudGitHubConnectCard: ({ connection }: { connection: { connect: () => void } }) => <button type="button" onClick={connection.connect}>Connect repository</button>,
-	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string } }) => (connection.error ? <p>{connection.error}</p> : null),
+	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string; busy: boolean; cancelConnect: () => void } }) => (
+		<>
+			{connection.busy ? <button type="button" onClick={connection.cancelConnect}>Cancel connecting</button> : null}
+			{connection.error ? <p>{connection.error}</p> : null}
+		</>
+	),
 }));
 
 function Sources() {
@@ -78,6 +83,15 @@ describe("useCloudRepoSources", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
 		expect(screen.getByRole("button", { name: "Create and upload" })).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(cancelConnect).toHaveBeenCalled();
+	});
+
+	it("shows a connection started elsewhere, with its Cancel, while it holds the upload", async () => {
+		connecting = true;
+		render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		expect(await screen.findByRole("button", { name: "Create and upload" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel connecting" }));
 		expect(cancelConnect).toHaveBeenCalled();
 	});
 
