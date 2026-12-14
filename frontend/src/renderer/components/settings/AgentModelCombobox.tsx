@@ -94,7 +94,7 @@ export function AgentModelCombobox({
 	tuning,
 	disabled = false,
 	/** The catalog has answered; an empty list is then a real answer, not a load still in flight. */
-	catalogLoaded,
+	catalogLoaded = true,
 	/** A configured gateway catalog may omit efforts for models it can still run. */
 	catalogSource,
 	"aria-label": ariaLabel,
@@ -187,7 +187,7 @@ export function AgentModelCombobox({
 		agentId,
 	});
 	const explicitEffort = tuning?.effort?.toLowerCase() === "default" ? "" : tuning?.effort;
-	const showEffort = Boolean(tuning && catalogLoaded && (effortOptions.length || explicitEffort));
+	const showEffort = Boolean(tuning && (effortOptions.length || explicitEffort));
 	const providerEffort = effortModel?.defaultEffort;
 	const defaultEffort = !unverifiedEfforts && providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
 	// No provider default for these levels: AO picks one and saves it when the

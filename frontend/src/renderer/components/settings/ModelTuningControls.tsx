@@ -86,7 +86,7 @@ export function ModelTuningControls(props: ModelTuningControlsProps) {
 		? t("settings.models.unsupportedTuning", { role: roleLabel ? `${roleLabel} ` : "" })
 		: null;
 	const effectiveCatalogLoaded = props.catalogLoaded ?? props.models !== undefined;
-	const showControl = effectiveCatalogLoaded || Boolean(selected && selected.efforts !== undefined);
+	const showControl = effectiveCatalogLoaded || Boolean(selected && selected.efforts !== undefined) || Boolean(effort && effort.toLowerCase() !== "default");
 	const effortControl = showControl ? <EffortPicker
 		label={`${prefix}${t("settings.models.effort")}`}
 		value={effort.toLowerCase() === "default" ? "" : effort}
