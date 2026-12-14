@@ -1235,3 +1235,9 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (f *fakeSessionLifecycle) WriteProjectFiles(context.Context, domain.ProjectID) error {
+	return nil
+}
+
+func (f *fakeSessionLifecycle) SetOwnedRootRepairer(sessionmanager.OwnedRootRepairer) {}
