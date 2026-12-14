@@ -406,6 +406,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactDescription,
 	compactBlocked,
 	autoFocusKey,
 	autoFocus = true,
@@ -613,6 +614,8 @@ export const ChatComposer = memo(function ChatComposer({
 	compacting?: boolean;
 	/** A typed provider refusal from the last compaction attempt. */
 	compactUnavailable?: string;
+	/** The /compact command's description, when compacting is not the agent's own compaction. */
+	compactDescription?: string;
 	/** A running turn must be stopped before its history can be compacted. */
 	compactBlocked?: boolean;
 	/** Changes when the owning chat surface should reclaim composer focus. */
@@ -1068,7 +1071,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...(offersCompact ? [{
 				name: "compact",
 				displayName: "compact",
-				description: "Summarize earlier history to reclaim context",
+				description: compactDescription ?? "Summarize earlier history to reclaim context",
 				source: "AO",
 			}] : []),
 			...(offersModelCommand ? [{
@@ -1080,7 +1083,7 @@ export const ChatComposer = memo(function ChatComposer({
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactUnavailable, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersModelCommand, onCompact, skills]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
