@@ -2,7 +2,9 @@ package gitworktree
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -28,6 +30,17 @@ import (
 // already been pruned.
 const discardedDirName = ".discarded"
 
+// Unvalidated moves and failed restorations are never swept at startup.
+func (w *Workspace) pendingDiscardRoot() string {
+	return filepath.Join(w.managedRoot, ".pending-discard")
+}
+
+// validatedDiscardRoot durably owns validated removals when trash promotion
+// is unavailable. Startup retries these entries, never unvalidated staging.
+func (w *Workspace) validatedDiscardRoot() string {
+	return filepath.Join(w.managedRoot, ".validated-discard")
+}
+
 // discardedRoot is where discarded worktrees wait to be unlinked. It lives
 // inside the managed root so the rename never crosses a filesystem boundary
 // (which would silently turn the O(1) move back into a full copy), and is
@@ -36,12 +49,15 @@ func (w *Workspace) discardedRoot() string {
 	return filepath.Join(w.managedRoot, discardedDirName)
 }
 
-// discard moves path into the discard root and schedules its removal in the
-// background. It reports false when the move did not happen (the path is gone,
-// the rename failed, or the trash directory could not be created), leaving the
-// caller to fall back to deleting the path inline.
+// discard stages path outside the live workspace. Only removeInBackground
+// commits a validated teardown to the restart-swept discard root. False means
+// the path is gone, the rename failed, or staging could not be created. The
+// caller decides whether its safety contract permits a Git-driven fallback.
 func (w *Workspace) discard(path string) (string, bool) {
-	root := w.discardedRoot()
+	return w.moveAside(path, w.pendingDiscardRoot())
+}
+
+func (w *Workspace) moveAside(path, root string) (string, bool) {
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return "", false
 	}
@@ -61,23 +77,111 @@ func (w *Workspace) discard(path string) (string, bool) {
 	return "", false
 }
 
+// Revoke automatic cleanup before exposing a failed restoration for manual
+// recovery. Moving the journal to pending is a fallback if its marker cannot
+// be renamed; startup never sweeps that location.
+func (w *Workspace) revokeRemoval(path string) (string, error) {
+	if filepath.Base(path) != discardPayloadName || filepath.Dir(filepath.Dir(path)) != w.validatedDiscardRoot() {
+		return path, nil
+	}
+	entry := filepath.Dir(path)
+	err := os.Rename(filepath.Join(entry, discardRecordName), filepath.Join(entry, discardRecoveryName))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	if pending, moved := w.moveAside(entry, w.pendingDiscardRoot()); moved {
+		return filepath.Join(pending, discardPayloadName), nil
+	}
+	return path, errors.Errorf("gitworktree: cannot revoke queued removal before restoration %q: %w", entry, err)
+}
+
 // undiscard moves a discarded directory back to its original path. It is the
 // rollback for a teardown that turned out to be refusable after the move. The
 // directory must survive a refusal, exactly as it did when git itself declined
 // to remove it.
-func (w *Workspace) undiscard(discarded, path string) {
+func (w *Workspace) undiscard(discarded, path string) error {
+	var err error
+	discarded, err = w.revokeRemoval(discarded)
+	if err != nil {
+		w.logf("%v", err)
+		return err
+	}
 	if err := os.Rename(discarded, path); err != nil {
-		// Nothing further to try: report the directory's real location rather
-		// than leaving the operator to guess where the contents went.
-		w.logf("gitworktree: could not restore discarded worktree %q to %q: %v", discarded, path, err)
+		restoreErr := errors.Errorf("gitworktree: restore discarded worktree %q to %q: %w; recovery path is %q", discarded, path, err, discarded)
+		w.logf("%v", restoreErr)
+		return restoreErr
+	}
+	if filepath.Base(discarded) == discardPayloadName && (filepath.Dir(filepath.Dir(discarded)) == w.validatedDiscardRoot() || filepath.Dir(filepath.Dir(discarded)) == w.pendingDiscardRoot()) {
+		w.cleanRemovalRecord(filepath.Dir(discarded))
+	}
+	return nil
+}
+
+type discardRecord struct {
+	Version      int    `json:"version"`
+	OriginalPath string `json:"originalPath"`
+	RepoPath     string `json:"repoPath"`
+}
+
+const discardRecordName = "record.json"
+const discardRecoveryName = "recovery.json"
+const discardPayloadName = "worktree"
+
+// recordValidatedRemoval establishes retry ownership before registration is
+// pruned. The journal lives outside the payload, so repository files cannot
+// impersonate validation state.
+func (w *Workspace) recordValidatedRemoval(path, original, repo string) (string, error) {
+	if _, err := w.validateManagedPath(original); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(w.validatedDiscardRoot(), 0o750); err != nil {
+		return "", errors.Errorf("gitworktree: create removal journal: %w", err)
+	}
+	entry, err := os.MkdirTemp(w.validatedDiscardRoot(), "removal-")
+	if err != nil {
+		return "", errors.Errorf("gitworktree: reserve removal journal: %w", err)
+	}
+	record, err := json.Marshal(discardRecord{Version: 1, OriginalPath: original, RepoPath: repo})
+	if err == nil {
+		err = os.WriteFile(filepath.Join(entry, discardRecordName), record, 0o600)
+	}
+	if err != nil {
+		w.cleanRemovalRecord(entry)
+		return "", errors.Errorf("gitworktree: record removal ownership: %w", err)
+	}
+	payload := filepath.Join(entry, discardPayloadName)
+	if err := os.Rename(path, payload); err != nil {
+		w.cleanRemovalRecord(entry)
+		return "", errors.Errorf("gitworktree: retain validated worktree: %w", err)
+	}
+	return payload, nil
+}
+
+func (w *Workspace) cleanRemovalRecord(entry string) {
+	for _, name := range []string{discardRecordName, discardRecoveryName} {
+		if err := os.Remove(filepath.Join(entry, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			w.logf("gitworktree: remove empty removal record %q: %v", entry, err)
+		}
+	}
+	if err := os.Remove(entry); err != nil && !errors.Is(err, os.ErrNotExist) {
+		w.logf("gitworktree: preserve nonempty removal journal %q: %v", entry, err)
 	}
 }
 
-// removeInBackground unlinks a discarded directory off the caller's path. The
-// work is tracked so tests (and shutdown) can wait for it; failures are logged
-// rather than returned because no caller is left to act on them; a leftover
-// under the discard root is swept on the next daemon start.
-func (w *Workspace) removeInBackground(path string) {
+// removeInBackground promotes a recorded removal to trash. A blocked trash
+// directory leaves the journal and its payload for startup to retry.
+func (w *Workspace) removeInBackground(path string) error {
+	if filepath.Base(path) == discardPayloadName && filepath.Dir(filepath.Dir(path)) == w.validatedDiscardRoot() {
+		entry := filepath.Dir(path)
+		approved, moved := w.moveAside(entry, w.discardedRoot())
+		if !moved {
+			w.logf("gitworktree: trash promotion deferred; removal journal will retry at startup from %q", entry)
+			return nil
+		}
+		path = approved
+	} else if filepath.Dir(path) != w.discardedRoot() {
+		return errors.Errorf("gitworktree: removal has no validation journal: %q", path)
+	}
 	w.discards.Add(1)
 	go func() {
 		defer w.discards.Done()
@@ -85,18 +189,94 @@ func (w *Workspace) removeInBackground(path string) {
 			w.logf("gitworktree: could not remove discarded worktree %q: %v", path, err)
 		}
 	}()
+	return nil
 }
 
-// sweepDiscarded removes anything left in the discard root by a previous run.
-// A daemon that exits (or is killed) mid-removal would otherwise leak the
-// directory forever: nothing else ever looks at this path again.
-func (w *Workspace) sweepDiscarded() {
-	entries, err := os.ReadDir(w.discardedRoot())
-	if err != nil {
-		return
+func (w *Workspace) retryValidatedRemoval(entry string) error {
+	payload := filepath.Join(entry, discardPayloadName)
+	info, err := os.Lstat(payload)
+	if errors.Is(err, os.ErrNotExist) {
+		w.cleanRemovalRecord(entry)
+		return nil
 	}
-	for _, entry := range entries {
-		w.removeInBackground(filepath.Join(w.discardedRoot(), entry.Name()))
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.Errorf("gitworktree: invalid removal payload %q", payload)
+	}
+	if _, err := os.Lstat(filepath.Join(entry, discardRecoveryName)); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.Errorf("gitworktree: failed restoration requires manual recovery from %q", payload)
+	}
+	file, err := os.Open(filepath.Join(entry, discardRecordName))
+	if err != nil {
+		return err
+	}
+	var record discardRecord
+	decodeErr := json.NewDecoder(io.LimitReader(file, 64*1024)).Decode(&record)
+	closeErr := file.Close()
+	if err := errors.Join(decodeErr, closeErr); err != nil {
+		return err
+	}
+	if record.Version != 1 || !filepath.IsAbs(record.RepoPath) {
+		return errors.Errorf("gitworktree: invalid removal record %q", entry)
+	}
+	if _, err := w.validateManagedPath(record.OriginalPath); err != nil {
+		return err
+	}
+	repo, err := physicalAbs(record.RepoPath)
+	if err != nil {
+		return err
+	}
+	unlock, err := repoTeardownLock(repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := w.requireReachableRepo(repo); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	records, err := w.listRecords(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if _, registered := findWorktree(records, record.OriginalPath); registered {
+		if _, err := os.Lstat(record.OriginalPath); !errors.Is(err, os.ErrNotExist) {
+			return errors.Errorf("gitworktree: original workspace %q is occupied or unreadable; preserving recovery path %q", record.OriginalPath, payload)
+		}
+		if err := w.pruneAbsentWorkspace(ctx, repo, record.OriginalPath); err != nil {
+			return err
+		}
+	}
+	return w.removeInBackground(payload)
+}
+
+// Startup retries recorded removals and trash, never unvalidated staging.
+func (w *Workspace) sweepDiscarded() {
+	for _, root := range []string{w.discardedRoot(), w.validatedDiscardRoot()} {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			path := filepath.Join(root, entry.Name())
+			if root == w.validatedDiscardRoot() {
+				if !entry.IsDir() {
+					continue
+				}
+				err = w.retryValidatedRemoval(path)
+			} else {
+				err = w.removeInBackground(path)
+			}
+			if err != nil {
+				w.logf("gitworktree: retry removal %q: %v", path, err)
+			}
+		}
 	}
 }
 
@@ -126,34 +306,40 @@ func (w *Workspace) worktreeRegistration(ctx context.Context, repo, path string)
 	return found, found && rec.Locked, true
 }
 
-// worktreeDirty is isDirty with the same "could not ask" distinction as
-// worktreeRegistration: an unreadable status is not a clean status. It takes a
-// path rather than the worktree's registered location because the fast path
-// asks about the directory after it has been moved aside.
-func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conclusive bool) {
-	dirty, err := w.isDirty(ctx, path)
-	if err != nil {
-		return false, false
-	}
-	return dirty, true
-}
-
 // discardWorktree is Destroy's fast path: it applies the same checks git would
 // have applied (registered, unlocked, clean), then moves the directory aside
 // and prunes the registration instead of waiting for git to walk the tree.
+// ForceDestroy permits captured edits but still validates skipped paths.
 //
 // handled=false means "not my business, run the git-driven path": every
 // inconclusive probe routes there so git stays the authority on refusals and
 // their messages. A refusal discovered after the move restores the directory
 // first, because a refused teardown must leave the worktree exactly as it was.
-func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (bool, error) {
+func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skipped map[string]string, force bool) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
+	if conclusive && locked && len(skipped) > 0 && w.liftStaleAddLock(ctx, repo, path) {
+		registered, locked, conclusive = w.worktreeRegistration(ctx, repo, path)
+	}
+	if conclusive && locked && len(skipped) > 0 {
+		return true, errors.Errorf("gitworktree: refusing to remove %q: %w", path, ports.ErrWorkspaceLocked)
+	}
 	if !conclusive || locked {
 		return false, nil
 	}
 	discarded, moved := w.discard(path)
 	if !moved {
 		return false, nil
+	}
+	movedSkipped := make(map[string]string, len(skipped))
+	for name, original := range skipped {
+		rel, err := filepath.Rel(path, original)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return true, errors.Join(errors.Errorf("gitworktree: invalid skipped child path for %q: %q", name, original), w.undiscard(discarded, path))
+		}
+		movedSkipped[name] = filepath.Join(discarded, rel)
+	}
+	if err := requireEmptySkippedChildPaths(discarded, movedSkipped); err != nil {
+		return true, errors.Join(err, w.undiscard(discarded, path))
 	}
 	// Dirtiness is judged AFTER the move, deliberately. Checking first and
 	// deleting afterwards leaves a window: teardown stops the agent and gates
@@ -164,36 +350,47 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// anyone, so what git reports here is exactly what gets unlinked. The
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
-	if registered {
-		dirty, conclusive := w.worktreeDirty(ctx, discarded)
-		if !conclusive {
-			w.undiscard(discarded, path)
+	if registered && !force {
+		dirty, statusErr := w.isDirty(ctx, discarded)
+		if statusErr != nil {
+			if restoreErr := w.undiscard(discarded, path); restoreErr != nil {
+				return true, errors.Join(statusErr, restoreErr)
+			}
+			if len(skipped) > 0 {
+				return true, statusErr
+			}
 			return false, nil
 		}
 		if dirty {
-			w.undiscard(discarded, path)
-			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+			return true, errors.Join(errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty), w.undiscard(discarded, path))
 		}
 	}
+	validated, err := w.recordValidatedRemoval(discarded, path, repo)
+	if err != nil {
+		return true, errors.Join(err, w.undiscard(discarded, path))
+	}
+	discarded = validated
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-		w.undiscard(discarded, path)
+		if restoreErr := w.undiscard(discarded, path); restoreErr != nil {
+			return true, errors.Join(err, restoreErr)
+		}
+		if len(skipped) > 0 {
+			return true, err
+		}
 		return false, nil //nolint:nilerr // the git-driven path re-runs prune and reports the failure
 	}
 	// Past this point the registration is gone, so restoring the directory is
 	// no longer a safe undo: it would put a de-registered worktree back on disk,
 	// and the next teardown would treat it as an unregistered stray and delete
 	// it without a dirty check. Nothing is at risk in letting it go instead,
-	// because the move only happened after a conclusive clean status: every
-	// change in there is already committed on the session branch.
+	// because the move only happened after a conclusive clean status or a
+	// force teardown of edits already captured by StashUncommitted.
 	stillRegistered, _, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive {
-		w.removeInBackground(discarded)
-		return true, nil
+		return true, w.removeInBackground(discarded)
 	}
 	if stillRegistered {
-		w.undiscard(discarded, path)
-		return true, errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
+		return true, errors.Join(errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path), w.undiscard(discarded, path))
 	}
-	w.removeInBackground(discarded)
-	return true, nil
+	return true, w.removeInBackground(discarded)
 }

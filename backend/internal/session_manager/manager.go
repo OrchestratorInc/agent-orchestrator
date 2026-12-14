@@ -433,6 +433,8 @@ type Store interface {
 	ClearSessionBranchNaming(ctx context.Context) error
 	SetSessionImportWorkspace(ctx context.Context, id domain.SessionID, expected, next *domain.SessionImportSource, workspace domain.SessionMetadata, now time.Time) (bool, error)
 	SetPreparedImportIdentity(ctx context.Context, id domain.SessionID, expected, next *domain.SessionImportSource, workspace domain.SessionMetadata, now time.Time) (bool, error)
+	RecordTaskPreparationSkippedChild(context.Context, domain.SessionID, string, string) error
+	ListTaskPreparationSkippedChildren(context.Context, domain.SessionID) (map[string]string, error)
 	SetTaskPreparationBase(ctx context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error)
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
@@ -2842,11 +2844,11 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		StartRef:         startRef,
 		Repos:            childRepos,
 	})
-	if err != nil && (cfg.TaskPreparation == "" || len(info.Worktrees) == 0) {
+	if err != nil && len(info.Worktrees) == 0 {
 		return ports.WorkspaceInfo{}, nil, err
 	}
 	persistCtx := ctx
-	if cfg.TaskPreparation != "" {
+	if cfg.TaskPreparation != "" || err != nil {
 		var cancel context.CancelFunc
 		persistCtx, cancel = spawnRollbackContext(ctx)
 		defer cancel()
@@ -6176,7 +6178,11 @@ func (m *Manager) workspaceProjectRestoreRows(ctx context.Context, project domai
 
 func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []domain.SessionWorktreeRecord) ([]ports.WorkspaceRepoInfo, error) {
 	if len(rows) > 1 {
-		return m.sessionWorktreeRowsToRepoInfos(ctx, project, rec, rows)
+		infos, err := m.sessionWorktreeRowsToRepoInfos(ctx, project, rec, rows)
+		if err != nil {
+			return nil, err
+		}
+		return m.availableWorkspaceProjectRows(ctx, infos)
 	}
 	childRepos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -6202,6 +6208,9 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 		ProjectID: rec.ProjectID,
 	}}
 	for _, repo := range childRepos {
+		if repo.GitStatus.WithDefault() != domain.GitStatusReady {
+			continue
+		}
 		out = append(out, ports.WorkspaceRepoInfo{
 			RepoName:     repo.Name,
 			RepoPath:     filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
@@ -6212,7 +6221,52 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 			RelativePath: repo.RelativePath,
 		})
 	}
+	return m.availableWorkspaceProjectRows(ctx, out)
+}
+
+func (m *Manager) availableWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) ([]ports.WorkspaceRepoInfo, error) {
+	checker, ok := m.workspace.(ports.WorkspaceRepositoryChecker)
+	if !ok {
+		return rows, nil
+	}
+	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
+	skipped := make(map[string]string)
+	for _, row := range rows {
+		if row.RepoName != domain.RootWorkspaceRepoName {
+			if err := checker.CheckRepository(ctx, row.RepoPath); err != nil {
+				if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					return nil, errors.Errorf("inspect workspace repository %q: %w", row.RepoName, err)
+				}
+				m.logger.Warn("workspace: skipping unavailable child repository", "sessionID", row.SessionID, "repo", row.RepoName, "path", row.RepoPath)
+				skipped[row.RepoName] = row.Path
+				continue
+			}
+		}
+		out = append(out, row)
+	}
+	for i := range out {
+		if out[i].RepoName == domain.RootWorkspaceRepoName && len(skipped) > 0 {
+			if out[i].SkippedChildren == nil {
+				out[i].SkippedChildren = make(map[string]string)
+			}
+			for name, path := range skipped {
+				out[i].SkippedChildren[name] = path
+			}
+		}
+	}
 	return out, nil
+}
+
+// workspaceProjectInfoFromRows preserves the root's skipped boundaries when a
+// published workspace is reconstructed for retry or interrupted-start cleanup.
+func workspaceProjectInfoFromRows(root ports.WorkspaceInfo, rows []ports.WorkspaceRepoInfo) *ports.WorkspaceProjectInfo {
+	for _, row := range rows {
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			root.SkippedChildren = row.SkippedChildren
+			break
+		}
+	}
+	return &ports.WorkspaceProjectInfo{Root: root, Worktrees: rows, SkippedChildren: root.SkippedChildren}
 }
 
 func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRecord) ([]ports.WorkspaceRepoInfo, bool, error) {
@@ -6220,7 +6274,7 @@ func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return nil, false, err
 	}
-	if len(rows) <= 1 {
+	if len(rows) == 0 {
 		return nil, false, nil
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
@@ -6234,7 +6288,8 @@ func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return nil, false, err
 	}
-	return infos, true, nil
+	infos, err = m.availableWorkspaceProjectRows(ctx, infos)
+	return infos, true, err
 }
 
 func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []domain.SessionWorktreeRecord) ([]ports.WorkspaceRepoInfo, error) {
@@ -6248,23 +6303,41 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 		repoPaths[repo.Name] = filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
 		relPaths[repo.Name] = repo.RelativePath
 	}
+	known := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		known[row.RepoName] = true
+	}
+	var skipped map[string]string
+	for _, child := range childRepos {
+		if child.GitStatus.WithDefault() == domain.GitStatusReady && !known[child.Name] {
+			if skipped == nil {
+				skipped = make(map[string]string)
+			}
+			skipped[child.Name] = filepath.Join(rec.Metadata.WorkspacePath, filepath.FromSlash(child.RelativePath))
+		}
+	}
 	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
 	for _, row := range rows {
 		repoPath := repoPaths[row.RepoName]
 		if repoPath == "" {
 			return nil, errors.Errorf("session worktree row %q no longer matches workspace registry", row.RepoName)
 		}
+		var skippedChildren map[string]string
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			skippedChildren = skipped
+		}
 		out = append(out, ports.WorkspaceRepoInfo{
-			RepoName:     row.RepoName,
-			RepoPath:     repoPath,
-			Path:         row.WorktreePath,
-			Branch:       firstNonEmptyString(row.Branch, rec.Metadata.Branch),
-			BaseSHA:      row.BaseSHA,
-			BaseRef:      row.BaseRef,
-			CreationSHA:  row.CreationSHA,
-			SessionID:    rec.ID,
-			ProjectID:    rec.ProjectID,
-			RelativePath: relPaths[row.RepoName],
+			SkippedChildren: skippedChildren,
+			RepoName:        row.RepoName,
+			RepoPath:        repoPath,
+			Path:            row.WorktreePath,
+			Branch:          firstNonEmptyString(row.Branch, rec.Metadata.Branch),
+			BaseSHA:         row.BaseSHA,
+			BaseRef:         row.BaseRef,
+			CreationSHA:     row.CreationSHA,
+			SessionID:       rec.ID,
+			ProjectID:       rec.ProjectID,
+			RelativePath:    relPaths[row.RepoName],
 		})
 	}
 	return out, nil
@@ -6303,9 +6376,16 @@ func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domai
 		}
 	}
 	rootDestroyed := false
+	var firstErr error
 	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return firstErr
+		}
 		info := workspaceInfoFromRepoInfo(rows[i])
 		if err := m.workspace.ForceDestroy(ctx, info); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			m.logger.Warn("save-teardown-all: force destroy failed", "sessionID", rec.ID, "repo", rows[i].RepoName, "error", err)
 		} else if info.Path == rec.Metadata.WorkspacePath {
 			rootDestroyed = true
@@ -6314,7 +6394,7 @@ func (m *Manager) saveAndTeardownWorkspaceProject(ctx context.Context, rec domai
 	if rootDestroyed {
 		m.cleanupAgentWorkspace(ctx, rec, rec.Metadata.WorkspacePath)
 	}
-	return nil
+	return firstErr
 }
 
 func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) (ports.WorkspaceReclaim, error) {
@@ -6324,6 +6404,9 @@ func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].Path == "" {
 			continue
+		}
+		if rows[i].RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return aggregate, firstErr
 		}
 		info := workspaceInfoFromRepoInfo(rows[i])
 		reclaim := ports.WorkspaceReclaimRemoved
@@ -9471,12 +9554,13 @@ func workspaceInfo(rec domain.SessionRecord) ports.WorkspaceInfo {
 
 func workspaceInfoFromRepoInfo(info ports.WorkspaceRepoInfo) ports.WorkspaceInfo {
 	return ports.WorkspaceInfo{
-		Path:      info.Path,
-		Branch:    info.Branch,
-		BaseRef:   info.BaseRef,
-		SessionID: info.SessionID,
-		ProjectID: info.ProjectID,
-		RepoPath:  info.RepoPath,
+		Path:            info.Path,
+		Branch:          info.Branch,
+		BaseRef:         info.BaseRef,
+		SessionID:       info.SessionID,
+		ProjectID:       info.ProjectID,
+		RepoPath:        info.RepoPath,
+		SkippedChildren: info.SkippedChildren,
 	}
 }
 

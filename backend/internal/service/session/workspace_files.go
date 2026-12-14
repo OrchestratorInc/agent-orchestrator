@@ -351,7 +351,7 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 			DegradedCode:   workspaceDegradedCode(err),
 		}), nil
 	}
-	return finalizeWorkspaceFiles(WorkspaceFiles{
+	result := finalizeWorkspaceFiles(WorkspaceFiles{
 		SessionID:        id,
 		CompareBaseSHA:   compare.BaseSHA,
 		CompareBaseRef:   compare.BaseRef,
@@ -364,7 +364,14 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 		Summary:          workspaceSummaryFromFiles(files),
 		Ahead:            ahead,
 		Behind:           behind,
-	}), nil
+	})
+	// History is lazy enrichment, absent from the manifest. Preserve its
+	// warning without changing the shared review snapshot's version.
+	if commits.err != nil {
+		result.Degraded = true
+		result.DegradedCode = workspaceDegradedCode(commits.err)
+	}
+	return result, nil
 }
 
 // GetWorkspaceHistory loads commit and upstream metadata without paying for
@@ -1035,7 +1042,7 @@ func gitRevision(ctx context.Context, root, rev string) (string, bool) {
 }
 
 func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceFiles, error) {
-	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	rows, err := s.workspaceProjectListingRows(ctx, rec, project)
 	if err != nil {
 		return WorkspaceFiles{}, errors.Errorf("list workspace project rows: %w", err)
 	}
@@ -1066,8 +1073,10 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		return result, nil
 	}
 
-	prefixes := workspaceProjectPrefixes(rec.Metadata.WorkspacePath, rows)
-	childPrefixes := nonEmptyWorkspacePrefixes(prefixes)
+	listing, err := workspaceProjectListingPrefixes(rec.Metadata.WorkspacePath, rows)
+	if err != nil {
+		return WorkspaceFiles{}, err
+	}
 	defaultBranch := defaultBranchForProject(project, true)
 	var files, uncommitted []WorkspaceFileSummary
 	var uncommittedErr error
@@ -1077,13 +1086,13 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		if strings.TrimSpace(row.WorktreePath) == "" {
 			continue
 		}
-		prefix, ok := prefixes[row.RepoName]
+		prefix, ok := listing.available[row.RepoName]
 		if !ok {
 			continue
 		}
 		exclude := []string(nil)
 		if prefix == "" {
-			exclude = childPrefixes
+			exclude = listing.children
 		}
 		baseRef := row.BaseRef
 		if strings.TrimSpace(baseRef) == "" {
@@ -1117,6 +1126,10 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		Files:          files,
 		Truncated:      truncated,
 	}
+	if listing.partial {
+		result.Degraded = true
+		result.DegradedCode = workspaceChildRepoUnavailable
+	}
 	if uncommittedErr != nil {
 		if errors.Is(uncommittedErr, ports.ErrWorkspaceRepoUnavailable) {
 			return WorkspaceFiles{}, uncommittedErr
@@ -1131,7 +1144,7 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 }
 
 func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, rel string, withCompare bool) (workspaceFileTarget, error) {
-	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	rows, err := s.workspaceProjectListingRows(ctx, rec, project)
 	if err != nil {
 		return workspaceFileTarget{}, errors.Errorf("list workspace project rows: %w", err)
 	}
@@ -1152,9 +1165,16 @@ func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec dom
 		}
 		return workspaceFileTarget{root: rec.Metadata.WorkspacePath, rel: rel, compare: compare, changes: changes}, nil
 	}
+	listing, err := workspaceProjectListingPrefixes(rec.Metadata.WorkspacePath, rows)
+	if err != nil {
+		return workspaceFileTarget{}, err
+	}
 	row, prefix, repoRel, ok := workspaceProjectFileTarget(rec.Metadata.WorkspacePath, rows, rel)
 	if !ok {
 		return workspaceFileTarget{}, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+	}
+	if _, available := listing.available[row.RepoName]; !available {
+		return workspaceFileTarget{}, ports.ErrWorkspaceRepoUnavailable
 	}
 	if !withCompare {
 		return workspaceFileTarget{root: row.WorktreePath, prefix: prefix, rel: repoRel}, nil
@@ -1388,6 +1408,72 @@ func workspaceCommitFileDetail(ctx context.Context, id domain.SessionID, root, p
 	}
 	detail.Diff, detail.DiffTruncated = truncateUTF8(out, maxWorkspaceDiffBytes)
 	return detail, nil
+}
+
+const workspaceChildRepoUnavailable = "WORKSPACE_CHILD_REPO_UNAVAILABLE"
+
+type workspaceListingPrefixes struct {
+	available map[string]string
+	children  []string
+	partial   bool
+}
+
+func (s *Service) workspaceProjectListingRows(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]domain.SessionWorktreeRecord, error) {
+	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	children, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(children) == 0 {
+		return rows, nil
+	}
+	rows = slices.Clone(rows)
+	if len(rows) == 0 {
+		rows = append(rows, domain.SessionWorktreeRecord{
+			RepoName: domain.RootWorkspaceRepoName, WorktreePath: rec.Metadata.WorkspacePath,
+			BaseSHA: rec.Metadata.DiffBaseSHA, BaseRef: rec.Metadata.DiffBaseRef,
+		})
+	}
+	known := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		known[row.RepoName] = true
+	}
+	for _, child := range children {
+		if child.GitStatus.WithDefault() != domain.GitStatusReady || known[child.Name] {
+			continue
+		}
+		childPath := filepath.Join(rec.Metadata.WorkspacePath, filepath.FromSlash(child.RelativePath))
+		if prefix, ok := workspaceProjectPrefix(rec.Metadata.WorkspacePath, childPath); !ok || prefix == "" {
+			return nil, errors.Errorf("invalid registered child path %q", child.RelativePath)
+		}
+		rows = append(rows, domain.SessionWorktreeRecord{RepoName: child.Name, WorktreePath: childPath, State: "unavailable"})
+	}
+	return rows, nil
+}
+
+// Keep all registered child prefixes excluded from the parent, even when a
+// linked worktree can no longer reach its owning repository.
+func workspaceProjectListingPrefixes(root string, rows []domain.SessionWorktreeRecord) (workspaceListingPrefixes, error) {
+	prefixes := workspaceProjectPrefixes(root, rows)
+	listing := workspaceListingPrefixes{available: prefixes, children: nonEmptyWorkspacePrefixes(prefixes)}
+	for _, row := range rows {
+		prefix, ok := prefixes[row.RepoName]
+		if !ok || row.State != "unavailable" && !workspaceRepoUnavailable(row.WorktreePath) {
+			continue
+		}
+		if prefix == "" {
+			return workspaceListingPrefixes{}, ports.ErrWorkspaceRepoUnavailable
+		}
+		delete(prefixes, row.RepoName)
+		listing.partial = true
+	}
+	if listing.partial && len(prefixes) == 0 {
+		return workspaceListingPrefixes{}, ports.ErrWorkspaceRepoUnavailable
+	}
+	return listing, nil
 }
 
 func workspaceProjectPrefixes(root string, rows []domain.SessionWorktreeRecord) map[string]string {
@@ -1922,58 +2008,26 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 type workspaceCommits struct {
 	list      []CommitSummary
 	truncated bool
+	err       error // optional history failure, independent of review sections
 }
 
-// workspaceGitState computes the git-state sections, the commit list between
-// base and HEAD, and ahead/behind counts for one worktree root. The four
-// section diffs, the commit log, and the ahead/behind lookup are independent
-// git subprocesses and run concurrently.
+// workspaceGitState enriches the shared review sections with commit history
+// and ahead/behind counts. History failure must not cancel valid sections or
+// change the version also used by the history-free manifest.
 func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSections, workspaceCommits, *int, *int, error) {
 	var sections WorkspaceFileSections
-	var uncommittedTracked []WorkspaceFileSummary
 	var commits workspaceCommits
 	var ahead, behind *int
+	base = strings.TrimSpace(base)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) {
-		uncommittedTracked, err = workspaceUncommittedTracked(gctx, root)
+		sections, err = workspaceGitSections(gctx, root, base)
 		return err
 	})
-	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
-		if err != nil {
-			return err
-		}
-		sections.Staged = buildSectionSummaries(root, statuses, counts, previous)
-		return nil
-	})
-	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root)
-		if err != nil {
-			return err
-		}
-		sections.Unstaged = buildSectionSummaries(root, statuses, counts, previous)
-		return nil
-	})
-	g.Go(func() error {
-		paths, err := gitUntrackedFiles(gctx, root)
-		if err != nil {
-			return err
-		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
-		return nil
-	})
-	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
+	if base != "" && base != "HEAD" {
 		g.Go(func() error {
-			statuses, previous, counts, err := workspaceDiffStats(gctx, root, base, "HEAD")
-			if err != nil {
-				return err
-			}
-			sections.Committed = buildSectionSummaries(root, statuses, counts, previous)
+			commits.list, commits.truncated, commits.err = gitCommitLog(gctx, root, base)
 			return nil
-		})
-		g.Go(func() (err error) {
-			commits.list, commits.truncated, err = gitCommitLog(gctx, root, base)
-			return err
 		})
 	}
 	g.Go(func() error {
@@ -1983,7 +2037,6 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 	if err := g.Wait(); err != nil {
 		return WorkspaceFileSections{}, workspaceCommits{}, nil, nil, err
 	}
-	sections.Uncommitted = mergeUncommittedFiles(uncommittedTracked, sections.Untracked)
 	return sections, commits, ahead, behind, nil
 }
 
@@ -2916,37 +2969,44 @@ func noteWorkspaceGitReadOK(root, operation string) {
 // error keeps its existing semantics.
 func workspaceRepoUnavailable(root string) bool {
 	gitPath := filepath.Join(root, ".git")
-	if data, err := os.ReadFile(gitPath); err == nil {
-		gitdir, ok := parseGitDirFile(string(data))
-		if !ok {
-			return false
-		}
-		if !filepath.IsAbs(gitdir) {
-			gitdir = filepath.Join(root, gitdir)
-		}
-		info, err := os.Stat(gitdir)
-		if err != nil || !info.IsDir() {
-			return os.IsNotExist(err)
-		}
-		// A linked worktree's per-worktree gitdir can survive after the common
-		// repository disappears. Git follows commondir and fails every read.
-		// Resolve it relative to gitdir, including on Windows drive paths.
-		commonFile, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
-		if err != nil {
-			return false
-		}
-		commonDir := strings.TrimSpace(string(commonFile))
-		if commonDir == "" {
-			return false
-		}
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(gitdir, commonDir)
-		}
-		_, err = os.Stat(commonDir)
+	info, err := os.Stat(gitPath)
+	if err != nil {
 		return os.IsNotExist(err)
 	}
-	info, err := os.Stat(gitPath)
-	return os.IsNotExist(err) || err == nil && !info.IsDir()
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(gitPath)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	gitdir, ok := parseGitDirFile(string(data))
+	if !ok {
+		return false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(root, gitdir)
+	}
+	info, err = os.Stat(gitdir)
+	if err != nil || !info.IsDir() {
+		return os.IsNotExist(err)
+	}
+	// A linked worktree's per-worktree gitdir can survive after the common
+	// repository disappears. Git follows commondir and fails every read.
+	// Resolve it relative to gitdir, including on Windows drive paths.
+	commonFile, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+	if err != nil {
+		return false
+	}
+	commonDir := strings.TrimSpace(string(commonFile))
+	if commonDir == "" {
+		return false
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(gitdir, commonDir)
+	}
+	_, err = os.Stat(commonDir)
+	return os.IsNotExist(err)
 }
 
 // parseGitDirFile extracts the path from a git worktree `.git` file's

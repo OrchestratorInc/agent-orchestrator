@@ -3,6 +3,7 @@ package gitworktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,31 +242,49 @@ func TestDiscardKeepsGoingWhenThePostPruneProbeFails(t *testing.T) {
 // forever. Teardown reports it as a typed refusal instead, so the caller can
 // preserve the directory and still terminate the session.
 func TestDestroyReportsAMissingProjectRepoAsUnavailable(t *testing.T) {
-	git := requireGit(t)
-	tmp := t.TempDir()
-	repo := setupOriginClone(t, git, tmp)
-	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	ctx := context.Background()
-	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if err := os.RemoveAll(repo); err != nil {
-		t.Fatalf("remove project repo: %v", err)
-	}
-
-	err = ws.Destroy(ctx, info)
-	if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
-		t.Fatalf("destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
-	}
-	if _, statErr := os.Stat(info.Path); statErr != nil {
-		t.Fatalf("worktree must be left alone when git cannot be asked about it: %v", statErr)
-	}
-	if err := ws.ForceDestroy(ctx, info); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
-		t.Fatalf("force destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
+	for _, emptySource := range []bool{false, true} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("emptySource=%v/force=%v", emptySource, force), func(t *testing.T) {
+				git := requireGit(t)
+				tmp := t.TempDir()
+				parent := setupOriginClone(t, git, filepath.Join(tmp, "parent"))
+				original := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+				repo := filepath.Join(parent, "child")
+				if err := os.Rename(original, repo); err != nil {
+					t.Fatal(err)
+				}
+				ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				info.RepoPath = repo
+				if err := os.Rename(repo, filepath.Join(tmp, "moved")); err != nil {
+					t.Fatal(err)
+				}
+				if emptySource {
+					if err := os.Mkdir(repo, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if force {
+					err = ws.ForceDestroy(ctx, info)
+				} else {
+					err = ws.Destroy(ctx, info)
+				}
+				ws.waitForDiscards()
+				if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					t.Errorf("destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
+				}
+				if _, statErr := os.Stat(info.Path); statErr != nil {
+					t.Fatalf("unavailable source lost its worktree: %v", statErr)
+				}
+			})
+		}
 	}
 }
 
@@ -290,7 +309,7 @@ func TestDestroyFallsBackToGitWhenTheMoveIsImpossible(t *testing.T) {
 	}
 	// A plain file where the discard root belongs: MkdirAll cannot create the
 	// directory, so no rename is even attempted.
-	if err := os.WriteFile(ws.discardedRoot(), []byte("not a directory"), 0o600); err != nil {
+	if err := os.WriteFile(ws.pendingDiscardRoot(), []byte("not a directory"), 0o600); err != nil {
 		t.Fatalf("block discard root: %v", err)
 	}
 
@@ -437,7 +456,7 @@ func TestForceRemovalDoesNotPromiseDeferredCleanup(t *testing.T) {
 			if err := mkdirFile(path, "stray.txt"); err != nil {
 				t.Fatalf("seed stray path: %v", err)
 			}
-			if err := os.WriteFile(ws.discardedRoot(), []byte("not a directory"), 0o600); err != nil {
+			if err := os.WriteFile(ws.pendingDiscardRoot(), []byte("not a directory"), 0o600); err != nil {
 				t.Fatalf("block discard root: %v", err)
 			}
 			shrinkRemoveAllRetry(t, 2)
@@ -497,8 +516,8 @@ func TestDirtyProbeRunsAgainstTheIsolatedDirectory(t *testing.T) {
 		if probed == info.Path {
 			t.Fatalf("dirty probe ran against the live worktree %q; anything written after it would be deleted unchecked", probed)
 		}
-		if !strings.HasPrefix(probed, ws.discardedRoot()) {
-			t.Fatalf("dirty probe ran against %q, want a path under the discard root %q", probed, ws.discardedRoot())
+		if !strings.HasPrefix(probed, ws.pendingDiscardRoot()) {
+			t.Fatalf("dirty probe ran against %q, want a path under the discard root %q", probed, ws.pendingDiscardRoot())
 		}
 	}
 	ws.waitForDiscards()
@@ -663,5 +682,582 @@ func TestRepoTeardownLockCanonicalizesRepositoryPath(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		close(releaseAlias)
 		t.Fatal("equivalent repository path did not acquire the released teardown lock")
+	}
+}
+
+func TestDestroyPreservesSkippedChildWrittenBeforeMove(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/missing\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, repo, "add", ".gitignore")
+	runGit(t, git, repo, "commit", "-m", "ignore skipped child")
+	runGit(t, git, repo, "push", "origin", "HEAD:main")
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "race", Kind: domain.KindWorker, Branch: "ao/skipped-race",
+		FreshBranch: true, RootRepoPath: repo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(repo, "missing")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(info.Root.Path, "missing", "notes.txt")
+	actualRun := ws.run
+	lists := 0
+	writeAt := 2
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		if err == nil && strings.Contains(strings.Join(args, " "), "worktree list") {
+			lists++
+			if lists == writeAt {
+				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(note, []byte("keep these notes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return out, err
+	}
+	for i, destroy := range []func() error{
+		func() error { return ws.DestroyWorkspaceProject(context.Background(), info) },
+		func() error { return ws.ForceDestroy(context.Background(), info.Root) },
+	} {
+		lists = 0
+		if i == 1 {
+			writeAt = 1
+		}
+		err = destroy()
+		ws.waitForDiscards()
+		if lists < writeAt {
+			t.Fatal("late writer did not run")
+		}
+		if !errors.Is(err, ports.ErrWorkspaceDirty) {
+			t.Fatalf("teardown after the late write = %v", err)
+		}
+		if data, err := os.ReadFile(note); err != nil || string(data) != "keep these notes" {
+			t.Fatalf("late note lost: %q, %v", data, err)
+		}
+		if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestForceDestroyWithSkippedChildRestoresCapturedEdits(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "preserve-skipped", Branch: "feature/preserve-skipped"}
+	info, err := ws.Create(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+	target := filepath.Join(info.Path, "preserved.txt")
+	if err := os.WriteFile(target, []byte("captured edits\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := ws.StashUncommitted(ctx, info)
+	if err != nil || ref == "" {
+		t.Fatalf("preserve: %s, %v", ref, err)
+	}
+	if err := ws.ForceDestroy(ctx, info); err != nil {
+		t.Fatalf("remove captured edits with absent skipped child: %v", err)
+	}
+	ws.waitForDiscards()
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("captured dirty checkout retained: %v", err)
+	}
+	restored, err := ws.Restore(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.ApplyPreserved(ctx, restored, ref); err != nil {
+		t.Fatalf("replay onto clean checkout: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(restored.Path, "preserved.txt")); err != nil || string(data) != "captured edits\n" {
+		t.Fatalf("restored edits = %q, %v", data, err)
+	}
+}
+
+func TestSkippedAbsentRootNeverRemovesRecreatedFiles(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		for _, recreate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("force=%v/recreate=%v", force, recreate), func(t *testing.T) {
+				managed, repo := t.TempDir(), t.TempDir()
+				ws, err := New(Options{ManagedRoot: managed, RepoResolver: StaticRepoResolver{"proj": repo}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				root := filepath.Join(ws.managedRoot, "proj", "missing-root")
+				note := filepath.Join(root, "missing", "notes.txt")
+				ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					joined := strings.Join(args, " ")
+					if strings.Contains(joined, "worktree remove") {
+						t.Error("absent skipped root reached filesystem removal")
+					}
+					if recreate && strings.Contains(joined, "worktree prune") {
+						if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(note, []byte("new writer"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return nil, nil
+				}
+				info := ports.WorkspaceInfo{Path: root, ProjectID: "proj", SessionID: "missing-root", SkippedChildren: map[string]string{"missing": filepath.Dir(note)}}
+				if force {
+					err = ws.ForceDestroy(context.Background(), info)
+				} else {
+					err = ws.Destroy(context.Background(), info)
+				}
+				ws.waitForDiscards()
+				if recreate {
+					if !errors.Is(err, ports.ErrWorkspaceDirty) {
+						t.Fatalf("recreated root must retain cleanup ownership: %v", err)
+					}
+					if data, err := os.ReadFile(note); err != nil || string(data) != "new writer" {
+						t.Fatalf("metadata cleanup removed recreated note: %q, %v", data, err)
+					}
+				} else if err != nil {
+					t.Fatalf("absent root metadata cleanup: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestFailedDiscardRestoreSurvivesRestart(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "restore-conflict", Branch: "feature/restore-conflict"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info.Path, "protected.txt"), []byte("keep original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		if strings.Contains(strings.Join(args, " "), "status --porcelain") {
+			if err := os.MkdirAll(info.Path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(info.Path, "replacement.txt"), []byte("keep replacement"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, err
+	}
+	err = ws.Destroy(context.Background(), info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("dirty refusal = %v", err)
+	}
+	if !strings.Contains(err.Error(), "restore discarded worktree") {
+		t.Errorf("restore failure not propagated: %v", err)
+	}
+	var protected string
+	if err := filepath.WalkDir(ws.managedRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == "protected.txt" {
+			protected = path
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if protected == "" {
+		t.Fatal("protected file not retained after failed restore")
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	if data, err := os.ReadFile(protected); err != nil || string(data) != "keep original" {
+		t.Fatalf("restart swept refused teardown: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(info.Path, "replacement.txt")); err != nil || string(data) != "keep replacement" {
+		t.Fatalf("replacement root changed: %q, %v", data, err)
+	}
+}
+
+func TestUncheckedDiscardSurvivesRestart(t *testing.T) {
+	root, repo := t.TempDir(), t.TempDir()
+	opts := Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(ws.managedRoot, "proj", "unchecked")
+	if err := mkdirFile(original, "notes.txt"); err != nil {
+		t.Fatal(err)
+	}
+	moved, ok := ws.discard(original)
+	if !ok {
+		t.Fatal("move failed")
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	if _, err := os.Stat(filepath.Join(moved, "notes.txt")); err != nil {
+		t.Fatalf("restart removed unvalidated directory: %v", err)
+	}
+	validated, err := ws.recordValidatedRemoval(moved, original, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.removeInBackground(validated); err != nil {
+		t.Fatal(err)
+	}
+	ws.waitForDiscards()
+	if _, err := os.Stat(moved); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("approved removal did not finish: %v", err)
+	}
+}
+
+func TestValidatedDiscardRetriesAfterBlockedTrash(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "retry-trash", Branch: "feature/retry-trash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ws.discardedRoot(), []byte("temporary blocker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Destroy(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	ws.waitForDiscards()
+	if err := os.Remove(ws.discardedRoot()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	var leftover string
+	if err := filepath.WalkDir(ws.managedRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".git" {
+			leftover = path
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leftover != "" {
+		t.Fatalf("validated removal lost its restart retry: %s", leftover)
+	}
+}
+
+func TestSkippedCleanupLiftsOnlyStaleAddLocks(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		for _, force := range []bool{false, true} {
+			for _, reason := range []string{"initializing", "keep this worktree"} {
+				t.Run(fmt.Sprintf("absent=%v/force=%v/reason=%s", absent, force, reason), func(t *testing.T) {
+					git := requireGit(t)
+					tmp := t.TempDir()
+					repo := setupOriginClone(t, git, tmp)
+					ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "locked-skipped", Branch: "feature/locked-skipped"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+					runGit(t, git, repo, "worktree", "lock", "--reason", reason, info.Path)
+					if absent {
+						if err := os.RemoveAll(info.Path); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if force {
+						err = ws.ForceDestroy(context.Background(), info)
+					} else {
+						err = ws.Destroy(context.Background(), info)
+					}
+					ws.waitForDiscards()
+					records, listErr := ws.listRecords(context.Background(), repo)
+					if listErr != nil {
+						t.Fatal(listErr)
+					}
+					rec, registered := findWorktree(records, info.Path)
+					if reason == "initializing" {
+						if err != nil || registered {
+							t.Fatalf("stale add lock prevented cleanup: %v, registered=%v", err, registered)
+						}
+					} else if !errors.Is(err, ports.ErrWorkspaceLocked) || !registered || !rec.Locked {
+						t.Fatalf("deliberate lock lost: err=%v registered=%v locked=%v", err, registered, rec.Locked)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestValidationQueueFailureRetainsOriginalRetry(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+	ws, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "record-failure", Branch: "feature/record-failure"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ws.validatedDiscardRoot(), []byte("temporary blocker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Destroy(context.Background(), info); err == nil {
+		t.Fatal("validation recording failure was hidden")
+	}
+	if _, err := os.Stat(info.Path); err != nil {
+		t.Errorf("recording failure lost original cleanup handle: %v", err)
+	}
+	records, err := ws.listRecords(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, registered := findWorktree(records, info.Path); !registered {
+		t.Error("registration was pruned before cleanup ownership was recorded")
+	}
+	if err := os.Remove(ws.validatedDiscardRoot()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Destroy(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	restarted.waitForDiscards()
+	var leftover string
+	if err := filepath.WalkDir(ws.managedRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".git" {
+			leftover = path
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leftover != "" {
+		t.Fatalf("retry through original handle left a worktree: %s", leftover)
+	}
+}
+
+func TestSkippedTeardownPreservesGitFailures(t *testing.T) {
+	for _, stage := range []string{"status", "prune", "force prune"} {
+		t.Run(stage, func(t *testing.T) {
+			git := requireGit(t)
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "git-failure", Branch: "feature/git-failure"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+			injected := errors.New("injected Git I/O failure")
+			actualRun := ws.run
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				joined := strings.Join(args, " ")
+				if stage == "status" && strings.Contains(joined, "status --porcelain") || stage != "status" && strings.Contains(joined, "worktree prune") {
+					return nil, injected
+				}
+				return actualRun(ctx, binary, args...)
+			}
+			if stage == "force prune" {
+				err = ws.ForceDestroy(context.Background(), info)
+			} else {
+				err = ws.Destroy(context.Background(), info)
+			}
+			if !errors.Is(err, injected) {
+				t.Errorf("Git cause lost: %v", err)
+			}
+			if errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Errorf("Git failure mislabeled as dirty: %v", err)
+			}
+			if _, err := os.Stat(info.Path); err != nil {
+				t.Fatalf("failed teardown did not restore root: %v", err)
+			}
+			ws.waitForDiscards()
+		})
+	}
+}
+
+func TestRemovalJournalResumesInterruptedPrune(t *testing.T) {
+	for _, state := range []string{"missing root", "recreated root", "incomplete record"} {
+		t.Run(state, func(t *testing.T) {
+			git := requireGit(t)
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+			ws, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "interrupted-prune", Branch: "feature/interrupted-prune"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved, ok := ws.discard(info.Path)
+			if !ok {
+				t.Fatal("stage removal")
+			}
+			payload, err := ws.recordValidatedRemoval(moved, info.Path, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch state {
+			case "recreated root":
+				if err := os.MkdirAll(info.Path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(info.Path, "notes.txt"), []byte("keep recreated root"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "incomplete record":
+				if err := os.WriteFile(filepath.Join(filepath.Dir(payload), discardRecordName), []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restarted, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted.waitForDiscards()
+			_, payloadErr := os.Stat(payload)
+			if state == "missing root" {
+				if !errors.Is(payloadErr, os.ErrNotExist) {
+					t.Fatalf("completed journal retained payload: %v", payloadErr)
+				}
+				records, err := restarted.listRecords(context.Background(), repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, registered := findWorktree(records, info.Path); registered {
+					t.Fatal("restart did not finish metadata pruning")
+				}
+			} else {
+				if payloadErr != nil {
+					t.Fatalf("unsafe restart lost recovery payload: %v", payloadErr)
+				}
+				if state == "recreated root" {
+					if data, err := os.ReadFile(filepath.Join(info.Path, "notes.txt")); err != nil || string(data) != "keep recreated root" {
+						t.Fatalf("recreated root lost: %q, %v", data, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestFailedJournalRestoreNeverDeletesRecoveryEdits(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
+			git := requireGit(t)
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+			ws, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "manual-recovery", Branch: "feature/manual-recovery"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info.SkippedChildren = map[string]string{"missing": filepath.Join(info.Path, "missing")}
+			actualRun := ws.run
+			injected := errors.New("prune failed before restoration")
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				if strings.Contains(strings.Join(args, " "), "worktree prune") {
+					if err := os.MkdirAll(info.Path, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(info.Path, "replacement.txt"), []byte("new root"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return nil, injected
+				}
+				return actualRun(ctx, binary, args...)
+			}
+			if force {
+				err = ws.ForceDestroy(context.Background(), info)
+			} else {
+				err = ws.Destroy(context.Background(), info)
+			}
+			if !errors.Is(err, injected) {
+				t.Fatalf("prune error = %v", err)
+			}
+			entries, err := os.ReadDir(ws.validatedDiscardRoot())
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("recovery entries = %v, %v", entries, err)
+			}
+			payload := filepath.Join(ws.validatedDiscardRoot(), entries[0].Name(), discardPayloadName)
+			recoveryEdit := filepath.Join(payload, "manual-edits.txt")
+			if err := os.WriteFile(recoveryEdit, []byte("keep recovery edits"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(info.Path); err != nil {
+				t.Fatal(err)
+			}
+			restarted, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted.waitForDiscards()
+			if data, err := os.ReadFile(recoveryEdit); err != nil || string(data) != "keep recovery edits" {
+				t.Fatalf("restart deleted manual recovery edits: %q, %v", data, err)
+			}
+		})
 	}
 }

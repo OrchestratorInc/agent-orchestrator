@@ -140,9 +140,13 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// pr_checks_cdc_update also compares url, which repair never writes.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
+	// clear_promoted_preparation_skips is AFTER UPDATE OF is_task_preparation with a
+	// WHEN that needs it to go from 1 to 0. Timestamp repair rewrites no such
+	// column and changes no flag, so the trigger cannot fire and the record of
+	// deliberately skipped children survives a repair.
 	// conversation_turn_settings_cdc_update fires only on updates OF the turn
 	// settings columns and config_options_revision, none of which repair writes.
-	const reviewed = "4ff07778f8bfd0e094df07b252b0030f570774d501375b635f15e2086a2948d0"
+	const reviewed = "cb2bcb780c8aaf3795b8bda0d2cecc08fad1da78ffa5daf24c19dae6c35d0760"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

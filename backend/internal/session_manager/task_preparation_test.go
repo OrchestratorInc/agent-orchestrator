@@ -1,17 +1,22 @@
 package sessionmanager
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
+	workspacerouter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/router"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
@@ -1046,5 +1051,536 @@ func TestFailedPreparationFallbackReportsTheStepThatEndedTheSpawn(t *testing.T) 
 	}
 	if _, ok := facts.StepMs["worktree_ms"]; !ok {
 		t.Fatalf("steps = %v, want the worktree step timed", facts.StepMs)
+	}
+}
+
+func TestInterruptedPreparationWithSkippedChild(t *testing.T) {
+	for _, occupied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("occupied=%t", occupied), func(t *testing.T) {
+			m, st, _, root := newGitTaskPreparationManager(t)
+			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/api\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, root, "add", ".gitignore")
+			runManagerGit(t, root, "commit", "-m", "ignore child repository")
+			project := st.projects["mer"]
+			project.Kind = domain.ProjectKindWorkspace
+			st.projects["mer"] = project
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api", GitStatus: domain.GitStatusReady}}
+			token, err := m.PrepareTaskWorkspace(context.Background(), project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prep := m.taskPreparations[token]
+			if prep.err != nil {
+				t.Fatal(prep.err)
+			}
+			prep.timer.Stop()
+			delete(m.taskPreparations, token)
+			rec := st.sessions[domain.SessionID(token)]
+			target := filepath.Join(rec.Metadata.WorkspacePath, "api")
+			if occupied {
+				if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.CleanupInterruptedTaskPreparations(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := st.sessions[rec.ID]; exists != occupied {
+				t.Fatalf("hidden preparation retained = %v, want %v", exists, occupied)
+			}
+			if occupied {
+				if data, err := os.ReadFile(target); err != nil || string(data) != "keep" {
+					t.Fatalf("unexpected child = %q, %v", data, err)
+				}
+			} else {
+				assertManagerBranchAbsent(t, root, rec.Metadata.Branch)
+				if _, err := os.Stat(rec.Metadata.WorkspacePath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("root path after cleanup: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestFailedPreparationRollbackDoesNotLeaveRestartOrphans(t *testing.T) {
+	m, st, _, root := newGitTaskPreparationManager(t)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/api\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, root, "add", ".gitignore")
+	runManagerGit(t, root, "commit", "-m", "ignore child repository")
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api", GitStatus: domain.GitStatusReady}}
+	deferred := deferredBackground(m)
+	st.upsertWTErr = errors.New("worktree row write failed")
+	token, err := m.PrepareTaskWorkspace(context.Background(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prep := m.taskPreparations[token]
+	(*deferred)[0]()
+	if prep.err == nil {
+		t.Fatal("preparation succeeded, want the worktree row write to fail it")
+	}
+	prep.timer.Stop()
+	delete(m.taskPreparations, token)
+	st.upsertWTErr = nil
+	if err := m.CleanupInterruptedTaskPreparations(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := st.sessions[domain.SessionID(token)]; exists {
+		t.Fatal("successful rollback left a preparation that startup cleanup cannot reclaim")
+	}
+	if len(st.skippedChildren[domain.SessionID(token)]) != 0 {
+		t.Fatal("successful rollback left skipped-child records")
+	}
+	assertManagerBranchAbsent(t, root, prep.record.Metadata.Branch)
+}
+
+func TestRestoreAll_WorkspaceProjectUnavailableChildKeepsHealthyRepos(t *testing.T) {
+	for _, rootOnly := range []bool{true, false} {
+		for _, emptySource := range []bool{false, true} {
+			t.Run(fmt.Sprintf("rootOnly=%v/emptySource=%v", rootOnly, emptySource), func(t *testing.T) {
+				ctx := context.Background()
+				root := newManagerGitRepo(t)
+				var repos []ports.WorkspaceProjectRepoConfig
+				for _, name := range []string{"api", "missing"} {
+					child := filepath.Join(root, name)
+					if err := os.Rename(newManagerGitRepo(t), child); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(child, "README.md"), []byte(name+" repository\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					runManagerGit(t, child, "add", "README.md")
+					runManagerGit(t, child, "commit", "-m", "identify child")
+					runManagerGit(t, child, "remote", "add", "origin", child)
+					runManagerGit(t, child, "fetch", "origin", "main")
+					runManagerGit(t, child, "remote", "set-head", "origin", "main")
+					repos = append(repos, ports.WorkspaceProjectRepoConfig{Name: name, RelativePath: name, RepoPath: child, BaseBranch: "main"})
+				}
+				if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/api\n/missing\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				runManagerGit(t, root, "add", ".gitignore")
+				runManagerGit(t, root, "commit", "-m", "ignore child repositories")
+				ws, err := gitworktree.New(gitworktree.Options{ManagedRoot: t.TempDir(), RepoResolver: gitworktree.StaticRepoResolver{"mer": root}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{ProjectID: "mer", SessionID: "mer-1", Branch: "ao/restore-children", RootRepoPath: root, BaseBranch: "main", Repos: repos})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ws.DestroyWorkspaceProject(ctx, info); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(root, "missing"), filepath.Join(t.TempDir(), "moved")); err != nil {
+					t.Fatal(err)
+				}
+				if emptySource {
+					if err := os.Mkdir(filepath.Join(root, "missing"), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				st := newFakeStore()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: root, Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
+				st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "missing", RelativePath: "missing"}}
+				st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, IsTerminated: true,
+					Metadata: domain.SessionMetadata{WorkspacePath: info.Root.Path, Branch: info.Root.Branch, AgentSessionID: "native-worker"}, Activity: domain.Activity{State: domain.ActivityExited}}
+				for _, row := range info.Worktrees {
+					if rootOnly && row.RepoName != domain.RootWorkspaceRepoName {
+						continue
+					}
+					st.worktrees["mer-1"] = append(st.worktrees["mer-1"], domain.SessionWorktreeRecord{SessionID: "mer-1", RepoName: row.RepoName, WorktreePath: row.Path, Branch: row.Branch, BaseSHA: row.BaseSHA, BaseRef: row.BaseRef, State: "removed"})
+				}
+				var logs bytes.Buffer
+				rt := &fakeRuntime{}
+				routed := workspacerouter.New(workspacerouter.Deps{Git: ws, Projects: st})
+				m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: routed, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+					LookPath: func(string) (string, error) { return "/bin/true", nil }, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+				if err := m.RestoreAll(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if rt.created != 1 {
+					t.Fatalf("healthy session was not relaunched: creates=%d logs=%s", rt.created, logs.String())
+				}
+				if data, err := os.ReadFile(filepath.Join(info.Root.Path, "api", "README.md")); err != nil || string(data) != "api repository\n" {
+					t.Fatalf("healthy child not restored: %q, %v", data, err)
+				}
+				if _, err := os.Lstat(filepath.Join(info.Root.Path, "missing")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unavailable child adopted the parent repository: %v", err)
+				}
+				if !strings.Contains(logs.String(), "missing") || !strings.Contains(logs.String(), "unavailable") {
+					t.Fatalf("unavailable child was not reported: %s", logs.String())
+				}
+				for _, row := range st.worktrees["mer-1"] {
+					if row.RepoName == "missing" && row.State != "removed" {
+						t.Fatalf("unrestored child lost its recovery state: %+v", row)
+					}
+				}
+				resolvedRows, _, err := m.workspaceProjectRows(ctx, st.sessions["mer-1"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				lateNote := filepath.Join(info.Root.Path, "api", "during-cleanup.txt")
+				if err := os.WriteFile(lateNote, []byte("keep child work"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				movedAPI := filepath.Join(t.TempDir(), "moved-api")
+				if err := os.Rename(filepath.Join(root, "api"), movedAPI); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(root, "api"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.destroyWorkspaceProjectRows(ctx, resolvedRows); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					t.Fatalf("cleanup after resolving a now-unavailable child: %v", err)
+				}
+				if data, err := os.ReadFile(lateNote); err != nil || string(data) != "keep child work" {
+					t.Fatalf("root cleanup removed the failed child's files: %q, %v", data, err)
+				}
+				if err := os.Remove(filepath.Join(root, "api")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(movedAPI, filepath.Join(root, "api")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(lateNote); err != nil {
+					t.Fatal(err)
+				}
+				note := filepath.Join(info.Root.Path, "missing", "recovered.txt")
+				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(note, []byte("preserve recovery data"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				cleanupRows, _, err := m.workspaceProjectRows(ctx, st.sessions["mer-1"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.destroyWorkspaceProjectRows(ctx, cleanupRows); !errors.Is(err, ports.ErrWorkspaceDirty) {
+					t.Fatalf("cleanup did not preserve the unavailable child's directory: %v", err)
+				}
+				if data, err := os.ReadFile(note); err != nil || string(data) != "preserve recovery data" {
+					t.Fatalf("recovery data lost after restart: %q, %v", data, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSaveAndTeardownWorkspaceProjectPreservesFailedChild(t *testing.T) {
+	ctx := context.Background()
+	m, st, ws, root := newGitTaskPreparationManager(t)
+	child := filepath.Join(root, "api")
+	if err := os.Rename(newManagerGitRepo(t), child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/api\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, root, "add", ".gitignore")
+	runManagerGit(t, root, "commit", "-m", "ignore child repository")
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	m.workspace = workspacerouter.New(workspacerouter.Deps{Git: ws, Projects: st})
+	info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+		ProjectID: "mer", SessionID: "mer-1", Branch: "ao/save-child", RootRepoPath: root, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: child, BaseBranch: "main"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{WorkspacePath: info.Root.Path, Branch: info.Root.Branch, RuntimeHandleID: "h1"}}
+	st.sessions[rec.ID] = rec
+	if err := os.WriteFile(filepath.Join(info.Root.Path, "api", "before-save.txt"), []byte("captured work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lateNote := filepath.Join(info.Root.Path, "api", "after-save.txt")
+	moved := filepath.Join(t.TempDir(), "moved-api")
+	rt := m.runtime.(*fakeRuntime)
+	rt.onDestroy = func(int, ports.RuntimeHandle) {
+		if err := os.Rename(child, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(child, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lateNote, []byte("work after save"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = m.saveAndTeardownWorkspaceProject(ctx, rec, info.Worktrees)
+	if data, readErr := os.ReadFile(lateNote); readErr != nil || string(data) != "work after save" {
+		t.Fatalf("save teardown removed the failed child's later work: %q, %v (teardown error: %v)", data, readErr, err)
+	}
+	if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		t.Fatalf("save teardown = %v, want unavailable child", err)
+	}
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, child); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	for _, row := range st.worktrees[rec.ID] {
+		if row.RepoName == "api" {
+			saved = row.PreservedRef
+		}
+	}
+	if saved == "" || runManagerGit(t, child, "show", saved+":before-save.txt") != "captured work" {
+		t.Fatal("initial save did not capture the child's earlier work")
+	}
+	if err := exec.Command("git", "-C", child, "cat-file", "-e", saved+":after-save.txt").Run(); err == nil {
+		t.Fatal("later work was already present in the earlier snapshot")
+	}
+	rt.onDestroy = nil
+	if err := m.saveAndTeardownWorkspaceProject(ctx, rec, info.Worktrees); err != nil {
+		t.Fatalf("retry with restored child: %v", err)
+	}
+	if _, err := os.Lstat(info.Root.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("healthy retry did not remove the root: %v", err)
+	}
+	for _, row := range st.worktrees[rec.ID] {
+		if row.RepoName == "api" && runManagerGit(t, child, "show", row.PreservedRef+":after-save.txt") != "work after save" {
+			t.Fatal("retry did not capture the child's later work")
+		}
+	}
+}
+
+type slowPreparationWorkspace struct{ *fakeWorkspace }
+
+func (w *slowPreparationWorkspace) Create(_ context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	return ports.WorkspaceInfo{Path: "/ws/partial", Branch: cfg.Branch, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, context.Canceled
+}
+
+func (w *slowPreparationWorkspace) Destroy(ctx context.Context, _ ports.WorkspaceInfo) error {
+	time.Sleep(29 * time.Second)
+	return ctx.Err()
+}
+
+type slowPreparationStore struct{ *fakeStore }
+
+func (s *slowPreparationStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, path, repo string, now time.Time) (bool, error) {
+	time.Sleep(2 * time.Second)
+	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, path, repo, now)
+}
+
+func (s *slowPreparationStore) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return s.fakeStore.DeleteTaskPreparation(ctx, id)
+}
+
+func TestFailedPreparationDeletionGetsFreshContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, st, _, ws := newManager()
+		deferred := deferredBackground(m)
+		m.workspace = &slowPreparationWorkspace{ws}
+		m.store = &slowPreparationStore{st}
+		token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		prep := m.taskPreparations[token]
+		(*deferred)[0]()
+		prep.timer.Stop()
+		if _, exists := st.sessions[domain.SessionID(token)]; exists {
+			t.Fatal("successful slow rollback left a hidden preparation")
+		}
+	})
+}
+
+func TestOrdinarySpawnRetainsPartialWorkspaceOwnership(t *testing.T) {
+	m, st, _, base := newManager()
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	project.Path = t.TempDir()
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "missing", RelativePath: "missing", GitStatus: domain.GitStatusReady}}
+	root := t.TempDir()
+	note := filepath.Join(root, "missing", "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(note, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base.destroyErr = ports.ErrWorkspaceDirty
+	m.workspace = &partialProjectWorkspace{fakeWorkspace: base, partial: ports.WorkspaceProjectInfo{
+		Root: ports.WorkspaceInfo{Path: root, Branch: "ao/partial", SessionID: "mer-1", ProjectID: "mer"},
+		Worktrees: []ports.WorkspaceRepoInfo{{RepoName: domain.RootWorkspaceRepoName,
+			RepoPath: project.Path, Path: root, Branch: "ao/partial", SessionID: "mer-1", ProjectID: "mer"}},
+		SkippedChildren: map[string]string{"missing": filepath.Dir(note)},
+	}}
+	_, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode})
+	if !errors.Is(err, ErrWorkspaceCreate) {
+		t.Fatalf("spawn = %v", err)
+	}
+	rec, ok := st.sessions["mer-1"]
+	if !ok || rec.Metadata.WorkspacePath != root || !rec.IsTerminated || len(st.worktrees["mer-1"]) != 1 {
+		t.Fatalf("partial workspace lost cleanup ownership: %+v, rows=%v", rec, st.worktrees["mer-1"])
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep" {
+		t.Fatalf("partial workspace contents lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+		t.Fatal(err)
+	}
+	base.destroyErr = nil
+	if freed, err := m.Kill(context.Background(), "mer-1"); err != nil || !freed {
+		t.Fatalf("cleanup retry through the retained session = %v, %v", freed, err)
+	}
+	if base.lastDestroyInfo.SkippedChildren["missing"] != filepath.Dir(note) {
+		t.Fatal("cleanup retry lost the skipped-child ownership boundary")
+	}
+}
+
+type failingPreparationPublicationStore struct {
+	*fakeStore
+	fail bool
+}
+
+func TestRetriedWorkspaceCleanupKeepsSkippedChildren(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			m, st, ws, root := newGitTaskPreparationManager(t)
+			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/missing/\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, root, "add", ".gitignore")
+			runManagerGit(t, root, "commit", "-m", "ignore unavailable child")
+			project := st.projects["mer"]
+			project.Kind = domain.ProjectKindWorkspace
+			st.projects["mer"] = project
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "missing", RelativePath: "missing", GitStatus: domain.GitStatusReady}}
+			info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+				ProjectID: "mer", SessionID: "mer-retry", Kind: domain.KindWorker, Branch: "ao/retry", RootRepoPath: root, BaseBranch: "main", FreshBranch: true,
+				Repos: []ports.WorkspaceProjectRepoConfig{{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(root, "missing")}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := domain.SessionRecord{ID: "mer-retry", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+				ProvisionState: domain.SessionProvisionProvisioning, Metadata: domain.SessionMetadata{Branch: info.Root.Branch, WorkspacePath: info.Root.Path, WorkspaceRepoPath: root}}
+			if legacy {
+				rec.ClientRequestID = "legacy-retry"
+				rec.ProvisionSteps = []domain.SessionProvisionStep{{ID: domain.SessionProvisionStepSetup, Status: domain.SessionProvisionStepRunning}}
+			}
+			st.sessions[rec.ID] = rec
+			for _, row := range info.Worktrees {
+				if err := st.UpsertSessionWorktree(context.Background(), domain.SessionWorktreeRecord{SessionID: rec.ID, RepoName: row.RepoName, WorktreePath: row.Path, Branch: row.Branch, BaseSHA: row.BaseSHA}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			note := filepath.Join(info.Root.Path, "missing", "notes.txt")
+			if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(note, []byte("keep retry notes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if legacy {
+				if _, _, err := m.rollbackLegacyClientSetup(context.Background(), rec); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				m.store = &failingPreparationPublicationStore{fakeStore: st, fail: true}
+				m.completeAsyncChatSpawn(context.Background(), asyncChatSpawn{record: rec, project: project, projectKind: domain.ProjectKindWorkspace,
+					cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}, retry: true})
+			}
+			if data, err := os.ReadFile(note); err != nil || string(data) != "keep retry notes" {
+				t.Fatalf("retry rollback lost ignored notes: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func (s *failingPreparationPublicationStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, path, repo string, now time.Time) (bool, error) {
+	if s.fail {
+		return false, errors.New("transient workspace publication failure")
+	}
+	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, path, repo, now)
+}
+
+func TestFailedPreparationCanStartOnFirstAttempt(t *testing.T) {
+	for _, claimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, st, _, ws := newManager()
+				deferred := deferredBackground(m)
+				publication := &failingPreparationPublicationStore{fakeStore: st, fail: true}
+				m.store = publication
+				token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskPreparation: token}
+				var spawned domain.SessionRecord
+				var spawnErr error
+				done := make(chan struct{})
+				if claimed {
+					go func() { spawned, _, _, spawnErr = m.Spawn(context.Background(), cfg); close(done) }()
+					synctest.Wait()
+				}
+				(*deferred)[0]()
+				publication.fail = false
+				if !claimed {
+					spawned, _, _, spawnErr = m.Spawn(context.Background(), cfg)
+					close(done)
+				}
+				<-done
+				if spawnErr != nil {
+					t.Fatalf("first Start Task after successful rollback: %v", spawnErr)
+				}
+				if spawned.Metadata.WorkspacePath == "" || st.sessions[spawned.ID].IsTaskPreparation {
+					t.Fatalf("fresh fallback did not publish a visible workspace: %+v", spawned)
+				}
+				if ws.createCount != 2 {
+					t.Fatalf("workspace creates = %d, want failed preparation and fresh fallback", ws.createCount)
+				}
+				for _, rec := range st.sessions {
+					if rec.IsTaskPreparation {
+						t.Fatalf("hidden preparation leaked: %s", rec.ID)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFailedClaimedAsyncPreparationFallsBack(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+	publication := &failingPreparationPublicationStore{fakeStore: st, fail: true}
+	m.store = publication
+	token, err := m.PrepareTaskWorkspace(context.Background(), st.projects[string(chatTestProject)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := asyncChatSpawnConfig("start after preparation rollback")
+	cfg.TaskPreparation = token
+	rec, _, _, err := m.Spawn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	publication.fail = false
+	(*deferred)[1]()
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionReady || stored.Metadata.WorkspacePath == "" || stored.IsTaskPreparation {
+		t.Fatalf("async fallback did not publish ready session: %+v", stored)
 	}
 }

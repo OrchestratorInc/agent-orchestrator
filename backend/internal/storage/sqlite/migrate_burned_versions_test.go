@@ -332,6 +332,7 @@ var shippedMigrations = map[int64]string{
 	20261205125655954: "20261205125655954_automation_run_manual.sql",
 	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
 	20261206130229175: "20261206130229175_sessions_cdc_preserved_updated_at.sql",
+	20261206183529633: "20261206183529633_task_preparation_skipped_children.sql",
 	20261208094931183: "20261208094931183_session_owner.sql",
 	20261208095001276: "20261208095001276_report_target_session.sql",
 	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
@@ -382,6 +383,9 @@ func burnedVersion(v int64) bool {
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
 		v == 20261101115405806 || v == 20261126084920915 ||
+		// 20261124032142084 and 20261125054218673 were task-preparation
+		// skipped-children draft numbers before moving above main's latest version.
+		v == 20261124032142084 || v == 20261125054218673 ||
 		// 20261203003411701, 20261204103338141 and 20261204203649860 were the
 		// automation Run now column's numbers before main's 20261203143023430,
 		// 20261204164523378 and 20261205090000000 landed above them.

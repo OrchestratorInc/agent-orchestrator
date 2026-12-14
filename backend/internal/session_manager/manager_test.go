@@ -69,6 +69,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 }
 
 type fakeStore struct {
+	skippedChildren                    map[domain.SessionID]map[string]string
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -359,6 +360,22 @@ func (f *fakeStore) ClearSessionBranchNaming(context.Context) error {
 	return nil
 }
 
+func (f *fakeStore) RecordTaskPreparationSkippedChild(_ context.Context, id domain.SessionID, name, path string) error {
+	if f.sessions[id].IsTaskPreparation {
+		if f.skippedChildren == nil {
+			f.skippedChildren = make(map[domain.SessionID]map[string]string)
+		}
+		if f.skippedChildren[id] == nil {
+			f.skippedChildren[id] = make(map[string]string)
+		}
+		f.skippedChildren[id][name] = path
+	}
+	return nil
+}
+func (f *fakeStore) ListTaskPreparationSkippedChildren(_ context.Context, id domain.SessionID) (map[string]string, error) {
+	return f.skippedChildren[id], nil
+}
+
 func (f *fakeStore) SetTaskPreparationBase(_ context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error) {
 	rec, ok := f.sessions[id]
 	if !ok || !rec.IsTaskPreparation || rec.IsTerminated || rec.ProvisionState != domain.SessionProvisionProvisioning {
@@ -433,6 +450,7 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	}
 	delete(f.sessions, id)
 	delete(f.worktrees, id)
+	delete(f.skippedChildren, id)
 	return true, nil
 }
 
@@ -5393,7 +5411,7 @@ func TestKill_WorkspaceProjectDeferredRowDefersRemoval(t *testing.T) {
 	if !st.sessions["mer-1"].IsTerminated {
 		t.Fatal("session should be terminated even when workspace removal is deferred")
 	}
-	want := []string{"Destroy:api", "Destroy:__root__"}
+	want := []string{"Destroy:api"}
 	if got := ws.calls; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
@@ -6496,8 +6514,11 @@ func TestCleanup_WorkspaceProjectMarksRetryRemoveAfterTeardownFailure(t *testing
 	for _, row := range st.worktrees["mer-1"] {
 		states[row.RepoName] = row.State
 	}
-	if states["api"] != "retry_remove" || states[domain.RootWorkspaceRepoName] != "retry_remove" {
-		t.Fatalf("states = %v, want retry_remove rows", states)
+	if states["api"] != "retry_remove" || states[domain.RootWorkspaceRepoName] != "" {
+		t.Fatalf("states = %v, want child queued for retry and root untouched", states)
+	}
+	if got := strings.Join(ws.calls, ","); got != "Destroy:api" {
+		t.Fatalf("calls = %s, want only the failed child teardown", got)
 	}
 }
 

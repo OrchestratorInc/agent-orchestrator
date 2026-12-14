@@ -432,6 +432,9 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.RecordTaskPreparationSkippedChild(ctx, created.ID, "api", "/managed/api"); err != nil {
+		t.Fatal(err)
+	}
 	before, err := s.LatestSeq(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -441,6 +444,9 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	}
 	if _, ok, err := s.GetSession(ctx, created.ID); err != nil || ok {
 		t.Fatalf("get deleted preparation = %v, %v", ok, err)
+	}
+	if skipped, err := s.ListTaskPreparationSkippedChildren(ctx, created.ID); err != nil || len(skipped) != 0 {
+		t.Fatalf("skipped children after deleting preparation = %v, %v", skipped, err)
 	}
 	// A preparation is never listed, so its delete asks no client to refetch.
 	if events, err := s.EventsAfter(ctx, before, 10); err != nil || len(events) != 0 {
@@ -2892,6 +2898,40 @@ func TestFillProjectRoleAgentsSkipsArchivedAndMissingProjects(t *testing.T) {
 	if row, changed, err := s.FillProjectRoleAgents(ctx, "nope", domain.HarnessClaudeCode); err != nil || changed || row.ID != "" {
 		t.Fatalf("missing fill: row=%+v changed=%v err=%v", row, changed, err)
 	}
+}
+
+func TestSkippedChildOnlyBelongsToHiddenPreparation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec := sampleRecord("mer")
+	rec.IsTaskPreparation = true
+	rec.ProvisionState = domain.SessionProvisionProvisioning
+	created, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func() {
+		t.Helper()
+		if err := s.RecordTaskPreparationSkippedChild(ctx, created.ID, "api", "/managed/api"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		got, err := s.ListTaskPreparationSkippedChildren(ctx, created.ID)
+		if err != nil || got["api"] != want {
+			t.Fatalf("skipped children = %v, %v", got, err)
+		}
+	}
+	record()
+	check("/managed/api")
+	if ok, err := s.PromoteTaskPreparation(ctx, created.ID, sampleRecord("mer")); err != nil || !ok {
+		t.Fatalf("promote = %v, %v", ok, err)
+	}
+	check("")
+	record()
+	check("")
 }
 
 func TestReviewThreadSideRoundTrips(t *testing.T) {

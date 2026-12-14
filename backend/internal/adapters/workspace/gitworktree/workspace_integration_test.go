@@ -244,6 +244,81 @@ func TestWorkspaceIntegrationCancelledPreparedAddPreservesUnregisteredPartialDir
 	}
 }
 
+func TestWorkspaceIntegrationWorkspaceProjectSkipsMovedChild(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	root := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	healthy, child := filepath.Join(root, "healthy"), filepath.Join(root, "child")
+	origin := filepath.Join(tmp, "root", "origin.git")
+	run(t, git, "clone", "--separate-git-dir", filepath.Join(tmp, "healthy.git"), origin, healthy)
+	run(t, git, "clone", origin, child)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "first", Kind: domain.KindWorker, Branch: "ao/first",
+		RootRepoPath: root, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{
+			{Name: "child", RelativePath: "child", RepoPath: child, BaseBranch: "main"},
+			{Name: "healthy", RelativePath: "healthy", RepoPath: healthy, BaseBranch: "main"},
+		},
+	}
+	first, err := ws.CreateWorkspaceProject(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirty := filepath.Join(first.Worktrees[1].Path, "uncommitted.txt")
+	if err := os.WriteFile(dirty, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(child, filepath.Join(root, "relocated")); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		cfg.Kind, cfg.SessionID, cfg.Branch = kind, domain.SessionID(kind), "ao/"+string(kind)
+		second, err := ws.CreateWorkspaceProject(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(second.Worktrees) != 2 || second.Worktrees[1].RepoName != "healthy" {
+			t.Fatalf("expected root and healthy child, got %+v", second.Worktrees)
+		}
+		if got := gitOutput(t, git, second.Worktrees[1].Path, "rev-parse", "--abbrev-ref", "HEAD"); got != cfg.Branch {
+			t.Fatalf("healthy child branch = %q, want %q", got, cfg.Branch)
+		}
+	}
+	if got, err := os.ReadFile(dirty); err != nil || string(got) != "keep me" {
+		t.Fatalf("existing child edit = %q, %v", got, err)
+	}
+}
+
+func TestWorkspaceIntegrationWorkspaceProjectRejectsIncompleteChildRepo(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	root := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	child := filepath.Join(root, "child")
+	if err := os.MkdirAll(filepath.Join(child, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "worker", Kind: domain.KindWorker, Branch: "ao/worker",
+		RootRepoPath: root, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: child, BaseBranch: "main"}},
+	}
+	_, err = ws.CreateWorkspaceProject(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "child repo") {
+		t.Errorf("expected an error identifying the incomplete child repo, got %v", err)
+	}
+	if branches := gitOutput(t, git, root, "branch", "--list", cfg.Branch); branches != "" {
+		t.Fatalf("created a session branch in the root despite the invalid child repo: %s", branches)
+	}
+}
+
 func TestWorkspaceIntegrationWorkspaceProjectUsesResolvedNonOriginSeed(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -1295,32 +1370,98 @@ func TestWorkspaceIntegrationWorkspaceProjectCreateRecoversExistingPreparation(t
 	}
 }
 
-func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesDirtyChild(t *testing.T) {
+func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesChildAfterTeardownFailure(t *testing.T) {
 	git := requireGit(t)
-	tmp := t.TempDir()
-	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
-	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
-	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
-		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/dirty-child",
-		RootRepoPath: rootRepo,
-		Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: childRepo}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirtyFile := filepath.Join(info.Worktrees[1].Path, "user-change.txt")
-	if err := os.WriteFile(dirtyFile, []byte("keep me"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
-		t.Fatalf("destroy dirty workspace project = %v, want ErrWorkspaceDirty", err)
-	}
-	if content, err := os.ReadFile(dirtyFile); err != nil || string(content) != "keep me" {
-		t.Fatalf("dirty child was lost: %q, %v", content, err)
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"dirty", ports.ErrWorkspaceDirty},
+		{"source_missing", ports.ErrWorkspaceRepoUnavailable},
+		{"empty_former_source", ports.ErrWorkspaceRepoUnavailable},
+		{"locked", ports.ErrWorkspaceLocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tmp := t.TempDir()
+			rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+			childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+			if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/child\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, rootRepo, "add", ".gitignore")
+			runGit(t, git, rootRepo, "commit", "-m", "ignore nested child")
+			runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(ws.discards.Wait)
+			info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+				ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/dirty-child",
+				RootRepoPath: rootRepo,
+				Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: childRepo}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dirtyFile := filepath.Join(info.Worktrees[1].Path, "user-change.txt")
+			if err := os.WriteFile(dirtyFile, []byte("keep me"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if status := gitOutput(t, git, info.Root.Path, "status", "--porcelain"); status != "" {
+				t.Fatalf("root exposes the ignored child before teardown: %q", status)
+			}
+			moved := filepath.Join(tmp, "moved-source")
+			switch tc.name {
+			case "source_missing", "empty_former_source":
+				if err := os.Rename(childRepo, moved); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "empty_former_source" {
+					if err := os.Mkdir(childRepo, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "locked":
+				runGit(t, git, childRepo, "worktree", "lock", "--reason", "keep child", info.Worktrees[1].Path)
+			}
+			if err := ws.DestroyWorkspaceProject(ctx, info); !errors.Is(err, tc.want) {
+				t.Fatalf("destroy workspace project = %v, want %v", err, tc.want)
+			}
+			ws.discards.Wait()
+			if content, err := os.ReadFile(dirtyFile); err != nil || string(content) != "keep me" {
+				t.Fatalf("child was lost after failed teardown: %q, %v", content, err)
+			}
+			if registered, _, conclusive := ws.worktreeRegistration(ctx, rootRepo, info.Root.Path); !conclusive || !registered {
+				t.Fatal("failed child teardown lost the root registration")
+			}
+			switch tc.name {
+			case "empty_former_source":
+				if err := os.Remove(childRepo); err != nil {
+					t.Fatal(err)
+				}
+				fallthrough
+			case "source_missing":
+				if err := os.Rename(moved, childRepo); err != nil {
+					t.Fatal(err)
+				}
+			case "locked":
+				runGit(t, git, childRepo, "worktree", "unlock", info.Worktrees[1].Path)
+			}
+			if err := os.Remove(dirtyFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.DestroyWorkspaceProject(ctx, info); err != nil {
+				t.Fatalf("retry with healthy clean child: %v", err)
+			}
+			if _, err := os.Lstat(info.Root.Path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("healthy root not removed on retry: %v", err)
+			}
+			if registered, _, conclusive := ws.worktreeRegistration(ctx, childRepo, info.Worktrees[1].Path); !conclusive || registered {
+				t.Fatal("healthy retry left the child registered")
+			}
+		})
 	}
 }
 
@@ -1937,5 +2078,155 @@ func TestWorkspaceIntegrationCreateFromOddlyNamedProjectFolder(t *testing.T) {
 				t.Fatalf("destroy: %v", err)
 			}
 		})
+	}
+}
+
+func TestWorkspaceIntegrationSkippedChildSurvivesRollback(t *testing.T) {
+	git := requireGit(t)
+	for _, fresh := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary", true: "prepared"}[fresh], func(t *testing.T) {
+			tmp := t.TempDir()
+			rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+			childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+			if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/missing\n/api\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, rootRepo, "add", ".gitignore")
+			runGit(t, git, rootRepo, "commit", "-m", "ignore nested directories")
+			runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			actualRun := ws.run
+			branch := "ao/skipped-rollback"
+			saved := ""
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				out, err := actualRun(ctx, binary, args...)
+				joined := strings.Join(args, " ")
+				if err == nil && strings.Contains(joined, "worktree add") && strings.Contains(joined, childRepo) {
+					childPath := args[len(args)-2]
+					saved = filepath.Join(filepath.Dir(childPath), "missing", "notes.txt")
+					if err := os.MkdirAll(filepath.Dir(saved), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(saved, []byte("keep these notes"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return out, context.Canceled
+				}
+				return out, err
+			}
+			info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+				ProjectID: "proj", SessionID: "skip", Kind: domain.KindWorker,
+				Branch: branch, FreshBranch: fresh, RootRepoPath: rootRepo, BaseBranch: "main",
+				Repos: []ports.WorkspaceProjectRepoConfig{
+					{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(rootRepo, "missing"), BaseBranch: "main"},
+					{Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main"},
+				},
+			})
+			if !errors.Is(err, context.Canceled) || saved == "" {
+				t.Fatalf("creation = %v, saved path = %q", err, saved)
+			}
+			if data, err := os.ReadFile(saved); err != nil || string(data) != "keep these notes" {
+				t.Fatalf("skipped child files lost during rollback: %q, %v", data, err)
+			}
+			if len(info.Worktrees) != 2 {
+				t.Fatalf("rollback lost a healthy-child cleanup handle: %+v", info.Worktrees)
+			}
+			if len(info.Worktrees) == 0 || len(info.SkippedChildren) != 1 {
+				t.Fatalf("cleanup handles lost: %+v", info)
+			}
+			if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("destroy occupied skipped child = %v", err)
+			}
+			if data, err := os.ReadFile(saved); err != nil || string(data) != "keep these notes" {
+				t.Fatalf("skipped child files lost during destroy: %q, %v", data, err)
+			}
+			if err := os.RemoveAll(filepath.Dir(saved)); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.DestroyWorkspaceProject(context.Background(), info); err != nil {
+				t.Fatalf("destroy after skipped child was cleared: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceIntegrationCompletedChildRollbackSurvivesLateWrite(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/missing\n/api\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, rootRepo, "add", ".gitignore")
+	runGit(t, git, rootRepo, "commit", "-m", "ignore nested directories")
+	runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualRun := ws.run
+	var childPath, note string
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		joined := strings.Join(args, " ")
+		if err == nil && strings.Contains(joined, childRepo) {
+			if strings.Contains(joined, "worktree add") {
+				childPath = args[len(args)-2]
+				return out, context.Canceled
+			}
+			if strings.Contains(joined, "worktree prune") && note == "" {
+				note = filepath.Join(filepath.Dir(childPath), "missing", "notes.txt")
+				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(note, []byte("keep notes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return out, err
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "late-rollback", Branch: "ao/late-rollback", FreshBranch: true,
+		RootRepoPath: rootRepo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{
+			{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(rootRepo, "missing"), BaseBranch: "main"},
+			{Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main"},
+		},
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ports.ErrWorkspaceDirty) || note == "" {
+		t.Fatalf("creation = %v, late note = %q", err, note)
+	}
+	if len(info.Worktrees) != 1 || info.SkippedChildren["api"] != childPath {
+		t.Fatalf("completed child rollback lost its durable boundary: %+v", info)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep notes" {
+		t.Fatalf("late write lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(childPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	recovery := filepath.Join(childPath, "recovery.txt")
+	if err := os.WriteFile(recovery, []byte("new child data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy recreated child = %v", err)
+	}
+	if data, err := os.ReadFile(recovery); err != nil || string(data) != "new child data" {
+		t.Fatalf("recreated child data lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(childPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.DestroyWorkspaceProject(context.Background(), info); err != nil {
+		t.Fatalf("retry after cleared boundaries: %v", err)
 	}
 }

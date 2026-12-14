@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type taskPreparation struct {
 	workspace        ports.WorkspaceInfo
 	workspaceProject *ports.WorkspaceProjectInfo
 	err              error
+	claimed          bool // guarded by taskPreparationsMu
 	promoted         bool
 	cancelled        bool
 	cleaning         bool
@@ -94,8 +96,19 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 	}, prep.record.ID, prep.record.Metadata.Branch, baseRefs)
 	// Persist any partial worktree before rollback: a cancellation can arrive
 	// after git has created a path/branch but before Create returned success.
+	// Skipped children are recorded even when a later store write failed, so a
+	// preparation whose rollback also fails is not rejected at startup cleanup
+	// for a child it omitted on purpose.
 	recordCtx, recordCancel := spawnRollbackContext(ctx)
 	defer recordCancel()
+	if workspaceProject != nil {
+		for name, path := range workspaceProject.SkippedChildren {
+			if recordErr := m.store.RecordTaskPreparationSkippedChild(recordCtx, prep.record.ID, name, path); recordErr != nil {
+				err = errors.Join(err, recordErr)
+				break
+			}
+		}
+	}
 	if ws.BaseSHA != "" {
 		// Promotion replaces this hidden row's session-facing diff metadata.
 		_, recordErr := m.store.SetTaskPreparationBase(recordCtx, prep.record.ID, ws.BaseSHA, ws.BaseRef)
@@ -124,6 +137,24 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 			if ws.Path != "" {
 				m.clearProvisionedWorkspace(recordCtx, prep.record.ID, ws.Path)
 			}
+			// Claim and deletion share one lock: a claimed row belongs to Spawn,
+			// which can still promote it and create a fresh fallback workspace.
+			// An unclaimed deleted row must no longer be offered by the cache.
+			m.taskPreparationsMu.Lock()
+			if !prep.claimed {
+				deleteCtx, deleteCancel := spawnRollbackContext(ctx)
+				_, recordErr := m.store.DeleteTaskPreparation(deleteCtx, prep.record.ID)
+				deleteCancel()
+				err = errors.Join(err, recordErr)
+				if recordErr == nil {
+					token := domain.TaskPreparationToken(prep.record.ID)
+					if m.taskPreparations[token] == prep {
+						delete(m.taskPreparations, token)
+						prep.timer.Stop()
+					}
+				}
+			}
+			m.taskPreparationsMu.Unlock()
 			ws = ports.WorkspaceInfo{}
 			workspaceProject = nil
 		} else {
@@ -152,6 +183,7 @@ func (m *Manager) claimTaskPreparation(token domain.TaskPreparationToken, projec
 		return nil
 	}
 	delete(m.taskPreparations, token)
+	prep.claimed = true
 	prep.timer.Stop()
 	return prep
 }
@@ -325,12 +357,17 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	if err != nil {
 		return err
 	}
+	var skipped map[string]string
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		skipped, err = m.store.ListTaskPreparationSkippedChildren(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
 		// Git may have completed an add before its session_worktrees upsert.
 		// A missing child row makes the parent appear clean when that nested
 		// child is ignored by the parent repo. Preserve the entire preparation
 		// until every possible nested worktree has a durable cleanup handle.
-		if err := m.requireCompletePreparedWorkspaceProject(ctx, project, rows); err != nil {
+		if err := m.requireCompletePreparedWorkspaceProject(ctx, project, rows, skipped); err != nil {
 			return err
 		}
 	}
@@ -339,7 +376,13 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 		if err != nil {
 			return err
 		}
-		workspaceProject := &ports.WorkspaceProjectInfo{Worktrees: infos}
+		workspaceProject := &ports.WorkspaceProjectInfo{Root: ws, Worktrees: infos, SkippedChildren: skipped}
+		for _, info := range infos {
+			if info.RepoName == domain.RootWorkspaceRepoName {
+				workspaceProject.Root.Path = info.Path
+				break
+			}
+		}
 		if err := m.destroyPreparedWorkspace(ctx, ws, workspaceProject); err != nil {
 			return err
 		}
@@ -360,7 +403,7 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	return err
 }
 
-func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, project domain.ProjectRecord, rows []domain.SessionWorktreeRecord) error {
+func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, project domain.ProjectRecord, rows []domain.SessionWorktreeRecord, skipped map[string]string) error {
 	paths := make(map[string]string, len(rows))
 	for _, row := range rows {
 		paths[row.RepoName] = row.WorktreePath
@@ -379,6 +422,9 @@ func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, p
 		}
 		path := paths[child.Name]
 		if path == "" {
+			if omitted, ok := skipped[child.Name]; ok && omitted == filepath.Join(rootPath, filepath.FromSlash(child.RelativePath)) {
+				continue
+			}
 			return errors.Errorf("prepared workspace project %q has no durable worktree row for child %q; preserving parent", project.ID, child.Name)
 		}
 		if filepath.Clean(path) != filepath.Join(rootPath, filepath.FromSlash(child.RelativePath)) {
@@ -392,12 +438,29 @@ func (m *Manager) destroyPreparedWorkspace(ctx context.Context, ws ports.Workspa
 	if project == nil {
 		return m.workspace.Destroy(ctx, ws)
 	}
+	// A skipped repository has no worktree owner. Preserve anything that
+	// subsequently appeared there, even if the root ignores that directory.
+	for name, path := range project.SkippedChildren {
+		rel, err := filepath.Rel(project.Root.Path, path)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." || !filepath.IsAbs(project.Root.Path) {
+			return errors.Errorf("invalid skipped worktree path for %q: %q", name, path)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return errors.Errorf("skipped worktree path for %q is occupied: %s", name, path)
+		}
+	}
 	for i := len(project.Worktrees) - 1; i >= 0; i-- {
 		row := project.Worktrees[i]
 		if row.Path == "" {
 			continue
 		}
 		info := workspaceInfoFromRepoInfo(row)
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = project.SkippedChildren
+		}
 		// CreationSHA fences branch deletion, but an unknown creation SHA must
 		// not disable Destroy's unregistered-nonempty directory guard.
 		info.BaseSHA = firstNonEmptyString(row.CreationSHA, row.BaseSHA)

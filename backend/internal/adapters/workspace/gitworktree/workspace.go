@@ -477,13 +477,11 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		outputPath: rootPath,
 		baseBranch: cfg.BaseBranch,
 	})
+	var skipped map[string]string
 	for _, child := range cfg.Repos {
 		repoPath, err := physicalAbs(child.RepoPath)
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
-		}
-		if err := w.enableWorktreeConfig(ctx, repoPath); err != nil {
-			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q: %w", child.Name, err)
 		}
 		rel, err := cleanRelativePath(child.RelativePath)
 		if err != nil {
@@ -492,6 +490,22 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		outPath, err := w.validateManagedPath(filepath.Join(rootPath, filepath.FromSlash(rel)))
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
+		}
+		// A registered child can be moved or removed between sessions. Check
+		// its own metadata so Git cannot discover the parent repo in its place.
+		if err := w.CheckRepository(ctx, repoPath); err != nil {
+			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+				if skipped == nil {
+					skipped = make(map[string]string)
+				}
+				skipped[child.Name] = outPath
+				w.logf("gitworktree: skipping unavailable child repo %q at %q", child.Name, repoPath)
+				continue
+			}
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: inspect child repo %q: %w", child.Name, err)
+		}
+		if err := w.enableWorktreeConfig(ctx, repoPath); err != nil {
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q: %w", child.Name, err)
 		}
 		repos = append(repos, workspaceProjectRepo{
 			name:         child.Name,
@@ -574,9 +588,9 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	}
 	created := make([]workspaceProjectRepo, 0, len(repos))
 	touched := make([]ports.WorkspaceRepoInfo, 0, len(repos))
-	out := ports.WorkspaceProjectInfo{Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos))}
+	out := ports.WorkspaceProjectInfo{SkippedChildren: skipped, Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(repos))}
 	fail := func(cause error) (ports.WorkspaceProjectInfo, error) {
-		if cfg.FreshBranch {
+		if cfg.FreshBranch || len(skipped) > 0 {
 			return w.rollbackWorkspaceProjectPreparation(ctx, out, touched, cause)
 		}
 		// A cancelled or expired start must still remove what it created, or a
@@ -615,9 +629,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if err == nil {
 			info.BaseSHA = baseSHA
 			if _, ok := existing[repoIndex]; !ok {
-				if cfg.FreshBranch {
-					touched = append(touched, info)
-				}
+				touched = append(touched, info)
 				baseSHA, err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
 				if err == nil {
 					created = append(created, repo)
@@ -628,13 +640,16 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			return fail(err)
 		}
 		info.BaseSHA = baseSHA
+		if repo.name == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = skipped
+		}
 		out.Worktrees = append(out.Worktrees, info)
 		if repo.name == domain.RootWorkspaceRepoName {
 			rootSHA := baseSHA
 			if cfg.FreshBranch {
 				rootSHA = creationSHA
 			}
-			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
+			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, SkippedChildren: skipped}
 		}
 	}
 	return out, nil
@@ -647,9 +662,25 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 	for _, row := range out.Worktrees {
 		keep[row.Path] = true // recovered worktrees are not ours to roll back
 	}
-	for i := len(touched) - 1; i >= 0; i-- {
+	rootPath := out.Root.Path
+	for _, row := range touched {
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			rootPath = row.Path
+		}
+	}
+	skippedErr := requireEmptySkippedChildPaths(rootPath, out.SkippedChildren)
+	if skippedErr != nil {
+		cause = errors.Join(cause, skippedErr)
+		for _, row := range touched {
+			keep[row.Path] = true
+		}
+	}
+	for i := len(touched) - 1; skippedErr == nil && i >= 0; i-- {
 		row := touched[i]
 		info := ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID}
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			info.SkippedChildren = out.SkippedChildren
+		}
 		if _, err := w.rollbackPreparedAdd(cleanupCtx, info); err != nil {
 			cause = errors.Join(cause, err)
 			keep[row.Path] = true
@@ -659,19 +690,41 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 			break
 		}
 		delete(keep, row.Path)
+		if row.RepoName != domain.RootWorkspaceRepoName {
+			if out.SkippedChildren == nil {
+				out.SkippedChildren = make(map[string]string)
+			}
+			out.SkippedChildren[row.RepoName] = row.Path
+		}
 	}
-	remaining := ports.WorkspaceProjectInfo{Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(keep))}
+	remaining := ports.WorkspaceProjectInfo{SkippedChildren: out.SkippedChildren, Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(keep))}
 	for _, row := range append(out.Worktrees, touched...) {
 		if !keep[row.Path] {
 			continue
 		}
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			row.SkippedChildren = out.SkippedChildren
+		}
 		remaining.Worktrees = append(remaining.Worktrees, row)
 		delete(keep, row.Path)
 		if row.RepoName == domain.RootWorkspaceRepoName {
-			remaining.Root = ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID}
+			remaining.Root = ports.WorkspaceInfo{Path: row.Path, Branch: row.Branch, BaseSHA: row.CreationSHA, BaseRef: row.BaseRef, RepoPath: row.RepoPath, SessionID: row.SessionID, ProjectID: row.ProjectID, SkippedChildren: out.SkippedChildren}
 		}
 	}
 	return remaining, cause
+}
+
+// CheckRepository validates a source checkout's own Git metadata.
+func (w *Workspace) CheckRepository(ctx context.Context, repoPath string) error {
+	gitDir := filepath.Join(repoPath, ".git")
+	if _, err := os.Lstat(gitDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.Errorf("gitworktree: source repository %q: %w", repoPath, ports.ErrWorkspaceRepoUnavailable)
+		}
+		return err
+	}
+	_, err := w.run(ctx, w.binary, "rev-parse", "--resolve-git-dir", gitDir)
+	return err
 }
 
 func (w *Workspace) resolveWorkspaceRootRefs(ctx context.Context, repo, configuredBranch string) (worktreeRefs, error) {
@@ -710,14 +763,36 @@ func (w *Workspace) repairWorkspaceRootDefault(ctx context.Context, repo string)
 	return worktreeRefs{seedRef: ref, baseRef: ref}, nil
 }
 
+func requireEmptySkippedChildPaths(root string, skipped map[string]string) error {
+	for name, path := range skipped {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsAbs(root) || !filepath.IsLocal(rel) || rel == "." {
+			return errors.Errorf("gitworktree: invalid skipped child path for %q: %q", name, path)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return errors.Errorf("gitworktree: skipped child path for %q is occupied: %s: %w", name, path, ports.ErrWorkspaceDirty)
+		}
+	}
+	return nil
+}
+
 // DestroyWorkspaceProject removes worktrees children first, preserving any
 // uncommitted changes even when a start is cancelled after publication.
 func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.WorkspaceProjectInfo) error {
+	if err := requireEmptySkippedChildPaths(info.Root.Path, info.SkippedChildren); err != nil {
+		return err
+	}
 	var firstErr error
 	for i := len(info.Worktrees) - 1; i >= 0; i-- {
 		wt := info.Worktrees[i]
 		if wt.Path == "" {
 			continue
+		}
+		if wt.RepoName == domain.RootWorkspaceRepoName && firstErr != nil {
+			return firstErr
 		}
 		repoPath := wt.RepoPath
 		if repoPath == "" {
@@ -730,7 +805,11 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 		if baseSHA == "" {
 			baseSHA = wt.BaseSHA
 		}
-		err := w.Destroy(ctx, ports.WorkspaceInfo{Path: wt.Path, Branch: wt.Branch, BaseSHA: baseSHA, SessionID: wt.SessionID, ProjectID: wt.ProjectID, RepoPath: repoPath})
+		workspace := ports.WorkspaceInfo{Path: wt.Path, Branch: wt.Branch, BaseSHA: baseSHA, SessionID: wt.SessionID, ProjectID: wt.ProjectID, RepoPath: repoPath}
+		if wt.RepoName == domain.RootWorkspaceRepoName {
+			workspace.SkippedChildren = info.SkippedChildren
+		}
+		err := w.Destroy(ctx, workspace)
 		if errors.Is(err, ports.ErrWorkspaceDirty) {
 			return err
 		}
@@ -876,6 +955,19 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if err := w.requireReachableRepo(repo); err != nil {
 		return reclaim, err
 	}
+	if info.RepoPath != "" {
+		if err := w.CheckRepository(ctx, repo); err != nil {
+			return reclaim, err
+		}
+	}
+	if len(info.SkippedChildren) > 0 && reclaim == ports.WorkspaceReclaimAlreadyAbsent {
+		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
+			return reclaim, err
+		}
+		// An absent root grants metadata cleanup only. A writer can recreate it
+		// at any point, so never pass this observation to a filesystem remover.
+		return reclaim, w.pruneAbsentWorkspace(ctx, repo, path)
+	}
 	// A speculative add may have left a nonempty directory before Git registered
 	// it. Never treat that as a clean worktree just because it has no registration.
 	if info.BaseSHA != "" {
@@ -896,8 +988,14 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
 	// below whenever the move is not clearly safe.
-	if handled, err := w.discardWorktree(ctx, repo, path); handled {
+	if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
 		return reclaim, err
+	}
+	if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, false); handled {
+		return reclaim, err
+	}
+	if len(info.SkippedChildren) > 0 {
+		return reclaim, errors.Errorf("gitworktree: could not safely move workspace %q with skipped children", path)
 	}
 	_, removeErr := w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
 	// The lift reads the registration's lock from porcelain output, which git
@@ -970,22 +1068,46 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	if err := w.requireReachableRepo(repo); err != nil {
 		return err
 	}
+	if info.RepoPath != "" {
+		if err := w.CheckRepository(ctx, repo); err != nil {
+			return err
+		}
+	}
+	if len(info.SkippedChildren) > 0 {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return w.pruneAbsentWorkspace(ctx, repo, path)
+		} else if err != nil {
+			return err
+		}
+		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
+			return err
+		}
+		// Edits were captured before ForceDestroy. Keep the skipped-path
+		// boundary checks, including after the move, but permit those edits.
+		if handled, err := w.discardWorktree(ctx, repo, path, info.SkippedChildren, true); handled {
+			return err
+		}
+		return errors.Errorf("gitworktree: cannot safely force-remove workspace with skipped children: %w", ports.ErrWorkspaceDirty)
+	}
 	// Force teardown has no refusal to honour, so the move is unconditional:
 	// rename the directory out of the way, drop the registration, unlink in the
 	// background. This runs on daemon shutdown and orchestrator replacement,
 	// which stalled on the same unlink that used to stall a kill.
 	if discarded, moved := w.discard(path); moved {
+		validated, err := w.recordValidatedRemoval(discarded, path, repo)
+		if err != nil {
+			return errors.Join(err, w.undiscard(discarded, path))
+		}
+		discarded = validated
 		// A failed prune must leave both halves intact. Deleting anyway would
 		// report failure while destroying the directory and stranding its
 		// registration, and that dangling entry blocks the path from being
 		// used again; restoring lets the caller retry against the state it
 		// started from.
 		if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-			w.undiscard(discarded, path)
-			return errors.Errorf("gitworktree: worktree prune: %w", err)
+			return errors.Join(errors.Errorf("gitworktree: worktree prune: %w", err), w.undiscard(discarded, path))
 		}
-		w.removeInBackground(discarded)
-		return nil
+		return w.removeInBackground(discarded)
 	}
 	// --force bypasses git's dirty check; errors here are advisory (the path may
 	// already be gone). We proceed to prune regardless.
@@ -1952,12 +2074,15 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	// rename the directory out of the way, drop the registration, unlink in the
 	// background.
 	if discarded, ok := w.discard(path); ok {
-		if err := w.pruneWorktrees(ctx, repo); err != nil {
-			w.undiscard(discarded, path)
-			return err
+		validated, err := w.recordValidatedRemoval(discarded, path, repo)
+		if err != nil {
+			return errors.Join(err, w.undiscard(discarded, path))
 		}
-		w.removeInBackground(discarded)
-		return nil
+		discarded = validated
+		if err := w.pruneWorktrees(ctx, repo); err != nil {
+			return errors.Join(err, w.undiscard(discarded, path))
+		}
+		return w.removeInBackground(discarded)
 	}
 	_, _ = w.run(ctx, w.binary, worktreeForceRemoveArgs(repo, path)...)
 	if err := w.pruneWorktrees(ctx, repo); err != nil {
@@ -1965,6 +2090,35 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	}
 	if err := removeAllWithRetry(ctx, path); err != nil {
 		return errors.Errorf("gitworktree: force remove path %q: %w", path, err)
+	}
+	return nil
+}
+
+// pruneAbsentWorkspace never removes files: the root may be recreated after
+// any absence observation. Retain cleanup ownership if it has reappeared.
+func (w *Workspace) pruneAbsentWorkspace(ctx context.Context, repo, path string) error {
+	// Git's interrupted-add lock is metadata, so lifting only that lock does
+	// not weaken the prohibition on removing a recreated root's files.
+	w.liftStaleAddLock(ctx, repo, path)
+	if err := w.pruneWorktrees(ctx, repo); err != nil {
+		return err
+	}
+	records, err := w.listRecords(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if rec, registered := findWorktree(records, path); registered {
+		reason := ports.ErrWorkspaceDirty
+		if rec.Locked {
+			reason = ports.ErrWorkspaceLocked
+		}
+		return errors.Errorf("gitworktree: workspace %q remains registered: %w", path, reason)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.Errorf("gitworktree: workspace %q reappeared during metadata cleanup: %w", path, ports.ErrWorkspaceDirty)
 	}
 	return nil
 }

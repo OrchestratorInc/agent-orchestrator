@@ -547,6 +547,11 @@ type WorkspaceProject interface {
 	DestroyWorkspaceProject(ctx context.Context, info WorkspaceProjectInfo) error
 }
 
+// WorkspaceRepositoryChecker checks a source checkout without discovering a parent repository.
+type WorkspaceRepositoryChecker interface {
+	CheckRepository(ctx context.Context, repoPath string) error
+}
+
 // Workspace-level sentinels surfaced through Create/Restore/Destroy so callers
 // can map them to typed errors rather than collapsing every adapter failure
 // into an opaque 500. Adapters wrap these via fmt.Errorf("...: %w", sentinel).
@@ -744,6 +749,7 @@ type WorkspaceInfo struct {
 	// conversation kept in the workspace (see hookutil.IsRestorableStateDir),
 	// which an archive keeps so a later restore can resume it.
 	ReleaseAgentState bool
+	SkippedChildren   map[string]string
 }
 
 // WorkspaceProjectConfig describes a multi-repo workspace session. RootRepoPath
@@ -782,8 +788,10 @@ type WorkspaceProjectRepoConfig struct {
 // WorkspaceProjectInfo returns the root worktree plus every child worktree.
 // Worktrees are ordered root first, then children in creation order.
 type WorkspaceProjectInfo struct {
-	Root      WorkspaceInfo
-	Worktrees []WorkspaceRepoInfo
+	// SkippedChildren maps omitted or rolled-back repositories to their managed output paths.
+	SkippedChildren map[string]string
+	Root            WorkspaceInfo
+	Worktrees       []WorkspaceRepoInfo
 }
 
 // WorkspaceRepoInfo describes one materialized repo worktree in a workspace
@@ -800,8 +808,9 @@ type WorkspaceRepoInfo struct {
 	// BaseRef is the repository-default ref persisted with BaseSHA so comparisons
 	// can recompute a merge base after that default advances or the session is
 	// rebased. It can differ from the remote session ref used to seed the worktree.
-	BaseRef      string
-	SessionID    domain.SessionID
-	ProjectID    domain.ProjectID
-	RelativePath string
+	BaseRef         string
+	SessionID       domain.SessionID
+	ProjectID       domain.ProjectID
+	RelativePath    string
+	SkippedChildren map[string]string
 }
