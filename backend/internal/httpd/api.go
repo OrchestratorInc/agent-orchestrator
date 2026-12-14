@@ -88,6 +88,8 @@ type APIDeps struct {
 	Conversations controllers.ConversationService
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
+	// TaskStatus evaluates GET /sessions/{id}/task; nil answers 501.
+	TaskStatus controllers.TaskStatusFunc
 	// Settings is the daemon-owned preference surface.
 	Settings controllers.SettingsService
 	// ClaudeInChrome reports the Claude in Chrome settings page; nil answers 501.
@@ -312,8 +314,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
-		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
-		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome},
+		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
+		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},

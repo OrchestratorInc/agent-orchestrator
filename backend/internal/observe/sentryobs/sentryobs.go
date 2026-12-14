@@ -308,6 +308,8 @@ var safeErrorCodes = map[string]struct{}{
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
+	"TASK_STATUS_UNREADABLE":              {},
+	"TASK_STATUS_UNSUPPORTED":             {},
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},

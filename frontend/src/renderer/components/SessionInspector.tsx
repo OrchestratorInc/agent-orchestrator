@@ -62,7 +62,7 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
@@ -802,7 +802,7 @@ export const SessionInspector = memo(function SessionInspector({
 				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
 			) : null}
 			<div className="session-inspector__trailing flex shrink-0 items-center">
-				{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
+				{view === "files" && filesView ? <div className="flex items-center gap-1" ref={setFilesActionsHost} /> : null}
 			</div>
 		</>
 	);
@@ -810,9 +810,11 @@ export const SessionInspector = memo(function SessionInspector({
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
-			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			<div className="session-inspector__trailing flex shrink-0 items-center">
-				<div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} />
+			{/* The row is the Files header: SessionFileExplorer lays its whole header out in it. */}
+			<div className="files-panel__topbar-host min-w-0 flex-1" data-files-toolbar-row="" ref={setFilesTopbarHost} />
+			{/* No trailing reserve: that keeps the top bar clear of its floating controls, and this second row sits under them. */}
+			<div className="session-inspector__trailing flex shrink-0 items-center pr-0!">
+				<div className="flex items-center gap-1" ref={setFilesActionsHost} />
 			</div>
 		</>
 	) : undefined;
@@ -1441,6 +1443,9 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	const turnKey = JSON.stringify([hostId, session.id, session.activity?.state, session.activity?.lastActivityAt, session.lastUserMessageAt, session.lastInteractionAt]);
 	const terminate = useTerminateSession();
 	const { client: cloudClient } = useCloudCp();
+	// The Settings switch reaches only this computer's daemon, so a session on a
+	// remote host or in Cloud keeps its own switch.
+	const ownMergePolicy = Boolean(session.cloud) || Boolean(hostId && hostId !== LOCAL_HOST);
 	const policy = useMutation({
 		mutationFn: async (terminateOnPrMerge: boolean) => {
 			if (usePreviewData) return;
@@ -1469,6 +1474,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
+	const policyError = policy.error instanceof Error ? policy.error.message : null;
 	const interrupt = useMutation({
 		mutationFn: async (_turn: string) => {
 			if (usePreviewData) return;
@@ -1487,7 +1493,6 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
-	const policyError = policy.error instanceof Error ? policy.error.message : null;
 	const canTerminateNow = session.status === "merged";
 	// Its project has no board to return to, and no policies apart from Archive.
 	const isStandaloneSession = scratchpad;
@@ -1573,7 +1578,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
-			) : (
+			) : ownMergePolicy ? (
 				<>
 					<InspectorPolicyRow
 						ariaLabel={t("inspector.terminateOnMerge")}
@@ -1591,7 +1596,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 						</p>
 					) : null}
 				</>
-			)}
+			) : null}
 		</Section>
 	);
 }

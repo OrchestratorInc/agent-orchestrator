@@ -30,9 +30,10 @@ const handshakeTimeout = ports.ChatStartHandshakeLimit
 // protocol bridge or the exact user-installed provider executable resolved by
 // the existing agent plugin.
 type Launch struct {
-	Command string
-	Args    []string
-	Env     map[string]string
+	ShareClaude bool
+	Command     string
+	Args        []string
+	Env         map[string]string
 }
 
 // LaunchConfig is the resolved AO session context a provider binding may use to
@@ -317,6 +318,9 @@ type Config struct {
 	// MCPToggle turns one of the provider's own tool servers on or off. Nil
 	// when the provider has no switch.
 	MCPToggle func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
+	// Rollback discards history for an agent whose server can be reached some
+	// way besides ACP; nil leaves rollback unsupported. See rollback.go.
+	Rollback *Rollback
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -704,6 +708,9 @@ func (d *Driver) openNewSession(
 		McpServers:            mcpServers,
 	})
 	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
+	if err == nil {
+		conv.rememberSession(sessionParams{cwd: launchCfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
+	}
 	if err != nil {
 		return normalizeACPError("ACP session/new", err)
 	}
@@ -712,7 +719,7 @@ func (d *Driver) openNewSession(
 	}
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		string(resp.SessionId), conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+		string(resp.SessionId), d.sessionCapabilities(init),
 		modeFor, d.cfg.SessionOptions, permissionFor,
 		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
 		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
@@ -850,6 +857,15 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 		conv.liveState = live
 		conv.hasDurableTurns = cfg.HasPriorTurns
+		// The host opened the session for an earlier daemon. Record how, as the
+		// cold-resume path does, so a rollback can reopen it in place rather than
+		// stopping the provider.
+		if params, paramsErr := d.resumeSessionParams(launchCfg, cfg, init); paramsErr == nil {
+			conv.rememberSession(params)
+		} else {
+			d.log.Warn("chat: ACP session parameters unknown after reattach; a rollback will restart the provider",
+				"sessionID", launchCfg.SessionID, "error", paramsErr)
+		}
 		// The adapter announced its commands once, to the controller that set
 		// the session up. Without the host's copy a reattached chat has no
 		// slash commands until the provider happens to send a new catalog.
@@ -865,7 +881,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.restoreAnnouncedSubagents(live.ClientState)
 		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
-			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+			cfg.ProviderConversationID, d.sessionCapabilities(init),
 			modeFor, d.cfg.SessionOptions, permissionFor,
 			cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(setup.ConfigOptions),
 			setup.Models, d.sessionModes(setup.Modes),
@@ -879,6 +895,28 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return conv, nil
 	}
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
+}
+
+// resumeSessionParams is how a resumed session is opened: the same directories,
+// MCP servers and metadata resumeSession sends.
+func (d *Driver) resumeSessionParams(
+	launchCfg LaunchConfig,
+	cfg ports.ChatResumeConfig,
+	init acpsdk.InitializeResponse,
+) (sessionParams, error) {
+	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	var meta map[string]any
+	if d.cfg.SessionMeta != nil {
+		meta = d.cfg.SessionMeta(launchCfg)
+	}
+	return sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta}, nil
 }
 
 func (d *Driver) resumeSession(
@@ -913,6 +951,7 @@ func (d *Driver) resumeSession(
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
+	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
 	var configOptions []acpsdk.SessionConfigOption
 	var modes *acpsdk.SessionModeState
 	var historyConversation *refreshableConversation
@@ -969,7 +1008,7 @@ func (d *Driver) resumeSession(
 	conv.hasDurableTurns = cfg.HasPriorTurns
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+		cfg.ProviderConversationID, d.sessionCapabilities(init),
 		modeFor, d.cfg.SessionOptions, permissionFor,
 		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
 		conv.legacyWire.modelState(), d.sessionModes(modes),
@@ -1126,6 +1165,7 @@ func (d *Driver) initialize(
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -1289,8 +1329,9 @@ func (d *Driver) connectProcess(
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
-				Argv: append([]string{launch.Command}, launch.Args...),
+				ShareClaude: launch.ShareClaude,
+				Env:         processenv.Merge(launch.Env),
+				Argv:        append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},
 	}
@@ -1310,7 +1351,8 @@ func (d *Driver) connectProcess(
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
-		reconnected: transport.Reconnected, acpState: transport.ACPState,
+		shared: transport.SharedClaude, reconnected: transport.Reconnected,
+		acpState: transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {
@@ -1357,6 +1399,14 @@ func (d *Driver) clientExtensionAliases() map[string]string {
 	}
 	aliases[drain.Method] = "_" + drain.Method
 	return aliases
+}
+
+// sessionCapabilities is what a session on the server that answered init can
+// do. Rollback is the binding's to grant, since ACP has no method for it.
+func (d *Driver) sessionCapabilities(init acpsdk.InitializeResponse) ports.ChatCapabilities {
+	caps := conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg))
+	caps[ports.ChatCapabilityRollback] = d.cfg.Rollback.supported(init)
+	return caps
 }
 
 func conversationCapabilities(

@@ -120,3 +120,26 @@ export const AO_PIERRE_FILES_REVIEW_CSS = `
 	--diffs-line-bg: var(--diffs-bg);
 }
 `;
+
+// The Files review draws each file as a card: a hairline edge and rounded
+// corners around the header and its diff. The edge is an overlay, not a border,
+// so the card keeps the height the virtualized list worked out for it, and it
+// sits above the sticky header, which would paint over an outline. clip, not
+// hidden, so that header still sticks to the list's scroller.
+export const AO_PIERRE_FILE_CARD_CSS = `
+:host {
+	position: relative;
+	border-radius: var(--radius-lg);
+	overflow: clip;
+}
+:host::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	/* A shadow: the page's own reset zeroes a border on this pseudo-element. */
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	border-radius: inherit;
+	pointer-events: none;
+}
+`;

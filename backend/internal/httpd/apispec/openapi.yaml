@@ -7403,6 +7403,87 @@ paths:
         the device hub'
       tags:
       - devices
+  /api/v1/devices/wireless-pairings:
+    post:
+      operationId: startDeviceWirelessPairing
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: Created
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make a QR code an Android phone scans to pair over Wireless debugging,
+        and pair with the phone that scans it
+      tags:
+      - devices
+  /api/v1/devices/wireless-pairings/{pairingId}:
+    delete:
+      operationId: cancelDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop waiting for a phone to scan a pairing code
+      tags:
+      - devices
+    get:
+      operationId: getDeviceWirelessPairing
+      parameters:
+      - description: Wireless pairing identifier.
+        in: path
+        name: pairingId
+        required: true
+        schema:
+          description: Wireless pairing identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WirelessPairingResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how pairing a phone over Wireless debugging is going
+      tags:
+      - devices
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -10405,6 +10486,16 @@ paths:
         schema:
           description: Stable project identifier.
           type: string
+      - description: Only reports filed by these sessions. Repeat the parameter for
+          several sessions.
+        in: query
+        name: sessionId
+        schema:
+          description: Only reports filed by these sessions. Repeat the parameter
+            for several sessions.
+          items:
+            type: string
+          type: array
       responses:
         "200":
           content:
@@ -11278,6 +11369,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListSessionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "400":
           content:
             application/json:
@@ -20157,6 +20250,60 @@ paths:
       summary: Read a subagent's result
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/task:
+    get:
+      operationId: getTaskStatus
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'A turn id, first (a worker''s task), or latest (default): the
+          newest turn that is not a worker report delivery.'
+        in: query
+        name: turn
+        schema:
+          description: 'A turn id, first (a worker''s task), or latest (default):
+            the newest turn that is not a worker report delivery.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskStatusResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+      summary: Read whether a Chat session's task, its workers and their reports are
+        done
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/transfer:
     get:
       operationId: getSessionTransferState
@@ -21843,6 +21990,44 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/archive-on-merge:
+    patch:
+      operationId: updateArchiveOnMerge
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateArchiveOnMergeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose whether worker sessions are archived once all their pull requests
+        merge
+      tags:
+      - settings
   /api/v1/settings/bots-experience:
     patch:
       operationId: updateBotsExperience
@@ -22015,6 +22200,78 @@ paths:
           description: Not Implemented
       summary: 'Choose Claude in Chrome for Claude Code: follow Claude''s setting,
         on, or off'
+      tags:
+      - settings
+  /api/v1/settings/cloud-skills/local:
+    get:
+      operationId: listLocalSkills
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalSkillsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the user's own skills on this computer as AO Cloud would store
+        them, and this computer's id
+      tags:
+      - settings
+  /api/v1/settings/cloud-skills/local/{folder}/bundle:
+    get:
+      operationId: getLocalSkillBundle
+      parameters:
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving
+        out files that look like secrets
       tags:
       - settings
   /api/v1/settings/commit-attribution:
@@ -31403,6 +31660,10 @@ components:
       properties:
         available:
           type: boolean
+        phones:
+          description: 'Set when only connected phones can be used: adb is installed
+            but the emulator tools are not.'
+          type: boolean
         platform:
           enum:
           - ios
@@ -31458,17 +31719,36 @@ components:
         booted:
           type: boolean
         id:
-          description: Simulator UDID or emulator serial (AVD name while stopped).
+          description: Simulator UDID, emulator serial (AVD name while stopped) or
+            phone serial.
           type: string
         name:
           type: string
+        physical:
+          description: A real phone connected to this machine, not a simulator or
+            emulator.
+          type: boolean
         platform:
           enum:
           - ios
           - android
           type: string
+        problem:
+          description: 'Why a connected phone cannot be used right now: USB debugging
+            not allowed yet, adb cannot reach it, it is no longer connected, or Linux
+            does not let this user open it (no udev rule).'
+          enum:
+          - unauthorized
+          - offline
+          - disconnected
+          - no_permission
+          type: string
         version:
           type: string
+        wireless:
+          description: A connected phone reached over Wireless debugging rather than
+            a cable.
+          type: boolean
       required:
       - id
       - name
@@ -32693,12 +32973,17 @@ components:
       type: object
     ListReportsResponse:
       properties:
+        recordsDeliveredTurn:
+          description: True when this daemon records deliveredTurnId on the reports
+            it delivers.
+          type: boolean
         reports:
           items:
             $ref: '#/components/schemas/ReportResponse'
           type: array
       required:
       - reports
+      - recordsDeliveredTurn
       type: object
     ListReviewsResponse:
       properties:
@@ -32907,6 +33192,50 @@ components:
           type: string
       required:
       - prUrl
+      type: object
+    LocalSkillResponse:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        description:
+          type: string
+        files:
+          type: integer
+        folder:
+          type: string
+        hash:
+          description: SHA-256 over the skill's files, as AO Cloud stores it.
+          type: string
+        name:
+          type: string
+      required:
+      - folder
+      - name
+      - description
+      - hash
+      - bytes
+      - files
+      type: object
+    LocalSkillsResponse:
+      properties:
+        device:
+          description: This computer's id for the skills it uploads.
+          type: string
+        skills:
+          items:
+            $ref: '#/components/schemas/LocalSkillResponse'
+          type: array
+        unreadable:
+          description: Skill folders that exist but could not be read; keep their
+            Cloud copies.
+          items:
+            $ref: '#/components/schemas/UnreadableLocalSkill'
+          type: array
+      required:
+      - device
+      - skills
+      - unreadable
       type: object
     MarkAllNotificationsReadRequest:
       properties:
@@ -34915,6 +35244,19 @@ components:
       properties:
         createdAt:
           format: date-time
+          type: string
+        deliveredTurnId:
+          description: The orchestrator chat turn the report was delivered into. Empty
+            while undelivered, for a terminal orchestrator, and for reports delivered
+            before the daemon recorded it.
+          type: string
+        deliveryState:
+          enum:
+          - pending
+          - claimed
+          - acknowledged
+          - failed
+          - abandoned
           type: string
         id:
           type: string
@@ -37256,6 +37598,11 @@ components:
             another signed-in account of the same agent with room, and the prompt
             is retried there once (Settings, Agent accounts).
           type: boolean
+        archiveOnMerge:
+          description: A worker session is archived once all its pull requests merge.
+            Off keeps sessions open after merge. Applies to open and future worker
+            sessions.
+          type: boolean
         botsExperience:
           description: 'The app shows bots: creating them, their chats and their sessions.
             Off by default. The bot API and CLI work either way, and bots are kept
@@ -37335,6 +37682,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - archiveOnMerge
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -38499,6 +38847,47 @@ components:
       - ready
       - requirements
       type: object
+    TaskStatusResponse:
+      properties:
+        fix:
+          type: string
+        harness:
+          type: string
+        phase:
+          type: string
+        reason:
+          type: string
+        reply:
+          description: The orchestrator's final reply, when done.
+          type: string
+        sessionIds:
+          description: The session and the workers the task started.
+          items:
+            type: string
+          type: array
+        status:
+          enum:
+          - starting
+          - queued
+          - running
+          - needs_input
+          - failed
+          - done
+          type: string
+        taskId:
+          description: session:turn; pass it to ao task wait.
+          type: string
+        turnId:
+          type: string
+        url:
+          type: string
+      required:
+      - status
+      - taskId
+      - sessionIds
+      - reason
+      - fix
+      type: object
     TelemetryIdentityResponse:
       properties:
         cloudUserId:
@@ -38705,6 +39094,16 @@ components:
       required:
       - agents
       type: object
+    UnreadableLocalSkill:
+      properties:
+        folder:
+          type: string
+        reason:
+          type: string
+      required:
+      - folder
+      - reason
+      type: object
     UnregisterPushDeviceResponse:
       properties:
         deleted:
@@ -38744,6 +39143,15 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateArchiveOnMergeRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateArtifactFileRequest:
       properties:
@@ -39472,6 +39880,47 @@ components:
           type: string
       required:
       - kind
+      type: object
+    WirelessPairing:
+      properties:
+        device:
+          $ref: '#/components/schemas/DeviceSummary'
+          description: The phone, once it connected.
+        expiresAt:
+          description: When the code stops working if no phone scanned it.
+          format: date-time
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+        qr:
+          description: Text to show as a QR code, for the phone's Developer options
+            > Wireless debugging > Pair device with QR code.
+          type: string
+        state:
+          description: waiting for the phone to scan the code, pairing with it, waiting
+            for it to connect, done, failed (message says why), or no scan in time.
+          enum:
+          - waiting
+          - pairing
+          - connecting
+          - connected
+          - failed
+          - expired
+          type: string
+      required:
+      - id
+      - qr
+      - state
+      - expiresAt
+      type: object
+    WirelessPairingResponse:
+      properties:
+        pairing:
+          $ref: '#/components/schemas/WirelessPairing'
+      required:
+      - pairing
       type: object
     WorkspaceBranchResponse:
       properties:
