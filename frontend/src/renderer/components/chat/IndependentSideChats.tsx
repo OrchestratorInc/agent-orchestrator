@@ -627,7 +627,7 @@ export function useIndependentSideChats(
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	const sessionRef = useRef(sessionId);
 	sessionRef.current = enabled ? sessionId : "";
-	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>() }), [sessionId, enabled, baseUrl, attachmentRevision]);
+	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>() }), [sessionId, enabled, baseUrl, attachmentRevision, backend]);
 	const creationScopeRef = useRef(creationScope);
 	creationScopeRef.current = creationScope;
 	// Keep acknowledgements across receipt copies, within this controller generation.
@@ -764,7 +764,7 @@ export function useIndependentSideChats(
 		setError(undefined);
 		setListError(undefined);
 		setPending(false);
-	}, [sessionId, enabled]);
+	}, [sessionId, enabled, backend]);
 
 	const removeSide = useCallback((sideId: string) => {
 		lifecycleRevision.current++;

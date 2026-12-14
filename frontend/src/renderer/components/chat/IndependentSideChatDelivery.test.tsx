@@ -391,6 +391,21 @@ describe("side delivery draft ownership", () => {
 		await act(async () => { accept({}); await retry; });
 	});
 
+	it("drops a side chat created by the previous backend after the backend changes", async () => {
+		let created!: (value: { data: { side: { id: string; sessionId: string; state: string } } }) => void;
+		const first = { ...daemonSideChatBackend, create: vi.fn(() => new Promise<never>((resolve) => { created = resolve as never; })) };
+		const second = { ...daemonSideChatBackend, list: vi.fn(async () => ({ data: { sides: [] } })) };
+		const hook = renderHook(({ backend }) => useIndependentSideChats("session", [], [], async () => [], false, true, undefined, undefined, true, undefined, backend), { initialProps: { backend: first as typeof daemonSideChatBackend } });
+		await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+		let creating!: Promise<unknown>;
+		act(() => { creating = hook.result.current.create().catch(() => undefined); });
+		await waitFor(() => expect(first.create).toHaveBeenCalledOnce());
+		hook.rerender({ backend: second });
+		await waitFor(() => expect(second.list).toHaveBeenCalled());
+		await act(async () => { created({ data: { side: { id: "stale", sessionId: "session", state: "draft" } } }); await creating; });
+		expect(hook.result.current.sides.map((side) => side.id)).not.toContain("stale");
+	});
+
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
