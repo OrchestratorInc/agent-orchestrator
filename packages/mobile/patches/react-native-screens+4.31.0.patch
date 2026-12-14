@@ -53,3 +53,16 @@ index a64725b..33d45be 100644
              onUpdate()
          }
      }
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
+index 70ae54d..c01316c 100644
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
+@@ -494,6 +494,8 @@ class TabsContainer internal constructor(
+     }
+ 
+     private fun updateBottomNavigationViewAppearanceIfNeeded() {
++        // A posted flush can run before the first tab is selected or after the tabs are gone.
++        if (getFragmentForScreenKey(navState.selectedScreenKey) == null) return
+         if (invalidationFlags.isNavigationMenuAppearanceInvalidated) {
+             invalidationFlags.isNavigationMenuAppearanceInvalidated = false
+             updateBottomNavigationViewAppearance()
