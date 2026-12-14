@@ -2,9 +2,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { type Bot, botLastMessageQueryKey, botLastMessageQueryOptions, botQueryOptions, botsQueryKey } from "../hooks/useBots";
 import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
 import { SESSION_HOLD_LIMIT_MS } from "../hooks/useHeldSession";
-import { readsChatHistory } from "../hooks/useSwitchHistoryRead";
+import { readsChatHistory, readsSessionChatHistory } from "../hooks/useSwitchHistoryRead";
 import { directSessionQueryOptions, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import type { WorkspaceSummary } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { loadSessionView } from "./session-view-chunk";
 
 /**
@@ -24,19 +24,27 @@ export function withinSwitchLimit(work: Promise<unknown>, limitMs = SESSION_HOLD
 	});
 }
 
-/** Reads a local chat's history once, unless it is already read; an opened chat then draws its messages at once. */
-function readChatAhead(queryClient: QueryClient, sessionId: string): Promise<unknown> {
-	if (!readsChatHistory(queryClient, sessionId)) return Promise.resolve();
+/**
+ * Reads a local chat's history once, unless it is already read; an opened chat then draws its messages at once.
+ * A session already in hand (one just read by its id) decides that itself, since the workspace list may not hold it.
+ */
+function readChatAhead(queryClient: QueryClient, sessionId: string, session?: WorkspaceSession): Promise<unknown> {
+	if (!(session ? readsSessionChatHistory(session) : readsChatHistory(queryClient, sessionId))) return Promise.resolve();
 	if (queryClient.getQueryData(conversationQueryKey(sessionId)) !== undefined) return Promise.resolve();
 	return queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
 }
 
-/** Reads a session by its id once, when neither the workspace list nor an earlier read holds it. */
-function readSessionAhead(queryClient: QueryClient, sessionId: string): Promise<unknown> {
-	const listed = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.some((workspace) => workspace.sessions.some((session) => session.id === sessionId));
+/** Reads a session by its id once, when neither the workspace list nor an earlier read holds it, and returns it. */
+async function readSessionAhead(queryClient: QueryClient, sessionId: string): Promise<WorkspaceSession | undefined> {
+	const listed = queryClient
+		.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)
+		?.flatMap((workspace) => workspace.sessions)
+		.find((session) => session.id === sessionId);
+	if (listed) return listed;
 	const options = directSessionQueryOptions(queryClient, sessionId);
-	if (listed || queryClient.getQueryData(options.queryKey) !== undefined) return Promise.resolve();
-	return queryClient.prefetchQuery(options);
+	const held = queryClient.getQueryData<WorkspaceSession>(options.queryKey);
+	if (held !== undefined) return held;
+	return queryClient.fetchQuery(options).catch(() => undefined);
 }
 
 /** What a session a bot started needs before it opens from the bot's list: the session view and its chat. */
@@ -57,9 +65,9 @@ export function readBotPageAhead(queryClient: QueryClient, botId: string): Promi
 		const homeSessionId = bot?.homeSessionId;
 		if (!homeSessionId) return;
 		await Promise.all([
-			readSessionAhead(queryClient, homeSessionId),
+			// The chat read needs the home session first: whether it has a local chat to read is decided from it.
+			readSessionAhead(queryClient, homeSessionId).then((session) => session && readChatAhead(queryClient, homeSessionId, session)),
 			queryClient.getQueryData(botLastMessageQueryKey(homeSessionId)) === undefined ? queryClient.prefetchQuery(botLastMessageQueryOptions(homeSessionId)) : undefined,
-			readChatAhead(queryClient, homeSessionId),
 		]);
 	};
 	return withinSwitchLimit(read());

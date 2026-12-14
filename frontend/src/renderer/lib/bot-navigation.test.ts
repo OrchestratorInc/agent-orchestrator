@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { reads, chatRead, botRead, lastRead, sessionRead } = vi.hoisted(() => ({ reads: { chat: true }, chatRead: vi.fn(), botRead: vi.fn(), lastRead: vi.fn(), sessionRead: vi.fn() }));
 
-vi.mock("../hooks/useSwitchHistoryRead", () => ({ readsChatHistory: () => reads.chat }));
+vi.mock("../hooks/useSwitchHistoryRead", () => ({
+	readsChatHistory: () => reads.chat,
+	readsSessionChatHistory: (session?: { mode?: string; cloud?: boolean; needsResume?: boolean }) => reads.chat && session?.mode === "chat" && !session.cloud && !session.needsResume,
+}));
 vi.mock("../hooks/useConversation", () => ({
 	conversationQueryKey: (id: string) => ["conversation", id],
 	conversationQueryOptions: (id: string) => ({ queryKey: ["conversation", id], queryFn: () => chatRead(id), initialPageParam: undefined }),
@@ -32,7 +35,7 @@ describe("bot navigation reads", () => {
 		chatRead.mockReset().mockResolvedValue({ messages: [] });
 		botRead.mockReset().mockResolvedValue({ id: "b1", homeSessionId: "home-1" });
 		lastRead.mockReset().mockResolvedValue(null);
-		sessionRead.mockReset().mockResolvedValue({ id: "home-1" });
+		sessionRead.mockReset().mockResolvedValue({ id: "home-1", mode: "chat" });
 	});
 	afterEach(() => {
 		vi.useRealTimers();
@@ -70,6 +73,39 @@ describe("bot navigation reads", () => {
 		expect(sessionRead).toHaveBeenCalledWith("home-1");
 		expect(lastRead).toHaveBeenCalledWith("home-1");
 		expect(chatRead).toHaveBeenCalledWith("home-1");
+	});
+
+	it("reads the home chat only after its session, read by id, says it is a local chat", async () => {
+		let landSession: (session: unknown) => void = () => {};
+		sessionRead.mockReturnValue(new Promise((resolve) => (landSession = resolve)));
+		const page = readBotPageAhead(queryClient, "b1");
+		await vi.waitFor(() => expect(sessionRead).toHaveBeenCalledWith("home-1"));
+		expect(chatRead).not.toHaveBeenCalled();
+		landSession({ id: "home-1", mode: "chat" });
+		await page;
+		expect(chatRead).toHaveBeenCalledWith("home-1");
+		expect(queryClient.getQueryData(["conversation", "home-1"])).toBeDefined();
+	});
+
+	it("does not read the home chat of a cloud session or one that must resume first", async () => {
+		sessionRead.mockResolvedValueOnce({ id: "home-1", mode: "chat", cloud: true });
+		await readBotPageAhead(queryClient, "b1");
+		queryClient.clear();
+		sessionRead.mockResolvedValueOnce({ id: "home-1", mode: "chat", needsResume: true });
+		await readBotPageAhead(queryClient, "b1");
+		expect(chatRead).not.toHaveBeenCalled();
+	});
+
+	it("waits for the home chat within the same limit as the rest of the bot's page", async () => {
+		vi.useFakeTimers();
+		chatRead.mockReturnValue(never());
+		let done = false;
+		void readBotPageAhead(queryClient, "b1").then(() => (done = true));
+		await vi.advanceTimersByTimeAsync(499);
+		expect(chatRead).toHaveBeenCalledWith("home-1");
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(done).toBe(true);
 	});
 
 	it("coming back to a bot already read waits for nothing", async () => {
