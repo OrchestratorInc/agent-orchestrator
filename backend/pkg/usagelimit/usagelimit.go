@@ -129,16 +129,15 @@ var jsonRPCField = map[string]*regexp.Regexp{
 }
 
 var internalErrorPrefix = regexp.MustCompile(`(?i)^internal error:\s*`)
+var codexTurnPrefix = regexp.MustCompile(`(?i)^codex turn (?:failed|interrupted):\s*`)
 
-// Sentence reads the provider's refusal out of a failed turn's error, which a
-// worker may send as the transport's whole failure
-// (`ACP prompt: {"message":"Internal error: You've hit your…"}: stderr`): the
-// error itself, else the JSON-RPC error's message, else the details an error
-// with only the generic "Internal error" carries. It returns the sentence and
-// the limit it states, and false when the error is no known refusal.
 func Sentence(failure string, failedAt *time.Time) (string, Limit, bool) {
 	raw := strings.TrimSpace(failure)
-	for _, candidate := range []string{raw, jsonRPCString(raw, "message"), jsonRPCString(raw, "details")} {
+	candidates := []string{raw, jsonRPCString(raw, "message"), jsonRPCString(raw, "details")}
+	if stripped := codexTurnPrefix.ReplaceAllString(raw, ""); stripped != raw {
+		candidates = append(candidates, stripped)
+	}
+	for _, candidate := range candidates {
 		sentence := strings.TrimSpace(candidate)
 		if sentence == "" {
 			continue

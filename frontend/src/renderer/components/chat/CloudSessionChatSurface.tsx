@@ -2569,9 +2569,10 @@ export function CloudSessionChatSurface({
 		} : undefined;
 	}, [approvalModes, selectedModelName, sessionApprovalModes, shownApprovalMode, wantedApprovalMode]);
 	const startFailed = Boolean(workspaceFailure);
-	// The chat is the tab in front: not a file, terminal or reviewer tab.
+	// A connected worker reporting agent_start_failed is a live VM whose turn queue is held, not a dead controller.
+	const agentStartBlocked = workspaceFailure?.code === "agent_start_failed" && session.runtimeConnected === true;
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
-	const startStopped = startFailed && !rerunning;
+	const startStopped = startFailed && !rerunning && !agentStartBlocked;
 	// Opening a mention lands on its message. With nothing cached for the
 	// session yet, the message shows from the notification's own text (at its
 	// own sequence, so the real event takes its row) until the rest loads.
@@ -2709,13 +2710,14 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (opening && chatHasHumanMessage && openingSettled && cloud?.orgId) forgetCloudOpening(queryClient, cloud.orgId, session.id);
 	}, [chatHasHumanMessage, cloud?.orgId, opening, openingSettled, queryClient, session.id]);
-	// While Setup runs, or once the checkout, Setup or the agent's start failed,
-	// the session reads as a local start does: the startup checklist in place of a
-	// working timer, and messages that send in order once the agent starts.
+	const heldQueueNotice = agentStartBlocked && openingSettled && !rerunning ? workspaceFailure : undefined;
+	const heldQueueKey = heldQueueNotice ? `${session.id}:${heldQueueNotice.at ?? heldQueueNotice.message}` : undefined;
+	const [dismissedHeldQueueKey, setDismissedHeldQueueKey] = useState<string>();
+	const showHeldQueueNotice = Boolean(heldQueueNotice && heldQueueKey !== dismissedHeldQueueKey);
 	const chatSession = useMemo<WorkspaceSession>(() => {
-		const startup = cloudStartupChecklist(session, eventsQuery.data ?? [], workspaceFailure, rerunning);
+		const startup = cloudStartupChecklist(session, eventsQuery.data ?? [], heldQueueNotice ? undefined : workspaceFailure, rerunning);
 		return startup ? { ...session, ...startup } : session;
-	}, [eventsQuery.data, rerunning, session, workspaceFailure]);
+	}, [eventsQuery.data, heldQueueNotice, rerunning, session, workspaceFailure]);
 	const activeTurn = snapshot.turns.find((turn) => turn.state === "running");
 	// The running turn a worker took: the only one Stop or a steer acts on. A
 	// message shown as running that no worker has taken yet (unclaimed) is still
@@ -2746,7 +2748,7 @@ export function CloudSessionChatSurface({
 	// A next-message suggestion once a turn settles, as a local chat offers, only
 	// while this person can send and the chat is in front.
 	const promptSuggestion = useCloudPromptSuggestion(session, snapshot,
-		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startStopped && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
+		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startFailed && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
 	useEffect(() => {
 		onConversationWorkChange?.({
@@ -3454,6 +3456,23 @@ export function CloudSessionChatSurface({
 							message={accountSwitch.error}
 							onDismiss={accountSwitch.clearError}
 						/>
+					) : showHeldQueueNotice && heldQueueNotice ? (
+						<ComposerErrorNotice
+							title={appI18n.t("cloud.startupError.title")}
+							message={heldQueueNotice.message}
+							onDismiss={() => setDismissedHeldQueueKey(heldQueueKey)}
+							action={(
+								<Button
+									type="button"
+									variant="link"
+									className="mt-1"
+									disabled={retryStart.isPending || startRequestInFlight}
+									onClick={() => { if (!retryStart.isPending) retryStart.mutate(); }}
+								>
+									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
+								</Button>
+							)}
+						/>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
 							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
@@ -3566,7 +3585,12 @@ export function CloudSessionChatSurface({
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
 				const deliver = () => {
-					if (!pendingSwitch) return sendMessage();
+					if (!pendingSwitch) {
+						return sendMessage().then((sent) => {
+							if (agentStartBlocked && !retryStart.isPending) retryStart.mutate();
+							return sent;
+						});
+					}
 					// The switch starts first; the message, sent while it runs, waits for
 					// the new agent. Nothing was sent if the switch is refused, so the
 					// draft stays and the pick is dropped.

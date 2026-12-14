@@ -28,9 +28,13 @@ const USAGE_LIMIT_MESSAGE = /^(?:usage limit (?:reached|exceeded)\b|(?:session|w
  * error with only the generic "Internal error" carries) before matching. Only
  * known refusals match, never a message that merely mentions a limit.
  */
+const CODEX_TURN_PREFIX = /^codex turn (?:failed|interrupted):\s*/i;
+
 export function usageLimitSentence(error: string): string | undefined {
 	const raw = error.trim();
-	for (const candidate of [raw, jsonRpcString(raw, "message"), jsonRpcString(raw, "details")]) {
+	const stripped = raw.replace(CODEX_TURN_PREFIX, "");
+	const candidates = [raw, ...(stripped !== raw ? [stripped] : []), jsonRpcString(raw, "message"), jsonRpcString(raw, "details")];
+	for (const candidate of candidates) {
 		const sentence = candidate?.trim();
 		if (!sentence) continue;
 		const plain = sentence.replace(/’/g, "'");

@@ -2650,6 +2650,36 @@ describe("CloudSessionChatSurface", () => {
 			provisionState: "failed",
 			provisionSteps: [{ id: "worktree", status: "done" }, { id: "setup", status: "done" }, { id: "agent", status: "running" }],
 		});
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.controller.state).not.toBe("stopped");
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].settingsReady).toBe(true);
+	});
+
+	it("keeps the controller connected and settings available when agent_start_failed holds a live session's queue", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({
+			events: [
+				{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Fix conflicts", turnId: "turn-1" }, createdAt: "2026-10-20T16:00:00Z" },
+				{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "turn-1", error: "Codex turn failed: You've hit your usage limit." }, createdAt: "2026-10-20T16:00:10Z" },
+				{ sessionId: session.id, sequence: 3, type: "chat.user_message", payload: { text: "Check CI", turnId: "turn-2" }, createdAt: "2026-10-20T16:01:00Z" },
+			],
+			hasMore: false,
+			nextAfter: 3,
+		});
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		const startupError = {
+			code: "agent_start_failed",
+			message: "The coding agent failed several messages in a row, so AO stopped sending it this session's queued messages.",
+			at: "2026-10-20T16:02:02Z",
+		};
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<CloudSessionChatSurface session={{ ...session, runtimeConnected: true, cloud: { orgId: "org-1", startupError } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.turns).toHaveLength(2));
+		expect(props().snapshot.controller.state).toBe("ready");
+		expect(props().settingsReady).toBe(true);
+		expect(props().session.provisionState).not.toBe("failed");
 	});
 
 	it("keeps only the Setup that passed once a retry recovers, as a local start keeps no failed attempts", async () => {
