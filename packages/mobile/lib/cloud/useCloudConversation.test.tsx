@@ -687,8 +687,6 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
-	// Fast mode saved before a control plane without it: sharing it would be
-	// refused (and retried) with no Fast switch on screen to clear it.
 	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		const client = withSettings();
@@ -702,8 +700,6 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toMatchObject({ model: "sonnet", fastMode: true });
 	});
 
-	// Live state before the model list: the first share went without Fast mode,
-	// and nothing shared it once the list said the model has it.
 	it("shares a stored Fast choice once the list says the model has it, once", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		let answer: (value: unknown) => void = () => {};
@@ -753,8 +749,6 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
-	// A retry sent the settings as filtered when first offered, whatever the
-	// models listed by then: each attempt now applies the list it has.
 	it("applies the models listed now to each attempt at sharing the owner's choice", async () => {
 		vi.useFakeTimers();
 		let answer: (value: unknown) => void = () => {};

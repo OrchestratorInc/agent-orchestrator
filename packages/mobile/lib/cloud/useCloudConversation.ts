@@ -278,7 +278,6 @@ export function useCloudConversation(input: {
 	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
 	const [settingsRead, setSettingsRead] = useState<string>();
 	// The owner's choice the session should hold, until the server takes it.
-	// Kept as chosen: each attempt shares what the models listed then allow (shareable).
 	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
@@ -847,9 +846,7 @@ export function useCloudConversation(input: {
 
 	const canConfigure = live?.canConfigure === true;
 	const sessionKey = `${orgId}/${sessionId}`;
-	// The settings shared with the session carry Fast mode only where the listed
-	// model offers it, as a turn does: a control plane without Fast mode refuses
-	// the field, and lists no model with it. The saved choice itself is kept.
+	// An older control plane refuses fastMode and lists no model with supportsFast.
 	const shareable = useCallback((chosen: CloudTurnSettings): CloudSessionChatSettings => {
 		const fastOffered = Boolean(session && cloudTurnSettings(models, session, chosen).fastMode);
 		return toSessionChatSettings(fastOffered ? chosen : { ...chosen, fastMode: undefined });
@@ -859,7 +856,6 @@ export function useCloudConversation(input: {
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
-		// Fast mode is kept only where the newly picked model offers it.
 		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		setSettings(merged);
@@ -904,9 +900,6 @@ export function useCloudConversation(input: {
 		if (Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
 	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
 
-	// A Fast choice shared before the models were listed went without Fast mode
-	// (shareable): once the list says the model has it, the owner's choice is
-	// shared again, once per model, so a refused write is not repeated.
 	const fastModel = session && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true && settingsRead === sessionKey
 		? cloudTurnSettings(models, session, ownSettings) : undefined;
 	const fastShareKey = fastModel?.fastMode ? `${sessionKey}:${fastModel.model ?? ""}` : undefined;
@@ -915,7 +908,6 @@ export function useCloudConversation(input: {
 		if (!fastShareKey || fastShared.current === fastShareKey) return;
 		fastShared.current = fastShareKey;
 		setUnshared({ key: sessionKey, settings: ownSettings });
-		// Only a newly listed Fast model shares again.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [fastShareKey]);
 

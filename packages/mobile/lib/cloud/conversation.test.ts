@@ -420,8 +420,6 @@ describe("prompt authors in a shared session", () => {
 	});
 });
 
-// Fast mode is the model menu's own row on Cloud, as in a local chat: one
-// switch, showing the saved choice, and none on a model without it.
 describe("a cloud chat's Fast mode row", () => {
 	const models = [
 		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },

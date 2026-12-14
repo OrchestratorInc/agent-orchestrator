@@ -2376,7 +2376,6 @@ export interface CloudCpChatModelsResponse {
 		 * keeps its own selection; the account's provider did not list it.
 		 */
 		sessionOnly?: boolean;
-		/** The model has a faster tier (Claude Code's Fast mode). Absent from an older worker. */
 		supportsFast?: boolean;
 	}>;
 	/**

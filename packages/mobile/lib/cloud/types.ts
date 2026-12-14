@@ -485,7 +485,6 @@ export type CloudChatModel = {
 	efforts?: string[];
 	defaultEffort?: string;
 	approvalModes?: CloudApprovalMode[];
-	/** The model has a faster tier (Claude Code's Fast mode). */
 	supportsFast?: boolean;
 };
 

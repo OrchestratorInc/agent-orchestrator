@@ -170,7 +170,6 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", reasoningEffort: "high" }));
 	});
 
-	// Fast mode saved before a control plane without it would be refused there.
 	it("shares Fast mode only on a model the session lists with it, keeping the saved choice", async () => {
 		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
 		localStorage.setItem(key, JSON.stringify({ model: "sonnet", fastMode: true }));
@@ -193,8 +192,6 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
 	});
 
-	// A share resolved the model as the catalog's default while the turn ran the
-	// session's own (its last message's): Fast reached the owner's turns only.
 	it("shares Fast mode on the model a turn runs when none is picked", async () => {
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
 		mocks.listChatEvents.mockResolvedValue({ events: [
@@ -213,8 +210,6 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
 	});
 
-	// Live state before the model lists: the first share went without Fast mode,
-	// and nothing shared it once the list said the model has it.
 	it("shares a saved Fast choice once the list says the model has it", async () => {
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });

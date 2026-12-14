@@ -2063,14 +2063,11 @@ export function CloudSessionChatSurface({
 	const catalogSyncRef = useRef({ key: settingsKey, version: 0 });
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
-	// The models listed now (set below, once read), so a share carries Fast mode
-	// only where the model lists it, as a turn does: a control plane without
-	// Fast mode refuses the field and lists no model with it.
+	// An older control plane refuses fastMode and lists no model with supportsFast.
 	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			// The model a turn on these settings runs, resolved as the send does.
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
 			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
@@ -2268,9 +2265,6 @@ export function CloudSessionChatSurface({
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
-	// A Fast choice shared before the models were listed went without Fast mode
-	// (shareSettings): once the list says the model has it, the owner's choice
-	// is shared again, once per model, so a refused write is not repeated.
 	const fastModel = settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
 		: undefined;
@@ -2335,8 +2329,6 @@ export function CloudSessionChatSurface({
 			...(native.model ? { model: native.model } : {}),
 			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
 		};
-		// Fast mode stays on only where the model the worker moved to offers it,
-		// as picking that model from the list would leave it.
 		if (next.fastMode && !catalog.find((model) => model.id === next.model)?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
@@ -3413,7 +3405,6 @@ export function CloudSessionChatSurface({
 					return;
 				}
 				if (!("value" in choice)) return;
-				// Fast mode is kept only where the newly picked model offers it.
 				if (id === "model") updateSettings({
 					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
 					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,

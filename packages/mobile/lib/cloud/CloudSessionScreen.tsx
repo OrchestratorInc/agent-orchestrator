@@ -519,8 +519,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
-	// The worker's Plan mode (Claude Code), as a switch among the composer's
-	// settings. Fast mode is the model menu's own row (turnSettingsRows).
+	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
 	const planOn = Boolean(conversation.settings.plan);
 	const configOptions = useMemo<ChatConfigOption[] | undefined>(() => conversation.planAvailable ? [{
 		id: PLAN_OPTION_ID,

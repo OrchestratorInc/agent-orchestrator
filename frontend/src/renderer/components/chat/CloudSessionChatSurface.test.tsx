@@ -2084,7 +2084,6 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ fastMode: true }), { idempotencyKey: "fast-1" });
 		expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}")).toMatchObject({ fastMode: true });
 
-		// A model without Fast mode drops it and offers no toggle.
 		act(() => props().onChooseConfigOption("model", { value: "haiku" }));
 		expect(fast()).toBeUndefined();
 		await props().onSend("haiku turn", [], "haiku-1");
@@ -2092,7 +2091,6 @@ describe("CloudSessionChatSurface", () => {
 		act(() => props().onChooseConfigOption("model", { value: "opus" }));
 		expect(fast().currentBoolean).toBe(false);
 
-		// The choice survives a reload of the session.
 		act(() => props().onChooseConfigOption("fast", { enabled: true }));
 		view.unmount();
 		cloudMocks.chatProps.mockClear();
@@ -2106,7 +2104,6 @@ describe("CloudSessionChatSurface", () => {
 
 	it("drops Fast mode when the worker's own model is one without it", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
-		// The worker's TUI runs Haiku, which has no Fast mode.
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "haiku", models: [
 			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
 			{ id: "haiku", displayName: "Haiku", default: false },
