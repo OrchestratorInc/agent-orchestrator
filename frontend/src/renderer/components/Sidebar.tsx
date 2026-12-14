@@ -2053,8 +2053,6 @@ const ProjectItem = memo(function ProjectItem({
 	// A project another organization shared as a whole can be left; sessions
 	// shared on their own are left one at a time from their own menus.
 	const leaveSupported = useLeaveShareSupported();
-	// A project shared with this person, as a whole or a session at a time, can
-	// be left: leaving takes it and every session of it off the list.
 	const leaveOrgId = canLeaveSharedProject(workspace.shared) && leaveSupported ? workspace.cloudOrgId : undefined;
 	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad

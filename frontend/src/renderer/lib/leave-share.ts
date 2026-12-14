@@ -29,11 +29,6 @@ export function useLeaveShareSupported(): boolean {
 	return !useLeaveShareSupportStore((state) => state.unsupported);
 }
 
-/**
- * Whether a project shared with this person can be left: something of it is
- * shared with them, the whole project or a session of it. Leaving takes the
- * project and every session of it off their list.
- */
 export function canLeaveSharedProject(shared: WorkspaceSummary["shared"]): boolean {
 	return Boolean(shared && (shared.wholeProject || Object.keys(shared.sessions ?? {}).length > 0));
 }

@@ -228,10 +228,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
-	// A session another organization shared with this person can be left on its
-	// own, whether it was shared by itself or as part of its whole project: the
-	// project stays in the list with its other sessions. Like removing a
-	// project, leaving takes no menu letter.
+	// Like removing a project, leaving takes no menu letter.
 	const leaveOrg = session.cloud?.shared ? session.cloud.orgId : undefined;
 	if (leaveOrg && leaveSupported) {
 		entries.push(

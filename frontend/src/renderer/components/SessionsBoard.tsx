@@ -168,8 +168,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// the owner's orchestrator: they can't start tasks or an orchestrator
 	// here, so the board offers neither and doesn't ask them to.
 	const guest = Boolean(workspace?.shared);
-	// A guest can leave a project shared with them, from its header as from its
-	// sidebar row.
 	const leaveSupported = useLeaveShareSupported();
 	const leaveOrgId = !hostId && workspace && canLeaveSharedProject(workspace.shared) && leaveSupported ? workspace.cloudOrgId : undefined;
 	const leaveButton = leaveOrgId && workspace ? (

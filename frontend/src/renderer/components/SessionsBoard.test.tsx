@@ -288,7 +288,6 @@ describe("SessionsBoard", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Leave project" }));
 		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "project", orgId: "org-elsewhere", projectId: "p1" });
 		cleanup();
-		// Only some sessions shared: leaving the project leaves them all.
 		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", sessions: { s1: {} } } }], isSuccess: true });
 		renderBoard("p1");
 		expect(screen.getByRole("button", { name: "Leave project" })).toBeTruthy();
