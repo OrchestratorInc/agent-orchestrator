@@ -569,6 +569,9 @@ func TestUILoginHelper(t *testing.T) {
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
+	case "kiro_already_logged_in":
+		fmt.Fprintln(os.Stderr, "error: Already logged in, please logout with kiro-cli logout first")
+		os.Exit(1)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
@@ -704,6 +707,46 @@ func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {
 	result := awaitLogin(t, svc, started.ID, func(s LoginSnapshot) bool { return s.Status != "running" })
 	if result.Status != "failed" {
 		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestKiroBrowserLoginTreatsAlreadyLoggedInAsSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+		want string
+	}{
+		{name: "already logged in", mode: "kiro_already_logged_in", want: "succeeded"},
+		{name: "other failure", mode: "fail", want: "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := New(foundExecutable("kiro-cli"), nil)
+			svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+			}
+			t.Setenv("AO_TEST_UI_LOGIN", tc.mode)
+			t.Cleanup(svc.Close)
+
+			started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			var result LoginSnapshot
+			for time.Now().Before(deadline) {
+				result, err = svc.Login(t.Context(), "kiro", started.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Status != "running" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if result.Status != tc.want {
+				t.Fatalf("status = %q, want %q (%+v)", result.Status, tc.want, result)
+			}
+		})
 	}
 }
 

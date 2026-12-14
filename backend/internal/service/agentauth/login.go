@@ -133,7 +133,8 @@ type loginOperation struct {
 	cancel        context.CancelFunc
 	done          chan struct{}
 	terminalID    string
-	cleanupFailed bool
+	cleanupFailed   bool
+	alreadyLoggedIn bool
 	stdin         io.WriteCloser
 	codeSubmitted bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
@@ -416,6 +417,14 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		err := cmd.Wait()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
+		}
+		if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn {
+				err = nil
+			}
 		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
@@ -1687,6 +1696,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	w.tail += string(p)
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
+	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
 	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")
