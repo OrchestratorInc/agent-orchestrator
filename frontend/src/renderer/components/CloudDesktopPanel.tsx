@@ -1,0 +1,677 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { Camera, CircleAlert, Hand, LoaderCircle, Monitor, Play, RefreshCw, ScanSearch, Send, X } from "@/components/app-icons";
+import { aoBridge } from "../lib/bridge";
+import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+type DesktopStats = {
+	running?: boolean;
+	available?: boolean;
+	display?: string;
+	width?: number;
+	height?: number;
+	control_owner?: string;
+};
+
+type DesktopStateMessage = {
+	type: "state";
+	viewerId?: string;
+	canControl?: boolean;
+	owner?: "none" | "person";
+	holderId?: string;
+	holding?: boolean;
+	width?: number;
+	height?: number;
+	display?: string;
+	viewers?: number;
+};
+
+type DesktopStatus = "loading" | "idle" | "starting" | "connecting" | "connected" | "unavailable" | "error";
+
+export type DesktopRegionRect = {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+};
+
+export type CloudDesktopPanelProps = {
+	baseUrl: string;
+	orgId: string;
+	sessionId: string;
+	isActive: boolean;
+};
+
+const FRAME_HEADER_BYTES = 20;
+const MIN_SELECTION_PX = 8;
+
+export function formatCloudDesktopAnnotation(
+	rect: DesktopRegionRect,
+	screen: { width: number; height: number },
+	comment: string,
+): string {
+	const header = `[Cloud Desktop region: x=${rect.x}, y=${rect.y}, ${rect.width}×${rect.height} on ${screen.width}×${screen.height}]`;
+	const trimmed = comment.trim();
+	if (!trimmed) return `> ${header}`;
+	const quoted = trimmed
+		.split(/\r?\n/)
+		.map((line) => `> ${line}`)
+		.join("\n");
+	return `> ${header}\n${quoted}`;
+}
+
+function normalizeRect(x0: number, y0: number, x1: number, y1: number): DesktopRegionRect {
+	const x = Math.min(x0, x1);
+	const y = Math.min(y0, y1);
+	return { x, y, width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}
+
+async function cropCanvasRegion(
+	source: HTMLCanvasElement,
+	rect: DesktopRegionRect,
+): Promise<{ file?: File; previewUrl?: string }> {
+	if (rect.width <= 0 || rect.height <= 0) return {};
+	try {
+		const crop = document.createElement("canvas");
+		crop.width = rect.width;
+		crop.height = rect.height;
+		const ctx = crop.getContext("2d");
+		if (!ctx) return {};
+		ctx.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+		const filename = `cloud-desktop-region-${rect.x}x${rect.y}-${rect.width}x${rect.height}.png`;
+		let previewUrl: string | undefined;
+		try {
+			previewUrl = crop.toDataURL("image/png");
+		} catch {
+			previewUrl = undefined;
+		}
+		if (typeof crop.toBlob === "function") {
+			const blob = await new Promise<Blob | null>((resolve) => crop.toBlob(resolve, "image/png"));
+			if (blob) {
+				return { file: new File([blob], filename, { type: "image/png" }), previewUrl };
+			}
+		}
+		return { previewUrl };
+	} catch {
+		return {};
+	}
+}
+
+export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: CloudDesktopPanelProps) {
+	const { t } = useTranslation();
+	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
+	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+	const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
+	const wsRef = useRef<WebSocket | null>(null);
+	const httpUrlRef = useRef<string | null>(null);
+	const wsUrlRef = useRef<string | null>(null);
+	const isActiveRef = useRef(isActive);
+	isActiveRef.current = isActive;
+
+	const [status, setStatus] = useState<DesktopStatus>("loading");
+	const [errorText, setErrorText] = useState<string | null>(null);
+	const [holding, setHolding] = useState(false);
+	const [canControl, setCanControl] = useState(false);
+	const [owner, setOwner] = useState<"none" | "person">("none");
+	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
+
+	// Area selector & comment state
+	const [selecting, setSelecting] = useState(false);
+	const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+	const [selectionRect, setSelectionRect] = useState<DesktopRegionRect | null>(null);
+	const [pendingSelection, setPendingSelection] = useState<{ rect: DesktopRegionRect; file?: File; previewUrl?: string } | null>(null);
+	const [commentText, setCommentText] = useState("");
+	const [attachFeedback, setAttachFeedback] = useState<string | null>(null);
+
+	const sendMessage = useCallback((msg: Record<string, unknown>) => {
+		const ws = wsRef.current;
+		if (ws && ws.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify(msg));
+		}
+	}, []);
+
+	const closeSocket = useCallback(() => {
+		const ws = wsRef.current;
+		wsRef.current = null;
+		if (ws) ws.close();
+	}, []);
+
+	const clearSelection = useCallback(() => {
+		setDragStart(null);
+		setSelectionRect(null);
+		setPendingSelection(null);
+		setCommentText("");
+	}, []);
+
+	const connectStream = useCallback((wsUrl: string) => {
+		closeSocket();
+		setStatus("connecting");
+		setErrorText(null);
+		const ws = new WebSocket(wsUrl);
+		ws.binaryType = "arraybuffer";
+		wsRef.current = ws;
+
+		ws.onopen = () => {
+			if (wsRef.current !== ws) return;
+			setStatus("connected");
+			ws.send(JSON.stringify({ type: "visibility", hidden: !isActiveRef.current }));
+		};
+
+		ws.onmessage = (event) => {
+			if (wsRef.current !== ws) return;
+			if (typeof event.data === "string") {
+				try {
+					const msg = JSON.parse(event.data) as DesktopStateMessage | { type: "error"; message?: string };
+					if (msg.type === "state") {
+						setHolding(Boolean(msg.holding));
+						setCanControl(Boolean(msg.canControl));
+						setOwner(msg.owner === "person" ? "person" : "none");
+						if (msg.width && msg.height) {
+							setDimensions({ width: msg.width, height: msg.height });
+						}
+					} else if (msg.type === "error" && msg.message) {
+						setErrorText(msg.message);
+					}
+				} catch {
+					// Ignore malformed control frame.
+				}
+				return;
+			}
+
+			if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < FRAME_HEADER_BYTES) return;
+			const buf = event.data;
+			const view = new DataView(buf);
+			const seq = view.getUint32(4, false);
+			const x = view.getUint16(8, false);
+			const y = view.getUint16(10, false);
+			const w = view.getUint16(12, false);
+			const h = view.getUint16(14, false);
+			const fullW = view.getUint16(16, false);
+			const fullH = view.getUint16(18, false);
+
+			const canvas = canvasRef.current;
+			if (canvas && fullW > 0 && fullH > 0) {
+				if (canvas.width !== fullW || canvas.height !== fullH) {
+					canvas.width = fullW;
+					canvas.height = fullH;
+					setDimensions({ width: fullW, height: fullH });
+				}
+				const blob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
+				if (typeof createImageBitmap === "function") {
+					void createImageBitmap(blob).then((bitmap) => {
+						const ctx = canvas.getContext("2d");
+						ctx?.drawImage(bitmap, x, y, w, h);
+						bitmap.close();
+					}).catch(() => undefined);
+				}
+			}
+			sendMessage({ type: "ack", seq });
+		};
+
+		ws.onerror = () => {
+			if (wsRef.current !== ws) return;
+			setErrorText("Connection to the cloud desktop stream was interrupted.");
+		};
+
+		ws.onclose = () => {
+			if (wsRef.current !== ws) return;
+			wsRef.current = null;
+			setHolding(false);
+			setStatus((prev) => (prev === "idle" ? prev : "unavailable"));
+		};
+	}, [closeSocket, sendMessage]);
+
+	const probeDesktop = useCallback(async () => {
+		setStatus("loading");
+		setErrorText(null);
+		try {
+			const endpoint = await aoBridge.cloudCp.desktopEndpoint(baseUrl, orgId, sessionId);
+			if (!endpoint) {
+				setStatus("unavailable");
+				setErrorText("Sign in to Orchestrator Cloud to view this sandbox's desktop.");
+				return;
+			}
+			httpUrlRef.current = endpoint.httpUrl;
+			wsUrlRef.current = endpoint.wsUrl;
+
+			const res = await fetch(`${endpoint.httpUrl}/stats`);
+			if (res.status === 409) {
+				setStatus("unavailable");
+				setErrorText("Cloud desktop is not connected yet for this sandbox.");
+				return;
+			}
+			if (!res.ok) {
+				setStatus("error");
+				setErrorText(`Cloud desktop status failed (${res.status}).`);
+				return;
+			}
+			const stats = (await res.json()) as DesktopStats;
+			if (stats.running) {
+				connectStream(endpoint.wsUrl);
+			} else {
+				setStatus("idle");
+			}
+		} catch (error) {
+			setStatus("error");
+			setErrorText(error instanceof Error ? error.message : "Could not reach cloud desktop.");
+		}
+	}, [baseUrl, connectStream, orgId, sessionId]);
+
+	const handleStart = useCallback(async () => {
+		const httpUrl = httpUrlRef.current;
+		const wsUrl = wsUrlRef.current;
+		if (!httpUrl || !wsUrl) {
+			await probeDesktop();
+			return;
+		}
+		setStatus("starting");
+		setErrorText(null);
+		try {
+			const res = await fetch(`${httpUrl}/start`, { method: "POST" });
+			if (!res.ok) {
+				setStatus("error");
+				setErrorText(res.status === 403 ? "Only session editors can start the cloud desktop." : `Could not start cloud desktop (${res.status}).`);
+				return;
+			}
+			connectStream(wsUrl);
+		} catch (error) {
+			setStatus("error");
+			setErrorText(error instanceof Error ? error.message : "Failed to start cloud desktop.");
+		}
+	}, [connectStream, probeDesktop]);
+
+	const handleScreenshot = useCallback(async () => {
+		const httpUrl = httpUrlRef.current;
+		if (!httpUrl) return;
+		try {
+			const res = await fetch(`${httpUrl}/screenshot`);
+			if (!res.ok) return;
+			const blob = await res.blob();
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = `cloud-desktop-${sessionId}.png`;
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		} catch {
+			// Ignore download errors.
+		}
+	}, [sessionId]);
+
+	useEffect(() => {
+		void probeDesktop();
+		return () => closeSocket();
+	}, [closeSocket, probeDesktop]);
+
+	useEffect(() => {
+		sendMessage({ type: "visibility", hidden: !isActive });
+	}, [isActive, sendMessage]);
+
+	// Draw the selection overlay box directly onto the aligned overlay canvas
+	// so it tracks exact desktop pixels with zero inline layout styles.
+	useEffect(() => {
+		const overlay = overlayCanvasRef.current;
+		if (!overlay) return;
+		const ctx = overlay.getContext("2d");
+		if (!ctx || typeof ctx.clearRect !== "function") return;
+		ctx.clearRect(0, 0, overlay.width, overlay.height);
+		const activeRect = selectionRect ?? pendingSelection?.rect ?? null;
+		if (!selecting && !activeRect) return;
+
+		if (activeRect && activeRect.width > 0 && activeRect.height > 0) {
+			ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+			ctx.fillRect(0, 0, overlay.width, overlay.height);
+			ctx.clearRect(activeRect.x, activeRect.y, activeRect.width, activeRect.height);
+			ctx.strokeStyle = "#3b82f6";
+			ctx.lineWidth = 2;
+			ctx.strokeRect(activeRect.x + 1, activeRect.y + 1, Math.max(0, activeRect.width - 2), Math.max(0, activeRect.height - 2));
+		}
+	}, [dimensions.height, dimensions.width, pendingSelection, selecting, selectionRect]);
+
+	useEffect(() => {
+		if (!attachFeedback) return;
+		const timer = window.setTimeout(() => setAttachFeedback(null), 2400);
+		return () => window.clearTimeout(timer);
+	}, [attachFeedback]);
+
+	const toDesktopCoords = (event: ReactPointerEvent<HTMLCanvasElement> | ReactWheelEvent<HTMLCanvasElement>) => {
+		const canvas = canvasRef.current;
+		if (!canvas) return { x: 0, y: 0 };
+		const rect = canvas.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+		const x = Math.round(((event.clientX - rect.left) / rect.width) * dimensions.width);
+		const y = Math.round(((event.clientY - rect.top) / rect.height) * dimensions.height);
+		return {
+			x: Math.max(0, Math.min(dimensions.width - 1, x)),
+			y: Math.max(0, Math.min(dimensions.height - 1, y)),
+		};
+	};
+
+	const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (selecting) {
+			if (!dragStart) return;
+			const pt = toDesktopCoords(event);
+			setSelectionRect(normalizeRect(dragStart.x, dragStart.y, pt.x, pt.y));
+			return;
+		}
+		if (!holding) return;
+		sendMessage({ type: "pointer", kind: "move", ...toDesktopCoords(event) });
+	};
+
+	const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (selecting) {
+			event.preventDefault();
+			const pt = toDesktopCoords(event);
+			setPendingSelection(null);
+			setDragStart(pt);
+			setSelectionRect({ x: pt.x, y: pt.y, width: 0, height: 0 });
+			event.currentTarget.setPointerCapture?.(event.pointerId);
+			return;
+		}
+		if (!holding) return;
+		event.preventDefault();
+		canvasRef.current?.focus();
+		sendMessage({ type: "pointer", kind: "down", button: event.button + 1, ...toDesktopCoords(event) });
+	};
+
+	const handlePointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (selecting) {
+			if (!dragStart) return;
+			event.preventDefault();
+			event.currentTarget.releasePointerCapture?.(event.pointerId);
+			const pt = toDesktopCoords(event);
+			const rect = normalizeRect(dragStart.x, dragStart.y, pt.x, pt.y);
+			setDragStart(null);
+			if (rect.width < MIN_SELECTION_PX || rect.height < MIN_SELECTION_PX) {
+				setSelectionRect(null);
+				return;
+			}
+			setSelectionRect(rect);
+			const source = canvasRef.current;
+			if (source) {
+				void cropCanvasRegion(source, rect).then(({ file, previewUrl }) => {
+					setPendingSelection({ rect, file, previewUrl });
+					window.requestAnimationFrame(() => commentInputRef.current?.focus());
+				});
+			} else {
+				setPendingSelection({ rect });
+			}
+			return;
+		}
+		if (!holding) return;
+		event.preventDefault();
+		sendMessage({ type: "pointer", kind: "up", button: event.button + 1, ...toDesktopCoords(event) });
+	};
+
+	const handleWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
+		if (selecting || !holding) return;
+		event.preventDefault();
+		sendMessage({ type: "pointer", kind: "wheel", deltaY: Math.round(event.deltaY), ...toDesktopCoords(event) });
+	};
+
+	const handleKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+		if (selecting) {
+			if (event.key === "Escape") {
+				clearSelection();
+				setSelecting(false);
+			}
+			return;
+		}
+		if (!holding) return;
+		event.preventDefault();
+		sendMessage({ type: "key", key: event.key, down: true });
+	};
+
+	const handleKeyUp = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+		if (selecting || !holding) return;
+		event.preventDefault();
+		sendMessage({ type: "key", key: event.key, down: false });
+	};
+
+	const toggleSelectMode = () => {
+		if (selecting) {
+			clearSelection();
+			setSelecting(false);
+			return;
+		}
+		if (holding) {
+			sendMessage({ type: "control", action: "release" });
+		}
+		clearSelection();
+		setSelecting(true);
+	};
+
+	const toggleControl = () => {
+		if (selecting) {
+			clearSelection();
+			setSelecting(false);
+		}
+		sendMessage({ type: "control", action: holding ? "release" : "take" });
+		if (!holding) canvasRef.current?.focus();
+	};
+
+	const handleAttachSelection = () => {
+		if (!pendingSelection || !addDesktopAnnotationToChat) return;
+		const text = formatCloudDesktopAnnotation(pendingSelection.rect, dimensions, commentText);
+		const accepted = addDesktopAnnotationToChat({ file: pendingSelection.file, text });
+		if (accepted) {
+			clearSelection();
+			setSelecting(false);
+			setAttachFeedback(t("cloudDesktop.annotate.attached"));
+		}
+	};
+
+	const handleCommentKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			clearSelection();
+		} else if (event.key === "Enter" && !event.shiftKey) {
+			event.preventDefault();
+			handleAttachSelection();
+		}
+	};
+
+	const statusLabel = holding
+		? t("cloudDesktop.status.controlling")
+		: owner === "person"
+			? t("cloudDesktop.status.otherViewer")
+			: status === "connected"
+				? t("cloudDesktop.status.viewOnly")
+				: status === "starting"
+					? t("cloudDesktop.status.starting")
+					: status === "connecting"
+						? t("cloudDesktop.status.connecting")
+						: status === "idle"
+							? t("cloudDesktop.status.dormant")
+							: t("cloudDesktop.status.offline");
+
+	return (
+		<div className="flex h-full min-h-0 flex-col bg-background" data-testid="cloud-desktop-panel">
+			<div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+				<Monitor aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="text-xs font-medium text-foreground">{t("cloudDesktop.title")}</span>
+				<span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground" data-testid="cloud-desktop-status">
+					{statusLabel}
+				</span>
+				{status === "connected" ? (
+					<span className="text-caption tabular-nums text-passive">
+						{dimensions.width}×{dimensions.height}
+					</span>
+				) : null}
+				{attachFeedback ? (
+					<span className="text-caption text-success" data-testid="cloud-desktop-attached-feedback">
+						{attachFeedback}
+					</span>
+				) : null}
+				<div className="flex-1" />
+				{status === "connected" ? (
+					<>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button aria-label={t("cloudDesktop.refreshFrame")} onClick={() => sendMessage({ type: "refresh" })} size="icon-sm" type="button" variant="ghost">
+									<RefreshCw aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("cloudDesktop.refreshFrame")}</TooltipContent>
+						</Tooltip>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button aria-label={t("cloudDesktop.downloadScreenshot")} onClick={() => void handleScreenshot()} size="icon-sm" type="button" variant="ghost">
+									<Camera aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("cloudDesktop.downloadScreenshot")}</TooltipContent>
+						</Tooltip>
+						<Button
+							data-testid="cloud-desktop-select-btn"
+							onClick={toggleSelectMode}
+							size="sm"
+							type="button"
+							variant={selecting ? "secondary" : "ghost"}
+						>
+							<ScanSearch aria-hidden="true" className="size-icon-sm" />
+							{selecting ? t("cloudDesktop.annotate.cancelSelect") : t("cloudDesktop.annotate.selectArea")}
+						</Button>
+						<Button
+							data-testid="cloud-desktop-control-btn"
+							disabled={!canControl || (owner === "person" && !holding)}
+							onClick={toggleControl}
+							size="sm"
+							type="button"
+							variant={holding ? "secondary" : "primary"}
+						>
+							<Hand aria-hidden="true" className="size-icon-sm" />
+							{holding ? t("cloudDesktop.giveBack") : t("cloudDesktop.takeControl")}
+						</Button>
+					</>
+				) : null}
+			</div>
+
+			{status === "connected" && selecting && !pendingSelection ? (
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground" data-testid="cloud-desktop-select-hint">
+					<span>{t("cloudDesktop.annotate.hint")}</span>
+					{selectionRect && selectionRect.width >= MIN_SELECTION_PX && selectionRect.height >= MIN_SELECTION_PX ? (
+						<span className="tabular-nums text-foreground">
+							{selectionRect.x}, {selectionRect.y} · {selectionRect.width}×{selectionRect.height}
+						</span>
+					) : null}
+				</div>
+			) : null}
+
+			<div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3">
+				{status === "connected" ? (
+					<div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+						<canvas
+							aria-label={t("cloudDesktop.screenAria")}
+							className={cn(
+								"max-h-full max-w-full rounded-md border border-border bg-surface object-contain outline-none",
+								selecting && "cursor-crosshair",
+							)}
+							data-testid="cloud-desktop-canvas"
+							height={dimensions.height}
+							onContextMenu={(event) => { if (holding || selecting) event.preventDefault(); }}
+							onKeyDown={handleKeyDown}
+							onKeyUp={handleKeyUp}
+							onPointerDown={handlePointerDown}
+							onPointerMove={handlePointerMove}
+							onPointerUp={handlePointerUp}
+							onWheel={handleWheel}
+							ref={canvasRef}
+							tabIndex={0}
+							width={dimensions.width}
+						/>
+						<canvas
+							aria-hidden="true"
+							className="pointer-events-none absolute inset-0 size-full rounded-md object-contain"
+							height={dimensions.height}
+							ref={overlayCanvasRef}
+							width={dimensions.width}
+						/>
+					</div>
+				) : status === "idle" ? (
+					<div className="flex max-w-xs flex-col items-center gap-3 text-center">
+						<Monitor aria-hidden="true" className="size-icon-lg text-muted-foreground" />
+						<p className="text-sm font-medium text-foreground">{t("cloudDesktop.idleTitle")}</p>
+						<p className="text-xs text-muted-foreground">{t("cloudDesktop.idleBody")}</p>
+						<Button data-testid="cloud-desktop-start-btn" onClick={() => void handleStart()} size="sm" type="button">
+							<Play aria-hidden="true" className="size-icon-sm" />
+							{t("cloudDesktop.startDesktop")}
+						</Button>
+					</div>
+				) : status === "loading" || status === "starting" || status === "connecting" ? (
+					<div className="flex flex-col items-center gap-2 text-center">
+						<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
+						<p className="text-xs text-muted-foreground">{statusLabel}</p>
+					</div>
+				) : (
+					<div className="flex max-w-xs flex-col items-center gap-3 text-center">
+						<CircleAlert aria-hidden="true" className="size-icon-lg text-muted-foreground" />
+						<p className="text-xs text-muted-foreground">{errorText ?? t("cloudDesktop.error.unavailable")}</p>
+						<Button onClick={() => void probeDesktop()} size="sm" type="button" variant="secondary">
+							<RefreshCw aria-hidden="true" className="size-icon-sm" />
+							{t("cloudDesktop.retry")}
+						</Button>
+					</div>
+				)}
+			</div>
+
+			{status === "connected" && pendingSelection ? (
+				<div className="shrink-0 border-t border-border bg-surface p-3" data-testid="cloud-desktop-comment-composer">
+					<div className="mb-2 flex items-center justify-between gap-2">
+						<div className="flex items-center gap-2">
+							<ScanSearch aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+							<span className="text-xs font-medium tabular-nums text-foreground" data-testid="cloud-desktop-selection-coords">
+								{pendingSelection.rect.x}, {pendingSelection.rect.y} · {pendingSelection.rect.width}×{pendingSelection.rect.height}
+							</span>
+						</div>
+						<Button aria-label={t("cloudDesktop.annotate.cancel")} onClick={clearSelection} size="icon-sm" type="button" variant="ghost">
+							<X aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					</div>
+					<div className="flex items-start gap-3">
+						{pendingSelection.previewUrl ? (
+							<img
+								alt={t("cloudDesktop.annotate.regionAria")}
+								className="h-14 w-20 shrink-0 rounded-sm border border-border bg-background object-contain"
+								src={pendingSelection.previewUrl}
+							/>
+						) : null}
+						<textarea
+							className="min-h-14 flex-1 resize-none rounded-sm border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-passive focus:border-primary focus:outline-none"
+							data-testid="cloud-desktop-comment-input"
+							onChange={(event) => setCommentText(event.target.value)}
+							onKeyDown={handleCommentKeyDown}
+							placeholder={t("cloudDesktop.annotate.placeholder")}
+							ref={commentInputRef}
+							rows={2}
+							value={commentText}
+						/>
+					</div>
+					<div className="mt-2 flex items-center justify-end gap-2">
+						{!addDesktopAnnotationToChat ? (
+							<span className="mr-auto text-caption text-muted-foreground">{t("cloudDesktop.annotate.chatUnavailable")}</span>
+						) : null}
+						<Button onClick={clearSelection} size="sm" type="button" variant="secondary">
+							{t("cloudDesktop.annotate.cancel")}
+						</Button>
+						<Button
+							data-testid="cloud-desktop-attach-btn"
+							disabled={!addDesktopAnnotationToChat}
+							onClick={handleAttachSelection}
+							size="sm"
+							type="button"
+							variant="primary"
+						>
+							<Send aria-hidden="true" className="size-icon-sm" />
+							{t("cloudDesktop.annotate.attach")}
+						</Button>
+					</div>
+				</div>
+			) : null}
+		</div>
+	);
+}

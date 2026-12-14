@@ -677,6 +677,7 @@ if (typeof window !== "undefined") {
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	};
 } // end if (typeof window !== "undefined")

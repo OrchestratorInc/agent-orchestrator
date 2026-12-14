@@ -1,0 +1,139 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aoBridge } from "../lib/bridge";
+import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
+import { TooltipProvider } from "./ui/tooltip";
+import { CloudDesktopPanel, formatCloudDesktopAnnotation } from "./CloudDesktopPanel";
+
+class FakeWebSocket {
+	static OPEN = 1;
+	static instances: FakeWebSocket[] = [];
+	readyState = FakeWebSocket.OPEN;
+	binaryType = "blob";
+	sent: string[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((ev: { data: unknown }) => void) | null = null;
+	onerror: (() => void) | null = null;
+	onclose: (() => void) | null = null;
+
+	constructor(public url: string) {
+		FakeWebSocket.instances.push(this);
+		queueMicrotask(() => this.onopen?.());
+	}
+
+	send(data: string) {
+		this.sent.push(data);
+	}
+
+	close() {
+		this.readyState = 3;
+	}
+}
+
+describe("CloudDesktopPanel", () => {
+	const origWebSocket = globalThis.WebSocket;
+	const origFetch = globalThis.fetch;
+
+	beforeEach(() => {
+		FakeWebSocket.instances = [];
+		vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+		vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue({
+			httpUrl: "http://127.0.0.1:45555/sec/key",
+			wsUrl: "ws://127.0.0.1:45555/sec/key/ws/desktop",
+		});
+	});
+
+	afterEach(() => {
+		vi.stubGlobal("WebSocket", origWebSocket);
+		vi.stubGlobal("fetch", origFetch);
+		vi.restoreAllMocks();
+	});
+
+	it("shows dormant start state when desktop is not running yet, then starts and connects", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		render(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-1" />
+			</TooltipProvider>,
+		);
+
+		const startBtn = await screen.findByTestId("cloud-desktop-start-btn");
+		fireEvent.click(startBtn);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument();
+		});
+		expect(FakeWebSocket.instances).toHaveLength(1);
+
+		const ws = FakeWebSocket.instances[0];
+		ws.onmessage?.({
+			data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }),
+		});
+
+		const controlBtn = await screen.findByTestId("cloud-desktop-control-btn");
+		expect(controlBtn).toHaveTextContent("Take control");
+		fireEvent.click(controlBtn);
+		expect(ws.sent.some((msg) => msg.includes('"action":"take"'))).toBe(true);
+	});
+
+	it("lets the user drag a selector box, write a comment, and attach the region reference to chat", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const received: ChatDesktopAnnotation[] = [];
+		const unsubscribe = subscribeChatComposerDesktopAnnotation("ses-2", (annotation) => {
+			received.push(annotation);
+			return true;
+		});
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-2" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas");
+			vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				width: 640,
+				height: 400,
+				right: 640,
+				bottom: 400,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+
+			fireEvent.click(screen.getByTestId("cloud-desktop-select-btn"));
+			expect(screen.getByTestId("cloud-desktop-select-hint")).toBeInTheDocument();
+
+			fireEvent.pointerDown(canvas, { clientX: 50, clientY: 40, pointerId: 1 });
+			fireEvent.pointerMove(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+			fireEvent.pointerUp(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+
+			const input = await screen.findByTestId("cloud-desktop-comment-input");
+			expect(screen.getByTestId("cloud-desktop-selection-coords")).toHaveTextContent("100, 80 · 400×200");
+
+			fireEvent.change(input, { target: { value: "Fix button alignment here" } });
+			fireEvent.click(screen.getByTestId("cloud-desktop-attach-btn"));
+
+			await waitFor(() => {
+				expect(received).toHaveLength(1);
+			});
+			expect(received[0].text).toBe(
+				formatCloudDesktopAnnotation({ x: 100, y: 80, width: 400, height: 200 }, { width: 1280, height: 800 }, "Fix button alignment here"),
+			);
+			expect(received[0].text).toContain("x=100, y=80, 400×200 on 1280×800");
+			expect(received[0].text).toContain("Fix button alignment here");
+		} finally {
+			unsubscribe();
+		}
+	});
+});

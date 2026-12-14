@@ -1,0 +1,99 @@
+// @vitest-environment node
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
+
+const mockToken = vi.fn<() => Promise<string | null>>();
+
+vi.mock("./cloud-auth", () => ({
+	getCloudAccessToken: () => mockToken(),
+}));
+
+import { createCloudDesktopProxy } from "./cloud-desktop-proxy";
+
+describe("createCloudDesktopProxy", () => {
+	let cpServer: ReturnType<typeof createServer>;
+	let cpUrl: string;
+	let lastAuthHeader: string | undefined;
+	let lastPath: string | undefined;
+
+	beforeEach(async () => {
+		mockToken.mockResolvedValue("cloud-bearer-secret");
+		lastAuthHeader = undefined;
+		lastPath = undefined;
+		const wss = new WebSocketServer({ noServer: true });
+		cpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
+			lastAuthHeader = req.headers.authorization;
+			lastPath = req.url;
+			if (req.url?.endsWith("/desktop/stats")) {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ running: true, width: 1280, height: 800 }));
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+		cpServer.on("upgrade", (req, socket, head) => {
+			lastAuthHeader = req.headers.authorization;
+			lastPath = req.url;
+			wss.handleUpgrade(req, socket, head, (ws) => {
+				ws.send(JSON.stringify({ type: "state", owner: "none" }));
+				ws.on("message", (msg) => ws.send(msg));
+			});
+		});
+		await new Promise<void>((resolve) => cpServer.listen(0, "127.0.0.1", () => resolve()));
+		cpUrl = `http://127.0.0.1:${(cpServer.address() as AddressInfo).port}`;
+	});
+
+	afterEach(async () => {
+		await new Promise<void>((resolve) => cpServer.close(() => resolve()));
+		vi.clearAllMocks();
+	});
+
+	it("proxies HTTP stats and WebSocket stream with the cloud bearer token", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			expect(endpoint).not.toBeNull();
+
+			const statsRes = await fetch(`${endpoint!.httpUrl}/stats`);
+			expect(statsRes.status).toBe(200);
+			expect(await statsRes.json()).toEqual({ running: true, width: 1280, height: 800 });
+			expect(lastAuthHeader).toBe("Bearer cloud-bearer-secret");
+			expect(lastPath).toBe("/api/cloud/v1/orgs/org-1/sessions/ses-1/desktop/stats");
+
+			// Disallowed path returns 404.
+			const badRes = await fetch(`${endpoint!.httpUrl}/agent`, { method: "POST" });
+			expect(badRes.status).toBe(404);
+
+			// WebSocket stream proxies state and messages.
+			const ws = new WebSocket(endpoint!.wsUrl);
+			const first = await new Promise<string>((resolve, reject) => {
+				ws.once("message", (data) => resolve(data.toString()));
+				ws.once("error", reject);
+			});
+			expect(JSON.parse(first)).toEqual({ type: "state", owner: "none" });
+			ws.close();
+		} finally {
+			await proxy.close();
+		}
+	});
+
+	it("returns null for unconfigured control plane or missing token", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => "https://other.example");
+		try {
+			expect(await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1")).toBeNull();
+		} finally {
+			await proxy.close();
+		}
+
+		mockToken.mockResolvedValueOnce(null);
+		const proxy2 = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
+		try {
+			expect(await proxy2.desktopEndpoint(cpUrl, "org-1", "ses-1")).toBeNull();
+		} finally {
+			await proxy2.close();
+		}
+	});
+});

@@ -10,10 +10,18 @@ import { sessionUiKey } from "./hosts";
 // forward when something arrives.
 type ReferenceListener = (reference: ChatFileReference) => boolean | void;
 type TextListener = (text: string) => boolean | void;
+export type ChatDesktopAnnotation = {
+	/** Cropped PNG of the selected Cloud Desktop region, attached to the chat draft. */
+	file?: File;
+	/** Structured coordinate reference and user comment appended to the chat draft. */
+	text: string;
+};
+type DesktopAnnotationListener = (annotation: ChatDesktopAnnotation) => boolean | void;
 type RevealListener = () => void;
 
 const composers = new Map<string, Set<ReferenceListener>>();
 const textComposers = new Map<string, Set<TextListener>>();
+const desktopAnnotationComposers = new Map<string, Set<DesktopAnnotationListener>>();
 const revealers = new Map<string, Set<RevealListener>>();
 const availabilityListeners = new Set<() => void>();
 
@@ -64,6 +72,24 @@ export function subscribeChatComposerReferences(sessionId: string, listener: Ref
 /** Registers the session's Chat composer as the destination for quoted text (a PR comment). */
 export function subscribeChatComposerText(sessionId: string, listener: TextListener): () => void {
 	return addComposer(textComposers, sessionId, listener);
+}
+
+/** Registers the session's Chat composer as the destination for Cloud Desktop region annotations. */
+export function subscribeChatComposerDesktopAnnotation(sessionId: string, listener: DesktopAnnotationListener): () => void {
+	return addComposer(desktopAnnotationComposers, sessionId, listener);
+}
+
+/** Delivers a Cloud Desktop region crop and comment to the session's Chat composer. */
+export function sendDesktopAnnotationToChat(sessionId: string, annotation: ChatDesktopAnnotation): boolean {
+	return deliver(desktopAnnotationComposers, sessionId, annotation);
+}
+
+/** Adds a Cloud Desktop region selection + comment to the session's Chat composer draft. */
+export function useAddDesktopAnnotationToChat(sessionId: string, hostId?: string): ((annotation: ChatDesktopAnnotation) => boolean) | undefined {
+	const key = sessionUiKey(sessionId, hostId);
+	const getSnapshot = useCallback(() => (desktopAnnotationComposers.get(key)?.size ?? 0) > 0, [key]);
+	const available = useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);
+	return useMemo(() => (available ? (annotation: ChatDesktopAnnotation) => sendDesktopAnnotationToChat(key, annotation) : undefined), [available, key]);
 }
 
 /** Text is accepted only when a listening composer adds it to its draft. */

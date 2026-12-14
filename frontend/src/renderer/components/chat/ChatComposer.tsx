@@ -167,7 +167,7 @@ import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerD
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { subscribeChatComposerDesktopAnnotation, subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
@@ -2050,6 +2050,32 @@ export const ChatComposer = memo(function ChatComposer({
 			textRef.current = next;
 			editor.current?.setText(next, "end");
 			persistComposerText(next);
+			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+			return true;
+		});
+	}, [draftSessionId, draftScope, persistComposerText]);
+
+	// Cloud Desktop region selections attach the cropped screenshot file and
+	// append the region coordinates + user comment so both reach the agent on send.
+	const desktopAttachRef = useRef<{ attach: (files: File[]) => Promise<unknown>; accepts: () => boolean }>({
+		attach: async () => [],
+		accepts: () => false,
+	});
+	desktopAttachRef.current = { attach: attachFiles, accepts: acceptsFiles };
+	useEffect(() => {
+		if (!draftSessionId || !draftScope) return;
+		return subscribeChatComposerDesktopAnnotation(draftSessionId, (annotation) => {
+			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
+			const current = textRef.current.replace(/\s+$/, "");
+			const next = current ? `${current}\n\n${annotation.text}\n\n` : `${annotation.text}\n\n`;
+			textRef.current = next;
+			editor.current?.setText(next, "end");
+			hasTextRef.current = next.trim().length > 0;
+			setHasText(hasTextRef.current);
+			persistComposerText(next);
+			if (annotation.file && desktopAttachRef.current.accepts()) {
+				void desktopAttachRef.current.attach([annotation.file]);
+			}
 			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
 			return true;
 		});
