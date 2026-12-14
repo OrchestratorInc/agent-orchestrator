@@ -259,7 +259,8 @@ func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
 }
 
 type signInProberFake struct {
-	state domain.AgentAuthenticationState
+	state   domain.AgentAuthenticationState
+	account *domain.AgentAccountIdentity
 }
 
 func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
@@ -267,7 +268,7 @@ func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 }
 func (f *signInProberFake) InvalidateAgentAuthentication(string) {}
 func (f *signInProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
+	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh, Account: f.account}}, nil
 }
 
 // The hidden PTY reports no exit status: Esc, Ctrl+C or a CLI error also end
@@ -712,15 +713,36 @@ func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {
 
 func TestKiroBrowserLoginTreatsAlreadyLoggedInAsSuccess(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		mode string
-		want string
+		name    string
+		mode    string
+		state   domain.AgentAuthenticationState
+		account *domain.AgentAccountIdentity
+		want    string
 	}{
-		{name: "already logged in", mode: "kiro_already_logged_in", want: "succeeded"},
-		{name: "other failure", mode: "fail", want: "failed"},
+		{
+			name:    "already logged in with native account",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Email: "user@example.com", Method: domain.AgentAccountMethodAccount},
+			want:    "succeeded",
+		},
+		{
+			name:    "already logged in with api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "KIRO_API_KEY"},
+			want:    "failed",
+		},
+		{
+			name:    "other failure",
+			mode:    "fail",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAccount},
+			want:    "failed",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := New(foundExecutable("kiro-cli"), nil)
+			svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &signInProberFake{state: tc.state, account: tc.account}, nil, t.TempDir())
 			svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 				return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
 			}
