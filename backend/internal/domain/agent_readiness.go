@@ -94,6 +94,7 @@ const (
 	AgentReadinessReasonAuthNotApplicable       = "auth_not_applicable"
 	AgentReadinessReasonAuthCheckUnsupported    = "auth_check_unsupported"
 	AgentReadinessReasonAuthCheckInconclusive   = "auth_check_inconclusive"
+	AgentReadinessReasonAuthNoConnections       = "auth_no_connections"
 	AgentReadinessReasonAuthCheckTimeout        = "auth_check_timeout"
 	AgentReadinessReasonAuthCheckFailed         = "auth_check_failed"
 	AgentReadinessReasonAuthSkippedNotInstalled = "auth_skipped_not_installed"

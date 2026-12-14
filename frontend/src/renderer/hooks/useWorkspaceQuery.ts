@@ -8,11 +8,12 @@ import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
-import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
+import { startsInPlace } from "../lib/cloud-offering";
 import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { rememberSharedSessions } from "../lib/shared-session-memory";
+import { cloudSessionWebLink } from "../lib/session-links";
 import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
@@ -109,10 +110,13 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
  * Sessions without a bot get none of these keys.
  */
 export function botSessionFields(
-	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId">,
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId" | "ownerName">,
 	botHomeIds?: ReadonlySet<string>,
-): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId"> {
-	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
+): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId" | "ownerName"> {
+	const parent = {
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+	};
 	if (session.kind === "bot") return { ...parent, botHome: true };
 	return {
 		...parent,
@@ -142,6 +146,7 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,
@@ -186,7 +191,7 @@ export function toWorkspaceSession(
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
 		chatProviderPreserved: session.chatProviderPreserved,
 		needsResume: session.needsResume,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -195,6 +200,7 @@ export function toWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -256,6 +262,7 @@ function toLocalWorkspaceSession(
 	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId,
@@ -300,7 +307,7 @@ function toLocalWorkspaceSession(
 		workspaceCleanup: session.workspaceCleanup,
 		needsResume: session.needsResume,
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -309,6 +316,7 @@ function toLocalWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -370,6 +378,9 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			name: project.name,
 			kind,
 			path: project.path,
+			repoKey: project.repoKey || undefined,
+			intakeMovePending: project.intakeMovePending,
+			repo: project.repo || undefined,
 			folderMissing: project.folderMissing,
 			autoSpawnPauses: project.autoSpawnPauses,
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
@@ -417,16 +428,22 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	const sessions = await Promise.all((data?.sessions ?? []).map(async (session) => ({
+	const listed = data?.sessions ?? [];
+	const raw = listed.flatMap((session) =>
+		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
+	);
+	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	let next = 0;
+	const sessions = listed.map((session) => ({
 		...session,
-		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
+		artifactFiles: (session.artifactFiles ?? []).map((artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			rawUrl: artifact.rawUrl ? proxied[next++] : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
-		}))),
-	})));
+		})),
+	}));
 	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
 }
 
@@ -442,6 +459,9 @@ function toRemoteWorkspaces(
 		name: project.name,
 		kind: toProjectKind(project.kind),
 		path: project.path,
+		repoKey: project.repoKey || undefined,
+		intakeMovePending: project.intakeMovePending,
+		repo: project.repo || undefined,
 		folderMissing: project.folderMissing,
 		autoSpawnPauses: project.autoSpawnPauses,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
@@ -643,7 +663,7 @@ export function refreshCloudSessionLifecycle(queryClient: QueryClient): Promise<
 
 /**
  * Adds a session the desktop just created to the sessions list, when it runs
- * on Freestyle, so its view opens on the in-place start instead of the
+ * on Freestyle or boat, so its view opens on the in-place start instead of the
  * startup screen shown while a session it does not know yet resolves. Other
  * providers (Coder) are left to the next list refresh, so their start is
  * unchanged.
@@ -659,9 +679,11 @@ export function seedCreatedStandaloneAgent(queryClient: QueryClient, baseUrl: st
 }
 
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
-	if (session.sandboxProvider !== FREESTYLE_PROVIDER) return;
+	if (!startsInPlace(session.sandboxProvider)) return;
 	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
 		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
+	// An unloaded list stays unloaded; the view's own lookup of this session starts in place.
+	queryClient.setQueryData<CloudCpSession | undefined>(["cloud-session", baseUrl, orgId, session.id], (current) => current ?? session);
 }
 
 // Maps one control-plane session onto the board's session shape. Cloud sessions
@@ -674,6 +696,7 @@ export function toCloudWorkspaceSession(
 ): WorkspaceSession {
 	return {
 		id: session.id,
+		url: cloudSessionWebLink(session.projectId, session.id, orgId),
 		// The terminal pane only mounts for a session that has a terminal handle.
 		// A cloud session's PTY is addressed by the session id over its ticketed
 		// CP WebSocket, so the session id is its handle.
@@ -703,6 +726,7 @@ export function toCloudWorkspaceSession(
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -737,6 +761,7 @@ export function toCloudWorkspaceSession(
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),
 			...(session.createdByUserId ? { createdByUserId: session.createdByUserId } : {}),
 			...(session.automationRunId ? { automationRunId: session.automationRunId } : {}),
+			...(session.sideChats ? { sideChats: session.sideChats } : {}),
 		},
 		outputType: session.outputType,
 		requestedOutput: session.requestedOutput,
@@ -932,12 +957,13 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
-			subscribed: options.subscribed,
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(orgId ?? "", session.id, { signal })).artifacts),
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 		combine: queryResultsData,
 	});
 	// A session keeps its last good list while a new version loads or after a
@@ -1111,21 +1137,25 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteProjectsQueryKey(hostId),
 			queryFn: () => fetchRemoteProjects(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	const sessions = useQueries({
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteSessionsQueryKey(hostId),
 			queryFn: () => fetchRemoteSessions(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	// Pins removed here that the host has not confirmed yet (it may be offline).
 	const unpins = useRemoteUnpinStore((state) => state.unpins);
@@ -1162,11 +1192,14 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	const loadedProjectHostIds = useStableArray(live((index) => projects[index]?.data !== undefined));
 	const loadedSessionHostIds = useStableArray(live((index) => sessions[index]?.data !== undefined));
 	const failedHostIds = useStableArray(live((index) => Boolean(projects[index]?.isError || sessions[index]?.isError)));
+	// Connected hosts whose first read is still on its way.
+	const pendingHostIds = useStableArray(live((index) => Boolean(projects[index]?.isLoading || sessions[index]?.isLoading)));
 	return {
 		data,
 		loadedProjectHostIds,
 		loadedSessionHostIds,
 		failedHostIds,
+		pendingHostIds,
 		refetch: () => Promise.all([...projects, ...sessions].map((query) => query.refetch())),
 	};
 }
@@ -1354,6 +1387,35 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 }
 
 /**
+ * One local session read by its id, for a session the workspace list does not
+ * hold (yet). Its project's name comes from the list when that is read.
+ */
+export function directSessionQueryOptions(queryClient: QueryClient, sessionId: string) {
+	return {
+		queryKey: ["session", sessionId] as const,
+		retry: (attempt: number, error: Error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
+		retryDelay: 250,
+		queryFn: async () => {
+			const readStartedAt = renameReadStarted();
+			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
+				params: { path: { sessionId } },
+			});
+			if (error) throw error;
+			const session = data?.session;
+			if (!session) return undefined;
+			const project = session.projectId
+				? (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === session.projectId) ??
+					({ id: session.projectId, name: "" } satisfies Pick<WorkspaceSummary, "id" | "name">))
+				: ({
+						id: STANDALONE_WORKSPACE_ID,
+						name: standaloneWorkspaceName(),
+					} satisfies Pick<WorkspaceSummary, "id" | "name">);
+			return withOptimisticSessionTitle(toWorkspaceSession(session, project), readStartedAt);
+		},
+	};
+}
+
+/**
  * Subscribe a detail surface to one session instead of the complete workspace
  * tree. TanStack Query applies structural sharing to the selected value, so an
  * activity update elsewhere no longer redraws the open session workspace.
@@ -1386,27 +1448,8 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalSession, enabled: localLookupEnabled && !hostId });
 	const localWorkspaces = useQuery({ ...workspaceQueryOptions, subscribed: false, enabled: localLookupEnabled && Boolean(sessionId) && !hostId });
 	const direct = useQuery({
-		queryKey: ["session", sessionId],
+		...directSessionQueryOptions(queryClient, sessionId),
 		enabled: localLookupEnabled && Boolean(sessionId) && !hostId && local.data === undefined,
-		retry: (attempt, error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
-		retryDelay: 250,
-		queryFn: async () => {
-			const readStartedAt = renameReadStarted();
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
-				params: { path: { sessionId } },
-			});
-			if (error) throw error;
-			const session = data?.session;
-			if (!session) return undefined;
-			const project = session.projectId
-				? (localWorkspaces.data?.find((workspace) => workspace.id === session.projectId) ??
-					({ id: session.projectId, name: "" } satisfies Pick<WorkspaceSummary, "id" | "name">))
-				: ({
-						id: STANDALONE_WORKSPACE_ID,
-						name: standaloneWorkspaceName(),
-					} satisfies Pick<WorkspaceSummary, "id" | "name">);
-			return withOptimisticSessionTitle(toWorkspaceSession(session, project), readStartedAt);
-		},
 	});
 	// Only subscribe to cloud queries when this session is not already resolved locally,
 	// so 5s cloud session polls never re-render an open local SessionView.

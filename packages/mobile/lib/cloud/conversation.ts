@@ -16,6 +16,8 @@ import type {
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readCloudRenderRef } from "../chat/renderFrameModel";
+import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -211,6 +213,8 @@ export type CloudSnapshotOptions = {
 	partial?: boolean;
 	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
 	viewerUserId?: string;
+	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
+	now?: number;
 };
 
 function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
@@ -271,6 +275,8 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
+	const steerRequests = new Map<string, string>();
+	const withdrawn = new Set<string>();
 	const runs = new Map<string, { run: ScriptRun; activity: ConversationActivity }>();
 	const items: ConversationItem[] = [];
 	let usage: ConversationUsage | undefined;
@@ -298,6 +304,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 		}
 		const turn = turnId ? turns.get(turnId) : undefined;
+		const queuedTurnId = str(payload.queuedTurnId);
+		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
+		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
@@ -309,6 +318,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		}
 		if (turn && event.type === "chat.turn_capabilities") {
 			if (payload.steering === true) steerable.add(turn.id);
+			continue;
+		}
+		if (turn && event.type === "chat.turn_interrupted" && (payload.reason === "deleted" || payload.reason === "steered")) {
+			turn.state = "cancelled";
+			turn.completedAt = event.createdAt;
+			withdrawn.add(turn.id);
 			continue;
 		}
 		if (turn && ENDED.has(event.type)) {
@@ -389,8 +404,21 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			}
 			const key = `${turn.id}:${id}`;
 			if (kind === "system") {
+				if (activities.has(key)) continue;
+				// A page the agent rendered (ao render, html_render), which the control
+				// plane records: loaded only when it names a render of this session.
+				const render = readCloudRenderRef(rawDetail as ActivityDetail, session.orgId, session.id);
+				if (render) {
+					const page: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title, detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, page);
+					items.push(page);
+					continue;
+				}
 				// The worker's turn notice (an approval mode it substituted). Only its words are kept.
-				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const notice: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary, detail: { event: "approval_mode.substituted" }, createdAt: event.createdAt,
@@ -554,7 +582,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	}
 	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
 	// stays queued until a worker takes it, however the session looks.
-	const ordered = [...turns.values()];
+	const ordered = [...turns.values()].filter((turn) => !withdrawn.has(turn.id));
+	const now = options.now ?? Date.now();
+	for (const [queuedTurnId, requestedAt] of steerRequests) {
+		const queued = turns.get(queuedTurnId);
+		if (queued?.state === "queued" && Date.parse(requestedAt) + QUEUED_STEER_STALE_MS > now) queued.steering = true;
+	}
 	const delivery = cloudDelivery(session);
 	const running = new Set(ordered.filter((turn) => turn.state === "running").map((turn) => turn.id));
 	for (const activity of activities.values()) {
@@ -589,7 +622,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 							: "connecting",
 		},
 		turns: ordered,
-		items: items.filter((item) => !echoesLimit(item)),
+		items: items.filter((item) => !echoesLimit(item) && !(item.turnId && withdrawn.has(item.turnId))),
 		latestSequence: events.at(-1)?.sequence ?? 0,
 		oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial,

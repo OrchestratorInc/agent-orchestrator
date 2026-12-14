@@ -4,10 +4,17 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { switchOffersFast } from "../agentSwitch";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { KeyboardController, useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useComposerDockRise } from "./composerDock";
+import { rememberChatSettings } from "./chatSettingsTemplate";
+import { useHeldSettings } from "./useHeldSettings";
+import { useKeysWithPickers } from "../useKeysWithPickers";
+import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast";
+import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -15,14 +22,12 @@ import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { textSelectionColors } from "../textSelection";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
-import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { DictationField } from "../voice/DictationField";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { activeTurn, sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
+import { activeTurn, sendWaitsInQueue, type ApprovalMode, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
 import {
 	findComposerSuggestion,
 	rankComposerCatalog,
@@ -35,18 +40,22 @@ import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
-import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FIELD_PADDING, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
-import { composerDraftIsLong } from "./composerLayout";
-import { ComposerEditorHost, type ComposerEditorOpening, type ComposerFrame } from "./ComposerEditor";
-import { WindowOverlay } from "../WindowOverlay";
+import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./useComposerEditor";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
+import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
+import { useExperiment } from "../experiments/store";
+import { effortGaugeToggles } from "../effort-gauge";
+import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
 import { usePullRequestPickerOpen } from "../usePullRequestPicker";
 import { useChatEffort } from "./useChatEffort";
+import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./ultracode";
+import { useChatModelWheel } from "./useChatModelWheel";
 import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
@@ -60,11 +69,12 @@ import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
-import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, excerptDraftText, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
+import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
+import { isAbortError } from "../request";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
@@ -103,8 +113,6 @@ const approvalGlyph = { ios: "shield", android: "shield" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
-/** Whether the field's vertical padding sits on a frame around it (iOS: see the field). */
-const FIELD_FRAMED = Platform.OS === "ios";
 // The waveform's inset from the pill's leading edge while the mic is open.
 const DICTATION_INSET = space.md;
 
@@ -164,6 +172,7 @@ function Composer({
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
+	resumedSwitch,
 	discardedSend,
 	heldSendId,
 	heldSendError,
@@ -196,6 +205,7 @@ function Composer({
 	queuePlaceholder,
 	fileUploads,
 	attachmentsUnavailable,
+	cloud = false,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
@@ -247,9 +257,12 @@ function Composer({
 	presence?: { accessibilityLabel: string; onPress(): void; content: ReactNode };
 	/** The draft and caret as they change, for a shared session's composer lease. */
 	onDraftChange?(text: string, caret: number | undefined): void;
-	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
+	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
+	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	/** A Resume on the picked agent, sent from the transcript: Ultracode stays as picked for it. */
+	resumedSwitch?: { id: string; ultracode: boolean };
 	/**
 	 * A send whose delivery was uncertain, discarded from its banner: its text
 	 * comes back to the field (see `deliveryUncertain`).
@@ -269,8 +282,8 @@ function Composer({
 	 * timeline lays the message out for the keyboard's resting state.
 	 */
 	onSendStart?(closesKeyboard: boolean): void;
-	onSteer(text: string): Promise<string>;
-	/** Steers with a queued message. Left out where the host can't, which hides the action. */
+	onSteer(text: string, typed?: string): Promise<string>;
+	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
 	onCancelQueuedTurn?(turnId: string): Promise<void>;
@@ -335,53 +348,31 @@ function Composer({
 	fileUploads?: { maxBytes: number };
 	/** Nothing can be attached here (an organization whose plan takes no files): attach stays in place, dimmed. */
 	attachmentsUnavailable?: boolean;
+	/** An Orchestrator Cloud chat, which has no Ultracode, as on desktop. */
+	cloud?: boolean;
 }) {
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const fieldSize = useComposerFieldSize({ followWindow: true });
-	const fieldStyle = useMemo(() => FIELD_FRAMED
-		? { minHeight: fieldSize.field.minHeight - COMPOSER_FIELD_PADDING, maxHeight: fieldSize.field.maxHeight - COMPOSER_FIELD_PADDING }
-		: fieldSize.field, [fieldSize.field]);
 	const iconFeedback = usePressFeedback("icon");
 	const buttonFeedback = usePressFeedback("button");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
 	// The keyboard's own progress, 0 closed to 1 open. This is the same value the
 	// keyboard is animating with, so the dock moves in lockstep with it.
 	const keyboard = useReanimatedKeyboardAnimation();
-	// The dock gives back its resting inset as the keyboard goes. Android's
-	// keyboard height spans the navigation bar, so there it gives the inset back
-	// over that hidden last stretch alone and rests as soon as the keys are gone.
-	const dockRise = useAnimatedStyle(() => {
-		const inset = restingInset - KEYBOARD_DOCK_GAP;
-		if (dockRiseOverride !== undefined) return { transform: [{ translateY: inset * dockRiseOverride }] };
-		if (Platform.OS === "android") return { transform: [{ translateY: Math.min(-keyboard.height.value, inset) }] };
-		return { transform: [{ translateY: inset * keyboard.progress.value }] };
-	});
+	// Every docked composer rides the keyboard the same way (see composerDock).
+	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
 	const inputRef = useRef<TextInput>(null);
 	const pillRef = useRef<View>(null);
-	// The draft open full screen, drawn over the whole window rather than on a
-	// page of its own (see WindowOverlay), so a page opened over the chat (a
-	// notification's session, say) must not open under it.
-	const [editor, setEditor] = useState<ComposerEditorOpening | null>(null);
-	// While the editor is open its caret is the draft's: the composer's own field,
-	// hidden under it, still reports a caret as the editor's typing updates its text.
-	const editorOpen = useRef(false);
-	editorOpen.current = editor != null;
 	const chatFocused = useIsFocused();
 	// A blocking request takes the pill's place (requestCard), and the editor
-	// would sit over it: it closes, its edits already the composer's.
+	// would sit over it: it closes, its edits already the composer's. So does a
+	// page opened over the chat (a notification's session, say).
 	const requestShown = Boolean(request && !requestDismissed);
-	const editorAllowed = chatFocused && !requestShown;
-	// Read after the pill is measured: the chat may have lost focus meanwhile.
-	const editorAllowedNow = useRef(editorAllowed);
-	editorAllowedNow.current = editorAllowed;
-	useEffect(() => {
-		if (!editorAllowed) setEditor(null);
-	}, [editorAllowed]);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
@@ -403,8 +394,9 @@ function Composer({
 	const [localError, setLocalError] = useState<string>();
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
-	// Three lines or more: the controls row offers the full-screen editor.
-	const [draftLong, setDraftLong] = useState(false);
+	// Three lines or more: the pill offers the full-screen editor.
+	const [draftLong, onFieldLayout] = useComposerDraftLong(fieldSize.field.minHeight);
+	const editor = useComposerEditor({ inputRef, pillRef, allowed: chatFocused && !requestShown, onCursor: setCursor });
 	// Return on a hardware keyboard: typing carries on in the field after the send.
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const [promotingQueuedTurnId, setPromotingQueuedTurnId] = useState<string>();
@@ -479,7 +471,7 @@ function Composer({
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0, idlePlaceholder });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder });
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -560,11 +552,16 @@ function Composer({
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
 	}, [draftKey, draftLoaded, text, quotes]);
 	useEffect(() => {
+		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
+	}, [resumedSwitch]);
+	useEffect(() => {
 		if (!completedRetry) return;
+		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
+		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;
-		const matches = currentQuotes.length <= 8 && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && excerptDraftText(responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes)) === completedRetry.draftText;
+		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
 			latestText.current = "";
 			setText("");
@@ -594,6 +591,14 @@ function Composer({
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
 	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
+	// Claude Code's Ultracode, switched on over the effort slider: each message asks for it.
+	const ultracodeOn = useRef<() => boolean>(() => false);
+	// Sets the conversation's Ultracode once a switch lands.
+	const keepUltracode = useRef<(on: boolean) => void>(() => {});
+	// The agent a message goes to: the one running, or a switch picked to run
+	// with it, and whether that switch asks for Ultracode.
+	const receiving = useRef({ harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) });
+	receiving.current = { harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) };
 	const submit = useCallback(async (intent: ComposerDeliveryIntent = "send", from: "button" | "keyboard" = "button") => {
 		if (!canSubmit) return;
 		const trimmed = responseReplyText(text, quotes);
@@ -635,9 +640,26 @@ function Composer({
 			const excerpts = responseExcerpts(quotes);
 			const images = attachments.filter((item): item is Extract<Attachment, { kind: "image" }> => item.kind === "image").map((item) => item.image);
 			const resources = attachments.filter((item): item is Extract<Attachment, { kind: "resource" }> => item.kind === "resource").map((item) => item.resource);
+			// With Ultracode's prefix added, the draft as typed goes too: a retry's
+			// completion matches the composer against it, exactly.
+			// Ultracode is Claude Code's. A send that switches the chat goes to the
+			// agent picked, and asks for Ultracode as picked for that switch
+			// (desktop's pendingSwitch.ultracode): a switch to another agent never
+			// gets a prefix nobody typed. A steer stays with the agent running now.
+			const { harness: running, switchTo, switchUltracode } = receiving.current;
+			const switching = route === "steer" ? undefined : switchTo;
+			const asksUltracode = switching
+				? switching === ULTRACODE_HARNESS && switchUltracode && !cloud
+				: running === ULTRACODE_HARNESS && ultracodeOn.current();
+			const sentText = asksUltracode ? withUltracode(trimmed) : trimmed;
+			const typed: [] | [string] = sentText === trimmed ? [] : [trimmed];
 			const id = route === "steer"
-				? await onSteer(trimmed)
-				: await onSend(trimmed, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined);
+				? await onSteer(sentText, ...typed)
+				: await onSend(sentText, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined, ...typed);
+			// The switch landed: Ultracode stays as picked for it for the messages
+			// after it, off for any agent but Claude Code, as desktop's switched()
+			// leaves it.
+			if (switching) keepUltracode.current(asksUltracode);
 			if (draftKey) {
 				const current = latestText.current;
 				const currentQuotes = latestQuotes.current;
@@ -689,7 +711,7 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
+	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
 	// The full-screen editor sends long after it opened: it calls the send that
 	// matches the draft as it is then, not as it was when the editor opened.
 	const latestSubmit = useRef(submit);
@@ -826,18 +848,91 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
-	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings, onOption: onConfigOption };
-	const effort = useChatEffort(settingsProps);
-	const permissions = useChatPermissions(settingsProps);
-	// The PR list floats where the effort slider and the permission picker do;
-	// each closes the others.
+	// A setting picked here shows at once and rides along with later saves (useHeldSettings).
+	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
+	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
+	// Ultracode has no field on the daemon: it is kept per conversation here.
+	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
+	// Claude's Fast, learned for New task: the model this chat runs offers it,
+	// so New task offers the bolt for it; and a task started there with Fast on
+	// has it turned on here, once Claude reports it (see learnedFast).
+	const fastModelLabel = useMemo(() => (effort.fast ? turnSettingsParts(snapshot, models, configOptions ?? NO_OPTIONS).model : ""), [effort.fast, snapshot, models, configOptions]);
+	useEffect(() => {
+		if (machine && !cloud && fastModelLabel) void rememberFastModel(machine, snapshot.harness, fastModelLabel);
+	}, [machine, cloud, fastModelLabel, snapshot.harness]);
+	usePendingFast(machine && !cloud ? fastPendingKey(machine, sessionId) : null, effort.fast, Boolean(configOptions?.length));
+	// The agent's settings as it reports them, kept for New task's pickers (chatSettingsTemplate).
+	useEffect(() => {
+		if (machine && !cloud && configOptions?.length) void rememberChatSettings(machine, snapshot.harness, configOptions);
+	}, [machine, cloud, configOptions, snapshot.harness]);
+	// Read as the message goes.
+	ultracodeOn.current = effort.sendsUltracode;
+	keepUltracode.current = effort.keepUltracode;
+	// With another agent picked for the next message, the picker shows the mode
+	// it will start in, from its own modes, and a pick is the switch's own
+	// (desktop's pending switch).
+	const pendingAgent = otherAgents?.pending;
+	const pendingSwitchPermissions = useMemo(() => {
+		if (!pendingAgent || !otherAgents) return undefined;
+		if (cloud) return null;
+		const pick = otherAgents.onPick;
+		return {
+			harness: pendingAgent.harness,
+			label: otherAgents.agents.find((agent) => agent.id === pendingAgent.harness)?.label ?? pendingAgent.harness,
+			approvalMode: pendingAgent.approvalMode,
+			modes: otherAgents.pendingPermissionModes,
+			onPick: (mode: ApprovalMode) => pick({ ...pendingAgent, approvalMode: mode }),
+		};
+	}, [pendingAgent, otherAgents, cloud]);
+	const permissions = useChatPermissions({ ...settingsProps, pendingSwitch: pendingSwitchPermissions });
+	// Busy keeps an open picker up through a save; a lock is no save, and puts them away.
+	const effortSlider = effort.slider;
+	const permissionSlider = permissions.slider;
+	useEffect(() => {
+		if (!settingsLocked && chatFocused) return;
+		effortSlider.setOpen(false);
+		permissionSlider.setOpen(false);
+	}, [settingsLocked, chatFocused, effortSlider, permissionSlider]);
+	// Fast mode and Ultracode over the slider are the running agent's. With a
+	// switch to another agent picked, the next message goes to that one, so
+	// they are the switch's own, sent with it as desktop's pending switch has
+	// them, and never the running agent's: its Fast mode where its model has
+	// one, its Ultracode where it goes to Claude Code on a machine of the
+	// user's own.
+	const pendingPick = otherAgents?.pending;
+	const switchFast = useMemo(() => {
+		if (!pendingPick || !otherAgents || !switchOffersFast(pendingPick, otherAgents.fast)) return undefined;
+		const pick = otherAgents.onPick;
+		return { on: Boolean(pendingPick.fastMode), toggle: () => pick({ ...pendingPick, fastMode: !pendingPick.fastMode || undefined }) };
+	}, [pendingPick, otherAgents]);
+	const switchUltracode = useMemo(() => {
+		if (!pendingPick || !otherAgents || pendingPick.harness !== ULTRACODE_HARNESS || cloud) return undefined;
+		const pick = otherAgents.onPick;
+		return { on: Boolean(pendingPick.ultracode), toggle: () => pick({ ...pendingPick, ultracode: !pendingPick.ultracode || undefined }) };
+	}, [pendingPick, otherAgents, cloud]);
+	const effortFast = pendingPick ? switchFast : effort.fast;
+	const effortUltracode = pendingPick ? switchUltracode : effort.ultracode;
+	// The gauge shows the switches that are on, and opens the slider for them
+	// even on a model with no levels.
+	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
+	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
+	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
+	const modelSlider = modelWheel.slider;
+	useEffect(() => {
+		if (!chatFocused) modelSlider.setOpen(false);
+	}, [chatFocused, modelSlider]);
+	const modelPickerOn = useExperiment("model-picker");
+	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
+	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
+	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
+	// The PR list floats over the composer as the pickers do; each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
 	// The pill's height for the PR list, read when it opens and as the pill
-	// changes while it is up (the slider and the picker read it from their switches).
+	// changes while it is up.
 	const latestPillHeight = useRef(0);
 	const [pillHeight, setPillHeight] = useState<number>();
 	useEffect(() => { if (prList.open) setPillHeight(latestPillHeight.current); }, [prList.open]);
-	// Typing is a tap outside the slider, the picker and the list that the
+	// Typing is a tap outside the slider, the pickers and the list that the
 	// keyboard, not the app, hears.
 	const closeEffort = effort.close;
 	const closePermissions = permissions.close;
@@ -848,6 +943,7 @@ function Composer({
 	// The slider and the picker open through their switches: the PR list goes as either does.
 	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
 	useEffect(() => permissions.slider.subscribe(() => { if (permissions.slider.isOpen()) closePRList(); }), [permissions.slider, closePRList]);
+	useEffect(() => modelWheel.slider.subscribe(() => { if (modelWheel.slider.isOpen()) closePRList(); }), [modelWheel.slider, closePRList]);
 	const openPullRequests = () => {
 		if (!pullRequests || !onOpenPullRequest) return;
 		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
@@ -855,6 +951,7 @@ function Composer({
 		Keyboard.dismiss();
 		closeEffort();
 		closePermissions();
+		modelWheel.slider.setOpen(false);
 		showPRList();
 	};
 	// The screen's ⋯ menu asks for the list by bumping the request; the value it
@@ -866,8 +963,9 @@ function Composer({
 		handledListRequest.current = pullRequestListRequest;
 		closeEffort();
 		closePermissions();
+		modelWheel.slider.setOpen(false);
 		showPRList();
-	}, [pullRequestListRequest, closeEffort, closePermissions, showPRList]);
+	}, [pullRequestListRequest, closeEffort, closePermissions, modelWheel.slider, showPRList]);
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
@@ -885,50 +983,24 @@ function Composer({
 	>
 		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
 	</Pressable> : null;
-	// The pill's frame on screen, for the editor to grow out of and collapse into.
-	const measurePill = () => new Promise<ComposerFrame | null>((resolve) => {
-		const pill = pillRef.current;
-		if (!pill) { resolve(null); return; }
-		pill.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
-	});
-	const openEditor = async () => {
-		haptics.tap();
-		// Android's back key hides the keyboard but leaves the field focused:
-		// the editor only takes the keyboard when it is up.
-		const typing = (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
-		const origin = await measurePill();
-		if (!editorAllowedNow.current) return;
-		setEditor({
-			origin,
-			typing,
-			measureOrigin: measurePill,
-			focusComposer: (at) => {
-				inputRef.current?.focus();
-				inputRef.current?.setSelection(at, at);
-				setCursor(at);
-			},
-			initialText: latestText.current,
-			placeholder,
-			sendLabel: active || starting ? "Queue message" : "Send message",
-			onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
-			onCursor: setCursor,
-			onSend: () => { void latestSubmit.current("send"); },
-			onClosed: (closedAt) => setCursor(closedAt),
-		});
-	};
 	// A long draft opens full screen from the pill's top corner, over the field's
 	// first line, where the eye already is; the field keeps that column clear.
-	const showExpand = draftLong && Boolean(text.trim()) && !dictating;
-	const expandAction = showExpand ? <Pressable
-		accessibilityRole="button"
-		accessibilityLabel="Expand editor"
+	// The expand column is cleared from the first word, so the button showing rewraps nothing.
+	const expandColumn = Boolean(text.trim()) && !dictating;
+	const showExpand = draftLong && expandColumn;
+	const expandAction = showExpand ? <ComposerExpandButton
 		disabled={locked || stopped || submitting}
-		android_ripple={iconFeedback.android_ripple}
-		onPress={() => { void openEditor(); }}
-		style={({ pressed }) => [styles.expandAction, pressed && iconFeedback.pressed]}
-	>
-		<AppSymbol name="expandPage" size={iconSize.sm} color={t.textSecondary} />
-	</Pressable> : null;
+		onPress={() => {
+			void editor.openEditor({
+				initialText: latestText.current,
+				placeholder,
+				fieldLabel: "Message the agent",
+				sendLabel: active || starting ? "Queue message" : "Send message",
+				onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
+				onSend: () => { void latestSubmit.current("send"); },
+			});
+		}}
+	/> : null;
 	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
@@ -963,13 +1035,13 @@ function Composer({
 	// The corner controls stay where they are; the pill grows up around them. The
 	// field starts between them and is let out to the pill's full width, and the
 	// controls row opens under it, its settings rising into place.
-	const expandShown = useSharedValue(0);
-	useEffect(() => { expandShown.value = showExpand ? 1 : 0; }, [expandShown, showExpand]);
+	const expandColumnKept = useSharedValue(0);
+	useEffect(() => { expandColumnKept.value = expandColumn ? 1 : 0; }, [expandColumnKept, expandColumn]);
 	const fieldInsets = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
 			paddingLeft: interpolate(micOpen.value, [0, 1], [interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]), DICTATION_INSET]),
-			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandShown.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
+			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandColumnKept.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
 		};
 	});
 	const controlsHeight = (open: number) => {
@@ -1127,13 +1199,13 @@ function Composer({
 								setHiddenQueuedTurnIds((current) => new Set(current).add(entry.turnId));
 								void onPromoteQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => {
+									.catch((error: unknown) => {
 										setHiddenQueuedTurnIds((current) => {
 											const next = new Set(current);
 											next.delete(entry.turnId);
 											return next;
 										});
-										haptics.error();
+										if (!isAbortError(error)) haptics.error();
 									})
 									.finally(() => setPromotingQueuedTurnId(undefined));
 							}}
@@ -1151,7 +1223,7 @@ function Composer({
 								setCancellingQueuedTurnId(entry.turnId);
 								void onCancelQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => haptics.error())
+									.catch((error: unknown) => { if (!isAbortError(error)) haptics.error(); })
 									.finally(() => setCancellingQueuedTurnId(undefined));
 							}}
 							style={({ pressed }) => [styles.queueDelete, pressed && iconFeedback.pressed]}
@@ -1189,18 +1261,11 @@ function Composer({
 			/> : null}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
-			{/* The pill's height goes to the effort slider and the permission picker
-			    floating over it, through their switches, so a change re-renders
-			    them, not the composer. A
-			    percentage `bottom` resolves against the pill's content box, which
-			    leaves out its padding, and sat the slider that far down over the
-			    pill's top edge. The PR list reads it too, while it is up. */}
+			{/* The pill's height, for the PR list floating over it while it is up; the
+			    full-screen editor grows out of the pill itself. */}
 			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} ref={pillRef} onLayout={(event) => {
-				const height = event.nativeEvent.layout.height;
-				effort.slider.setBottom(height);
-				permissions.slider.setBottom(height);
-				latestPillHeight.current = height;
-				if (prList.open) setPillHeight(height);
+				latestPillHeight.current = event.nativeEvent.layout.height;
+				if (prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{starting && !stopped ? <ComposerStartingShimmer /> : null}
@@ -1235,31 +1300,29 @@ function Composer({
 						    cap, scrolls inside its own edges. A tap on the frame still lands
 						    in the field, as a tap on its padding did. */}
 						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
-						<TextInput
+						<ComposerField
 							ref={inputRef}
+							// Its caret and handles step aside for the slider and the picker.
+							overlays={overlays}
 							onLayout={(event) => {
 								pasteLayout(event);
-								// The field's own height, grown by its text: read to offer the
-								// editor, never to size the field.
-								const long = composerDraftIsLong(event.nativeEvent.layout.height, FIELD_FRAMED ? 0 : COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
-								if (long !== draftLong) setDraftLong(long);
+								onFieldLayout(event);
 							}}
 							accessibilityLabel="Message the agent"
 							editable={!stopped && !submitting && !locked}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => { if (!editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => setFocused(false)}
 							placeholder={placeholder}
 							placeholderTextColor={t.textFaint}
 							maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
-							{...textSelectionColors(t)}
 							// No height of its own: a multiline field grows with its text
 							// between the rule's min and max and then scrolls. Setting the
 							// height from the content-size event lagged a line behind, so
 							// each new line first scrolled the field and cut off its top line.
-							style={[styles.input, FIELD_FRAMED && styles.framedInput, fieldStyle, dictating && styles.hiddenField]}
+							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
 							maxLength={40_000}
 						/>
@@ -1271,7 +1334,9 @@ function Composer({
 				    drawn when the row opens rather than appearing partway through. */}
 				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
 					<View style={styles.settingsSlot}>
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
+						{/* With no agent or model to roll, the wheels have nothing to show:
+						    the capsule keeps its menu, so the provider's settings stay reachable. */}
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelPickerOn && modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1282,14 +1347,32 @@ function Composer({
 				<View style={[styles.corner, styles.cornerTrailing]}>
 					{roundButton}
 				</View>
-				{/* The effort slider floats just above the pill, over the conversation. */}
-				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} />
-				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} />
-				{/* The session's PR list floats in the same place, over the chips. */}
+				{/* The session's PR list floats over the pill, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} text={text} canSendEmpty={quotes.length > 0 || attachments.length > 0} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
+			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
+			{/* The effort slider and the permission picker open over the
+			    keyboard, in a window of their own, as ChatGPT's do (see
+			    ComposerOverlay's overKeyboard). */}
+			{requestCard ? null : <>
+				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} fast={effortFast} ultracode={effortUltracode} overKeyboard />
+				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} note={permissions.note} />
+				{modelPickerOn ? <ModelWheelHost
+					slider={modelWheel.slider}
+					busy={modelWheel.busy}
+					settingsLocked={settingsLocked}
+					agents={modelWheel.agents}
+					chosenAgent={modelWheel.chosenAgent}
+					chosenModel={modelWheel.chosenModel}
+					runningAgent={modelWheel.runningAgent}
+					runningModel={modelWheel.runningModel}
+					settings={modelWheel.settings}
+					agentsLocked={modelWheel.agentsLocked}
+					choose={modelWheel.choose}
+					toggleSetting={modelWheel.toggleSetting}
+				/> : null}
+			</>}
 		</Animated.View>
 	);
 }
@@ -1410,14 +1493,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
 	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
-	// The pill's top trailing corner, in the round button's column: centred on
-	// the field's first line.
-	// The field's slot in the row, holding its padding on iOS. A row, as the slot
-	// around it is, so the field's `flex: 1` keeps to the width and the field
-	// still sets its own height.
-	fieldFrame: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", paddingVertical: FIELD_FRAMED ? COMPOSER_FIELD_PADDING / 2 : 0 },
-	framedInput: { paddingTop: 0, paddingBottom: 0 },
-	expandAction: { position: "absolute", top: 0, right: 0, width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" },
 	dictation: { minHeight: COMPOSER_FIELD_HEIGHT },
 	// Out of the layout but still mounted, with its draft and its place.
 	hiddenField: { display: "none" },

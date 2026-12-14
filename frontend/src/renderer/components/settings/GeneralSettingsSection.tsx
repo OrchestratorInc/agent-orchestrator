@@ -7,7 +7,7 @@ import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
 import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
-import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../../stores/ui-store";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
@@ -31,7 +31,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -171,6 +171,32 @@ function SkillSharingRow() {
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
 				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Hidden on a daemon that predates the setting, where the switch would do nothing. */
+function ArchiveOnMergeRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateArchiveOnMerge("settings");
+	if (settings?.archiveOnMerge === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.archiveOnMerge.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.archiveOnMerge.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.archiveOnMerge.label")}
+				checked={settings.archiveOnMerge}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -401,6 +427,12 @@ export function GeneralSettingsSection({
 		{ value: "enter", label: t("settings.chatSendKey.enter") },
 		{ value: "mod-enter", label: t("settings.chatSendKey.modEnter") },
 	] satisfies SettingsOption<ChatSendKeyMode>[];
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
+	const setChatFollowUpMode = useUiStore((state) => state.setChatFollowUpMode);
+	const chatFollowUpOptions = [
+		{ value: "queue", label: t("settings.chatFollowUp.queue") },
+		{ value: "steer", label: t("settings.chatFollowUp.steer") },
+	] satisfies SettingsOption<ChatFollowUpMode>[];
 
 	// Trigger and menu rows share one layout: name, then the palette on the right.
 	const renderColorTheme = (option: SettingsOption<ThemeStyle> | undefined, compact = false) =>
@@ -455,7 +487,7 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
-				<NewDesktopUiRow />
+				<PointerCursorRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -513,8 +545,20 @@ export function GeneralSettingsSection({
 						onChange={setChatSendKeyMode}
 					/>
 				</SettingsRow>
+				<SettingsRow
+					label={t("settings.chatFollowUp.label")}
+					description={t("settings.chatFollowUp.description")}
+				>
+					<SettingsOptionMenu
+						aria-label={t("settings.chatFollowUp.label")}
+						value={chatFollowUpMode}
+						options={chatFollowUpOptions}
+						onChange={setChatFollowUpMode}
+					/>
+				</SettingsRow>
 				<VersionRefreshRow />
 				<SkillSharingRow />
+				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
@@ -698,14 +742,13 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
-function NewDesktopUiRow() {
+function PointerCursorRow() {
 	const { t } = useTranslation();
-	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
-	const setNewDesktopUi = useUiStore((state) => state.setNewDesktopUi);
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
+	const setPointerCursor = useUiStore((state) => state.setPointerCursor);
 	return (
-		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
-			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		<SettingsRow label={t("settings.pointerCursor")} description={t("settings.pointerCursorHint")}>
+			<Switch aria-label={t("settings.pointerCursor")} checked={pointerCursor} onCheckedChange={setPointerCursor} />
 		</SettingsRow>
 	);
 }

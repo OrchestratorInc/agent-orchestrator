@@ -475,6 +475,10 @@ describe("Electron main Sentry configuration", () => {
 		expect(sessions.tags).toMatchObject({ route: "GET /api/v1/sessions/:id", http_status: "500" });
 		expect(send("GET /api/v1/projects").fingerprint).not.toEqual(sessions.fingerprint);
 		// Anything that is not a method plus a template path never becomes a tag.
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "private", level: "error", tags: { category: "http_5xx", request_id: "AbCdEf1234-000042" } });
+		expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags).toMatchObject({ request_id: "AbCdEf1234-000042" });
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "private", level: "error", tags: { category: "http_5xx", request_id: "my-laptop/AbCdEf1234-000042" } });
+		expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags).not.toHaveProperty("request_id");
 		const odd = send("GET /api/v1/sessions/ab cd?token=secret", "5xx");
 		expect(odd.tags).not.toHaveProperty("route");
 		expect(odd.tags).not.toHaveProperty("http_status");
@@ -705,7 +709,7 @@ describe("sanitizeRendererCapture", () => {
 	it("rejects unknown fields, tags, kinds, and levels", () => {
 		const base = { consentGeneration: "generation-1", kind: "message", message: "safe" };
 		expect(sanitizeRendererCapture({ ...base, rawError: "secret" })).toBeNull();
-		expect(sanitizeRendererCapture({ ...base, tags: { request_id: "identifier" } })).toBeNull();
+		expect(sanitizeRendererCapture({ ...base, tags: { session_id: "identifier" } })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, kind: "trace" })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, level: "debug" })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, kind: "exception", exception: { type: "ProjectError", frames: [] } })).toBeNull();

@@ -12,12 +12,13 @@ import (
 // Copilot subagents, filed the way the chat reads Claude's.
 //
 // `copilot --acp` (as of 1.0.117) launches a subagent with its task tool: a
-// tool call with rawInput {description, prompt, agent_type, name, mode,
-// model?}. mode "sync" completes with the child's final message; "background"
-// completes at once with "Agent started in background with agent_id: <id>",
-// and the parent reads the child back with read_agent, whose result says
-// "agent_id: <id>, …, status: idle|completed|failed|cancelled". Copilot holds
-// the prompt until it has.
+// tool call with rawInput {description, prompt, agent_type, name, mode?,
+// model?}. A sync launch completes with the child's final message; a
+// background one completes at once with "Agent started in background with
+// agent_id: <id>", and the parent reads the child back with read_agent, whose
+// result says "agent_id: <id>, …, status: idle|completed|failed|cancelled".
+// Copilot holds the prompt until it has. 1.0.123 can launch in the background
+// with no mode, so that result is what marks a launch background.
 //
 // The child's own tool calls and messages arrive on the parent's session,
 // tagged _meta["github.com/copilot"].agentId but not with their launch. The
@@ -35,7 +36,7 @@ const (
 )
 
 var (
-	startedAgentID = regexp.MustCompile(`agent_id:\s*([A-Za-z0-9_-]+)`)
+	startedAgentID = regexp.MustCompile(`^Agent started in background with agent_id:\s*([A-Za-z0-9_-]+)`)
 	readAgentState = regexp.MustCompile(`status:\s*([a-z]+)`)
 	readAgentTurns = regexp.MustCompile(`total_turns:\s*(\d+)`)
 )
@@ -101,9 +102,13 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 			if call.Status != nil && (*call.Status == acpsdk.ToolCallStatusCompleted || *call.Status == acpsdk.ToolCallStatusFailed) {
 				launch.done = true
 			}
-			if match := startedAgentID.FindStringSubmatch(updateText(call)); match != nil && launch.agent == "" && r.byAgent[match[1]] == nil {
-				launch.agent = match[1]
-				r.byAgent[match[1]] = launch
+			if match := startedAgentID.FindStringSubmatch(updateText(call)); match != nil {
+				launch.background = true
+				call.Meta = withClaude(call.Meta, map[string]any{"background": true})
+				if launch.agent == "" && r.byAgent[match[1]] == nil {
+					launch.agent = match[1]
+					r.byAgent[match[1]] = launch
+				}
 			}
 		}
 		if agent, ok := r.reads[id]; ok && call.Status != nil && *call.Status == acpsdk.ToolCallStatusCompleted {

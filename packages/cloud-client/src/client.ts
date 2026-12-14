@@ -58,6 +58,7 @@ import type {
   RequestOptions,
   Session,
   SessionArtifactAccess,
+  SessionRenderAccess,
   SessionArtifactList,
   SessionInterfaceTransition,
   SessionInterfaceTransitionStatus,
@@ -536,6 +537,25 @@ export class CloudClient {
   ): Promise<SessionArtifactAccess> {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts/access`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
+  /**
+   * Returns a short-lived path that serves one of the session's chat renders
+   * without a bearer header, for a sandboxed frame.
+   */
+  getRenderAccess(
+    orgId: string,
+    sessionId: string,
+    renderId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionRenderAccess> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/renders/${encodeURIComponent(renderId)}/access`,
+      ),
       { method: "POST", signal: options.signal },
     );
   }

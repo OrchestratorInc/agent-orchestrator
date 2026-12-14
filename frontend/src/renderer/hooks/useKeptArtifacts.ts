@@ -36,11 +36,13 @@ async function fetchKeptArtifacts(): Promise<KeptArtifactSet[]> {
  * This computer's kept artifacts. A daemon too old to list them lists none;
  * the list is refreshed with the workspace list.
  */
-export function useKeptArtifacts() {
+export function useKeptArtifacts(enabled = true) {
 	return useQuery({
 		queryKey: keptArtifactsQueryKey,
 		queryFn: fetchKeptArtifacts,
-		enabled: !usesPreviewWorkspaceData && hasTrustedApiBaseUrl(),
+		enabled: enabled && !usesPreviewWorkspaceData && hasTrustedApiBaseUrl(),
+		// Off, the last list stays readable without re-rendering on its updates.
+		subscribed: enabled,
 		retry: false,
 	});
 }
