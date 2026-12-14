@@ -14,6 +14,7 @@ import { useBrowserView, type BrowserNavState } from "../hooks/useBrowserView";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { CloudSigninsDialog } from "./CloudSigninsDialog";
+import { CLOUD_SIGNINS_START_DISMISSED_KEY, resetBrowserImportStartCache } from "./BrowserImportStart";
 import type { WorkspaceSession } from "../types/workspace";
 import { tabFadeClassName, tabWideActionTitleClassName } from "./TerminalTabFrame";
 import { TooltipProvider } from "./ui/tooltip";
@@ -273,6 +274,8 @@ describe("BrowserPanel", () => {
 	}
 
 	beforeEach(() => {
+		resetBrowserImportStartCache();
+		window.localStorage.setItem(CLOUD_SIGNINS_START_DISMISSED_KEY, "1");
 		useUiStore.setState({ globalToast: null, settingsModal: null });
 		hookState.navigate.mockReset();
 		hookState.goBack.mockReset();
