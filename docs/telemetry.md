@@ -977,7 +977,7 @@ AO Cloud and send none of these.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.usage_limited` | A Chat turn fails because the agent's account refused it at its usage limit | `harness`, `model`, `kind`, `mode`, `limit_kind`, `reset_known`, `reset_in_min`, `prompt_origin`, `other_agents_ready`, `other_agents_ready_ids`, `other_login_ready`, `session_telemetry_id`, `project_telemetry_id` |
-| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again (see the note on repeats below) | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.usage_limit_resolved` | After a limit, the prompt is sent again or the session switches to another agent (see the note on repeats below) | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switch_started` | A session starts moving to another agent | `from_harness`, `to_harness`, `trigger`, `initiated_by`, `mode`, `with_message`, `kind`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switched` | The switch finished and the session runs on the new agent | The same, plus `duration_ms` |
 | `ao.sessions.agent_switch_failed` | The switch was refused or failed; the session stays on its agent | The same, plus `duration_ms` and `error_code` |
@@ -996,7 +996,8 @@ AO Cloud and send none of these.
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
 - `model` is the session's chosen model when the refusal arrives, as a
-  family alias or `custom`. A model changed while the refused turn was still
+  family alias or `custom`, and absent when no model was chosen (the
+  provider's default). A model changed while the refused turn was still
   running shows the new choice.
 - `reset_known` is whether the provider gave a reset time AO can use, and
   `reset_in_min` is the minutes from the refusal to that time.
@@ -1011,7 +1012,7 @@ AO Cloud and send none of these.
   room left that AO could move the session to. It is `false` both when there
   is none and when AO could not read the other logins' limits, and absent
   when AO could not read the logins at all.
-- `resolution` is `switched_agent` (moved to another agent, `target_harness`),
+- `resolution` is `switched_agent` (moved to another agent, `target_harness`, with or without sending the prompt again),
   `switched_login` (AO moved the session to another login of the same agent
   and sent the prompt again), `auto_resumed` (AO sent it again when the limit
   reset) or `retried` (the person pressed Retry on the same agent).
