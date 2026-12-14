@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -163,6 +164,86 @@ func TestAttachReportsHostedCommandExit(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("attached stream did not report hosted command exit")
+	}
+}
+
+type replayBoundaryReader interface {
+	ReadReplayBoundary(p []byte) (int, bool, error)
+}
+
+// readToBoundary reads until the stream reports the end of its replay and
+// returns the bytes read before it.
+func readToBoundary(t *testing.T, s ports.Stream) string {
+	t.Helper()
+	rb, ok := s.(replayBoundaryReader)
+	if !ok {
+		t.Fatal("conpty stream does not report its replay boundary")
+	}
+	done := make(chan string, 1)
+	go func() {
+		var out []byte
+		buf := make([]byte, 4096)
+		for {
+			n, end, err := rb.ReadReplayBoundary(buf)
+			out = append(out, buf[:n]...)
+			if end || err != nil {
+				done <- string(out)
+				return
+			}
+		}
+	}()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(2 * time.Second):
+		t.Fatal("no replay boundary")
+		return ""
+	}
+}
+
+// TestAttachReportsTheReplayBoundary: the stream reports where the host's
+// replay ends, exactly after the snapshot, including an empty one.
+func TestAttachReportsTheReplayBoundary(t *testing.T) {
+	for _, seed := range []string{"scrollback-line\n", ""} {
+		f := startServe(t, 304)
+		if seed != "" {
+			f.ring.Append([]byte(seed))
+		}
+		r := runtimeForFixture("sess", f)
+		s, err := r.Attach(context.Background(), nameHandle("sess"), 24, 80)
+		if err != nil {
+			t.Fatalf("Attach: %v", err)
+		}
+		if got := readToBoundary(t, s); got != seed {
+			t.Fatalf("replay before the boundary = %q, want %q", got, seed)
+		}
+		_ = s.Close()
+		f.cancel()
+	}
+}
+
+// TestAttachTreatsTheStatusReplyAsTheBoundaryForOlderHosts: a host from before
+// MsgReplayEnd still answers the status request Attach sends after its
+// snapshot, which then marks the boundary.
+func TestAttachTreatsTheStatusReplyAsTheBoundaryForOlderHosts(t *testing.T) {
+	pipe := newBytePipe()
+	client, host := net.Pipe()
+	defer host.Close()
+	s := &loopbackStream{conn: client, pr: pipe, pw: pipe}
+	go s.pump()
+	defer s.Close()
+
+	go func() {
+		snap, _ := EncodeMessage(MsgTerminalData, []byte("history"))
+		status := statusFrame(true, 1, nil)
+		live, _ := EncodeMessage(MsgTerminalData, []byte("live"))
+		_, _ = host.Write(append(append(snap, status...), live...))
+	}()
+	if got := readToBoundary(t, s); got != "history" {
+		t.Fatalf("replay before the boundary = %q, want %q", got, "history")
+	}
+	if got := readUntil(t, s, "live", 2*time.Second); got != "live" {
+		t.Fatalf("after the boundary = %q, want the live output", got)
 	}
 }
 
