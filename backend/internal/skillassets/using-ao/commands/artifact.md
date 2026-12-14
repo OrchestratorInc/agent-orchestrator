@@ -109,6 +109,8 @@ ao artifact share proof/index.html
   the link's owner and the people it is shared with; `--access anyone` opens it
   again. `--invite` and `--uninvite` take an email, `team:NAME`, or `workspace`
   (everyone in the Orchestrator Cloud organization). Inviting sends no email.
+  On a file that is already published, these flags change only who the link
+  opens for; the file is not published again.
 - `unshare` unpublishes the link: it stops opening at once.
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.

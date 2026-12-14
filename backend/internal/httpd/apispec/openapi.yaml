@@ -37816,6 +37816,8 @@ components:
       type: object
     SetShareLinkRequest:
       properties:
+        from:
+          type: string
         key:
           type: string
         record:

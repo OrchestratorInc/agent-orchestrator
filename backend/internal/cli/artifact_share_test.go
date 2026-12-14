@@ -68,6 +68,9 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 		write(map[string]any{"records": d.records, "generation": 1})
 	case r.Method == http.MethodPut && req.path == "share-links":
 		record, _ := json.Marshal(req.body["record"])
+		if from, _ := req.body["from"].(string); from != req.body["key"] {
+			delete(d.records, from)
+		}
 		d.records[req.body["key"].(string)] = record
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && req.path == "share-links/adopt":
@@ -251,25 +254,24 @@ func TestArtifactShareFromALocalSession(t *testing.T) {
 		t.Fatal("the snapshot was not discarded")
 	}
 
+	if out, err = runShare(t, "artifact", "share", "proof/index.html"); err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "Updated proof/index.html: https://share.example/v/abc")
+	if cloud.start["shareId"] != "00000000-0000-4000-8000-000000000001" {
+		t.Fatalf("republish did not reuse the link: %v", cloud.start)
+	}
+
 	out, err = runShare(t, "artifact", "share", "proof/index.html", "--access", "restricted", "--invite", "dev@acme.co", "--invite", "team:design")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "Updated proof/index.html: https://share.example/v/abc", "It opens for you and dev@acme.co, team:Design.")
-	if cloud.start["shareId"] != "00000000-0000-4000-8000-000000000001" {
-		t.Fatalf("republish did not reuse the link: %v", cloud.start)
+	if finalize := f.find(http.MethodPost, "/me/artifact-shares/finalize"); len(finalize) != 2 || len(daemon.find(http.MethodPost, "sessions/w1/artifact-snapshots")) != 2 {
+		t.Fatalf("changing who a link opens for published the file again: %d finalizes", len(finalize))
 	}
-	if finalize := f.find(http.MethodPost, "/me/artifact-shares/finalize"); finalize[1].body["access"] != nil {
-		t.Fatalf("a republish set access in finalize: %v", finalize[1].body)
-	}
-	var order []string
-	for _, req := range f.requests {
-		if req.method == http.MethodPatch || req.path == "/me/artifact-shares/finalize" {
-			order = append(order, req.method)
-		}
-	}
-	if strings.Join(order, " ") != "POST PATCH POST" {
-		t.Fatalf("the access change must come before the new bytes are published: %v", order)
+	if patch := f.find(http.MethodPatch, "/me/artifact-shares/00000000-0000-4000-8000-000000000001"); len(patch) != 1 || patch[0].body["access"] != "restricted" {
+		t.Fatalf("access change = %v", patch)
 	}
 	grants := f.find(http.MethodPost, "/me/artifact-shares/00000000-0000-4000-8000-000000000001/grants")
 	if len(grants) != 1 || grants[0].body["orgId"] != "org_team" {
@@ -350,6 +352,9 @@ func TestArtifactShareStaysInItsOwnSession(t *testing.T) {
 	if len(f.find(http.MethodDelete, "/me/artifact-shares/someone-elses")) != 0 {
 		t.Fatal("unshare deleted another account's link")
 	}
+	if _, _, err := executeCLI(t, (&fakeClock{}).deps(), "artifact", "unshare", "proof/index.html", "--dry-run"); !errors.As(err, &refused) {
+		t.Fatalf("a dry run allowed unsharing another account's link: %v", err)
+	}
 }
 
 func TestArtifactShareDryRunChangesNothing(t *testing.T) {
@@ -408,7 +413,11 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	}
 	pathKey := sessionartifacts.ShareRecordKey(f.url, "cloud:org_team/s1", "proof/index.html")
 	key := sessionartifacts.ArtifactRecordKey(f.url, "cloud:org_team/s1", "c1")
-	if len(daemon.find(http.MethodPost, "share-links/adopt")) != 1 || daemon.records[pathKey] != nil {
+	daemon.records[pathKey] = json.RawMessage(`{"shareId":"00000000-0000-4000-8000-000000000002"}`)
+	if _, err := f.run(t, "artifact", "share", "s1", "proof/index.html"); err != nil {
+		t.Fatal(err)
+	}
+	if put := daemon.find(http.MethodPut, "share-links"); len(put) != 2 || put[1].body["from"] != pathKey || daemon.records[pathKey] != nil {
 		t.Fatalf("the record was not moved to the artifact's ID: %v", daemon.records)
 	}
 	var record sessionartifacts.ShareRecord

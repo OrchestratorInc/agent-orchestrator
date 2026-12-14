@@ -72,7 +72,7 @@ func (c *SessionsController) setShareLink(w http.ResponseWriter, r *http.Request
 		badShareLinkBody(w, r)
 		return
 	}
-	if err := c.ShareLinks.Set(in.Key, sessionartifacts.ShareRecord(in.Record)); err != nil {
+	if err := c.ShareLinks.Replace(in.Key, in.From, sessionartifacts.ShareRecord(in.Record)); err != nil {
 		writeShareLinkError(w, r, err)
 		return
 	}

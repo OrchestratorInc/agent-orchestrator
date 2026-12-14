@@ -44,7 +44,8 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 		Short: "Publish an artifact as a share link, or change who it opens for",
 		Long: "Publish a file in a session's artifacts as a share link owned by your Orchestrator\n" +
 			"account, and print the link. An HTML page goes with the images and other files it\n" +
-			"uses from its own folder. Sharing a file again updates the same link.\n\n" +
+			"uses from its own folder. Sharing a file again updates the same link; with --access,\n" +
+			"--invite or --uninvite, a published file's link only changes who it opens for.\n\n" +
 			"Inside a session, the session is this one; an agent shares only its own session's\n" +
 			"artifacts. A new link opens for anyone; --access restricted opens it only for you\n" +
 			"and the people, teams or workspace it is shared with. --invite and --uninvite take\n" +
@@ -313,26 +314,22 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	if err != nil {
 		return err
 	}
-	shareID := ""
+	var link cloudShareLink
+	live := false
 	if existing, ok := findShare(shares, file); ok {
-		if link, active := activeShare(list, existing.record.ShareID); active {
-			shareID = link.ID
-			if opts.access != "" && link.access() != opts.access {
-				if err := c.setShareAccess(ctx, scope, shareID, opts.access); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	startAccess := opts.access
-	if shareID != "" {
-		startAccess = ""
+		link, live = activeShare(list, existing.record.ShareID)
 	}
 	var result shareResult
-	if scope.cloud {
-		result, err = c.shareCloudArtifact(ctx, scope, file, shareID, startAccess)
-	} else {
-		result, err = c.shareLocalArtifact(ctx, scope, file, shareID, startAccess)
+	switch {
+	case live && (opts.access != "" || len(opts.invite) > 0 || len(opts.uninvite) > 0):
+		if c.dryRun {
+			return c.checkAccess(ctx, http.MethodPost, "/api/v1/share-links/access", map[string]string{"shareId": link.ID, "access": cmp.Or(opts.access, link.access())}, nil)
+		}
+		result = shareResult{Session: scope.session, Path: file, URL: link.url(), ShareID: link.ID, Access: link.access(), Replaced: true}
+	case scope.cloud:
+		result, err = c.shareCloudArtifact(ctx, scope, file, link.ID, opts.access)
+	default:
+		result, err = c.shareLocalArtifact(ctx, scope, file, link.ID, opts.access)
 	}
 	if err != nil {
 		return err
@@ -701,14 +698,16 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 		for _, skip := range skipped {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
-		for _, used := range found {
+		for index, used := range found {
 			artifact, ok := byPath[used.Relative]
 			switch {
+			case index >= sharepage.MaxLookups || len(files) >= sharepage.MaxFiles:
+				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipLimit+")")
 			case !ok:
 				versions[used.Relative] = ""
-				leftOut = append(leftOut, used.Served+" (missing)")
-			case !sharepage.InFolder(file, used.Relative) || len(files) >= sharepage.MaxFiles:
-				leftOut = append(leftOut, used.Served+" (limit)")
+				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipMissing+")")
+			case !sharepage.InFolder(file, used.Relative):
+				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipOutside+")")
 			default:
 				versions[used.Relative] = artifact.SHA256
 				files = append(files, map[string]string{"path": used.Served, "artifactPath": used.Relative, "sha256": artifact.SHA256})
@@ -742,15 +741,11 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 		result.PageFiles = &sharedPageFiles{Included: published.PageFiles.Included, LeftOut: append([]string{}, leftOut...)}
 	}
 	key := sessionartifacts.ShareRecordKey(scope.baseURL, scope.recordSession, file)
+	pathKey := key
 	if target.ID != "" {
-		pathKey := key
 		key = sessionartifacts.ArtifactRecordKey(scope.baseURL, scope.recordSession, target.ID)
-		err = c.recordsJSON(ctx, scope, http.MethodPost, "share-links/adopt", map[string]string{"from": pathKey, "to": key}, nil)
 	}
-	if err == nil {
-		err = c.recordsJSON(ctx, scope, http.MethodPut, "share-links", map[string]any{"key": key, "record": record}, nil)
-	}
-	if err != nil {
+	if err := c.recordsJSON(ctx, scope, http.MethodPut, "share-links", map[string]any{"key": key, "from": pathKey, "record": record}, nil); err != nil {
 		return shareResult{}, fmt.Errorf("%s is published at %s, but recording it failed: %w", file, share.url(), err)
 	}
 	return result, nil
@@ -894,10 +889,6 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 	if !ok {
 		return fmt.Errorf("%s has no share link; list them with `ao artifact shares`", file)
 	}
-	forget := "share-links/" + url.PathEscape(share.record.ShareID)
-	if c.dryRun {
-		return c.checkAccess(ctx, http.MethodDelete, "/api/v1/"+forget, nil, nil)
-	}
 	list, err := c.shareLinks(ctx)
 	if err != nil {
 		return err
@@ -905,6 +896,10 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 	owned := slices.IndexFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == share.record.ShareID })
 	if owned < 0 {
 		return exitError{code: exitRefused, err: fmt.Errorf("%s is not a link of the Orchestrator account you are signed in with; unpublish it from the account that published it", cmp.Or(share.record.URL, file))}
+	}
+	forget := "share-links/" + url.PathEscape(share.record.ShareID)
+	if c.dryRun {
+		return c.checkAccess(ctx, http.MethodDelete, "/api/v1/"+forget, nil, nil)
 	}
 	if _, active := activeShare(list, share.record.ShareID); active {
 		if err := c.cloudCall(ctx, http.MethodDelete, "/me/artifact-shares/"+url.PathEscape(share.record.ShareID), nil, "", nil); err != nil && cloudStatus(err) != http.StatusNotFound {

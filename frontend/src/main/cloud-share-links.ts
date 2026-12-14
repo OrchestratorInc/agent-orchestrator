@@ -84,12 +84,7 @@ interface DaemonShareLinks {
 	generation: number;
 }
 
-/**
- * The records as the daemon keeps them: it is the one writer of
- * share-links.json, so ao artifact share and this app never overwrite each
- * other's links. Reads that fail read as no records, and a failed write is
- * logged: a link published stays published, only its record is missing.
- */
+/** The share-link records the daemon keeps; a failed read reads as none. */
 export class DaemonShareLinkRecords implements ShareLinkRecordStore {
 	constructor(private readonly request: DaemonRequest) {}
 

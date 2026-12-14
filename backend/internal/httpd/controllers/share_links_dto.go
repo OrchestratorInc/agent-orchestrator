@@ -18,6 +18,7 @@ type ShareLinksResponse struct {
 // SetShareLinkRequest records one file's link.
 type SetShareLinkRequest struct {
 	Key    string          `json:"key"`
+	From   string          `json:"from,omitempty"`
 	Record ShareLinkRecord `json:"record"`
 }
 

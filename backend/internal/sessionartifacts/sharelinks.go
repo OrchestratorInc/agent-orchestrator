@@ -16,9 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// ShareLinksFile records which share link each artifact file was published
-// to. The daemon is its only writer: the desktop and the ao CLI change it
-// through the daemon's share-links routes.
+// ShareLinksFile records which share link each artifact file was published to.
 const ShareLinksFile = "share-links.json"
 
 // ErrInvalidShareRecord reports a record, key or change the share record cannot hold.
@@ -30,10 +28,7 @@ const (
 	ShareAccessRestricted = "restricted"
 )
 
-// ShareRecord is one file's record: the link it was published to, and what
-// it held then. Fingerprint is the file's version when published (a local
-// file's "<size>:<mtime ms>", a cloud file's SHA-256); PageFiles, for an
-// HTML page, maps each file it used to its version then, "" for one missing.
+// ShareRecord is one file's link and the versions of it and its page files when published.
 type ShareRecord struct {
 	ShareID     string            `json:"shareId"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
@@ -117,8 +112,7 @@ func ShareRecordKey(baseURL, sessionID, relativePath string) string {
 	return recordKey(baseURL, sessionID, relativePath)
 }
 
-// ArtifactRecordKey names one artifact's record by its control plane, session
-// and ID, which survives a rename; the empty third part keeps it apart from every path key.
+// ArtifactRecordKey names one artifact's record by its control plane, session and ID.
 func ArtifactRecordKey(baseURL, sessionID, artifactID string) string {
 	return recordKey(baseURL, sessionID, "", artifactID)
 }
@@ -246,9 +240,7 @@ func (l *ShareLinks) Adopt(to, from string) error {
 	return l.saveLocked()
 }
 
-// Sync brings the records of baseURL's links up to date with the person's
-// list of active links. A link written after generation since is left as
-// written: the list was requested before that write.
+// Sync updates baseURL's records from active, skipping links written after generation since.
 func (l *ShareLinks) Sync(baseURL string, active []ShareLinkState, since uint64) error {
 	byID := make(map[string]ShareLinkState, len(active))
 	for _, link := range active {

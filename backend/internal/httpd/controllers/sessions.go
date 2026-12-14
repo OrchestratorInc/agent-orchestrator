@@ -238,8 +238,7 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
-	// ShareLinks keeps which link each artifact file was published to; nil
-	// leaves the share-links routes unimplemented.
+	// ShareLinks nil leaves the share-links routes unimplemented.
 	ShareLinks *sessionartifacts.ShareLinks
 	HostID     string
 	// LatestMessages fills each listed chat session's latestMessage; nil
