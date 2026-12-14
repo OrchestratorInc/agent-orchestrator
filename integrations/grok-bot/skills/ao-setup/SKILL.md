@@ -48,7 +48,7 @@ Once signed in, say: "Say 'sign out of Orchestrator' any time and I'll run `ao l
 
 ## 3. Find machines
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao hosts; ao project ls --host cloud --json 2>/dev/null | python3 -c 'import json,sys; print("cloud projects:", len(json.load(sys.stdin)["projects"]))'; }; f
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao hosts; ao project ls --host cloud --json 2>/dev/null | python3 -c 'import json,sys; p=json.load(sys.stdin)["projects"]; print("cloud projects:", len(p), json.dumps([x.get("name") or x["id"] for x in p], ensure_ascii=False))'; }; f
 ```
 For each machine that is online, in parallel: `ao project ls --host <NAME> --json` and `ao session ls --host <NAME> --json`.
 
@@ -71,7 +71,13 @@ Gets a machine ready: a coding agent, a project and the first orchestrator. Each
 3. **The first orchestrator.** Ask: "Want me to start the orchestrator for <project>? Tell me what you'd like done first, or I'll ask it to look around the repo and suggest a first task." On yes, run ao-orchestrator with that request.
 
 ## 5. Report and ask once
-One message, at most 6 lines: per host, its projects and how many sessions are live, plus the one next step for any host that isn't ready. Then: "Reply **yes** and I'll save these as your AO hosts." On yes, save the **AO hosts** note (ao-rules "AO hosts").
+One short message with names only: no ids, addresses or session counts. Use this shape:
+
+> Connected to Orchestrator. I can work on:
+> • 3 computers, all online: MacBook Air, MacBook Pro, Mac mini
+> • 2 Cloud projects: api, web
+
+If some computers are offline, count only the online ones on the computers line and add one more line that names the others, for example "• Offline: Office PC". Add the one next step for any computer that isn't ready. Then: "Reply **yes** and I'll save these as your AO hosts." On yes, save the **AO hosts** note (ao-rules "AO hosts").
 
 ## 6. Event webhook (optional)
 Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule. Ask: "Want Orchestrator to tell me the moment a session needs you, finishes or fails?" On yes, do all of it yourself:

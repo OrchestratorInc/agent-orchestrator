@@ -121,32 +121,20 @@ FROM notifications
 WHERE type = 'ready_to_merge'
   AND resolved_at IS NULL;
 
--- Restart reconciliation: a resolution transition observed while the daemon was
--- down never reaches lifecycle, so open rows are re-checked against the durable
--- session/PR facts on startup.
--- name: ResolveStaleNeedsInputNotifications :many
-UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NULL
-  AND session_id IN (
+-- name: ListAnsweredNeedsInputSessions :many
+-- Sessions with an open needs-input notification that nothing waits on. A chat's
+-- notification also stands for its subagents.
+WITH RECURSIVE waiting(id) AS (
     SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  )
-RETURNING *;
-
--- name: DeleteStaleDismissedNeedsInputNotifications :execrows
-DELETE FROM notifications
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NOT NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  );
+    WHERE is_terminated = FALSE AND activity_state IN ('waiting_input', 'blocked')
+    UNION
+    SELECT child.parent_session_id FROM sessions child
+    JOIN waiting ON waiting.id = child.id
+    WHERE child.kind = 'subagent' AND child.parent_session_id IS NOT NULL
+)
+SELECT DISTINCT n.session_id FROM notifications n
+WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
+  AND n.session_id NOT IN (SELECT id FROM waiting);
 
 -- A browser approval resolves on its own: one session can hold several, each
 -- keyed by its approval id.

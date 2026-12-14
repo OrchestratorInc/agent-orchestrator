@@ -309,7 +309,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				<Pressable
-					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums"
+					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums hover:bg-logo-accent-bright"
 					key={pin.id}
 					onClick={() => setShown({ key: queueKey, id: pin.id })}
 					style={{ top: pin.top }}

@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -61,38 +62,38 @@ func OpenAndValidateMediaFile(rawPath string) (*os.File, fs.FileInfo, mediadetec
 	}
 	info, err := os.Stat(p)
 	if err != nil {
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("read %s: %w", p, err)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("read %s: %w", p, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is not a regular file", p)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is not a regular file", p)
 	}
 	if info.Size() == 0 {
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is empty", p)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is empty", p)
 	}
 
 	file, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("open %s: %w", p, err)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("open %s: %w", p, err)
 	}
 	openInfo, err := file.Stat()
 	if err != nil || !openInfo.Mode().IsRegular() {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is not a regular file", p)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is not a regular file", p)
 	}
 	if openInfo.Size() == 0 {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is empty", p)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is empty", p)
 	}
 
 	prefix, err := io.ReadAll(io.LimitReader(file, mediadetect.SniffBytes))
 	if err != nil {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("read %s: %w", p, err)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("read %s: %w", p, err)
 	}
 	format, ok := mediadetect.Detect(prefix, filepath.Base(p))
 	if !ok {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is not a supported photo or video; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, M4V, MOV, WebM (convert OGV to MP4 or WebM)", p)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is not a supported photo or video; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, M4V, MOV, WebM (convert OGV to MP4 or WebM)", p)
 	}
 	limit := MaxMediaImageBytes
 	if format.Kind == mediadetect.KindVideo {
@@ -100,12 +101,12 @@ func OpenAndValidateMediaFile(rawPath string) (*os.File, fs.FileInfo, mediadetec
 	}
 	if openInfo.Size() > limit {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is %.1f MiB; the limit for a %s is %.0f MiB",
+		return nil, nil, mediadetect.Format{}, errors.Errorf("%s is %.1f MiB; the limit for a %s is %.0f MiB",
 			p, float64(openInfo.Size())/(1<<20), format.Kind, float64(limit)/(1<<20))
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("rewind %s: %w", p, err)
+		return nil, nil, mediadetect.Format{}, errors.Errorf("rewind %s: %w", p, err)
 	}
 	return file, openInfo, format, nil
 }
@@ -135,7 +136,7 @@ func (s *server) callMediaPost(ctx context.Context, req *mcp.CallToolRequest) (*
 	var args mediaPostArgs
 	if len(req.Params.Arguments) > 0 {
 		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return mcpToolError(fmt.Errorf("invalid arguments: %w", err)), nil
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err)), nil
 		}
 	}
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))

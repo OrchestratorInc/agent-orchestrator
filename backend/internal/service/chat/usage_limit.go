@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
@@ -326,7 +327,7 @@ func (s *Service) ArmUsageLimitedTurns(ctx context.Context) error {
 // them was ever armed, so none can be a resume a person cancelled.
 func (s *Service) ArmCodexTextLimitedTurns(ctx context.Context) error {
 	return s.armUsageLimitedTurns(ctx, func(turn domain.ConversationTurn) bool {
-		return domain.UsageLimitResetFromCodexText(turn.ErrorMessage)
+		return usagelimit.ResetFromCodexText(turn.ErrorMessage)
 	})
 }
 

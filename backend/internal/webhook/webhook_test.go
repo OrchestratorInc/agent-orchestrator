@@ -77,6 +77,7 @@ func start(t *testing.T, cfg *Config) (*Dispatcher, hub) {
 	h := make(hub, 8)
 	d := NewDispatcher(t.TempDir(), "host-1", nil)
 	d.retries = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	d.bots = d.client
 	if cfg != nil {
 		if err := d.Save(*cfg); err != nil {
 			t.Fatal(err)
@@ -265,11 +266,11 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL, Key: "bot-key"}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(_ context.Context, id string) string {
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
 		if id == "s-1" {
-			return "key-1"
+			return "key-1", ""
 		}
-		return ""
+		return "", ""
 	})
 	h <- created("n1", domain.NotificationNeedsInput)
 	d.TurnEnded(domain.SessionRecord{ID: "s-2", DisplayName: "other"}, false)
@@ -283,14 +284,70 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	}
 }
 
+func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
+	user, userSrv := newReceiver(t)
+	bot, botSrv := newReceiver(t)
+	d, h := start(t, &Config{URL: userSrv.URL})
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	childBot, childSrv := newReceiver(t)
+	if err := d.SaveBot("key-2", Config{URL: childSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
+		if id == "s-1" {
+			return "key-1", ""
+		}
+		if id == "child" {
+			return "", "s-1"
+		}
+		if id == "grandchild" {
+			return "", "claimed-child"
+		}
+		if id == "claimed-child" {
+			return "key-2", ""
+		}
+		return "", ""
+	})
+	repeated := created("n2", domain.NotificationNeedsInput).Record
+	repeated.ChatRequestID = "b"
+	d.QuestionRepeated(repeated)
+	if hits := bot.wait(t, 1); hits[0].body.RequestID != "b" || hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
+		t.Fatalf("bot hits = %+v", hits)
+	}
+	next := created("n3", domain.NotificationNeedsInput)
+	next.Record.ChatRequestID, next.Record.ChatRequestSessionID = "c", "child"
+	h <- next
+	if hits := bot.wait(t, 1); hits[1].body.SessionID != "child" || hits[1].body.RequestID != "c" || hits[1].body.ID != "n3" {
+		t.Fatalf("bot hits = %+v", hits)
+	}
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.SessionID != "s-1" || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
+		t.Fatalf("person hits = %+v", hits)
+	}
+	repeated.ChatRequestID, repeated.ChatRequestSessionID = "d", "claimed-child"
+	d.QuestionRepeated(repeated)
+	if hits := childBot.wait(t, 1); hits[0].body.SessionID != "claimed-child" || hits[0].body.RequestID != "d" {
+		t.Fatalf("child bot hits = %+v", hits)
+	}
+	repeated.ChatRequestID, repeated.ChatRequestSessionID = "e", "grandchild"
+	d.QuestionRepeated(repeated)
+	if hits := childBot.wait(t, 1); hits[1].body.SessionID != "grandchild" || hits[1].body.RequestID != "e" {
+		t.Fatalf("nested hits = %+v", hits)
+	}
+	if hits := bot.wait(t, 0); len(hits) != 2 {
+		t.Fatalf("parent bot hits = %+v", hits)
+	}
+}
+
 func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 	bot, botSrv := newReceiver(t)
 	d, h := start(t, nil)
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(_ context.Context, id string) string {
-		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id]
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
+		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id], ""
 	})
 	h <- created("n1", domain.NotificationNeedsInput)
 	other := created("n2", domain.NotificationNeedsInput)
@@ -323,21 +380,25 @@ func TestSaveBotValidatesAndKeepsThePrivateFile(t *testing.T) {
 	}
 }
 
-func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T) {
-	for _, change := range []string{"release", "replace"} {
+func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplacedOrItsKeyRevoked(t *testing.T) {
+	for _, change := range []string{"release", "replace", "revoke"} {
 		t.Run(change, func(t *testing.T) {
 			var d *Dispatcher
 			var owner atomic.Value
 			owner.Store("key-1")
+			var revoked atomic.Bool
 			var changed sync.Once
 			hits := make(chan string, 4)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits <- r.Header.Get("Authorization")
 				changed.Do(func() {
-					if change == "release" {
+					switch change {
+					case "release":
 						owner.Store("")
-					} else {
+					case "replace":
 						_ = d.SaveBot("key-1", Config{URL: "https://new.example/hook", Key: "new"})
+					case "revoke":
+						revoked.Store(true)
 					}
 				})
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -347,7 +408,8 @@ func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T
 			if err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "old"}); err != nil {
 				t.Fatal(err)
 			}
-			d.SetOwners(func(context.Context, string) string { return owner.Load().(string) })
+			d.SetOwners(func(context.Context, string) (string, string) { return owner.Load().(string), "" })
+			d.SetBotActive(func(_ context.Context, id string) bool { return id == "key-1" && !revoked.Load() })
 			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 			if got := <-hits; got != "Bearer old" {
 				t.Fatalf("first attempt auth = %q", got)
@@ -384,11 +446,11 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	d.SetOwners(func(context.Context, string) string {
+	d.SetOwners(func(context.Context, string) (string, string) {
 		if calls.Add(1) == 1 {
-			return "key-1"
+			return "key-1", ""
 		}
-		return ""
+		return "", ""
 	})
 	d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 	select {
@@ -398,5 +460,31 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 	}
 	if calls.Load() < 2 {
 		t.Fatalf("owner checked %d times, want a check before the first POST", calls.Load())
+	}
+}
+
+func TestABotWebhookReachesOnlyPublicAddresses(t *testing.T) {
+	for addr, public := range map[string]bool{
+		"127.0.0.1:443": false, "10.0.0.5:443": false, "192.168.1.10:443": false, "172.16.0.1:443": false,
+		"169.254.169.254:80": false, "100.100.1.1:443": false, "0.0.0.0:443": false, "[::1]:443": false,
+		"[fd00::1]:443": false, "[fe80::1]:443": false, "[::ffff:192.168.1.10]:443": false,
+		"8.8.8.8:443": true, "[2606:4700::1111]:443": true,
+	} {
+		if err := publicOnly("tcp", addr, nil); (err == nil) != public {
+			t.Errorf("%s: err = %v, want public %v", addr, err, public)
+		}
+	}
+	hits := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits <- struct{}{} }))
+	t.Cleanup(srv.Close)
+	d := NewDispatcher(t.TempDir(), "h", nil)
+	if code, err := post(context.Background(), d.bots, Config{URL: srv.URL}, []byte("{}")); err == nil || !strings.Contains(err.Error(), "not public") {
+		t.Fatalf("bot post to a loopback receiver = %d, %v", code, err)
+	}
+	if code, err := post(context.Background(), d.client, Config{URL: srv.URL}, []byte("{}")); err != nil || code != http.StatusOK {
+		t.Fatalf("user webhook to the same receiver = %d, %v", code, err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("receiver hits = %d, want only the user webhook's", len(hits))
 	}
 }
