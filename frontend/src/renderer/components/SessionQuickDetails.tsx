@@ -559,7 +559,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 			}}
 		>
 			<DropdownMenuTrigger asChild>
-				<button
+				<Pressable
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-move-row"
@@ -579,7 +579,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
 					</span>
 					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
-				</button>
+				</Pressable>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="min-w-48">
 				<DropdownMenuRadioGroup
