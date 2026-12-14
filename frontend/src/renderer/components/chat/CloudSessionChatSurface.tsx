@@ -1214,7 +1214,6 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
-/** A subagent a person stopped reports cancelled; anything not settled is still running. */
 function settledCloudActivityStatus(status: unknown): ConversationActivity["status"] {
 	return status === "completed" || status === "failed" || status === "cancelled" ? status : "running";
 }
@@ -1936,9 +1935,7 @@ export function CloudSessionChatSurface({
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
-	/** Brings the Subagents tab up the way the host switches any inspector tab. */
 	onRevealSubagents?: () => void;
-	/** Says whether the chat has any subagents, so the inspector offers its Subagents tab. */
 	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
