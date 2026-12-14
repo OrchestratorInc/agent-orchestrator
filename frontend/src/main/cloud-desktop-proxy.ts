@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { HOP_BY_HOP_HEADERS } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -165,7 +166,7 @@ export function createCloudDesktopProxy(
 			});
 			deadlineTimer = setTimeout(() => {
 				timedOut = true;
-				proxied?.destroy(new Error("cloud desktop request timed out"));
+				proxied?.destroy(new AoError("CLOUD_DESKTOP_TIMEOUT", "cloud desktop request timed out"));
 			}, deadlineMs);
 			res.once("close", clearDeadline);
 			proxied.on("error", fail);
@@ -260,7 +261,7 @@ export function createCloudDesktopProxy(
 		desktopEndpoint: async (baseUrl, orgId, sessionId) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
-				throw new Error("invalid cloud desktop session");
+				throw new AoError("CLOUD_DESKTOP_INVALID_SESSION", "invalid cloud desktop session");
 			}
 			if (controlPlaneUrl) {
 				const configured = await controlPlaneUrl();
