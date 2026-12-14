@@ -7,6 +7,7 @@ import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
@@ -30,6 +31,7 @@ import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { cloudFileAnnotationOpen, fileAnnotationRange } from "../lib/file-annotation-open";
 import { BrowserPanelView, useBrowserAnnotationQueue } from "./BrowserPanel";
 import { CenterPane } from "./CenterPane";
+import { MoveBanner } from "./MoveBanner";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
@@ -917,6 +919,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const resumeOnOpen = autoResume.mutateAsync;
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = autoResume.variables === sessionId && autoResume.isError;
+	const pendingResume = autoResumeFailed && apiErrorCode(autoResume.error) === "TRANSFER_PENDING";
+	const transferState = useTransferState(pendingResume ? session ?? undefined : undefined);
 	const remoteConnection = useRef({ key: "", base: remoteBase, at: 0 });
 	const refetchRemoteSession = remoteSessionQuery.refetch;
 	// Read only for a remote session. For a local one this is the local
@@ -3706,7 +3710,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
 	// both sources have settled.
-	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
+	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
+	if (!session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
@@ -3745,9 +3751,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
-			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError ? (
+
+			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
+				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
+					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div
@@ -3778,6 +3787,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-testid="session-topbar-host"
 						/>
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						{session ? <MoveBanner session={session} /> : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}

@@ -26,9 +26,10 @@ vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "Keyboard
 vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
-vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
+const themeStore = vi.hoisted(() => ({ sync: null as { preference: "system"; style: "orchestrate" } | null }));
+vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => themeStore.sync }));
 const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
-vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
+vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve(), hydrateBoardSectionsSync: () => false }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
 vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
@@ -36,6 +37,7 @@ vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
 vi.mock("./files/reviewPersistence", () => ({ startReviewPersistence: async () => {} }));
+vi.mock("./incomingShare", () => ({ sweepSharedFiles: () => {} }));
 vi.mock("./TelemetryManager", () => ({ TelemetryManager: () => null }));
 vi.mock("./PushManager", () => ({ PushManager: () => null }));
 vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
@@ -74,6 +76,22 @@ describe("root splash", () => {
 			await act(async () => { release(); await boardSections.gate; });
 			expect(renderer.toJSON()).not.toBeNull();
 		} finally {
+			boardSections.gate = undefined;
+			act(() => renderer.unmount());
+		}
+	});
+
+	it("keeps the splash up when theme hydrates synchronously but saved folds do not", async () => {
+		let release = () => {};
+		themeStore.sync = { preference: "system", style: "orchestrate" };
+		boardSections.gate = new Promise((resolve) => { release = resolve; });
+		const renderer = await renderRoot("ios");
+		try {
+			expect(renderer.toJSON()).toBeNull();
+			await act(async () => { release(); await boardSections.gate; });
+			expect(renderer.toJSON()).not.toBeNull();
+		} finally {
+			themeStore.sync = null;
 			boardSections.gate = undefined;
 			act(() => renderer.unmount());
 		}
