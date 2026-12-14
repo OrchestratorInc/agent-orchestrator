@@ -2949,6 +2949,38 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-pending");
 	});
 
+	it("prompts to reconnect GitHub when a user-scoped installation lost its authorization", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const reconnectError = "AO reaches this repository through your GitHub account, and that GitHub authorization has expired or was disconnected. Reconnect GitHub in AO, then try again.";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({
+			installations: [{
+				id: "inst-user",
+				githubInstallationId: "100",
+				accountLogin: "acme",
+				accountType: "Organization",
+				status: "active",
+				accessScope: "user",
+				repositorySelection: "all",
+				syncStatus: "failed",
+				lastError: reconnectError,
+				createdAt: "",
+				updatedAt: "",
+			}],
+		});
+		cloudMocks.startGitHubInstallation.mockResolvedValue({ installationUrl: "https://github.com/apps/ao/installations/new", expiresAt: "" });
+
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent(reconnectError);
+		await user.click(within(alert).getByRole("button", { name: "Reconnect GitHub" }));
+		await waitFor(() => expect(cloudMocks.startGitHubInstallation).toHaveBeenCalledWith("org-1", expect.anything()));
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalled();
+	});
+
 	it("does not show Configure repositories while another installation is still syncing", async () => {
 		cloudMocks.cloudEnabled = true;
 		cloudMocks.sessionStatus = "authenticated";

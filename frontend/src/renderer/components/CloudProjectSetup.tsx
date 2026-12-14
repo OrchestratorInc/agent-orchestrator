@@ -224,6 +224,12 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	const appRepositorySyncFailed = activeInstallations.some(
 		(installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed",
 	);
+	const installationNeedingReconnect = activeInstallations.find(
+		(installation) =>
+			installation.syncStatus === "failed" &&
+			typeof installation.lastError === "string" &&
+			installation.lastError.includes("Reconnect GitHub"),
+	);
 	const readyInstallationKey = activeInstallations
 		.filter((installation) => installation.syncStatus === "ready")
 		.map((installation) => installation.id)
@@ -349,6 +355,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		appRepositoriesReady,
 		allActiveInstallationsReady,
 		appRepositorySyncFailed,
+		installationNeedingReconnect,
 		noRepositoriesShared,
 		repositories,
 		busy,
@@ -396,7 +403,7 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 /** While GitHub is open in the browser, a way out; then the repositories' sync state and errors. */
 export function CloudGitHubConnectionStatus({ connection }: { connection: CloudGitHubAppConnection }) {
 	const { t } = useTranslation();
-	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error, errorDetail } = connection;
+	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, installationNeedingReconnect, noRepositoriesShared, repositories, busy, error, errorDetail } = connection;
 	return (
 		<>
 			{busy ? (
@@ -419,7 +426,14 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 			) : null}
 
 			{appConnected ? (
-				repositories.isError ? (
+				installationNeedingReconnect ? (
+					<div className="flex items-center gap-2 text-label leading-5 text-destructive" role="alert">
+						<span>{installationNeedingReconnect.lastError}</span>
+						<Button type="button" variant="link" disabled={busy} onClick={() => void connection.connect()}>
+							{t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
+						</Button>
+					</div>
+				) : repositories.isError ? (
 					<div className="flex items-center gap-2 text-label leading-5 text-destructive" role="alert">
 						<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
 						<Button type="button" variant="link" disabled={repositories.isFetching} onClick={() => void repositories.refetch()}>
