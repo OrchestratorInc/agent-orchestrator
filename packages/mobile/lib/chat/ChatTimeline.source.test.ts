@@ -709,3 +709,14 @@ describe("conversation list row motion", () => {
 		expect(motion).not.toContain("exiting=");
 	});
 });
+
+describe("rendered pages", () => {
+	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
+	it("reads a cloud render route only inside a cloud session's chat", () => {
+		expect(source).toContain("const cloudChat = useCloudChat();");
+		expect(source).toContain('readRenderRef(item.detail, cloudChat ? "cloud" : "machine")');
+		for (const screen of ["../cloud/CloudSessionScreen.tsx", "../cloud/CloudReviewerScreen.tsx"]) {
+			expect(readFileSync(new URL(screen, import.meta.url), "utf8"), screen).toMatch(/<CloudChatScope value>\s*<ChatTimeline/);
+		}
+	});
+});
