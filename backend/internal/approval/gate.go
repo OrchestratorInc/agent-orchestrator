@@ -16,10 +16,13 @@ import (
 )
 
 // Request kinds. KindSavedLogin is the credential vault's first use of a
-// saved login on a site.
+// saved login on a site. KindLoginRequest asks the user for a login the vault
+// does not have: they save one, sign in in the Browser panel themselves, or
+// decline. Nothing the user types reaches the daemon or the agent.
 const (
 	KindBrowserAction = "browser-action"
 	KindSavedLogin    = "credential-use"
+	KindLoginRequest  = "credential-request"
 )
 
 // DefaultTimeout is how long a request waits for the user before denying.
@@ -56,6 +59,12 @@ const (
 	// DecisionSiteAllowed means an earlier "always allow on this site" let it
 	// through without asking.
 	DecisionSiteAllowed Decision = "site-allowed"
+	// DecisionLoginSaved answers a login request: the user saved a login for
+	// the page in the vault, so the fill can be retried.
+	DecisionLoginSaved Decision = "login-saved"
+	// DecisionSignedIn answers a login request: the user signed in in the
+	// Browser panel themselves, so there is nothing to fill.
+	DecisionSignedIn Decision = "signed-in"
 )
 
 // Allowed reports whether the action may run.
@@ -72,6 +81,11 @@ var ErrSiteRuleNotAllowed = errors.New("this kind of action cannot be always all
 
 // ErrInvalidDecision reports a decision the user cannot make.
 var ErrInvalidDecision = errors.New("decision must be allow-once, allow-site, or deny")
+
+// ErrDecisionNotForKind reports a decision this kind of request does not take:
+// a login request is answered with login-saved, signed-in or deny, and only a
+// login request takes those first two.
+var ErrDecisionNotForKind = errors.New("this decision does not answer this kind of request")
 
 // Request is what a caller asks the user to approve.
 type Request struct {
@@ -90,8 +104,13 @@ type Request struct {
 	Element string `json:"element,omitempty"`
 	// Image is an optional base64 PNG of the element in its page. It is shown
 	// in the prompt and never written to the audit log.
-	Image   string        `json:"image,omitempty"`
-	Timeout time.Duration `json:"-"`
+	Image string `json:"image,omitempty"`
+	// Origin and ProjectID tell a login request's prompt where to save the
+	// login: the page's origin, scoped to the session's project (empty for a
+	// session with no project, whose fills accept only all-project logins).
+	Origin    string        `json:"origin,omitempty"`
+	ProjectID string        `json:"projectId,omitempty"`
+	Timeout   time.Duration `json:"-"`
 }
 
 // Pending is a request waiting for the user.
@@ -106,6 +125,10 @@ type Pending struct {
 type Outcome struct {
 	ID       string   `json:"id"`
 	Decision Decision `json:"decision"`
+	// ItemID is the vault item the user saved, for a login-saved answer that
+	// named it; the caller then fills only that item without asking again
+	// (except on a site on this computer, which always asks).
+	ItemID string `json:"itemId,omitempty"`
 }
 
 // Allowed reports whether the action may run.
@@ -157,7 +180,14 @@ type policyFile struct {
 
 type waiting struct {
 	pending Pending
-	done    chan Decision
+	done    chan answer
+}
+
+// answer is how the user ended a request: the decision, and the saved vault
+// item for a login-saved answer that named one.
+type answer struct {
+	decision Decision
+	itemID   string
 }
 
 // Gate holds approval requests until the user answers, and owns the policy
@@ -229,7 +259,7 @@ func (g *Gate) Request(ctx context.Context, req Request) (Outcome, error) {
 	timeout = min(timeout, MaxTimeout)
 	w := &waiting{
 		pending: Pending{Request: req, ID: id, CreatedAt: now, ExpiresAt: now.Add(timeout)},
-		done:    make(chan Decision, 1),
+		done:    make(chan answer, 1),
 	}
 	g.waiting[id] = w
 	snapshot := w.pending
@@ -238,23 +268,23 @@ func (g *Gate) Request(ctx context.Context, req Request) (Outcome, error) {
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	var decision Decision
+	var got answer
 	select {
-	case decision = <-w.done:
+	case got = <-w.done:
 	case <-timer.C:
-		decision = g.resolve(w, DecisionTimeout)
+		got = g.resolve(w, DecisionTimeout)
 	case <-ctx.Done():
-		decision = g.resolve(w, DecisionCancelled)
+		got = g.resolve(w, DecisionCancelled)
 	}
-	if err := g.audit(req, id, now, g.now(), decision); err != nil {
+	if err := g.audit(req, id, now, g.now(), got.decision); err != nil {
 		return Outcome{ID: id, Decision: DecisionDeny}, err
 	}
-	return Outcome{ID: id, Decision: decision}, nil
+	return Outcome{ID: id, Decision: got.decision, ItemID: got.itemID}, nil
 }
 
 // resolve ends a waiting request with decision unless the user got there
 // first, and returns whichever decision won.
-func (g *Gate) resolve(w *waiting, decision Decision) Decision {
+func (g *Gate) resolve(w *waiting, decision Decision) answer {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, ok := g.waiting[w.pending.ID]; !ok {
@@ -263,12 +293,26 @@ func (g *Gate) resolve(w *waiting, decision Decision) Decision {
 	}
 	delete(g.waiting, w.pending.ID)
 	g.publishLocked(Event{Type: EventResolved, ID: w.pending.ID, Decision: decision})
-	return decision
+	return answer{decision: decision}
 }
 
 // Decide answers a pending request with the user's choice.
 func (g *Gate) Decide(id string, decision Decision) error {
-	if decision != DecisionAllowOnce && decision != DecisionAllowSite && decision != DecisionDeny {
+	return g.decide(id, answer{decision: decision})
+}
+
+// DecideLoginSaved answers a login request with the vault item the user just
+// saved for it, so the fill uses that item without a second prompt (a site on
+// this computer still asks). A login-saved answer without an item still works;
+// the fill then asks as usual.
+func (g *Gate) DecideLoginSaved(id, itemID string) error {
+	return g.decide(id, answer{decision: DecisionLoginSaved, itemID: itemID})
+}
+
+func (g *Gate) decide(id string, got answer) error {
+	decision := got.decision
+	loginAnswer := decision == DecisionLoginSaved || decision == DecisionSignedIn
+	if decision != DecisionAllowOnce && decision != DecisionAllowSite && decision != DecisionDeny && !loginAnswer {
 		return ErrInvalidDecision
 	}
 	g.mu.Lock()
@@ -276,6 +320,9 @@ func (g *Gate) Decide(id string, decision Decision) error {
 	w, ok := g.waiting[id]
 	if !ok {
 		return ErrNotPending
+	}
+	if decision != DecisionDeny && loginAnswer != (w.pending.Kind == KindLoginRequest) {
+		return ErrDecisionNotForKind
 	}
 	if decision == DecisionAllowSite {
 		if w.pending.Category == CategoryScript {
@@ -286,7 +333,7 @@ func (g *Gate) Decide(id string, decision Decision) error {
 		}
 	}
 	delete(g.waiting, id)
-	w.done <- decision
+	w.done <- got
 	g.publishLocked(Event{Type: EventResolved, ID: id, Decision: decision})
 	return nil
 }

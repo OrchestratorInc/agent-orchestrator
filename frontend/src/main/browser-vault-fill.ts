@@ -433,7 +433,9 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
         }
       } else {
         const candidates = await options.store.candidates(pageURL, target.projectId);
-        if (!candidates.length) throw new FillRefused(`No saved credential for ${origin}`, "no candidate");
+        // Nothing saved is an answer, not a failure: the daemon then asks the
+        // user to save a login for this origin or sign in themselves.
+        if (!candidates.length) return { ...base, candidates: [] };
         if (candidates.length > 1) {
           return {
             ...base,

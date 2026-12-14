@@ -16,8 +16,9 @@ vi.mock("./host-clients", () => ({
 	baseUrlForHost: (hostId: string) => `https://${hostId}.example/`,
 	clientForHost: vi.fn(),
 }));
+const daemon = vi.hoisted(() => ({ GET: vi.fn() }));
 vi.mock("./api-client", () => ({
-	apiClient: {},
+	apiClient: daemon,
 	eventStreamBaseUrl: (base: string) => base,
 	getApiBaseUrl: () => "http://daemon.test",
 	hasTrustedApiBaseUrl: () => true,
@@ -33,7 +34,30 @@ vi.mock("./remote-sse-probe", () => ({
 	},
 }));
 
-import { connectApprovalStream, connectRemoteApprovalStreams, isApprovalStreamLive, remotePendingApprovalsQueryKey } from "./approvals";
+import { clientForHost } from "./host-clients";
+import {
+	connectApprovalStream,
+	connectRemoteApprovalStreams,
+	fetchPendingApprovals,
+	fetchRemotePendingApprovals,
+	isApprovalStreamLive,
+	remotePendingApprovalsQueryKey,
+} from "./approvals";
+
+// A login request reaches only a client that names its kind; an older one
+// would offer an Allow the daemon refuses. This app can answer it.
+describe("pending approval reads", () => {
+	it("ask this machine and remote hosts for login requests too", async () => {
+		daemon.GET.mockResolvedValue({ data: { pending: [] } });
+		const remote = { GET: vi.fn().mockResolvedValue({ data: { pending: [] } }) };
+		vi.mocked(clientForHost).mockReturnValue(remote as never);
+		await fetchPendingApprovals();
+		await fetchRemotePendingApprovals("box-a");
+		for (const get of [daemon.GET, remote.GET]) {
+			expect(get).toHaveBeenCalledWith("/api/v1/approvals", { params: { query: { kinds: "credential-request" } } });
+		}
+	});
+});
 
 describe("connectRemoteApprovalStreams", () => {
 	beforeEach(() => {
@@ -48,8 +72,8 @@ describe("connectRemoteApprovalStreams", () => {
 		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
 		const dispose = connectRemoteApprovalStreams(queryClient);
 		expect(hosts.probes.map((probe) => probe.url)).toEqual([
-			"https://box-a.example/api/v1/approvals/stream",
-			"https://box-b.example/api/v1/approvals/stream",
+			"https://box-a.example/api/v1/approvals/stream?kinds=credential-request",
+			"https://box-b.example/api/v1/approvals/stream?kinds=credential-request",
 		]);
 		hosts.probes[1].onEvent();
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: remotePendingApprovalsQueryKey("box-b") });
@@ -84,7 +108,7 @@ describe("connectRemoteApprovalStreams reconnects", () => {
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(hosts.probes).toHaveLength(2);
 			expect(hosts.probes[0]!.closed).toBe(true);
-			expect(hosts.probes[1]!.url).toBe("https://box-a.example/api/v1/approvals/stream");
+			expect(hosts.probes[1]!.url).toBe("https://box-a.example/api/v1/approvals/stream?kinds=credential-request");
 			dispose();
 		} finally {
 			vi.useRealTimers();
@@ -124,7 +148,7 @@ describe("connectApprovalStream", () => {
 			vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
 			const dispose = connectApprovalStream(queryClient);
 			const first = FakeEventSource.instances[0]!;
-			expect(first.url).toBe("http://daemon.test/api/v1/approvals/stream");
+			expect(first.url).toBe("http://daemon.test/api/v1/approvals/stream?kinds=credential-request");
 			expect(isApprovalStreamLive()).toBe(false);
 			first.emit("ready");
 			expect(isApprovalStreamLive()).toBe(true);

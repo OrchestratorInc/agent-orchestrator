@@ -389,6 +389,15 @@ to refuse a page that redirected somewhere else. When several saved credentials 
 with `--item <id>`. For a field `login` cannot find, use
 `ao browser fill-secret <ref> --item <id> [--field username|--totp]`.
 
+When no login is saved for the page, `login` (without `--item`) does not fail
+at once: Orchestrator asks the user to save one (straight into the vault; you
+never see it) or to sign in in the Browser panel themselves, and the command
+waits (stderr says it is still waiting). After a save it fills the new login and
+returns as usual. `fill-secret` always names an `--item`, so it never asks: an
+unknown item fails. If the user signed in themselves it says so and fills
+nothing: take a snapshot and continue. If they decline or do not answer, it
+fails with `BROWSER_VAULT_NO_MATCH`; ask them in chat instead of retrying.
+
 Output only ever shows `••••`. `press` is refused while focus is in a filled
 password or code field (`BROWSER_SECRET_FIELD_LOCKED`); click elsewhere or submit.
 While a page holds a filled password, selectors or raw refs that test a `value`

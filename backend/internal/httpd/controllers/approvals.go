@@ -23,6 +23,7 @@ type ApprovalService interface {
 	Pending() []approval.Pending
 	Subscribe() (<-chan approval.Event, func())
 	Decide(id string, decision approval.Decision) error
+	DecideLoginSaved(id, itemID string) error
 	Audit(limit int) ([]approval.AuditEntry, error)
 	SessionMode(sessionID string) approval.Mode
 	SetSessionMode(sessionID string, mode approval.Mode) error
@@ -80,9 +81,12 @@ func (c *ApprovalsController) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending := c.Svc.Pending()
+	shows := clientShows(r)
 	out := ApprovalListResponse{Pending: make([]ApprovalPendingResponse, 0, len(pending))}
 	for _, p := range pending {
-		out.Pending = append(out.Pending, approvalPendingResponse(p))
+		if shows(p.Kind) {
+			out.Pending = append(out.Pending, approvalPendingResponse(p))
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
@@ -102,10 +106,18 @@ func (c *ApprovalsController) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	err := c.Svc.Decide(id, approval.Decision(in.Decision))
+	var err error
+	if in.Decision == string(approval.DecisionLoginSaved) && in.ItemID != "" {
+		err = c.Svc.DecideLoginSaved(id, in.ItemID)
+	} else {
+		err = c.Svc.Decide(id, approval.Decision(in.Decision))
+	}
 	switch {
 	case errors.Is(err, approval.ErrInvalidDecision):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_DECISION", err.Error(), nil)
+		return
+	case errors.Is(err, approval.ErrDecisionNotForKind):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "APPROVAL_DECISION_NOT_FOR_KIND", err.Error(), nil)
 		return
 	case errors.Is(err, approval.ErrSiteRuleNotAllowed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "APPROVAL_SITE_RULE_NOT_ALLOWED", "This kind of action can only be allowed once or denied", nil)
@@ -245,6 +257,7 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED", "Streaming is not supported by this server", nil)
 		return
 	}
+	shows := clientShows(r)
 	events, unsubscribe := c.Svc.Subscribe()
 	defer unsubscribe()
 	h := w.Header()
@@ -274,6 +287,9 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			name, payload := "approval_resolved", any(ApprovalDecisionResponse{ID: event.ID, Decision: string(event.Decision)})
 			if event.Type == approval.EventRequested && event.Pending != nil {
+				if !shows(event.Pending.Kind) {
+					continue
+				}
 				name, payload = "approval_requested", approvalPendingResponse(*event.Pending)
 			}
 			data, err := json.Marshal(payload)
@@ -288,10 +304,24 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// optInKinds are request kinds a client sees only when it names them in
+// ?kinds=. A client that predates one shows it as an ordinary approval, with
+// an Allow the daemon refuses, so it is better not to show it there at all.
+var optInKinds = map[string]bool{approval.KindLoginRequest: true}
+
+// clientShows reports whether the calling client can show a request kind.
+func clientShows(r *http.Request) func(kind string) bool {
+	named := map[string]bool{}
+	for _, kind := range strings.Split(r.URL.Query().Get("kinds"), ",") {
+		named[strings.TrimSpace(kind)] = true
+	}
+	return func(kind string) bool { return !optInKinds[kind] || named[kind] }
+}
+
 func approvalPendingResponse(p approval.Pending) ApprovalPendingResponse {
 	return ApprovalPendingResponse{
 		ID: p.ID, Kind: p.Kind, SessionID: p.SessionID, Site: p.Site, URL: p.URL, PageTitle: p.PageTitle,
 		Action: p.Action, Category: p.Category, Reason: p.Reason, Element: p.Element, Image: p.Image,
-		CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
+		Origin: p.Origin, ProjectID: p.ProjectID, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
 	}
 }

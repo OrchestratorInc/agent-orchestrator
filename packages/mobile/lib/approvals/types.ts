@@ -54,6 +54,18 @@ export type ApprovalCard = {
 	deciderName?: string;
 	/** "Always on this site" needs a known site. */
 	canAllowSite: boolean;
+	/**
+	 * The agent needs a login the vault does not have. It is answered on the
+	 * computer (save a login, or sign in in the Browser panel); this card can
+	 * only deny it, because the daemon refuses an allow for it.
+	 */
+	loginRequest?: boolean;
+	/**
+	 * A kind this app does not know (a newer daemon added it). It can only be
+	 * denied here: this app cannot say what allowing it would do. That is the
+	 * app's rule; the daemon does not refuse an Allow for it.
+	 */
+	unknownKind?: boolean;
 };
 
 /** Longest agent-supplied text a card or banner shows. */
@@ -85,10 +97,19 @@ function siteHost(site: string): string {
 	}
 }
 
+/** Kinds this app knows. A daemon too old to name the kind sent only browser actions. */
+const KNOWN_KINDS = new Set(["browser-action", "credential-use", "credential-request"]);
+
 export function localApprovalCard(a: LocalApproval): ApprovalCard {
-	const site = siteHost(a.site);
+	const loginRequest = a.kind === "credential-request";
+	const unknownKind = Boolean(a.kind) && !KNOWN_KINDS.has(a.kind);
+	// A login request has no site rule key; show the page's host instead.
+	const site = siteHost(a.site || (loginRequest ? a.url ?? "" : ""));
 	return {
 		id: a.id, sessionId: a.sessionId, summary: approvalCardText(a.action), site: approvalCardText(site),
-		reason: approvalCardText(a.reason), expiresAt: a.expiresAt, canDecide: true, canAllowSite: offersSiteRule(site, a.category),
+		reason: approvalCardText(a.reason), expiresAt: a.expiresAt, canDecide: true,
+		canAllowSite: !loginRequest && !unknownKind && offersSiteRule(site, a.category),
+		...(loginRequest ? { loginRequest } : {}),
+		...(unknownKind ? { unknownKind } : {}),
 	};
 }
