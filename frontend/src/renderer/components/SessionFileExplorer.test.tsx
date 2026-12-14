@@ -357,7 +357,8 @@ describe("SessionFileExplorer", () => {
 		await userEvent.click(screen.getByRole("textbox", { name: "Filter files" }));
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Filter files" })).toBeInTheDocument();
+		// Focus lands on the search button that replaced the field, not on the page.
+		expect(screen.getByRole("button", { name: "Filter files" })).toHaveFocus();
 		rowHost.remove();
 		actionsHost.remove();
 	});

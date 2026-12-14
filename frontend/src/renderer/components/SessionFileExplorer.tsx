@@ -302,6 +302,14 @@ function SessionFileExplorerContent({
 	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
 	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
 	const filterShown = !toolbarRow || filterOpen || filter !== "";
+	// Escape unmounts the focused field; focus moves to the search button that replaces it.
+	const filterButtonRef = useRef<HTMLButtonElement>(null);
+	const refocusFilterButton = useRef(false);
+	useLayoutEffect(() => {
+		if (filterShown || !refocusFilterButton.current) return;
+		refocusFilterButton.current = false;
+		filterButtonRef.current?.focus();
+	}, [filterShown]);
 	const filterField = (
 		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
@@ -314,6 +322,7 @@ function SessionFileExplorerContent({
 				onKeyDown={toolbarRow ? (event) => {
 					if (event.key !== "Escape") return;
 					event.stopPropagation();
+					refocusFilterButton.current = true;
 					setFilterValue("");
 					setFilterOpen(false);
 				} : undefined}
@@ -325,7 +334,7 @@ function SessionFileExplorerContent({
 	const filterButton = (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<Button aria-label={t("files.explorer.filter")} className="shrink-0" onClick={() => setFilterOpen(true)} size="icon-sm" type="button" variant="ghost">
+				<Button aria-label={t("files.explorer.filter")} className="shrink-0" onClick={() => setFilterOpen(true)} ref={filterButtonRef} size="icon-sm" type="button" variant="ghost">
 					<Search aria-hidden="true" className="size-icon-md" />
 				</Button>
 			</TooltipTrigger>

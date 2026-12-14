@@ -894,8 +894,15 @@ export function WorkspaceReviewPane({
 								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
 								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
-								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
+							{/* The same status, added and removed columns as the text cards; a binary file has no line counts, so its count columns stay empty. */}
+							<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+								<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden", file.binary && "invisible")}>
+									<span className="min-w-11 text-right text-success">+{file.additions}</span>
+									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
+								</span>
+							</span>
 							{onOpenFile ? (
 								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
 									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
@@ -1100,8 +1107,8 @@ export function WorkspaceReviewPane({
 												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
 													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 													<span className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden")}>
-														<span className="w-11 text-right text-success">+{file.additions}</span>
-														<span className="w-9 text-right text-error">−{file.deletions}</span>
+														<span className="min-w-11 text-right text-success">+{file.additions}</span>
+														<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 													</span>
 												</span>
 												{/* Same 4px gap as the inspector tab buttons. In a narrow pane the
