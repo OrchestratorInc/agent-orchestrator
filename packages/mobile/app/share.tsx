@@ -16,6 +16,7 @@ import { shareableOrchestrator, shareableWorker, shareTail } from "../lib/share/
 import { newTaskPageOpen, onShareWaiting, takeSharesHere } from "../lib/shareLink";
 import type { PickedSpawnAttachment } from "../lib/spawn-attachments";
 import { useApp } from "../lib/store";
+import { AoError } from "../../shared/telemetry/ao-error";
 
 // One reopened sheet at a time, however many late reads ask for it.
 let reopening = false;
@@ -175,12 +176,12 @@ export default function ShareScreen() {
 		if (pending.current?.draft !== draft) pending.current = { draft, id: clientMessageId(), memo: {}, takesImages: takesImagesNow };
 		const { id, memo, takesImages } = pending.current;
 		if (isCloudHost(target.hostId)) {
-			if (!cloudOrg) throw new Error("Sign in to Orchestrator Cloud again to share into this session.");
+			if (!cloudOrg) throw new AoError("SHARE_CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud again to share into this session.");
 			const maxBytes = sessionAttachmentLimit({ shared: false, orgId: cloudOrg.id, activeOrg: cloudOrg, organizations: cloud.me?.organizations });
 			await sendCloudShare(cloudClient, { orgId: cloudOrg.id, sessionId, text, files, maxBytes, clientMessageId: id }, cloudUploadDeps, memo);
 		} else {
 			const cfg = configForHost(target.hostId);
-			if (!cfg) throw new Error(`Couldn't reach ${target.kind === "worker" ? "this worker's" : "this orchestrator's"} machine.`);
+			if (!cfg) throw new AoError("SHARE_HOST_UNREACHABLE", `Couldn't reach ${target.kind === "worker" ? "this worker's" : "this orchestrator's"} machine.`);
 			await sendShare(cfg, { sessionId, text, files, takesImages, clientMessageId: id }, memo);
 		}
 		pending.current = null;

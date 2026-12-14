@@ -1,6 +1,7 @@
 import * as Application from "expo-application";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload, type SharePayload } from "expo-sharing";
 import { shareWaiting } from "./shareLink";
 import { MAX_FILE_BYTES, type PickedSpawnAttachment } from "./spawn-attachments";
@@ -44,7 +45,7 @@ export function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (pay
 			mimeType: file.mimeType,
 			bytes: file.bytes,
 			...(file.uri ? { previewUri: file.uri } : {}),
-			readData: file.read ?? (() => Promise.reject(new Error(`Could not read ${file.name}.`))),
+			readData: file.read ?? (() => Promise.reject(new AoError("SHARE_FILE_UNREADABLE", `Could not read ${file.name}.`))),
 		});
 	});
 	return { text: text.join("\n\n"), files };
