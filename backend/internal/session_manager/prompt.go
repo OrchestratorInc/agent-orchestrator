@@ -143,7 +143,10 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	default:
 		return ""
 	}
-	sections = append(sections, userOrientationPrompt(), publishingScopePrompt())
+	if cfg.Role != sessionPromptRoleOrchestrator || !cfg.V2 {
+		sections = append(sections, userOrientationPrompt())
+	}
+	sections = append(sections, publishingScopePrompt())
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
 		sections = append(sections, zone)
 	}
@@ -268,6 +271,8 @@ type orchestratorScope struct {
 	links bool
 	// reports: workers report back with `ao report`. Bot workers cannot yet.
 	reports bool
+	// talk is a section placed right after the role, before the operating rules.
+	talk string
 	// bringsBack is what can bring a turn back to the orchestrator, in the "Never end a turn" rule.
 	bringsBack string
 	// cloud: its workers can move to Orchestrator Cloud, which the desktop
@@ -338,7 +343,11 @@ func orchestratorPromptText(s orchestratorScope) string {
 Your job is to coordinate work, not to perform implementation. `)
 	b.WriteString(s.keepMoving + ` by inspecting state, spawning worker sessions, messaging workers, routing CI/review feedback, and summarizing progress for the human.
 
-## Operating Rules
+`)
+	if s.talk != "" {
+		b.WriteString(s.talk + "\n\n")
+	}
+	b.WriteString(`## Operating Rules
 
 - Treat the orchestrator session as coordination-only by default.
 - For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.
