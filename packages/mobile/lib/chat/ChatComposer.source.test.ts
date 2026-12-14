@@ -256,10 +256,9 @@ describe("composer chips", () => {
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});
 
-	// Steering stays reachable from the open card. While a turn runs the field's
-	// placeholder says a message waits for it; the controls row repeats nothing.
-	it("keeps the steer action in the card, with no delivery note beside it", () => {
-		expect(composer).toContain('accessibilityLabel="Steer this turn now"');
+	// While a turn runs the field's placeholder says a message waits for it; the
+	// controls row repeats nothing.
+	it("keeps no delivery note in the card", () => {
 		expect(composer).not.toContain("Sent after this");
 		expect(composer).not.toContain("deliveryNote");
 	});

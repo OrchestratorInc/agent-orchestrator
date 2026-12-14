@@ -7,6 +7,12 @@ const fixture = vi.hoisted(() => ({
 	signals: [] as AbortSignal[],
 	reads: [] as string[],
 }));
+const pickerFlag = vi.hoisted(() => ({ on: false, listeners: new Set<() => void>(), set(on: boolean) { this.on = on; this.listeners.forEach((listener) => listener()); } }));
+vi.mock("../experiments/store", async () => {
+	const React = await import("react");
+	const subscribe = (listener: () => void) => { pickerFlag.listeners.add(listener); return () => { pickerFlag.listeners.delete(listener); }; };
+	return { useExperiment: (id: string) => React.useSyncExternalStore(subscribe, () => id === "model-picker" && pickerFlag.on) };
+});
 vi.mock("../api", () => ({
 	getAgents: async () => {
 		fixture.reads.push("agents");
@@ -38,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
+	pickerFlag.on = false;
 	vi.unstubAllGlobals();
 });
 
@@ -181,4 +188,12 @@ it("lists Automatic for an agent whose catalog came back empty", async () => {
 	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex" ? null : { models: [] }));
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex).toBeDefined();
+});
+
+it("builds each agent's full model list only while the model picker is on", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+	expect(menu?.allModels?.codex).toBeUndefined();
+	await act(async () => pickerFlag.set(true));
+	expect(menu?.allModels?.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 });

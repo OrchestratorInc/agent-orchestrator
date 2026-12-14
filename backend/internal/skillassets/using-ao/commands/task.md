@@ -72,6 +72,11 @@ exits `2` on Orchestrator Cloud or for a terminal (TUI) task, and `1` on a host
 too old to record which turn a worker report was delivered into (update the
 host).
 
+Over MCP, the `session_wait` tool with `until: "done"` uses the same rule for
+the session's latest task. Each session in its answer has `taskStatus`,
+`reason`, `fix` and, when done, `reply`. One call waits at most 110 seconds;
+on `timedOut: true`, call it again.
+
 `ao task status` works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session
 history <id>` shows them). There a task reads `done` once its turn is recorded
