@@ -553,6 +553,10 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 	return "", errors.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
 }
 
+const codexLookupMarker = "AO_CODEX_PATH="
+
+const codexLookupScript = `p=$(command -v codex) && printf '\n` + codexLookupMarker + `%s\n' "$p"`
+
 var loginShellLookupTimeout = 1500 * time.Millisecond
 
 func lookupCodexInLoginShell(ctx context.Context) (string, error) {
@@ -562,7 +566,7 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, loginShellLookupTimeout)
 	defer cancel()
-	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", "command -v codex")
+	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", codexLookupScript)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, runErr := cmd.Output()
@@ -572,8 +576,12 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	if runErr != nil {
 		return "", nil
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	candidate := strings.TrimSpace(lines[len(lines)-1])
+	candidate := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if answer, ok := strings.CutPrefix(strings.TrimSpace(line), codexLookupMarker); ok {
+			candidate = strings.TrimSpace(answer)
+		}
+	}
 	if !filepath.IsAbs(candidate) {
 		return "", nil
 	}
