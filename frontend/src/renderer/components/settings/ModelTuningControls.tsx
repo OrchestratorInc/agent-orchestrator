@@ -52,7 +52,13 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 	// loaded catalog does not list.
 	const capabilitiesKnown = Boolean(catalogLoaded && selected && selected.efforts !== undefined);
 	const invalidEffort = Boolean(effort && capabilitiesKnown && !selected?.efforts?.includes(effort));
-	const offerFallback = allowsUnverifiedEffortFallback(agentId, catalogLoaded, Boolean(selected), catalogSource === "configured");
+	const offerFallback = allowsUnverifiedEffortFallback(
+		agentId,
+		catalogLoaded,
+		Boolean(concreteModel || selected),
+		Boolean(selected),
+		catalogSource === "configured",
+	);
 	const { choices: effortChoices, unverified: unverifiedEfforts } = resolveEffortChoices(selected?.efforts, offerFallback);
 
 	useEffect(() => {

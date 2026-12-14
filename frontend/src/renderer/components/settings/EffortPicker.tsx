@@ -25,9 +25,15 @@ export function normalizeCustomEffort(value: string): string | undefined {
 	return Object.hasOwn(CUSTOM_EFFORT_ALIASES, next) ? CUSTOM_EFFORT_ALIASES[next] : next;
 }
 
-/** Unreported efforts are only guessed for a model the catalog does not list, or a configured gateway. */
-export function allowsUnverifiedEffortFallback(agentId: string | undefined, catalogLoaded: boolean, modelListed: boolean, gateway: boolean): boolean {
-	return catalogLoaded && !listsModelVariants(agentId) && (!modelListed || gateway);
+/** Unreported efforts are only guessed for a chosen model the catalog does not list, or a configured gateway. */
+export function allowsUnverifiedEffortFallback(
+	agentId: string | undefined,
+	catalogLoaded: boolean,
+	hasModel: boolean,
+	modelListed: boolean,
+	gateway: boolean,
+): boolean {
+	return catalogLoaded && hasModel && !listsModelVariants(agentId) && (!modelListed || gateway);
 }
 
 export function resolveEffortChoices(reportedEfforts: readonly string[] | undefined, offerFallback: boolean): {

@@ -34,7 +34,7 @@ import {
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
 import { allowsUnverifiedEffortFallback, effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
-import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
+import { agentModelDisplayLabel, claudeChoiceModel, isConcreteModelID, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
@@ -238,7 +238,13 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const offerEffortFallback = allowsUnverifiedEffortFallback(harness, !modelsLoading, Boolean(selected ?? fallback), catalogSource === "configured");
+	const offerEffortFallback = allowsUnverifiedEffortFallback(
+		harness,
+		!modelsLoading,
+		Boolean(isConcreteModelID(settings.model ?? "") || (selected ?? fallback)),
+		Boolean(selected ?? fallback),
+		catalogSource === "configured",
+	);
 	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
 		(selected ?? fallback)?.efforts,
 		offerEffortFallback,
