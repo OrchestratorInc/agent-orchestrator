@@ -7116,6 +7116,40 @@ export interface paths {
         patch: operations["updateClaudeInChrome"];
         trace?: never;
     };
+    "/api/v1/settings/cloud-skills/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the user's own skills on this computer as AO Cloud would store them, and this computer's id */
+        get: operations["listLocalSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/cloud-skills/local/{folder}/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving out files that look like secrets */
+        get: operations["getLocalSkillBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/commit-attribution": {
         parameters: {
             query?: never;
@@ -11445,6 +11479,23 @@ export interface components {
         LoadPRDetailsRequest: {
             prUrl: string;
         };
+        LocalSkillResponse: {
+            /** Format: int64 */
+            bytes: number;
+            description: string;
+            files: number;
+            folder: string;
+            /** @description SHA-256 over the skill's files, as AO Cloud stores it. */
+            hash: string;
+            name: string;
+        };
+        LocalSkillsResponse: {
+            /** @description This computer's id for the skills it uploads. */
+            device: string;
+            skills: components["schemas"]["LocalSkillResponse"][];
+            /** @description Skill folders that exist but could not be read; keep their Cloud copies. */
+            unreadable: components["schemas"]["UnreadableLocalSkill"][];
+        };
         MarkAllNotificationsReadRequest: {
             /** @description Acknowledge exactly these notifications. Omit to acknowledge every unread notification; paginating clients should send the ids they actually rendered so later pages stay unread. */
             ids?: string[];
@@ -13776,6 +13827,10 @@ export interface components {
         };
         UnavailableChatAgentsResponse: {
             agents: components["schemas"]["UnavailableChatAgent"][];
+        };
+        UnreadableLocalSkill: {
+            folder: string;
+            reason: string;
         };
         UnregisterPushDeviceResponse: {
             deleted: boolean;
@@ -41751,6 +41806,103 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listLocalSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalSkillsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getLocalSkillBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill's folder name. */
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
