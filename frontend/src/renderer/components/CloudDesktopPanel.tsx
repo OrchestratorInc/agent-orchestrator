@@ -142,6 +142,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	const httpUrlRef = useRef<string | null>(null);
 	const wsUrlRef = useRef<string | null>(null);
 	const opIdRef = useRef(0);
+	const selectionGenRef = useRef(0);
 	const framesThisSecRef = useRef(0);
 	const isActiveRef = useRef(isActive);
 	isActiveRef.current = isActive;
@@ -185,6 +186,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	}, []);
 
 	const clearSelection = useCallback(() => {
+		selectionGenRef.current += 1;
 		setDragStart(null);
 		setSelectionRect(null);
 		setPendingSelection(null);
@@ -375,6 +377,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		void probeDesktop();
 		return () => {
 			opIdRef.current += 1;
+			selectionGenRef.current += 1;
 			closeSocket();
 		};
 	}, [closeSocket, probeDesktop]);
@@ -488,6 +491,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (selecting) {
 			event.preventDefault();
+			selectionGenRef.current += 1;
 			const pt = toDesktopCoords(event);
 			setPendingSelection(null);
 			setDragStart(pt);
@@ -523,7 +527,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			setSelectionRect(rect);
 			const source = canvasRef.current;
 			if (source) {
+				const gen = ++selectionGenRef.current;
 				void cropCanvasRegion(source, rect).then(({ file, previewUrl }) => {
+					if (selectionGenRef.current !== gen) return;
 					setPendingSelection({ rect, file, previewUrl });
 					window.requestAnimationFrame(() => commentInputRef.current?.focus());
 				});
