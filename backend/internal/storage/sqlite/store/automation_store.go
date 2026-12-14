@@ -138,6 +138,8 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 			HookFilters:         strings.Join(rec.HookFilters, "\n"),
 			HookDedupeKey:       rec.HookDedupeKey,
 			ContinueSession:     rec.ContinueSession,
+			OwnerID:             rec.OwnerID,
+			OwnerName:           rec.OwnerName,
 		})
 		if err != nil || rows == 0 || rec.Enabled || rec.Trigger != domain.AutomationTriggerCall {
 			return err
@@ -288,6 +290,8 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 		HookFilters:         strings.Join(rec.HookFilters, "\n"),
 		HookDedupeKey:       rec.HookDedupeKey,
 		ContinueSession:     rec.ContinueSession,
+		OwnerID:             rec.OwnerID,
+		OwnerName:           rec.OwnerName,
 	}
 }
 
@@ -319,6 +323,8 @@ func automationFromGen(row gen.Automation) domain.Automation {
 		HookFilters:         splitLines(row.HookFilters),
 		HookDedupeKey:       row.HookDedupeKey,
 		ContinueSession:     row.ContinueSession,
+		OwnerID:             row.OwnerID,
+		OwnerName:           row.OwnerName,
 	}
 }
 

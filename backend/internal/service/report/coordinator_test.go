@@ -34,6 +34,11 @@ func TestCoordinatorFixedFallbackAndSettlementBatch(t *testing.T) {
 	if store.acked != 2 {
 		t.Fatalf("acknowledged = %d, want 2", store.acked)
 	}
+	for _, r := range store.reports {
+		if r.DeliveredTurnID != "turn-1" {
+			t.Fatalf("report %s delivered turn = %q, want the turn the batch was sent into", r.ID, r.DeliveredTurnID)
+		}
+	}
 
 	store.add(reportAt("done-1", "worker", now, now.Add(5*time.Minute), "done"))
 	store.add(reportAt("done-2", "worker", now.Add(2*time.Minute), now.Add(7*time.Minute), "later done"))
@@ -259,13 +264,16 @@ func TestCoordinatorAcceptanceAndPiggybackFencing(t *testing.T) {
 	if store.acked != 0 {
 		t.Fatal("claimed report acknowledged before acceptance")
 	}
-	if err := c.AcceptPiggyback(context.Background(), batch); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batch, "turn-piggy"); err != nil {
 		t.Fatal(err)
 	}
 	if store.acked != 1 {
 		t.Fatalf("acknowledged = %d", store.acked)
 	}
-	if count, _ := store.AcknowledgeReportBatch(context.Background(), "p", "stale-token", now); count != 0 {
+	if got := store.reports[0].DeliveredTurnID; got != "turn-piggy" {
+		t.Fatalf("piggyback delivered turn = %q, want the accepted user turn", got)
+	}
+	if count, _ := store.AcknowledgeReportBatch(context.Background(), "p", "stale-token", now, ""); count != 0 {
 		t.Fatalf("stale token acknowledged %d reports", count)
 	}
 }
@@ -709,7 +717,7 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 	}
 
 	// Accept batch A: must clear only batchA's captured count (1), retaining the 1 failure from batchB
-	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchA, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -825,7 +833,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	}
 
 	// Deliver and accept batch B
-	if err := c.AcceptPiggyback(context.Background(), batchB); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchB, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchB: %v", err)
 	}
 	if c.UndeliveredCount("p") != 0 {
@@ -857,7 +865,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 		UndeliveredReports: 1,
 		FailureCheckpoint:  2,
 	}
-	if err := c.AcceptPiggyback(context.Background(), staleBatch); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), staleBatch, ""); err != nil {
 		t.Fatalf("AcceptPiggyback staleBatch: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -866,7 +874,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 
 	// Accept batch A: batchA carries FailureCheckpoint = 1, but failureAckedSeq is already 1.
 	// Accepting A must not subtract its stale snapshot and must preserve rep-4's failure!
-	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchA, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -884,7 +892,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	}
 
 	// Deliver and accept batch C
-	if err := c.AcceptPiggyback(context.Background(), batchC); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchC, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchC: %v", err)
 	}
 	if c.UndeliveredCount("p") != 0 {
@@ -1007,13 +1015,13 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, lane domai
 	sortReports(claimed)
 	return claimed, nil
 }
-func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) (int, error) {
+func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
 	for i := range s.reports {
 		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
-			s.reports[i].DeliveryState, s.reports[i].AcknowledgedAt = domain.ReportAcknowledged, at
+			s.reports[i].DeliveryState, s.reports[i].AcknowledgedAt, s.reports[i].DeliveredTurnID = domain.ReportAcknowledged, at, turnID
 			count++
 		}
 	}
@@ -1112,18 +1120,18 @@ type coordinatorDelivery struct {
 	attempts     int
 }
 
-func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string) error {
+func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.attempts++
 	if d.submitErr != nil {
-		return d.submitErr
+		return "", d.submitErr
 	}
 	if err := d.submitErrFor[target]; err != nil {
-		return err
+		return "", err
 	}
 	d.submissions = append(d.submissions, coordinatorSubmission{target, message, key})
-	return nil
+	return fmt.Sprintf("turn-%d", len(d.submissions)), nil
 }
 func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 	d.mu.Lock()

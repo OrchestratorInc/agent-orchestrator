@@ -34,6 +34,7 @@ import {
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { Pressable } from "../ui/pressable";
 
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
@@ -102,7 +103,7 @@ export function SubagentTeam({
 			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
@@ -140,7 +141,7 @@ export function SubagentTeam({
 						open && "rotate-90",
 					)}
 				/>
-			</button>
+			</Pressable>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -260,7 +261,7 @@ export function SubagentRowButton({
 	}) {
 	const elapsed = elapsedLabel(agent, now);
 	return (
-		<button
+		<Pressable
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
@@ -293,7 +294,7 @@ export function SubagentRowButton({
 					)}
 				/>
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 

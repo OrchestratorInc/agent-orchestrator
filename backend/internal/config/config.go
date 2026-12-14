@@ -260,8 +260,8 @@ type Config struct {
 	// AgentBrowserToken is the agent browser's own credential
 	// (AO_AGENT_BROWSER_TOKEN). The daemon adds it; clients never see it.
 	AgentBrowserToken string
-	// TerminateOnPRMerge is the daemon-wide default for whether sessions auto-terminate
-	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded false.
+	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
+	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded true.
 	TerminateOnPRMerge *bool
 }
 

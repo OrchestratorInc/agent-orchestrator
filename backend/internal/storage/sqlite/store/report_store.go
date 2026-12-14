@@ -158,14 +158,14 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 }
 
 // AcknowledgeReportBatch completes only the project batch holding token.
-func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) (int, error) {
+func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at),
+		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
 	})
 	if err != nil {
 		return 0, errors.Errorf("acknowledge project report batch: %w", err)
@@ -395,6 +395,7 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		ClaimToken: r.ClaimToken, ClaimedAt: timeFromNull(r.ClaimedAt), DeliveryAttempts: r.DeliveryAttempts,
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
+		DeliveredTurnID: r.DeliveredTurnID,
 	}
 }
 

@@ -198,6 +198,7 @@ type AppSetting struct {
 	BotsExperience       bool
 	Canvas               bool
 	ClaudeInChrome       string
+	ArchiveOnMerge       bool
 }
 
 type Automation struct {
@@ -226,6 +227,8 @@ type Automation struct {
 	HookFilters         string
 	HookDedupeKey       string
 	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 }
 
 type AutomationRun struct {
@@ -347,6 +350,7 @@ type Conversation struct {
 	OpencodeMode               string
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
+	ConfigOptionsRevision      int64
 }
 
 type ConversationActivity struct {
@@ -733,6 +737,7 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	DeliveredTurnID        string
 }
 
 type ReportOutput struct {

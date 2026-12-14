@@ -83,7 +83,27 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.createSessionLocked(ctx, s.qw, rec)
+	if rec.OwnerID == "" {
+		return s.createSessionLocked(ctx, s.qw, rec)
+	}
+	var created domain.SessionRecord
+	var fresh bool
+	err := s.inTx(ctx, "create owned automation session", func(q *gen.Queries) error {
+		var err error
+		created, fresh, err = s.createSessionLocked(ctx, q, rec)
+		if err != nil || !fresh {
+			return err
+		}
+		rows, err := q.SetSessionOwner(ctx, gen.SetSessionOwnerParams{ID: created.ID, OwnerID: rec.OwnerID, OwnerName: rec.OwnerName, UpdatedAt: created.UpdatedAt})
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return errors.Errorf("set automation session owner: session %s is missing", created.ID)
+		}
+		return nil
+	})
+	return created, fresh, err
 }
 
 func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {

@@ -35,7 +35,7 @@ func (c *testClock) advance(d time.Duration) {
 
 // budgetService is a ready service with the given memory budget, a clock the
 // test moves, and sessions that all live on.
-func budgetService(t *testing.T, p *fakeProvider, budget int64) (*Service, *testClock) {
+func budgetService(t *testing.T, p ports.DeviceProvider, budget int64) (*Service, *testClock) {
 	t.Helper()
 	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
 	level := new(atomic.Int32)

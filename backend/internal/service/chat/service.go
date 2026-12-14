@@ -1709,7 +1709,7 @@ func (s *Service) Send(
 	}
 	restarting, writerErr := s.checkOtherWriter(ctx, record)
 	if writerErr != nil {
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return domain.ConversationTurn{}, err
 		}
 		return domain.ConversationTurn{}, writerErr
@@ -1727,7 +1727,7 @@ func (s *Service) Send(
 		}
 	}
 	if sharedClaudeImport && record.HibernatedAt != nil {
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return domain.ConversationTurn{}, err
 		}
 		// Native history must be projected before this prompt gets a sequence.
@@ -1770,7 +1770,7 @@ func (s *Service) Send(
 		// acknowledged as it is, with its payload checked, before a refresh
 		// that could fail and report a delivered message as not sent.
 		// A session with no conversation yet has recorded nothing to retry.
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
 			return domain.ConversationTurn{}, err
 		}
 		if err := s.syncBotHome(ctx, record); err != nil {
@@ -1837,7 +1837,7 @@ func (s *Service) Send(
 			_ = s.reports.ReleasePiggyback(ctx, reports, errors.New("duplicate chat message"))
 			return turn, nil
 		}
-		if err := s.reports.AcceptPiggyback(ctx, reports); err != nil {
+		if err := s.reports.AcceptPiggyback(ctx, reports, turn.ID); err != nil {
 			return domain.ConversationTurn{}, errors.Errorf("acknowledge worker reports: %w", err)
 		}
 	}
@@ -3254,6 +3254,10 @@ func (s *Service) SetConfigOption(
 		// way the turn-settings route does.
 		s.persistPickedSelection(id, previous, settings)
 	}
+	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
+	if !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	return composerConfigOptions(record.Harness, options), nil
 }
 
@@ -3479,10 +3483,19 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	// Fast and Plan are not stored, so the settings trigger cannot announce them.
+	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
 	}
 	return controller.Settings(), nil
+}
+
+func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
+	previous.FastMode, previous.PlanMode = next.FastMode, next.PlanMode
+	return previous != next
 }
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
@@ -3537,7 +3550,7 @@ func (s *Service) relayChatTurn(
 	options ports.MessageDeliveryOptions,
 ) (string, error) {
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
-		Text: text, ClientMessageID: clientMessageID,
+		Text: text, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
@@ -3563,8 +3576,8 @@ func (s *Service) relayChatTurn(
 		}
 		restarting, writerErr := s.checkOtherWriter(ctx, record)
 		if writerErr != nil {
-			if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
-				return "", err
+			if turn, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+				return turn.ID, err
 			}
 			return "", writerErr
 		}
@@ -3575,9 +3588,10 @@ func (s *Service) relayChatTurn(
 		if record.HibernatedAt != nil {
 			turn, err := s.queueWithoutController(ctx, record, msg, false)
 			if err == nil {
-				if turn.ID != "" {
-					s.startBackgroundWake(id)
+				if turn.ID == "" {
+					return s.retriedTurnID(ctx, id, msg), nil
 				}
+				s.startBackgroundWake(id)
 				return turn.ID, nil
 			}
 			if !errors.Is(err, ErrNotProvisioning) {
@@ -3599,8 +3613,16 @@ func (s *Service) relayChatTurn(
 		if err != nil {
 			return "", err
 		}
+		if turn.ID == "" {
+			return s.retriedTurnID(ctx, id, msg), nil
+		}
 		return turn.ID, nil
 	}
+}
+
+func (s *Service) retriedTurnID(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) string {
+	turn, _, _ := s.sentMessageRetry(ctx, id, msg)
+	return turn.ID
 }
 
 // RelaySessionChatTurn preserves cooperative sender identity and automation origin.

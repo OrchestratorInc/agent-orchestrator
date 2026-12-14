@@ -4018,7 +4018,8 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 &&
 			s.Activities[0].Status == domain.ActivityStatusPending &&
-			s.Activities[1].Status == domain.ActivityStatusPending
+			s.Activities[1].Status == domain.ActivityStatusPending &&
+			countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.approval.requested") == 2
 	})
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
@@ -4030,6 +4031,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-2", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve second: %v", err)
+	}
+	var requests []string
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityWaitingInput {
+			requests = append(requests, signal.ChatRequestID)
+		}
+	}
+	if !slices.Equal(requests, []string{"approval-1", "approval-2"}) {
+		t.Fatalf("waiting requests = %v", requests)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)

@@ -266,11 +266,11 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL, Key: "bot-key"}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(_ context.Context, id string) string {
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
 		if id == "s-1" {
-			return "key-1"
+			return "key-1", ""
 		}
-		return ""
+		return "", ""
 	})
 	h <- created("n1", domain.NotificationNeedsInput)
 	d.TurnEnded(domain.SessionRecord{ID: "s-2", DisplayName: "other"}, false)
@@ -291,17 +291,52 @@ func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(context.Context, string) string { return "key-1" })
-	d.QuestionRepeated(created("n2", domain.NotificationNeedsInput).Record)
-	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
+	childBot, childSrv := newReceiver(t)
+	if err := d.SaveBot("key-2", Config{URL: childSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
+		if id == "s-1" {
+			return "key-1", ""
+		}
+		if id == "child" {
+			return "", "s-1"
+		}
+		if id == "grandchild" {
+			return "", "claimed-child"
+		}
+		if id == "claimed-child" {
+			return "key-2", ""
+		}
+		return "", ""
+	})
+	repeated := created("n2", domain.NotificationNeedsInput).Record
+	repeated.ChatRequestID = "b"
+	d.QuestionRepeated(repeated)
+	if hits := bot.wait(t, 1); hits[0].body.RequestID != "b" || hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
 		t.Fatalf("bot hits = %+v", hits)
 	}
-	h <- created("n3", domain.NotificationNeedsInput)
-	if hits := bot.wait(t, 1); hits[1].body.ID != "n3" {
+	next := created("n3", domain.NotificationNeedsInput)
+	next.Record.ChatRequestID, next.Record.ChatRequestSessionID = "c", "child"
+	h <- next
+	if hits := bot.wait(t, 1); hits[1].body.SessionID != "child" || hits[1].body.RequestID != "c" || hits[1].body.ID != "n3" {
 		t.Fatalf("bot hits = %+v", hits)
 	}
-	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.ID != "n3" {
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.SessionID != "s-1" || hits[0].body.RequestID != "" || hits[0].body.ID != "n3" {
 		t.Fatalf("person hits = %+v", hits)
+	}
+	repeated.ChatRequestID, repeated.ChatRequestSessionID = "d", "claimed-child"
+	d.QuestionRepeated(repeated)
+	if hits := childBot.wait(t, 1); hits[0].body.SessionID != "claimed-child" || hits[0].body.RequestID != "d" {
+		t.Fatalf("child bot hits = %+v", hits)
+	}
+	repeated.ChatRequestID, repeated.ChatRequestSessionID = "e", "grandchild"
+	d.QuestionRepeated(repeated)
+	if hits := childBot.wait(t, 1); hits[1].body.SessionID != "grandchild" || hits[1].body.RequestID != "e" {
+		t.Fatalf("nested hits = %+v", hits)
+	}
+	if hits := bot.wait(t, 0); len(hits) != 2 {
+		t.Fatalf("parent bot hits = %+v", hits)
 	}
 }
 
@@ -311,8 +346,8 @@ func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	d.SetOwners(func(_ context.Context, id string) string {
-		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id]
+	d.SetOwners(func(_ context.Context, id string) (string, string) {
+		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id], ""
 	})
 	h <- created("n1", domain.NotificationNeedsInput)
 	other := created("n2", domain.NotificationNeedsInput)
@@ -373,7 +408,7 @@ func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplacedOrItsKeyRevok
 			if err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "old"}); err != nil {
 				t.Fatal(err)
 			}
-			d.SetOwners(func(context.Context, string) string { return owner.Load().(string) })
+			d.SetOwners(func(context.Context, string) (string, string) { return owner.Load().(string), "" })
 			d.SetBotActive(func(_ context.Context, id string) bool { return id == "key-1" && !revoked.Load() })
 			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 			if got := <-hits; got != "Bearer old" {
@@ -411,11 +446,11 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	d.SetOwners(func(context.Context, string) string {
+	d.SetOwners(func(context.Context, string) (string, string) {
 		if calls.Add(1) == 1 {
-			return "key-1"
+			return "key-1", ""
 		}
-		return ""
+		return "", ""
 	})
 	d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 	select {

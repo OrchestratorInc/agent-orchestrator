@@ -87,6 +87,26 @@ func TestReportsAPI_ListIsReadOnlyProjection(t *testing.T) {
 	}
 }
 
+func TestReportsAPI_ListFiltersBySessionAndShowsDelivery(t *testing.T) {
+	svc := &fakeReportService{reports: []domain.ReportRecord{
+		{ID: "rpt_1", SessionID: "w1", ProjectID: "ao", DeliveryState: domain.ReportAcknowledged, DeliveredTurnID: "turn-9"},
+		{ID: "rpt_2", SessionID: "w2", ProjectID: "ao", DeliveryState: domain.ReportClaimed},
+		{ID: "rpt_3", SessionID: "other", ProjectID: "ao", DeliveryState: domain.ReportPending},
+	}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Reports: svc}, httpd.ControlDeps{}))
+	defer srv.Close()
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/reports?projectId=ao&sessionId=w1&sessionId=w2", "")
+	if status != http.StatusOK || strings.Contains(string(body), "rpt_3") || !reportContainsAll(string(body),
+		`"recordsDeliveredTurn":true`, `"deliveryState":"acknowledged"`, `"deliveredTurnId":"turn-9"`, `"id":"rpt_2"`, `"deliveryState":"claimed"`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/reports?projectId=ao", "")
+	if !reportContainsAll(string(body), "rpt_1", "rpt_2", "rpt_3") {
+		t.Fatalf("unfiltered body=%s", body)
+	}
+}
+
 func reportContainsAll(s string, values ...string) bool {
 	for _, v := range values {
 		if !strings.Contains(s, v) {

@@ -34,6 +34,9 @@ type NotificationIntent struct {
 	ApprovalCategory string
 	// ApprovalSite is the origin the approval acts on.
 	ApprovalSite string
+
+	ChatRequestID string
+	BotOnly       bool
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for

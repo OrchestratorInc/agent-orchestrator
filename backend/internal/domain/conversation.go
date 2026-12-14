@@ -787,6 +787,7 @@ func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUse
 
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	ExpectedOwnerID string `json:"-"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.
 	InteractionAt  time.Time `json:"-"`
 	ID             string    `json:"id"`

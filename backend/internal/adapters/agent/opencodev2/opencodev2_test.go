@@ -306,20 +306,27 @@ func TestV2AuthStatusUsesPrivateServerAndConnections(t *testing.T) {
 	for _, tc := range []struct {
 		output string
 		want   ports.AgentAuthStatus
+		fail   bool
 	}{
-		{`[]`, ports.AgentAuthStatusUnknown},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown},
-		{`bad output`, ports.AgentAuthStatusUnknown},
+		{`[]`, ports.AgentAuthStatusUnknown, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown, false},
+		{`bad output`, ports.AgentAuthStatusUnknown, true},
+		{`null`, ports.AgentAuthStatusUnknown, true},
+		{`[{}]`, ports.AgentAuthStatusUnknown, true},
+		{`[{"connections":[null]}]`, ports.AgentAuthStatusUnknown, true},
 	} {
 		t.Run(tc.output, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "other-account")
 			binary := fakeBinary(t, "2.0.0")
-			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\nprintf '%s\\n' '" + tc.output + "'\n"
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\n[ -z \"$OPENAI_API_KEY\" ] || exit 98\nprintf '%s\\n' '" + tc.output + "'\n"
 			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			status, err := New().AuthStatus(context.Background())
-			if err != nil || status != tc.want {
+			ctx := ports.WithAuthEnvironment(t.Context(), map[string]string{"OPENAI_API_KEY": ""})
+			status, err := New().AuthStatus(ctx)
+			if (err != nil) != tc.fail || status != tc.want {
 				t.Fatalf("auth=%q %v, want %q", status, err, tc.want)
 			}
 		})

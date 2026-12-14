@@ -2239,6 +2239,13 @@ func (c *conversation) Terminate() error {
 // jobs, so a completion the provider never sends must not block it forever.
 const staleBackgroundTask = 30 * time.Minute
 
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.proc != nil && c.proc.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.

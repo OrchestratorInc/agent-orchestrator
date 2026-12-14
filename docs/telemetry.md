@@ -531,6 +531,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
   (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
   `cmdk`) when you change it. Never a project name, path, or ID
+- Whether worker sessions are archived once all their pull requests merge: a
+  boolean `archive_on_merge` on the daily `ao.app.active` heartbeat once the
+  app has read the setting, and `ao.sessions.archive_on_merge_changed`
+  (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
+  choose in the one-time notice or change it in Settings. Never a session,
+  project, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -2766,6 +2772,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
+| (new) | `ao.sessions.archive_on_merge_changed` |
 
 
 ## Questions or corrections
