@@ -915,6 +915,11 @@ window.fetch("w.json"); self . fetch("s.json"); globalThis.fetch("g.json"); fetc
 		expect(urls(`let n = 0; n\n++/fetch("e.json")/.lastIndex;`)).toEqual([]);
 	});
 
+	it("finds only a dynamic import, not a method or name that ends in import", () => {
+		expect(urls(`loader.import("./a.js"); System . import("./b.js"); $import("./c.js"); my_import("./d.js");
+import("./e.js"); x = import ("./f.js"); await import("./g.js")`)).toEqual(["./e.js", "./f.js", "./g.js"]);
+	});
+
 	it("reads a call with a space before its parenthesis", () => {
 		expect(urls(`fetch ("a.json"); import ("./b.js"); new URL ("c.png", import.meta.url);`)).toEqual(["a.json", "./b.js", "c.png"]);
 	});

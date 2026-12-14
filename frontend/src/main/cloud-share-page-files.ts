@@ -548,6 +548,18 @@ function callsGlobalFetch(code: string, index: number): boolean {
 	return code[start - 1] !== ".";
 }
 
+/**
+ * Whether the import( at index in code is a dynamic import, not a method
+ * or name that ends in import (loader.import("x"), System . import("x"),
+ * $import("x")), which loads no file of the page's.
+ */
+function callsImport(code: string, index: number): boolean {
+	if (code[index - 1] === "$") return false;
+	let j = index;
+	while (j > 0 && /\s/.test(code[j - 1])) j -= 1;
+	return code[j - 1] !== ".";
+}
+
 /** Whether what is at index in code is the browser's fetch()'s first argument. */
 function passedToFetch(code: string, index: number): boolean {
 	const from = Math.max(0, index - 64);
@@ -623,7 +635,7 @@ export function scriptLoads(js: string): ScriptLoad[] {
 		}
 	};
 	take(STATIC_IMPORT, "module");
-	take(DYNAMIC_IMPORT, "module");
+	take(DYNAMIC_IMPORT, "module", (index) => callsImport(code, index));
 	take(META_URL, "url");
 	take(FETCH, "fetch", (index) => callsGlobalFetch(code, index));
 	return found.sort((a, b) => a.start - b.start);
