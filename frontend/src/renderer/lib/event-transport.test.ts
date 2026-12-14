@@ -1295,6 +1295,23 @@ describe("id-only session updates", () => {
 		disconnect();
 	});
 
+	it("reads tasks again on a session update only while they could not be read", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		let availability = "unavailable";
+		vi.mocked(client.getQueryData).mockImplementation((key) => JSON.stringify(key) === '["background-tasks","a"]' ? { availability } : undefined);
+		const disconnect = createEventTransport(client).connect();
+		const taskReads = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks","a"]').length;
+		sessionRow("a", "active");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		availability = "ready";
+		sessionRow("a", "idle");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		disconnect();
+	});
+
 	it("waits a full interval after a newer workspace refresh before the id-only refresh", async () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();

@@ -144,6 +144,7 @@ type Service struct {
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
+	taskMu           sync.Mutex
 	taskSubscribers  map[chan domain.SessionID]struct{}
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
@@ -1611,6 +1612,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			// The stopped controller's tasks can no longer be read.
+			s.publishBackgroundTasksChanged(cfg.SessionID)
+		}
 	}()
 
 	return controller, nil

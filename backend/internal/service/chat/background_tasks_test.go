@@ -1243,12 +1243,51 @@ func TestBackgroundTasksChangeInvalidatesInFlightRead(t *testing.T) {
 		t.Fatal("missing change during read")
 	}
 	conv.tasks = nil
-	h.advance(7 * time.Second)
-	read(0)
+	h.advance(time.Hour)
+	read(1)
 	conv.changed()
 	select {
 	case <-changes:
 		t.Fatal("change after unsubscribe")
 	default:
+	}
+	read(0)
+	if conv.calls != 4 {
+		t.Fatalf("calls=%d, want a read only after each change", conv.calls)
+	}
+}
+
+func TestBackgroundTasksSubscriberThatFallsBehindIsClosed(t *testing.T) {
+	conv := &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation()}}
+	h := newHarnessWithConversation(t, conv)
+	changes, unsubscribe := h.svc.SubscribeBackgroundTasks()
+	defer unsubscribe()
+	for range 65 {
+		conv.changed()
+	}
+	for range 64 {
+		if _, ok := <-changes; !ok {
+			t.Fatal("closed before the buffer was full")
+		}
+	}
+	if _, ok := <-changes; ok {
+		t.Fatal("kept a subscriber that missed a change")
+	}
+}
+
+func TestBackgroundTasksStoppedControllerSendsChange(t *testing.T) {
+	h := newHarnessWithConversation(t, &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation()}})
+	changes, unsubscribe := h.svc.SubscribeBackgroundTasks()
+	defer unsubscribe()
+	if err := h.svc.Stop(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-changes:
+		if id != testSession {
+			t.Fatal(id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no change when the controller stopped")
 	}
 }

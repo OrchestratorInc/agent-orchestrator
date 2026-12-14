@@ -141,7 +141,11 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
-		case id := <-taskChanges:
+		case id, ok := <-taskChanges:
+			if !ok {
+				// The client fell behind on task changes and rereads them when it reconnects.
+				return
+			}
 			data, err := json.Marshal(id)
 			if err != nil {
 				return

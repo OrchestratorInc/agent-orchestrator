@@ -183,6 +183,32 @@ func TestTaskChangeDoesNotAdvanceEventCursor(t *testing.T) {
 	t.Fatalf("missing task change: %v", scanner.Err())
 }
 
+func TestClosedTaskChangesEndTheStream(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan domain.SessionID)
+	close(changes)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		TaskChanges: func() (<-chan domain.SessionID, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("stream did not end: %v", err)
+	}
+}
+
 func TestEventsStreamRejectsInvalidAfter(t *testing.T) {
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
 		CDC:    &fakeEventSource{live: &fakeEventSubscriber{}},

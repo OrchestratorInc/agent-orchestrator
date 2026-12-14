@@ -14,7 +14,7 @@ import {
 } from "../hooks/useReviewerConversation";
 import { sessionReviewsQueryKey } from "./session-reviews";
 import { sessionUsageQueryRoot } from "../hooks/useSessionUsageSummaries";
-import { backgroundTasksQueryRoot } from "../hooks/useBackgroundTasks";
+import { backgroundTasksQueryRoot, type BackgroundTaskReading } from "../hooks/useBackgroundTasks";
 import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEditorHandoff";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
@@ -553,6 +553,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								  })
 								: undefined;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
+						// Tasks of a chat with no readable provider are read again when its session changes.
+						if (decoded.type === "session_updated" && typeof decoded.sessionId === "string" && decoded.sessionId
+							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
+							pendingTaskSessions.add(decoded.sessionId);
+						}
 						// A PR moved between sessions changes both of their summaries.
 						for (const sessionId of [payload?.fromSession, payload?.toSession]) {
 							if (typeof sessionId === "string" && sessionId) prSummarySessions.push(sessionId);

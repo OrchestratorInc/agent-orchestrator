@@ -27,33 +27,42 @@ type BackgroundTaskSnapshot struct {
 	Tasks        []ports.ChatBackgroundTask
 }
 
-// SubscribeBackgroundTasks sends live session IDs. Subscribers must refresh after a gap.
+// SubscribeBackgroundTasks sends the IDs of sessions whose readings changed.
+// The channel closes if the subscriber falls behind; it must then reread every session.
 func (s *Service) SubscribeBackgroundTasks() (<-chan domain.SessionID, func()) {
 	changes := make(chan domain.SessionID, 64)
-	s.mu.Lock()
+	s.taskMu.Lock()
 	if s.taskSubscribers == nil {
 		s.taskSubscribers = make(map[chan domain.SessionID]struct{})
 	}
 	s.taskSubscribers[changes] = struct{}{}
-	s.mu.Unlock()
+	s.taskMu.Unlock()
 	return changes, func() {
-		s.mu.Lock()
+		s.taskMu.Lock()
 		delete(s.taskSubscribers, changes)
-		s.mu.Unlock()
+		s.taskMu.Unlock()
 	}
 }
 
 func (s *Service) notifyBackgroundTasksChanged(c *Controller) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.controllers[c.sessionID] != c {
-		return
+	current := s.controllers[c.sessionID] == c
+	s.mu.RUnlock()
+	if current {
+		s.publishBackgroundTasksChanged(c.sessionID)
 	}
+}
+
+func (s *Service) publishBackgroundTasksChanged(id domain.SessionID) {
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
 	for changes := range s.taskSubscribers {
 		select {
-		case changes <- c.sessionID:
+		case changes <- id:
 		default:
-			// A slow client recovers on its next inventory read.
+			// Clients do not poll, so a dropped change would leave a stale reading.
+			delete(s.taskSubscribers, changes)
+			close(changes)
 		}
 	}
 }
@@ -98,15 +107,13 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		controller.backgroundMu.Lock()
 		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
-		if out.Watching {
-			// Leave room for the 20 s recovery interval and 3 s read timeout before tasks expire at 30 s.
-			cacheFor = 6 * time.Second
-		}
 		if controller.backgroundErr != nil {
 			cacheFor = 5 * time.Second
 		}
 		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
-		if !controller.backgroundSampledAt.IsZero() && (unsupported || s.now().Sub(controller.backgroundSampledAt) < cacheFor) {
+		// A watched sample stays current until the provider reports a change.
+		current := unsupported || (out.Watching && controller.backgroundErr == nil) || s.now().Sub(controller.backgroundSampledAt) < cacheFor
+		if !controller.backgroundSampledAt.IsZero() && current {
 			readErr := controller.backgroundErr
 			tasks = append([]ports.ChatBackgroundTask(nil), controller.backgroundTasks...)
 			sampledAt, partial = controller.backgroundSampledAt, controller.backgroundPartial
