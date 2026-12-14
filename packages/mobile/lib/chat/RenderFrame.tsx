@@ -33,6 +33,7 @@ import {
 	type RenderTheme,
 } from "./renderFrameModel";
 import { RenderSkeleton } from "./RenderSkeleton";
+import { useCloudRenderUrl } from "./cloudRenderSource";
 import { startRenderHeightStore } from "./renderHeightStore";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { ARTIFACT_MEDIA_PLAYBACK } from "../artifactMediaPlayback";
@@ -62,10 +63,34 @@ export function useRenderTheme(): RenderTheme {
 }
 
 /**
- * The page in a WebView. The daemon serves it with its images inlined, so the
- * one authenticated request is all it needs; its CSP sandbox keeps it on an
- * opaque origin. Theme rides in the fragment for first paint and is posted
- * after, so the page never reloads.
+ * Where a page loads from and with what headers: this machine's daemon, with
+ * its credential, or a cloud session's control plane, through a short-lived
+ * path that names only the page and needs no header. `available` is false
+ * when it cannot load at all (no machine connected, or Cloud refused);
+ * `cloud` says which of the two it is.
+ */
+export function useRenderSource(path: string, attempt = 0): { uri?: string; headers?: Record<string, string>; available: boolean; cloud: boolean } {
+	const { config: verified, machine } = useApp();
+	// A page on screen keeps what it loaded with through an app switch, so it
+	// does not reload; one mounted while the connection is away waits for it to
+	// be verified (see useLastVerifiedConfig).
+	const config = useLastVerifiedConfig(verified, machine);
+	const cloud = useCloudRenderUrl(path, attempt);
+	// Keyed on the headers' content: the connection verified again after an app
+	// switch is a new object for the same credential, and must not reload the page.
+	const headers = config ? JSON.stringify(authHeaders(config)) : null;
+	const local = useMemo(() => (headers ? JSON.parse(headers) as Record<string, string> : undefined), [headers]);
+	if (cloud) return { uri: cloud.url, headers: NO_HEADERS, available: !cloud.failed, cloud: true };
+	return { uri: config ? `${httpBase(config)}${path}` : undefined, headers: local, available: Boolean(config), cloud: false };
+}
+
+const NO_HEADERS: Record<string, string> = {};
+
+/**
+ * The page in a WebView. The daemon (or a cloud session's control plane)
+ * serves it with its images inlined, so the one request is all it needs; its
+ * CSP sandbox keeps it on an opaque origin. Theme rides in the fragment for
+ * first paint and is posted after, so the page never reloads.
  */
 export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, onFailed }: {
 	path: string;
@@ -77,26 +102,18 @@ export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, o
 	onFailed: () => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const { config: verified, machine } = useApp();
-	// A page on screen keeps what it loaded with through an app switch, so it
-	// does not reload; one mounted while the connection is away waits for it to
-	// be verified (see useLastVerifiedConfig).
-	const config = useLastVerifiedConfig(verified, machine);
+	const { uri: pageUrl, headers } = useRenderSource(path);
 	const web = useRef<WebView>(null);
 	const lastTouch = useRef(0);
 	const loaded = useRef(false);
 	const theme = useRenderTheme();
 	const themeRef = useRef(theme);
 	themeRef.current = theme;
-	const pageUrl = config ? `${httpBase(config)}${path}` : undefined;
 	// The fragment only seeds first paint; a theme change is posted instead.
 	const uri = useMemo(() => pageUrl && `${pageUrl}${renderThemeFragment(themeRef.current, displayMode)}`, [pageUrl, displayMode]);
 	const fullscreen = displayMode === "fullscreen";
 	// A stable source: a new object each render would make the WebView re-check it.
-	// Keyed on the headers' content: the connection verified again after an app
-	// switch is a new object for the same credential, and must not reload the page.
-	const headers = config ? JSON.stringify(authHeaders(config)) : null;
-	const source = useMemo(() => uri && headers ? { uri, headers: JSON.parse(headers) as Record<string, string> } : undefined, [uri, headers]);
+	const source = useMemo(() => uri && headers ? { uri, headers } : undefined, [uri, headers]);
 
 	useEffect(() => {
 		if (loaded.current) web.current?.injectJavaScript(renderThemeScript(theme));
@@ -182,10 +199,11 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 	// The whole frame is the button: Android ripples across it, over the page;
 	// iOS highlights the chip that marks it.
 	const expandFeedback = usePressFeedback("row", { foreground: true });
-	const { config: verified, machine, currentHostId } = useApp();
+	const { currentHostId } = useApp();
+	const [attempt, setAttempt] = useState(0);
 	// Held through an app switch: the frame stays as it is instead of folding to
 	// its title and loading its page again on return.
-	const config = useLastVerifiedConfig(verified, machine);
+	const { available, cloud } = useRenderSource(render.path, attempt);
 	const frame = useRef<View>(null);
 	const { height: viewportHeight } = useWindowDimensions();
 	const [width, setWidth] = useState<number>();
@@ -247,18 +265,20 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 		ready();
 	}, [render.path, width, ready]);
 
-	if (!config || failed) {
+	// A cloud page that could not be had is retried like one that failed to load.
+	const retryable = available || cloud;
+	if (!available || failed) {
 		return <Pressable
-			disabled={!config}
-			accessibilityRole={config ? "button" : undefined}
-			accessibilityLabel={config ? `Retry loading ${render.title}` : undefined}
-			android_ripple={config ? retryFeedback.android_ripple : undefined}
-			onPress={() => { haptics.tap(); setFailed(false); page.reset(); }}
+			disabled={!retryable}
+			accessibilityRole={retryable ? "button" : undefined}
+			accessibilityLabel={retryable ? `Retry loading ${render.title}` : undefined}
+			android_ripple={retryable ? retryFeedback.android_ripple : undefined}
+			onPress={() => { haptics.tap(); setFailed(false); setAttempt((value) => value + 1); page.reset(); }}
 			style={({ pressed }) => [styles.fallback, pressed && retryFeedback.pressed]}
 		>
-			<AppSymbol name={config ? "refresh" : "fileText"} size={iconSize.sm} color={t.textTertiary} />
+			<AppSymbol name={retryable ? "refresh" : "fileText"} size={iconSize.sm} color={t.textTertiary} />
 			<Text numberOfLines={1} style={styles.fallbackTitle}>{render.title}</Text>
-			{config ? <Text style={styles.fallbackAction}>Couldn't load · Tap to retry</Text> : null}
+			{retryable ? <Text style={styles.fallbackAction}>Couldn't load · Tap to retry</Text> : null}
 		</Pressable>;
 	}
 

@@ -582,7 +582,11 @@ export interface RenderRef {
 	id: string;
 	title: string;
 	height: number;
-	/** Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`. */
+	/**
+	 * Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`, or a
+	 * cloud session's control-plane route,
+	 * `/api/cloud/v1/orgs/{orgId}/sessions/{id}/renders/{renderId}`.
+	 */
 	path: string;
 	/** `[width, height]` pairs measured when the page was published, sorted by width. */
 	heights?: Array<[number, number]>;
@@ -770,6 +774,8 @@ export interface CompactionDetail {
 	tokensAfter?: number;
 	tokensReclaimed?: number;
 	contextWindow?: number;
+	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
+	restartsFromSummary?: boolean;
 }
 
 /**

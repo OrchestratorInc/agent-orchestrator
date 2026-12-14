@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -1268,6 +1269,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 		return errors.Errorf("gitworktree: AddExclude create info dir: %w", err)
 	}
 	excludePath := filepath.Join(infoDir, "exclude")
+	defer hookutil.LockExclude(excludePath)()
 	existing, _ := os.ReadFile(excludePath)
 	var toAdd []string
 	for _, p := range patterns {
