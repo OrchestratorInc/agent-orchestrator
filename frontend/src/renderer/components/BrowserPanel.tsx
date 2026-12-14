@@ -1,7 +1,7 @@
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
-import { BrowserImportStart, CloudSigninsStart } from "./BrowserImportStart";
+import { BrowserImportStart, CloudSigninsStart, noteCloudSignins } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -742,6 +742,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const announceSigninsSent = (saved: CloudSigninsSent) => {
+		if (signinsTarget) noteCloudSignins(signinsTarget, true);
 		const notes = [
 			t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
 			...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
@@ -772,6 +773,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		const generation = ++keepGeneration.current;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			noteCloudSignins(signinsTarget, false);
 			const notes = [
 				t("browser.signins.cleared", { project }),
 				...(keepSignins ? [t("browser.signins.keepOff", { project })] : []),

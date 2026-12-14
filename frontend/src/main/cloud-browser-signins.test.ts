@@ -114,6 +114,40 @@ describe("browser sign-ins for Cloud", () => {
 		expect(saved).toMatchObject({ skippedOrigins: 3, siteDataRefused: false });
 	});
 
+	it("sends nothing when every ticked site is only site data too large to send", async () => {
+		const storage = [{ origin: "https://huge.example", items: [{ key: "k", value: "a".repeat(17 * 1024 * 1024) }] }];
+		const { value, calls } = deps({ readSignins: async () => ({ cookies: COOKIES, storage, warnings: [] }) });
+		const signins = createCloudSignins(value);
+		const prepared = await signins.prepare({});
+		await expect(signins.send({ token: prepared.token, sites: ["huge.example"], orgId: "o", projectId: "p" })).rejects.toMatchObject({ code: "CLOUD_SIGNINS_TOO_LARGE" });
+		expect(calls).toEqual([]);
+	});
+
+	it("forgets the keep version it saw once another Cloud account is signed in, and refuses an unreadable status", async () => {
+		const versions: Record<string, number> = { "Bearer first": 4, "Bearer second": 20 };
+		const sent: unknown[] = [];
+		const perAccount = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const auth = new Headers(init?.headers).get("authorization")!;
+			if (String(input).endsWith("/browser-signins/keep")) {
+				const body = JSON.parse(String(init?.body)) as { keep: boolean; version?: number };
+				sent.push(body);
+				if (body.version !== versions[auth]) return Response.json({ code: "keep_changed" }, { status: 409 });
+				return Response.json({ keepFromSessions: body.keep, keepVersion: (versions[auth] = versions[auth]! + 1), sessions: [] });
+			}
+			return Response.json({ saved: true, keepFromSessions: false, keepVersion: versions[auth], sessions: [] });
+		}) as unknown as typeof fetch;
+		let token = "first";
+		const signins = createCloudSignins(deps({ fetch: perAccount, getToken: async () => token }).value);
+		const at = { orgId: "o", projectId: "p" };
+		await signins.status(at);
+		token = "second";
+		await signins.keep({ ...at, keep: true });
+		expect(sent).toEqual([{ keep: true, version: 20 }]);
+
+		const garbled = createCloudSignins(deps({ fetch: (async () => new Response("[]", { status: 200 })) as unknown as typeof fetch }).value);
+		await expect(garbled.status(at)).rejects.toMatchObject({ code: "CLOUD_SIGNINS_UNCONFIRMED" });
+	});
+
 	it("turns keeping on only from the version it last saw, so a clear cannot be undone", async () => {
 		const sent: unknown[] = [];
 		let version = 4;

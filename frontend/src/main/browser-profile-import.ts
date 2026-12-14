@@ -738,8 +738,10 @@ export class BrowserProfileImportService {
 				warnings.push(...local.warnings);
 			}
 			throwIfImportAborted(signal);
+			const combined = dedupeCookies(cookies);
+			if (combined.truncated > 0) warnings.push({ code: "cookie-limit-truncated", count: combined.truncated });
 			return {
-				cookies: dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				cookies: combined.cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
 				storage: [...storage.values()],
 				warnings: mergeWarnings(warnings),
 			};
@@ -1344,11 +1346,16 @@ function firefoxPartitionKey(attributes: string, host: string): CookiePartitionK
 	}
 	const parts = /^\((https?),([^,()]+)(?:,(\d{1,5}))?(?:,(f))?\)$/.exec(decoded);
 	if (!parts) return undefined;
-	const topLevelSite = webOrigin(`${parts[1]}://${parts[2]}${parts[3] ? `:${parts[3]}` : ""}`);
+	const topLevelSite = webOrigin(`${parts[1]}://${parts[2]}`);
 	if (!topLevelSite) return undefined;
-	const cookieSite = getDomain(host.replace(/^\./, ""), { allowPrivateDomains: true });
-	const topSite = getDomain(new URL(topLevelSite).hostname, { allowPrivateDomains: true });
+	const cookieSite = registrableSite(host.replace(/^\./, ""));
+	const topSite = registrableSite(new URL(topLevelSite).hostname);
 	return { topLevelSite, hasCrossSiteAncestor: parts[4] === "f" || cookieSite !== topSite };
+}
+
+function registrableSite(host: string): string {
+	const bare = host.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+	return getDomain(bare, { allowPrivateDomains: true }) ?? bare;
 }
 
 async function readLocalStorage(

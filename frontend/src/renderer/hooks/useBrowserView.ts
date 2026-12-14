@@ -1320,7 +1320,8 @@ export function useBrowserView({
 				if (cancelled || viewIdRef.current !== viewId) return;
 				if (!url) return again(attempt);
 				const state = await window.ao!.browser.openTab({ viewId, url });
-				if (viewIdRef.current === viewId) setTabsState(state);
+				if (cancelled || viewIdRef.current !== viewId) return;
+				setTabsState(state);
 				watch();
 			}).catch((error) => {
 				if (attempt === 0) console.warn("Unable to open the agent browser", error);

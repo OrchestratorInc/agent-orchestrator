@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AoBridge } from "../../preload";
@@ -9,6 +9,7 @@ import {
 	BrowserImportStart,
 	CLOUD_SIGNINS_START_DISMISSED_KEY,
 	CloudSigninsStart,
+	noteCloudSignins,
 	resetBrowserImportStartCache,
 } from "./BrowserImportStart";
 
@@ -197,6 +198,19 @@ describe("BrowserImportStart", () => {
 
 			expect(await screen.findByText("Local start")).toBeTruthy();
 			expect(screen.queryByTestId("browser-import-start")).toBeNull();
+		});
+
+		it("hides when sign-ins are sent another way, and offers again once they are cleared", async () => {
+			vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false, saved: false });
+			renderCloud();
+			expect(await screen.findByRole("heading", { name: "Bring your sign-ins to Cloud" })).toBeTruthy();
+
+			act(() => noteCloudSignins({ orgId: "org-1", projectId: "ws-1" }, true));
+			expect(screen.queryByTestId("browser-import-start")).toBeNull();
+			expect(screen.getByText("Local start")).toBeTruthy();
+
+			act(() => noteCloudSignins({ orgId: "org-1", projectId: "ws-1" }, false));
+			expect(await screen.findByRole("heading", { name: "Bring your sign-ins to Cloud" })).toBeTruthy();
 		});
 
 		it("falls back to the local start for good on Skip", async () => {

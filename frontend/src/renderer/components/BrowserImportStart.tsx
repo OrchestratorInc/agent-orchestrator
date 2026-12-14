@@ -33,6 +33,7 @@ const LOGOS: Record<string, string> = {
 
 const profilesWithSiteData = new Set<string>();
 const projectsWithCloudSignins = new Set<string>();
+const cloudSigninsChanges = new Set<() => void>();
 const profilesWithoutSiteData = new Set<string>();
 let signInSources: Promise<BrowserImportSource[]> | undefined;
 let knownSignInSources: BrowserImportSource[] | undefined;
@@ -43,6 +44,13 @@ export function resetBrowserImportStartCache(): void {
 	profilesWithoutSiteData.clear();
 	signInSources = undefined;
 	knownSignInSources = undefined;
+}
+
+export function noteCloudSignins({ orgId, projectId }: { orgId: string; projectId: string }, saved: boolean): void {
+	const project = `${orgId}/${projectId}`;
+	if (saved) projectsWithCloudSignins.add(project);
+	else projectsWithCloudSignins.delete(project);
+	for (const changed of cloudSigninsChanges) changed();
 }
 
 function loadSignInSources(): Promise<BrowserImportSource[]> {
@@ -255,6 +263,15 @@ export function CloudSigninsStart({
 	const [dismissed, setDismissed] = useState(() => readDismissed(CLOUD_SIGNINS_START_DISMISSED_KEY));
 	const [status, setStatus] = useState<CloudStatus>({ project, state: "checking", sources: [] });
 	const [dialogSourceId, setDialogSourceId] = useState<string | null>(null);
+	const [changes, setChanges] = useState(0);
+
+	useEffect(() => {
+		const changed = () => setChanges((count) => count + 1);
+		cloudSigninsChanges.add(changed);
+		return () => {
+			cloudSigninsChanges.delete(changed);
+		};
+	}, []);
 
 	useEffect(() => {
 		if (!blank) return;
@@ -282,7 +299,7 @@ export function CloudSigninsStart({
 		return () => {
 			live = false;
 		};
-	}, [blank, dismissed, orgId, project, projectId]);
+	}, [blank, changes, dismissed, orgId, project, projectId]);
 
 	const dismiss = useCallback(() => {
 		writeDismissed(CLOUD_SIGNINS_START_DISMISSED_KEY);
@@ -311,8 +328,7 @@ export function CloudSigninsStart({
 					if (!open) setDialogSourceId(null);
 				}}
 				onSent={(saved) => {
-					projectsWithCloudSignins.add(project);
-					setStatus({ project, state: "hide", sources: [] });
+					noteCloudSignins({ orgId, projectId }, true);
 					onSent(saved);
 				}}
 				open={dialogSourceId !== null}

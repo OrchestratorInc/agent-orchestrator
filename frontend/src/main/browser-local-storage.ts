@@ -131,7 +131,11 @@ function readLogRecords(bytes: Buffer): { records: Buffer[]; corrupt: boolean } 
 			continue;
 		}
 		const end = pos + 7 + length;
-		if (end > bytes.length || length > left - 7) break;
+		if (end > bytes.length) break;
+		if (length > left - 7) {
+			corrupt = true;
+			break;
+		}
 		const payload = bytes.subarray(pos + 7, end);
 		const valid = unmaskCrc(bytes.readUInt32LE(pos)) === crc32c(bytes.subarray(pos + 6, end));
 		pos = end;
@@ -152,6 +156,7 @@ function readLogRecords(bytes: Buffer): { records: Buffer[]; corrupt: boolean } 
 			records.push(Buffer.concat(pending));
 			pending = null;
 		} else {
+			corrupt = true;
 			pending = null;
 		}
 	}
@@ -361,6 +366,7 @@ export function firefoxStorageOrigin(directory: string): string | null {
 export function firefoxStorageValue(value: unknown, conversion: number | null, compression: number): string | null {
 	if (typeof value === "string") return value;
 	if (!Buffer.isBuffer(value)) return null;
+	if (compression !== 0 && compression !== 1) return null;
 	const bytes = compression === 1 ? snappyDecompress(value) : value;
 	if (conversion === 1) return bytes.toString("utf8");
 	if (conversion === 0) return bytes.length % 2 === 0 ? bytes.toString("utf16le") : null;

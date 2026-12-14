@@ -4929,6 +4929,12 @@ describe("agent browser runtime", () => {
 			await host.invoke("browser:closeTab", { viewId, tabId: "a1" });
 			vi.advanceTimersByTime(15_000);
 			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+
+			const pending = vi.getTimerCount();
+			failLoad(-102);
+			expect(vi.getTimerCount()).toBe(pending + 1);
+			(view.listeners.get("destroyed") as () => void)();
+			expect(vi.getTimerCount()).toBe(pending);
 		} finally {
 			vi.useRealTimers();
 		}

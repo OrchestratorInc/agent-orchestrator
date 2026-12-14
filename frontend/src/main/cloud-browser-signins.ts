@@ -174,12 +174,22 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		return next;
 	};
 
-	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
+	const keepVersions = new Map<string, number>();
+	let versionsToken: string | undefined;
+	const signedIn = async (): Promise<{ base: string; token: string }> => {
 		const configured = await deps.controlPlaneUrl();
 		if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", "No Orchestrator Cloud control plane is configured.");
 		const base = parseCloudBaseUrl(configured).href;
 		const token = await deps.getToken().catch(() => null);
 		if (!token) throw new AoError("CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud, then try again.");
+		if (token !== versionsToken) {
+			keepVersions.clear();
+			versionsToken = token;
+		}
+		return { base, token };
+	};
+	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
+		const { base, token } = await signedIn();
 		return fetchImpl(`${base.replace(/\/+$/, "")}/api/cloud/v1/orgs/${path}`, {
 			method,
 			headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
@@ -200,7 +210,6 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		message?: string;
 	} | null;
 
-	const keepVersions = new Map<string, number>();
 	const remember = (orgId: string, projectId: string, answer: Answer): void => {
 		const version = answer?.keepVersion;
 		if (typeof version === "number" && Number.isSafeInteger(version) && version >= 0) keepVersions.set(`${orgId}/${projectId}`, version);
@@ -224,6 +233,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	const save = async (input: unknown, picked?: SiteSignins[]): Promise<CloudSigninsSaved> => {
 		const { orgId, projectId } = target(input);
 		const prepared = picked ? signinsBody(picked) : undefined;
+		if (prepared && prepared.body.cookies.length === 0 && !prepared.body.storage) {
+			throw new AoError("CLOUD_SIGNINS_TOO_LARGE", "The site data of the ticked sites is too large to send, and they have no cookies. Tick fewer sites or ones with cookies.");
+		}
 		let { response, answer } = await write(orgId, projectId, prepared?.body);
 		let retried = false;
 		const hasStorage = Boolean(prepared?.body.storage);
@@ -255,6 +267,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 
 	const setKeep = async (orgId: string, projectId: string, keep: boolean): Promise<CloudSigninsKept> => {
 		const key = `${orgId}/${projectId}`;
+		await signedIn();
 		if (keep && !keepVersions.has(key)) {
 			const { response, answer } = await write(orgId, projectId, undefined, "GET");
 			if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
@@ -332,6 +345,9 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			return inOrder(async () => {
 				const { response, answer } = await write(orgId, projectId, undefined, "GET");
 				if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+				if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
+					throw new AoError("CLOUD_SIGNINS_UNCONFIRMED", "Orchestrator Cloud did not say what sign-ins it holds. Try again.");
+				}
 				return {
 					keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null,
 					...(typeof answer?.saved === "boolean" ? { saved: answer.saved } : {}),

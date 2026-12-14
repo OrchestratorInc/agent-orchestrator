@@ -721,6 +721,10 @@ export function createBrowserViewHost(
     // panel would wait on it: load it again while the tab is open, unless the
     // tab has moved on to another page since.
     let viewerRetry: ReturnType<typeof setTimeout> | undefined;
+    view.webContents.on("destroyed", () => {
+      clearTimeout(viewerRetry);
+      viewerRetry = undefined;
+    });
     view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
       const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
       if (!(details.isMainFrame ?? legacyMainFrame)) return;

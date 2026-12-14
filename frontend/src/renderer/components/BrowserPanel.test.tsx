@@ -1013,6 +1013,18 @@ describe("BrowserPanel", () => {
 		expect(prepare).toHaveBeenCalledWith({ sourceId: "safari", profileIds: ["personal"] });
 	});
 
+	it("does not go on to find Safari's profiles when the Cloud sign-ins dialog closes while looking for browsers", async () => {
+		const safari = { id: "safari", name: "Safari", family: "safari" as const, profiles: [], profilesDeferred: true as const, cookieSupport: "supported" as const, cookieSupportReason: "safari-plaintext" as const, historySupport: true as const };
+		let answer: (discovery: { sources: Array<typeof safari> }) => void = () => undefined;
+		const discover = vi.spyOn(aoBridge.browserProfiles, "discoverImportSources").mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		const view = render(<CloudSigninsDialog initialSourceId="safari" open onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+		await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+
+		view.rerender(<CloudSigninsDialog initialSourceId="safari" open={false} onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+		await act(async () => answer({ sources: [safari] }));
+		expect(discover).toHaveBeenCalledTimes(1);
+	});
+
 	it("does not let a status read from before Clear turn keeping back on", async () => {
 		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
 		let answerFirst: (status: { keepFromSessions: boolean }) => void = () => undefined;

@@ -92,7 +92,10 @@ export function CloudSigninsDialog({
 			},
 			(reason) => live() && setError(bridgeErrorMessage(reason)),
 		).finally(() => live() && setBusy(""));
-		return () => void bridge.cloud?.discardBrowserSignins();
+		return () => {
+			generation.current += 1;
+			void bridge.cloud?.discardBrowserSignins();
+		};
 	}, [bridge, open, t]);
 
 	const shown = useMemo(() => {

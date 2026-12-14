@@ -29,15 +29,15 @@ const CRC32C = Array.from({ length: 256 }, (_, n) => {
 	for (let k = 0; k < 8; k += 1) c = c & 1 ? 0x82f63b78 ^ (c >>> 1) : c >>> 1;
 	return c >>> 0;
 });
-function logRecord(payload: Buffer): Buffer {
+function logRecord(payload: Buffer, type = 1): Buffer {
 	let crc = 0xffffffff;
-	for (const byte of Buffer.concat([Buffer.from([1]), payload])) crc = CRC32C[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+	for (const byte of Buffer.concat([Buffer.from([type]), payload])) crc = CRC32C[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
 	crc = (crc ^ 0xffffffff) >>> 0;
 	const masked = ((((crc >>> 15) | (crc << 17)) >>> 0) + 0xa282ead8) >>> 0;
 	const header = Buffer.alloc(7);
 	header.writeUInt32LE(masked, 0);
 	header.writeUInt16LE(payload.length, 4);
-	header[6] = 1;
+	header[6] = type;
 	return Buffer.concat([header, payload]);
 }
 const key = (text: string) => Buffer.concat([Buffer.from([text.length + 8]), Buffer.from(text), Buffer.alloc(8)]);
@@ -58,6 +58,19 @@ describe("Chromium LevelDB live files", () => {
 		damaged[damaged.length - 1]! ^= 0xff;
 		expect(liveLevelDBFiles(damaged)).toBeNull();
 		expect(liveLevelDBFiles(Buffer.alloc(0))).toBeNull();
+	});
+
+	it("treats a record cut off at the end as not yet written, and a stray fragment or unknown record as damage", () => {
+		const fresh = Buffer.from(CHROMIUM_MANIFEST, "base64");
+		const written = Buffer.concat([fresh, manifestEdits]);
+		const nextEdit = logRecord(Buffer.from([2, 11]));
+		expect(liveLevelDBFiles(Buffer.concat([written, nextEdit.subarray(0, nextEdit.length - 1)]))).toEqual({ tables: new Set([7]), minLog: 9 });
+		expect(liveLevelDBFiles(Buffer.concat([written, logRecord(Buffer.from([2, 11]), 2)]))).toEqual({ tables: new Set([7]), minLog: 9 });
+		expect(liveLevelDBFiles(Buffer.concat([written, logRecord(Buffer.from([2, 11]), 4)]))).toBeNull();
+		expect(liveLevelDBFiles(Buffer.concat([written, logRecord(Buffer.from([2, 11]), 9)]))).toBeNull();
+		const overlong = logRecord(Buffer.from([2, 11]));
+		overlong.writeUInt16LE(40_000, 4);
+		expect(liveLevelDBFiles(Buffer.concat([written, overlong, Buffer.alloc(40_000)]))).toBeNull();
 	});
 });
 
@@ -964,6 +977,8 @@ describe("BrowserProfileImportService", () => {
 			const profileRoot = path.join(fixture.appData, "Mozilla", "Firefox", "Profiles", "fixture.default-release");
 			const cookies = new Database(path.join(profileRoot, "cookies.sqlite"));
 			cookies.exec(`INSERT INTO moz_cookies VALUES ('embed.example', 'chip', 'p', '/', 1893456000, 1, 0, 0, '^partitionKey=%28https%2Ctop.example%29', 4, 3)`);
+			cookies.exec(`INSERT INTO moz_cookies VALUES ('sub.top.example', 'ported', 'p', '/', 1893456000, 1, 0, 0, '^partitionKey=%28https%2Ctop.example%2C8443%29', 5, 4)`);
+			cookies.exec(`INSERT INTO moz_cookies VALUES ('10.0.0.2', 'ip', 'p', '/', 1893456000, 1, 0, 0, '^partitionKey=%28https%2C10.0.0.1%29', 6, 5)`);
 			cookies.close();
 			const writeStorage = async (directory: string, rows: Array<[string, Buffer, number, number]>) => {
 				await mkdir(path.join(profileRoot, "storage", "default", directory, "ls"), { recursive: true });
@@ -977,6 +992,7 @@ describe("BrowserProfileImportService", () => {
 				["token", Buffer.from("tok-✓"), 1, 0],
 				["packed", Buffer.from([10, 0x00, 0x61, 0x15, 0x01]), 1, 1],
 				["lone", Buffer.from([0x01, 0xd8]), 0, 0],
+				["future", Buffer.from("zstd?"), 1, 2],
 			]);
 			await writeStorage("https+++app.example.com^userContextId=2", [["token", Buffer.from("container"), 1, 0]]);
 			await writeStorage("moz-extension+++abc", [["x", Buffer.from("y"), 1, 0]]);
@@ -1002,8 +1018,10 @@ describe("BrowserProfileImportService", () => {
 			const read = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal).finally(() => chmod(deniedDirectory, 0o700));
 
 			if (denied) expect(read.warnings).toContainEqual({ code: "local-storage-skipped", count: 1 });
-			expect(read.cookies.map((cookie) => cookie.name).sort()).toEqual(["chip", "session"]);
+			expect(read.cookies.map((cookie) => cookie.name).sort()).toEqual(["chip", "ip", "ported", "session"]);
 			expect(read.cookies.find((cookie) => cookie.name === "chip")?.partitionKey).toEqual({ topLevelSite: "https://top.example", hasCrossSiteAncestor: true });
+			expect(read.cookies.find((cookie) => cookie.name === "ported")?.partitionKey).toEqual({ topLevelSite: "https://top.example", hasCrossSiteAncestor: false });
+			expect(read.cookies.find((cookie) => cookie.name === "ip")?.partitionKey).toEqual({ topLevelSite: "https://10.0.0.1", hasCrossSiteAncestor: true });
 			expect(read.warnings).toContainEqual({ code: "isolated-cookies-skipped", count: 1 });
 			expect(read.storage.find((origin) => origin.origin === "https://app.example.com")).toEqual({ origin: "https://app.example.com", items: [{ key: "lone", value: "\ud801" }, { key: "packed", value: "aaaaaaaaaa" }, { key: "token", value: "tok-✓" }] });
 			expect(read.storage.map((origin) => origin.origin)).toEqual(denied ? ["https://app.example.com"] : ["https://app.example.com", "https://denied.example"]);
