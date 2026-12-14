@@ -108,6 +108,15 @@ describe("collectPageFiles", () => {
 		]);
 	});
 
+	it("includes the files requested after decoding HTML attribute references", async () => {
+		await fs.writeFile(path.join(artifacts, "docs", "€.png"), "euro");
+		await fs.writeFile(path.join(artifacts, "docs", "a&b.png"), "ampersand");
+		const html = `<img src="b.jpg&quest;rev=2"><img src="&#128;.png"><img src="a&amp;b.png"><img src="..&sol;top.png">`;
+		const { files, skipped } = await collectPageFiles(dataDir, "sess-1", "docs/report.html", html);
+		expect(files.map((file) => file.path)).toEqual(["b.jpg", "€.png", "a&b.png"]);
+		expect(skipped).toEqual([{ reference: "../top.png", reason: "outside" }]);
+	});
+
 	it("leaves out a file a symlink in the page's folder leads out of it to", async () => {
 		await fs.symlink(path.join(artifacts, "top.png"), path.join(artifacts, "docs", "up.png"));
 		await fs.symlink(path.join(artifacts, "docs", "b.jpg"), path.join(artifacts, "docs", "images", "same.jpg"));

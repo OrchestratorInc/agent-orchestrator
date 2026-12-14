@@ -20,25 +20,15 @@ function utf8Length(value: string): number {
 	return encoder.encode(value).length;
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
-
-function decodeEntities(value: string): string {
-	return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
-		if (name[0] === "#") {
-			const code = name[1] === "x" || name[1] === "X" ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
-			return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-		}
-		return ENTITIES[name.toLowerCase()] ?? whole;
-	});
-}
+type DecodeAttribute = (value: string) => string;
 
 const ATTRIBUTE = /([^\s"'<>/=]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
-function attributes(tag: string): Map<string, string> {
+function attributes(tag: string, decodeAttribute: DecodeAttribute): Map<string, string> {
 	const found = new Map<string, string>();
 	for (const match of tag.matchAll(ATTRIBUTE)) {
 		const name = match[1].toLowerCase();
-		if (!found.has(name)) found.set(name, decodeEntities(match[3] ?? match[4] ?? match[5] ?? ""));
+		if (!found.has(name)) found.set(name, decodeAttribute(match[3] ?? match[4] ?? match[5] ?? ""));
 	}
 	return found;
 }
@@ -61,14 +51,14 @@ function cssURLs(css: string): string[] {
  * attributes. Scripts are not read, nor are URLs a script builds, nor what an
  * HTML comment holds.
  */
-export function pageFileReferences(html: string): PageReference[] {
+export function pageFileReferences(html: string, decodeAttribute: DecodeAttribute): PageReference[] {
 	const markup = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
 	const found: PageReference[] = [];
 	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
 	for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) push(...cssURLs(style[1]));
 	for (const match of markup.matchAll(/<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
 		const tag = match[1].toLowerCase();
-		const attrs = attributes(match[2]);
+		const attrs = attributes(match[2], decodeAttribute);
 		const add = (name: string) => {
 			const value = attrs.get(name);
 			if (value) push(value);
