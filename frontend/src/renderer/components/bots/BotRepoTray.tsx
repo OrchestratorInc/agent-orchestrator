@@ -12,9 +12,7 @@ import { type BotView, useBotOps } from "./bot-ops";
  * The repos under the composer on a bot's first page: each repo with a remove
  * button, then "+ Repo" with the same folder and clone choices as the panel.
  * Every change saves to the bot at once; a folder that isn't a Git repo on a
- * remote yet gets a setup card below the row and joins once it's set up. A
- * removal that is refused (a Setup step still runs in that repo, say) says
- * why below the row.
+ * remote yet gets a setup card below the row and joins once it's set up.
  */
 export function BotRepoTray({ bot }: { bot: BotView }) {
 	const { t } = useTranslation();
