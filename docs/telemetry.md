@@ -964,6 +964,61 @@ New (`historical: false`) PR outcomes add:
 - An ended event claims its session once in local storage after the terminal
   state is durable. Concurrent end paths cannot export duplicate outcomes.
 
+## Usage limits and agent switches
+
+These daemon events show how often an agent's own account (Claude, Codex and
+so on) runs out at its usage limit, and whether people then move the work to
+another agent. They come from the daemon, so they cover every Chat session,
+whichever window or CLI command started it. A Terminal session's agent prints
+its limit in the terminal, where AO does not read it, so a limit there is not
+reported; a switch away from a Terminal session is. Cloud sessions switch in
+AO Cloud and send none of these.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.sessions.usage_limited` | A Chat turn fails because the agent's account refused it at its usage limit | `harness`, `model`, `kind`, `mode`, `limit_kind`, `reset_known`, `reset_in_min`, `prompt_origin`, `other_agents_ready`, `other_agents_ready_ids`, `other_login_ready`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again, the first time only | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.agent_switch_started` | A session starts moving to another agent | `from_harness`, `to_harness`, `trigger`, `initiated_by`, `mode`, `with_message`, `kind`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.agent_switched` | The switch finished and the session runs on the new agent | The same, plus `duration_ms` |
+| `ao.sessions.agent_switch_failed` | The switch was refused or failed; the session stays on its agent | The same, plus `duration_ms` and `error_code` |
+| `ao.sessions.agent_switch_queued` | The switch was sent with a message while the agent was still working, so it waits for that message's turn | The same, plus `duration_ms`. The switch that runs later reports its own started and outcome events with `initiated_by: queued` |
+
+- A limit is recognized only from the provider's fixed refusal sentences (the
+  same rules AO uses to offer auto-resume). The refusal text is never sent.
+  `limit_kind` is `session` (the rolling 5-hour or session window), `weekly`,
+  `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
+  usage credits, extra usage or prepaid balance), `plan` (the seat or the
+  admin does not allow usage), or `usage` (a limit the refusal does not name).
+- `reset_known` is whether the provider gave a reset time AO can use, and
+  `reset_in_min` is the minutes from the refusal to that time.
+- `prompt_origin` is `human` for a person's message and `automation` for one
+  AO sent for an event (a review comment, a CI failure, an orchestrator
+  message).
+- `other_agents_ready` counts the other agents that are installed and not
+  signed out on this computer, from the daemon's cached agent checks, and
+  `other_agents_ready_ids` lists their ids, sorted and comma-separated. Unreal
+  Agent is left out because it is built in and always present.
+  `other_login_ready` is whether the same agent has another saved login with
+  room left that AO could move the session to; it is absent when AO could not
+  read the logins.
+- `resolution` is `switched_agent` (moved to another agent, `target_harness`),
+  `switched_login` (AO moved the session to another login of the same agent
+  and sent the prompt again), `auto_resumed` (AO sent it again when the limit
+  reset) or `retried` (the person pressed Retry on the same agent).
+  `minutes_since_limit` is the time from the refusal. A new message typed on
+  the same agent after a limit is not counted as a resolution.
+- `trigger` is `usage_limit` when the chat's latest turn had failed at a
+  usage limit when the switch started, otherwise `manual`. `initiated_by` is
+  `user` (the desktop, mobile app or `ao` CLI in a terminal), `agent` (an
+  agent in another session ran the switch) or `queued` (a switch that waited
+  behind a running turn). `with_message` is whether a message was sent with
+  the switch. `mode` is `chat` or `terminal`.
+- `error_code` is the refusal's fixed kind (`busy`, `pending_interaction`,
+  `unsupported`, `unavailable`, `recovery_required`), `timeout`, `cancelled`,
+  or `error` for any other failure. The error text is never sent.
+- A pick for the agent already running (a model or effort change) is not a
+  switch and sends none of these.
+
 ## GitHub feedback latency
 
 AO learns about CI failures, review comments, requested changes and merge
@@ -1280,6 +1335,10 @@ above.
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
   `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
+- A failed agent switch shows in its own notice above the composer, not as a
+  send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`
+  when that notice appears, in local and Cloud chats. The daemon's
+  `ao.sessions.agent_switch_failed` says why a switch failed.
 - `toast_key` names an error toast by the message-catalog key of its title,
   such as `shell.copyFailed`: a fixed name from the app's source, the same in
   every language. The title, the body and anything filled into the title (a

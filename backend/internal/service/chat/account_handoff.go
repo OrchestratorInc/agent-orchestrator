@@ -475,7 +475,7 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 	if err := actionableUsageLimitTurn(ctx, c.store, source); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return c.retryTurnLocked(ctx, turnID, false)
+	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedSwitchedLogin)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {

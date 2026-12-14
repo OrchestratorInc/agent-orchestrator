@@ -166,3 +166,23 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestKind(t *testing.T) {
+	for message, want := range map[string]string{
+		"You've hit your session limit · resets 10:20pm (Asia/Calcutta)":        "session",
+		"You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)":         "session",
+		"You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)":     "weekly",
+		"You've hit your Opus limit · resets 10:20pm (Asia/Calcutta)":           "model",
+		"You've reached your Fable limit. Switch to another model to continue.": "model",
+		"You're out of usage credits. /model to switch models.":                 "credits",
+		"Your org is out of usage · contact your admin":                         "credits",
+		"Your seat type doesn't include usage":                                  "plan",
+		"Daily usage limit reached":                                             "daily",
+		"Usage limit reached":                                                   "usage",
+		"You have exhausted your quota":                                         "usage",
+	} {
+		if got := Kind(message); got != want {
+			t.Errorf("Kind(%q) = %q, want %q", message, got, want)
+		}
+	}
+}

@@ -453,6 +453,33 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"operation":   {},
 		"step":        {},
 	},
+	// An agent's account refused a turn at its usage limit (internal/daemon/chat_limit_telemetry.go).
+	"ao.sessions.usage_limited": {
+		"harness":                {},
+		"model":                  {},
+		"kind":                   {},
+		"mode":                   {},
+		"limit_kind":             {},
+		"reset_known":            {},
+		"reset_in_min":           {},
+		"prompt_origin":          {},
+		"other_agents_ready":     {},
+		"other_agents_ready_ids": {},
+		"other_login_ready":      {},
+		"project_telemetry_id":   {},
+		"session_telemetry_id":   {},
+	},
+	// A usage-limited prompt got going again, and how.
+	"ao.sessions.usage_limit_resolved": {
+		"harness":              {},
+		"target_harness":       {},
+		"resolution":           {},
+		"minutes_since_limit":  {},
+		"kind":                 {},
+		"mode":                 {},
+		"project_telemetry_id": {},
+		"session_telemetry_id": {},
+	},
 	"ao.sessions.spawned": {
 		"created_by":        {},
 		"requested_output":  {},
@@ -567,6 +594,9 @@ func init() {
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
 	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
+	for _, name := range telemetrymeta.AgentSwitchEvents {
+		allow(name, telemetrymeta.AgentSwitchKeys)
+	}
 }
 
 type postHogClient interface {
