@@ -355,6 +355,8 @@ export type WorkspaceSession = {
 		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
+		/** Whether this person can open side chats in the session; absent from an older control plane, so none are offered. */
+		sideChats?: { available: boolean; reason?: string };
 	};
 };
 
