@@ -276,8 +276,7 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
 		config.Identity = storedConfig.Identity
-		// The save carries the whole config from an earlier read; keep the stored
-		// instructions so it cannot revert a newer instructions edit.
+		// Keep stored instructions so a save built from an older read cannot revert them.
 		config.AgentRules, config.OrchestratorRules = storedConfig.AgentRules, storedConfig.OrchestratorRules
 		encodedConfig, err := encodeConfigOver(stored.Config, config)
 		if err != nil {
