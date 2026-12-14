@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "../lib/notifications";
 import { unreadNotificationsQueryKey } from "../lib/notifications";
 import { remoteNotificationsQueryKey } from "../hooks/useRemoteNotifications";
+import { useUiStore } from "../stores/ui-store";
 import { SessionNotificationReader } from "./SessionNotificationReader";
 
 const mocks = vi.hoisted(() => ({
@@ -45,6 +46,7 @@ beforeEach(() => {
 	mocks.attentive = true;
 	mocks.markAllNotificationsRead.mockReset().mockImplementation(async (ids: string[]) => ids.length);
 	mocks.markRemoteNotificationsRead.mockReset().mockResolvedValue(undefined);
+	useUiStore.setState({ settingsModal: null });
 });
 
 describe("SessionNotificationReader", () => {
@@ -86,6 +88,17 @@ describe("SessionNotificationReader", () => {
 				<SessionNotificationReader sessionId="s-1" />
 			</QueryClientProvider>,
 		);
+		await waitFor(() => expect(mocks.markAllNotificationsRead).toHaveBeenCalledWith(["a"]));
+	});
+
+	it("waits while project Settings covers the session", async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(unreadNotificationsQueryKey, cache([row("a", "s-1")]));
+		act(() => useUiStore.getState().openProjectSettings("proj"));
+		mount(queryClient, { sessionId: "s-1" });
+		await act(async () => undefined);
+		expect(mocks.markAllNotificationsRead).not.toHaveBeenCalled();
+		act(() => useUiStore.setState({ settingsModal: null }));
 		await waitFor(() => expect(mocks.markAllNotificationsRead).toHaveBeenCalledWith(["a"]));
 	});
 

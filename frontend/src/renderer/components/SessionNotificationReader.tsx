@@ -22,7 +22,7 @@ export function SessionNotificationReader({ sessionId, hostId, conversationShown
 	conversationShown?: boolean;
 }) {
 	const mainViewVisible = useMainViewVisible();
-	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
+	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
 	const attentive = useWindowAttention();
 	const queryClient = useQueryClient();
 	// Cache reads only: an observer would start or reshape NotificationRuntime's queries.
