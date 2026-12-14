@@ -88,9 +88,10 @@ func TestPRConflictFilesIsUnknownWhenACommitIsNotAvailableLocally(t *testing.T) 
 	}
 }
 
-// The preview is a local read: a partial clone's missing blobs stay missing
-// rather than waiting on its remote, and the answer is unknown until they exist.
-func TestPRConflictFilesNeverFetchesAPartialClonesMissingObjects(t *testing.T) {
+// bloblessConflictClone returns a blobless clone of conflictRepo's x.txt
+// conflict, whose remote still serves the missing blobs, and the head commit.
+func bloblessConflictClone(t *testing.T) (clone, headSHA string) {
+	t.Helper()
 	repo, head := conflictRepo(t, "x.txt")
 	runGit(t, repo, "push", "origin", "feat/x")
 	remote := strings.TrimSpace(runGit(t, repo, "remote", "get-url", "origin"))
@@ -99,15 +100,25 @@ func TestPRConflictFilesNeverFetchesAPartialClonesMissingObjects(t *testing.T) {
 	if !strings.HasPrefix(url, "/") {
 		url = "/" + url
 	}
-	clone := filepath.Join(t.TempDir(), "clone")
+	clone = filepath.Join(t.TempDir(), "clone")
 	runGit(t, filepath.Dir(clone), "clone", "--quiet", "--filter=blob:none", "--no-checkout", "file://"+url, clone)
-	missing := func() int {
-		return strings.Count("\n"+runGit(t, clone, "rev-list", "--objects", "--missing=print", "--all"), "\n?")
-	}
-	before := missing()
-	if before == 0 {
+	if missingObjects(t, clone) == 0 {
 		t.Fatal("the blobless clone has every object; the scenario needs missing blobs")
 	}
+	return clone, head
+}
+
+func missingObjects(t *testing.T, repo string) int {
+	t.Helper()
+	return strings.Count("\n"+runGit(t, repo, "rev-list", "--objects", "--missing=print", "--all"), "\n?")
+}
+
+// The preview is a local read: a partial clone's missing blobs stay missing
+// rather than waiting on its remote, and the answer is unknown until they exist.
+func TestPRConflictFilesNeverFetchesAPartialClonesMissingObjects(t *testing.T) {
+	clone, head := bloblessConflictClone(t)
+	missing := func() int { return missingObjects(t, clone) }
+	before := missing()
 
 	ctx := context.Background()
 	svc := &Service{}
