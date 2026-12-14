@@ -20,7 +20,7 @@ import {
 	type ScrollViewProps,
 	type ViewInstance,
 } from "react-native";
-import { KeyboardChatScrollView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";

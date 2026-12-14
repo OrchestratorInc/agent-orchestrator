@@ -114,9 +114,14 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 	//
 	// React Navigation 8 holds a removal re-dispatched from here again, so
 	// Discard re-opened this alert and Save looped; leaveThroughHold lets go
-	// first and leaves two frames later.
-	const letGo = usePreventRemove(holding, ({ data }) => {
-		const leave = () => leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+	// first and leaves two frames later. `leaving` drops the hook's own condition
+	// with it, which React Navigation asks for (it warns otherwise).
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(holding && !leaving, ({ data }) => {
+		const leave = () => {
+			setLeaving(true);
+			leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+		};
 		if (saved) { leave(); return; }
 		if (saving) return;
 		Alert.alert("Discard changes?", "Your changes to this machine haven't been saved.", [

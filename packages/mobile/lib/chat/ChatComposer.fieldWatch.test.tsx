@@ -8,7 +8,7 @@ const { request, storage, paste, frames } = vi.hoisted(() => ({
 	request: vi.fn(),
 	storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) },
 	// The field row's mounted view, as the animated ref reports it on the UI thread.
-	frames: { node: null as unknown, measured: 0 },
+	frames: { node: null as unknown, measured: 0, unrendered: 0 },
 }));
 vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
@@ -30,9 +30,9 @@ vi.mock("react-native-reanimated", () => {
 	}, { current: null });
 	Object.defineProperty(fieldRow, "value", { get: () => frames.node });
 	// Reanimated 4.7's native measure(): reads the ref's value, and a view that
-	// isn't rendered (null) gives null.
+	// isn't rendered (null) logs a warning and gives null.
 	const measure = (ref: { value: unknown }) => {
-		if (!ref.value) return null;
+		if (!ref.value) { frames.unrendered += 1; return null; }
 		frames.measured += 1;
 		return { x: 0, y: 12, width: 320, height: 44, pageX: 0, pageY: 0 };
 	};
@@ -92,7 +92,7 @@ const props = () => ({
 // Host views get a stand-in instance, so a mounted field row reads as a node.
 const nodeMock = () => ({});
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { frames.node = null; frames.measured = 0; });
+beforeEach(() => { frames.node = null; frames.measured = 0; frames.unrendered = 0; });
 afterEach(() => { if (renderer) act(() => renderer?.unmount()); renderer = undefined; vi.clearAllMocks(); });
 
 // Opening a chat that is waiting on an approval or a question put the card in the
@@ -102,6 +102,7 @@ it("opens with a pending request without measuring the field row it replaces", a
 	await act(async () => { renderer = create(<ChatComposer {...props()} request={approval} />, { createNodeMock: nodeMock }); });
 	expect(renderer?.root.findAllByType("RequestCard" as never)).toHaveLength(1);
 	expect(frames.measured).toBe(0);
+	expect(frames.unrendered).toBe(0);
 });
 
 it("still follows the field row while it is on screen", async () => {

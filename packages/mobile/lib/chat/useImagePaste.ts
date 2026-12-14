@@ -3,6 +3,7 @@ import { findNodeHandle, NativeEventEmitter, NativeModules, type LayoutChangeEve
 import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
 
 type PastedImage = { mimeType?: string; bytes?: number; data?: string };
+type PasteEvent = { tag: number; images?: PastedImage[]; overflow?: string };
 
 /** Maps the native paste event onto picker assets; images without data were too large or unreadable. */
 export function pastedImageAssets(tag: number, images: readonly PastedImage[], now = Date.now()): ComposerImageAsset[] {
@@ -19,8 +20,6 @@ export function pastedImageAssets(tag: number, images: readonly PastedImage[], n
  * Lets the composer's own TextInput take images from Paste (and, on Android, the
  * keyboard's image insertion). Attach the returned handler to the field's onLayout.
  */
-type PasteEvent = { tag: number; images?: PastedImage[]; overflow?: string };
-
 export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null) {
 	const [tag, setTag] = useState<number>();
 	const callback = useRef(onPaste);

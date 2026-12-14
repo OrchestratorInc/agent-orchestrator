@@ -1054,6 +1054,10 @@ function Composer({
 	// The field row's layout, read where both go: `pillBase` here, and
 	// `fieldGrowth` for the conversation over the composer.
 	const fieldRow = useAnimatedRef<Animated.View>();
+	// A request card stands in for the whole pill, field row included.
+	const pillShown = !requestCard;
+	const pillShownKept = useSharedValue(pillShown);
+	useEffect(() => { pillShownKept.value = pillShown; }, [pillShownKept, pillShown]);
 	const fieldMinHeight = fieldSize.field.minHeight;
 	const takeFieldRow = (y: number, height: number) => {
 		"worklet";
@@ -1071,10 +1075,11 @@ function Composer({
 		// Not while the keyboard moves: nothing is typed then.
 		const progress = keyboard.progress.value;
 		if (progress > 0 && progress < 1) return;
-		// While a request card stands in for the row, the row isn't rendered and
-		// measure() gives null (Reanimated 4.7 checks the view itself). Don't call
-		// the ref to check first: on the UI thread it is not a function, and the
-		// throw takes the whole app down.
+		// While a request card stands in for the row, the row isn't rendered, and
+		// measure() would log a warning every frame. Don't call the ref to check:
+		// on the UI thread it is not a function, and the throw takes the whole app
+		// down.
+		if (!pillShownKept.value) return;
 		const layout = measure(fieldRow);
 		if (layout) takeFieldRow(layout.y, layout.height);
 	}, false);
@@ -1093,7 +1098,6 @@ function Composer({
 	useEffect(() => { watchFieldBriefly(); }, [text, quotes.length, trayItems.length, expanded, dictating, watchFieldBriefly]);
 	// How much shorter the pill is than open. The closed pill stands on a floor
 	// (COMPOSER_HEIGHT) the controls row fills first.
-	const pillShown = !requestCard;
 	// A request card unmounts the field row, which then no longer reports its
 	// growth; the row's layout restores it when the card goes.
 	useEffect(() => { if (!pillShown && fieldGrowth && fieldGrowth.value !== 0) fieldGrowth.value = 0; }, [pillShown, fieldGrowth]);
