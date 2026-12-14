@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elicitationPromptCopy, elicitationStepPresentation, groupedQuestionInputs, inputOptions, missingRequiredInputs, safeHttpURL, toggleInputValue, validateInput } from "./elicitationModel";
+import { elicitationPromptCopy, elicitationStepPresentation, groupedQuestionInputs, initialInputValue, inputOptions, missingRequiredInputs, safeHttpURL, toggleInputValue, validateInput } from "./elicitationModel";
 
 describe("mobile Chat elicitation model", () => {
 	it("opens only explicit web URLs", () => {
@@ -16,6 +16,13 @@ describe("mobile Chat elicitation model", () => {
 		expect(validateInput({ type: "integer" }, 1.5)).toContain("whole number");
 		expect(validateInput({ type: "number", minimum: 2, maximum: 4 }, 1)).toContain("at least 2");
 		expect(validateInput({ type: "number", minimum: 2, maximum: 4 }, 5)).toContain("at most 4");
+	});
+
+	it("distinguishes an offered empty choice from an unanswered field", () => {
+		const mode = { oneOf: [{ const: "", title: "Use default" }, { const: "fast", title: "Fast" }] };
+		expect(initialInputValue(mode)).toBeUndefined();
+		expect(missingRequiredInputs(["mode"], {}, { mode })).toEqual(["mode"]);
+		expect(missingRequiredInputs(["mode", "notes"], { mode: "", notes: "" }, { mode, notes: { type: "string" } })).toEqual(["notes"]);
 	});
 
 	it("normalizes provider choices and multi-select toggles", () => {
