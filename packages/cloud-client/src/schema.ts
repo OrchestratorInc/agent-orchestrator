@@ -4013,13 +4013,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Publishes a committed file of the worker's own session as a share link
-         *     of the person who created the session, which is what ao artifact share
-         *     calls. It is the link that person gets from shareSessionArtifact: it
-         *     counts against their link limit, and sharing the file again updates
-         *     the link they already have for it, from any client. A new link opens
-         *     for access (default anyone); access is ignored for an existing link,
-         *     which setWorkerArtifactShareAccess changes. files lists an HTML page's
+        /** @description Publishes a committed file of the worker's own session as a private
+         *     share link of the person who created the session, which is what ao
+         *     artifact share calls. It is the link that person gets from
+         *     shareSessionArtifact: it counts against their link limit, and sharing
+         *     the file again updates the link they already have for it, from any
+         *     client. The link opens only for that person until they make it public
+         *     or share it, in the app; once they have, sharing the file again is
+         *     refused with 409 artifact_share_user_shared and the link keeps what it
+         *     serves. files lists an HTML page's
          *     files, as shareSessionArtifact's files do, except that each file's
          *     sha256 is its current committed version in the session: the caller
          *     finds them in the page and the session's committed files. A listed
@@ -4076,62 +4078,6 @@ export interface paths {
          *     links. Requires `worker:connect`.
          *      */
         delete: operations["unpublishWorkerArtifactShare"];
-        options?: never;
-        head?: never;
-        /** @description Changes who a link of the worker's own session's files opens for, as
-         *     setArtifactShareAccess does for its owner: what ao artifact share
-         *     --access calls for a file already shared. 404 for a link that is not
-         *     one of the session's files' active links. Requires `worker:connect`.
-         *      */
-        patch: operations["setWorkerArtifactShareAccess"];
-        trace?: never;
-    };
-    "/api/cloud/v1/worker/artifacts/shares/{shareId}/grants": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                shareId: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Shares a link of the worker's own session's files with emails, teams
-         *     of the session's organization (by name or id), or the whole
-         *     organization, as addArtifactShareGrants does for its owner, and lists
-         *     everyone it is shared with now: what ao artifact share --invite calls.
-         *     Nobody is emailed. 404 for a link that is not one of the session's
-         *     files' active links, or a team the organization does not have.
-         *     Requires `worker:connect`.
-         *      */
-        post: operations["addWorkerArtifactShareGrants"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/worker/artifacts/shares/{shareId}/grants/{grantId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                shareId: string;
-                grantId: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** @description Stops a link of the worker's own session's files being shared with one
-         *     email, team or workspace, by the grant's id, as
-         *     removeArtifactShareGrant does for its owner: what ao artifact share
-         *     --uninvite calls. 404 for a link that is not one of the session's
-         *     files' active links. Requires `worker:connect`.
-         *      */
-        delete: operations["removeWorkerArtifactShareGrant"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8862,7 +8808,6 @@ export interface components {
         };
         WorkerArtifactShareInput: {
             path: string;
-            access?: components["schemas"]["ArtifactShareAccess"];
             files?: {
                 /** @description Where the page's link serves the file, relative to the page. */
                 path: string;
@@ -8877,13 +8822,6 @@ export interface components {
                 share: components["schemas"]["ArtifactShare"];
                 grants: components["schemas"]["ArtifactShareGrantList"];
             }[];
-        };
-        WorkerArtifactShareGrantsInput: {
-            emails?: string[];
-            /** @description Teams of the session's organization, by name or id. */
-            teams?: string[];
-            /** @description Everyone in the session's organization. */
-            workspace?: boolean;
         };
         WorkerArtifactRegistrationResult: {
             /** @description Every file the session has registered. */
@@ -18622,88 +18560,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The link was revoked. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["WorkerUnauthorized"];
-            403: components["responses"]["WorkerScopeRequired"];
-            default: components["responses"]["Error"];
-        };
-    };
-    setWorkerArtifactShareAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                shareId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ArtifactShareAccessInput"];
-            };
-        };
-        responses: {
-            /** @description The link with its new access. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactShare"];
-                };
-            };
-            401: components["responses"]["WorkerUnauthorized"];
-            403: components["responses"]["WorkerScopeRequired"];
-            default: components["responses"]["Error"];
-        };
-    };
-    addWorkerArtifactShareGrants: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                shareId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkerArtifactShareGrantsInput"];
-            };
-        };
-        responses: {
-            /** @description Everyone the link is shared with now. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactShareGrantList"];
-                };
-            };
-            401: components["responses"]["WorkerUnauthorized"];
-            403: components["responses"]["WorkerScopeRequired"];
-            default: components["responses"]["Error"];
-        };
-    };
-    removeWorkerArtifactShareGrant: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                shareId: string;
-                grantId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The email, team or workspace no longer has access. */
             204: {
                 headers: {
                     [name: string]: unknown;

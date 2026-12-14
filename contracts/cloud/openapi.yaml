@@ -7987,13 +7987,15 @@ paths:
       security:
         - workerAuth: []
       description: |
-        Publishes a committed file of the worker's own session as a share link
-        of the person who created the session, which is what ao artifact share
-        calls. It is the link that person gets from shareSessionArtifact: it
-        counts against their link limit, and sharing the file again updates
-        the link they already have for it, from any client. A new link opens
-        for access (default anyone); access is ignored for an existing link,
-        which setWorkerArtifactShareAccess changes. files lists an HTML page's
+        Publishes a committed file of the worker's own session as a private
+        share link of the person who created the session, which is what ao
+        artifact share calls. It is the link that person gets from
+        shareSessionArtifact: it counts against their link limit, and sharing
+        the file again updates the link they already have for it, from any
+        client. The link opens only for that person until they make it public
+        or share it, in the app; once they have, sharing the file again is
+        refused with 409 artifact_share_user_shared and the link keeps what it
+        serves. files lists an HTML page's
         files, as shareSessionArtifact's files do, except that each file's
         sha256 is its current committed version in the session: the caller
         finds them in the page and the session's committed files. A listed
@@ -8073,109 +8075,6 @@ paths:
       responses:
         "204":
           description: The link was revoked.
-        "401":
-          $ref: "#/components/responses/WorkerUnauthorized"
-        "403":
-          $ref: "#/components/responses/WorkerScopeRequired"
-        default:
-          $ref: "#/components/responses/Error"
-    patch:
-      operationId: setWorkerArtifactShareAccess
-      tags: [Worker Execution]
-      security:
-        - workerAuth: []
-      description: |
-        Changes who a link of the worker's own session's files opens for, as
-        setArtifactShareAccess does for its owner: what ao artifact share
-        --access calls for a file already shared. 404 for a link that is not
-        one of the session's files' active links. Requires `worker:connect`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ArtifactShareAccessInput"
-      responses:
-        "200":
-          description: The link with its new access.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ArtifactShare"
-        "401":
-          $ref: "#/components/responses/WorkerUnauthorized"
-        "403":
-          $ref: "#/components/responses/WorkerScopeRequired"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/worker/artifacts/shares/{shareId}/grants:
-    parameters:
-      - name: shareId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      operationId: addWorkerArtifactShareGrants
-      tags: [Worker Execution]
-      security:
-        - workerAuth: []
-      description: |
-        Shares a link of the worker's own session's files with emails, teams
-        of the session's organization (by name or id), or the whole
-        organization, as addArtifactShareGrants does for its owner, and lists
-        everyone it is shared with now: what ao artifact share --invite calls.
-        Nobody is emailed. 404 for a link that is not one of the session's
-        files' active links, or a team the organization does not have.
-        Requires `worker:connect`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WorkerArtifactShareGrantsInput"
-      responses:
-        "200":
-          description: Everyone the link is shared with now.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ArtifactShareGrantList"
-        "401":
-          $ref: "#/components/responses/WorkerUnauthorized"
-        "403":
-          $ref: "#/components/responses/WorkerScopeRequired"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/worker/artifacts/shares/{shareId}/grants/{grantId}:
-    parameters:
-      - name: shareId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: grantId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    delete:
-      operationId: removeWorkerArtifactShareGrant
-      tags: [Worker Execution]
-      security:
-        - workerAuth: []
-      description: |
-        Stops a link of the worker's own session's files being shared with one
-        email, team or workspace, by the grant's id, as
-        removeArtifactShareGrant does for its owner: what ao artifact share
-        --uninvite calls. 404 for a link that is not one of the session's
-        files' active links. Requires `worker:connect`.
-      responses:
-        "204":
-          description: The email, team or workspace no longer has access.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -18397,8 +18296,6 @@ components:
           type: string
           minLength: 1
           maxLength: 1024
-        access:
-          $ref: "#/components/schemas/ArtifactShareAccess"
         files:
           type: array
           maxItems: 200
@@ -18435,24 +18332,6 @@ components:
                 $ref: "#/components/schemas/ArtifactShare"
               grants:
                 $ref: "#/components/schemas/ArtifactShareGrantList"
-    WorkerArtifactShareGrantsInput:
-      type: object
-      additionalProperties: false
-      properties:
-        emails:
-          type: array
-          maxItems: 50
-          items:
-            type: string
-        teams:
-          type: array
-          maxItems: 50
-          items:
-            type: string
-          description: Teams of the session's organization, by name or id.
-        workspace:
-          type: boolean
-          description: Everyone in the session's organization.
     WorkerArtifactRegistrationResult:
       type: object
       additionalProperties: false

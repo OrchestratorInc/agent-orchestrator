@@ -10,7 +10,7 @@ share links.
 ao artifact add <path>...
 ao artifact ls <session> [--json]
 ao artifact get <session> <path> [-o FILE | -o -]
-ao artifact share <path> [--access anyone|restricted] [--invite WHO]... [--uninvite WHO]... [--json]
+ao artifact share <path> [--json]
 ao artifact unshare <path> [--json]
 ao artifact shares [--json]
 ```
@@ -101,16 +101,15 @@ artifact only when the user asks for a link, or the project's rules require one
 ao artifact share proof/index.html
 ```
 
-- `share` publishes a file in this session's artifacts and prints its link. An
-  HTML page goes with the images and other files it uses from its own folder;
-  the command names any it left out. Sharing the file again updates the same
-  link, so run it after each change you want the link to show.
-- A new link opens for anyone with it. `--access restricted` opens it only for
-  the link's owner and the people it is shared with; `--access anyone` opens it
-  again. `--invite` and `--uninvite` take an email, `team:NAME`, or `workspace`
-  (everyone in the Orchestrator Cloud organization). Inviting sends no email.
-  On a file that is already published, these flags change only who the link
-  opens for; the file is not published again.
+- `share` publishes a file in this session's artifacts as a private link and
+  prints it. Only the user can open it: they review it and make it public, or
+  share it with people, from the Share menu in the desktop app. You never make a
+  link public or share it with anyone. An HTML page goes with the images and
+  other files it uses from its own folder; the command names any it left out.
+- Sharing the file again updates the same link while it is still private, so
+  run it after each change you want the link to show. Once the user has made
+  the link public or shared it with someone, `share` refuses (exit 5): only the
+  user can change that link, from the app. Tell them the file changed.
 - `unshare` unpublishes the link: it stops opening at once.
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.

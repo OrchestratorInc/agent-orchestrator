@@ -7824,7 +7824,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it",
 		"the scripts that generate the deliverable",
 		"does not authorize publishing it",
-		"`ao artifact share <path>` only when the user asks for a link",
+		"it makes a private link only the user can open, and only the user makes a link public",
 		// A feedback round revises the artifact it already made.
 		"A later round on the same thread or topic is a revision, not a new deliverable",
 		"to retitle it, rename it with `mv` to an unused name",

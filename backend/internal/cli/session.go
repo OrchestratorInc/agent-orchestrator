@@ -1666,7 +1666,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
 		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
+			line += " (share link: " + artifact.ShareURL + ")"
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err

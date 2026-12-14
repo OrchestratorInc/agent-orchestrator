@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"path"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -30,40 +30,29 @@ const (
 	cloudPageMaxBytes = sharepage.MaxScannedPage
 )
 
-type shareOptions struct {
-	access   string
-	invite   []string
-	uninvite []string
-	asJSON   bool
-}
-
 func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
-	var opts shareOptions
+	var shareJSON bool
 	share := &cobra.Command{
 		Use:   "share [<session>] <path>",
-		Short: "Publish an artifact as a share link, or change who it opens for",
-		Long: "Publish a file in a session's artifacts as a share link owned by your Orchestrator\n" +
-			"account, and print the link. An HTML page goes with the images and other files it\n" +
-			"uses from its own folder. Sharing a file again updates the same link; with --access,\n" +
-			"--invite or --uninvite, a published file's link only changes who it opens for.\n\n" +
+		Short: "Publish an artifact as a private share link",
+		Long: "Publish a file in a session's artifacts as a private share link owned by your\n" +
+			"Orchestrator account, and print the link. Only you can open it; you review it and\n" +
+			"make it public from the Share menu in the Orchestrator app. An HTML page goes with\n" +
+			"the images and other files it uses from its own folder. Sharing a file again\n" +
+			"updates the same link, unless the link is public or shared with someone: then only\n" +
+			"you can change it, in the app.\n\n" +
 			"Inside a session, the session is this one; an agent shares only its own session's\n" +
-			"artifacts. A new link opens for anyone; --access restricted opens it only for you\n" +
-			"and the people, teams or workspace it is shared with. --invite and --uninvite take\n" +
-			"an email, team:NAME, or workspace; inviting sends no email.\n\n" +
+			"artifacts.\n\n" +
 			"These commands need `ao login`. With --host cloud, Orchestrator must also be running on\n" +
 			"this machine: it keeps the record of each link.",
 		Example: `  ao artifact share proof/index.html
-  ao artifact share report.html --access restricted --invite dev@acme.co
   ao artifact share 4f0c9e2a-... report.html --host cloud`,
 		Args: usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.artifactShare(cmd.Context(), cmd.OutOrStdout(), args, opts)
+			return ctx.artifactShare(cmd.Context(), cmd.OutOrStdout(), args, shareJSON)
 		},
 	}
-	share.Flags().StringVar(&opts.access, "access", "", "Who the link opens for: anyone or restricted")
-	share.Flags().StringArrayVar(&opts.invite, "invite", nil, "Share the link with an email, team:NAME or workspace (repeatable)")
-	share.Flags().StringArrayVar(&opts.uninvite, "uninvite", nil, "Stop sharing the link with an email, team:NAME or workspace (repeatable)")
-	ctx.bindJSON(share, &opts.asJSON)
+	ctx.bindJSON(share, &shareJSON)
 
 	var unshareJSON bool
 	unshare := &cobra.Command{
@@ -148,7 +137,6 @@ type shareScope struct {
 	recordSession string
 	baseURL       string
 	cloud         bool
-	org           string
 }
 
 func (c *commandContext) shareScope(ctx context.Context, args []string, withPath bool) (shareScope, string, error) {
@@ -179,7 +167,7 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	if err != nil {
 		return shareScope{}, "", err
 	}
-	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), org: account.orgID}
+	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud()}
 	if scope.cloud {
 		scope.recordSession = "cloud:" + account.orgID + "/" + session
 	}
@@ -284,10 +272,7 @@ type shareResult struct {
 	ShareID   string           `json:"shareId"`
 	Access    string           `json:"access"`
 	Replaced  bool             `json:"replaced"`
-	Invited   []string         `json:"invited"`
 	PageFiles *sharedPageFiles `json:"pageFiles,omitempty"`
-
-	changedOnly bool
 }
 
 type sharedPageFiles struct {
@@ -295,15 +280,7 @@ type sharedPageFiles struct {
 	LeftOut  []string `json:"leftOut"`
 }
 
-func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args []string, opts shareOptions) error {
-	if opts.access != "" && opts.access != sessionartifacts.ShareAccessAnyone && opts.access != sessionartifacts.ShareAccessRestricted {
-		return usageError{errors.New("--access is anyone or restricted")}
-	}
-	for _, who := range append(slices.Clone(opts.invite), opts.uninvite...) {
-		if kind, _ := shareSubject(who); kind == "" {
-			return usageError{fmt.Errorf("%q is not an email, team:NAME or workspace", who)}
-		}
-	}
+func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args []string, asJSON bool) error {
 	scope, file, err := c.shareScope(ctx, args, true)
 	if err != nil {
 		return err
@@ -312,79 +289,56 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	if err != nil {
 		return err
 	}
-	list, err := c.shareLinks(ctx)
-	if err != nil {
-		return err
-	}
-	var link cloudShareLink
-	live := false
+	shareID := ""
 	if existing, ok := findShare(shares, file); ok {
-		link, live = activeShare(list, existing.record.ShareID)
+		if shareID, err = c.privateShare(ctx, file, existing.record.ShareID); err != nil {
+			return err
+		}
 	}
 	var result shareResult
-	switch {
-	case live && (opts.access != "" || len(opts.invite) > 0 || len(opts.uninvite) > 0):
-		if c.dryRun {
-			return c.checkAccess(ctx, http.MethodPost, "/api/v1/share-links/access", map[string]string{"shareId": link.ID, "access": cmp.Or(opts.access, link.access())}, nil)
-		}
-		result = shareResult{Session: scope.session, Path: file, URL: link.url(), ShareID: link.ID, Access: link.access(), changedOnly: true}
-	case scope.cloud:
-		result, err = c.shareCloudArtifact(ctx, scope, file, link.ID, opts.access)
-	default:
-		result, err = c.shareLocalArtifact(ctx, scope, file, link.ID, opts.access)
+	if scope.cloud {
+		result, err = c.shareCloudArtifact(ctx, scope, file, shareID)
+	} else {
+		result, err = c.shareLocalArtifact(ctx, scope, file, shareID)
 	}
 	if err != nil {
 		return err
 	}
-	if opts.access != "" && result.Access != opts.access {
-		if err := c.setShareAccess(ctx, scope, result.ShareID, opts.access); err != nil {
-			return fmt.Errorf("%s is published at %s, but changing who it opens for failed: %w", file, result.URL, err)
-		}
-		result.Access = opts.access
-	}
-	grants, err := c.changeShareGrants(ctx, scope, result.ShareID, opts.invite, opts.uninvite)
-	if err != nil {
-		return fmt.Errorf("%s is published at %s, but sharing it failed: %w", file, result.URL, err)
-	}
-	result.Invited = grants.names()
-	if opts.asJSON {
+	if asJSON {
 		return writeJSON(out, result)
 	}
 	return writeShareSummary(out, result)
 }
 
-func (c *commandContext) setShareAccess(ctx context.Context, scope shareScope, shareID, access string) error {
-	record := "share-links/access"
-	body := map[string]string{"shareId": shareID, "access": access}
-	if c.dryRun {
-		return c.checkAccess(ctx, http.MethodPost, "/api/v1/"+record, body, nil)
+func (c *commandContext) privateShare(ctx context.Context, file, shareID string) (string, error) {
+	list, err := c.shareLinks(ctx)
+	if err != nil {
+		return "", err
 	}
-	var changed cloudShareLink
-	if err := c.cloudCall(ctx, http.MethodPatch, "/me/artifact-shares/"+url.PathEscape(shareID), map[string]string{"access": access}, "", &changed); err != nil {
-		return err
+	link, live := activeShare(list, shareID)
+	if !live {
+		return "", nil
 	}
-	if changed.access() != access {
-		return fmt.Errorf("the link still opens for %s", changed.access())
+	opensFor := "anyone with the link"
+	if link.access() == sessionartifacts.ShareAccessRestricted {
+		var grants shareGrants
+		if err := c.cloudCall(ctx, http.MethodGet, "/me/artifact-shares/"+url.PathEscape(link.ID)+"/grants", nil, "", &grants); err != nil {
+			return "", err
+		}
+		if len(grants.names()) == 0 {
+			return link.ID, nil
+		}
+		opensFor = strings.Join(grants.names(), ", ")
 	}
-	return c.recordsJSON(ctx, scope, http.MethodPost, record, body, nil)
+	return "", exitError{code: exitRefused, err: fmt.Errorf("%s is shared at %s and opens for %s; only the user can change a link they made public or shared, from the Share menu in the Orchestrator app", file, link.url(), opensFor)}
 }
 
 func writeShareSummary(out io.Writer, r shareResult) error {
-	opens := "anyone with the link"
-	if r.Access == sessionartifacts.ShareAccessRestricted {
-		opens = "you"
-		if len(r.Invited) > 0 {
-			opens += " and " + strings.Join(r.Invited, ", ")
-		}
-	}
 	verb := "Published " + r.Path
-	switch {
-	case r.changedOnly:
-		verb = "Changed who " + r.Path + " opens for"
-	case r.Replaced:
+	if r.Replaced {
 		verb = "Updated " + r.Path
 	}
-	if _, err := fmt.Fprintf(out, "%s: %s\nIt opens for %s.\n", verb, r.URL, opens); err != nil {
+	if _, err := fmt.Fprintf(out, "%s: %s\nIt opens only for you. Make it public from the Share menu in the Orchestrator app.\n", verb, r.URL); err != nil {
 		return err
 	}
 	if r.PageFiles != nil {
@@ -447,7 +401,7 @@ type sharePublished struct {
 	Replaced bool           `json:"replaced"`
 }
 
-func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScope, file, shareID, access string) (shareResult, error) {
+func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScope, file, shareID string) (shareResult, error) {
 	var res sessionResponse
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(scope.session), &res); err != nil {
 		return shareResult{}, err
@@ -469,6 +423,9 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	feature := scope.session
 	if folder := path.Dir(snap.Path); folder != "." {
 		feature += "/" + folder
+	}
+	if shareID == "" {
+		feature += "\x00" + uuid.NewString()
 	}
 	start := map[string]any{"name": snap.Name, "size": snap.Size, "sha256": snap.SHA256, "project": res.Session.ProjectID, "feature": feature}
 	if shareID != "" {
@@ -532,10 +489,12 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	if err != nil {
 		return shareResult{}, err
 	}
-	finalize := map[string]any{"uploadToken": upload.UploadToken, "parts": parts}
-	if access != "" {
-		finalize["access"] = access
+	if shareID != "" {
+		if _, err := c.privateShare(ctx, snap.Path, shareID); err != nil {
+			return shareResult{}, err
+		}
 	}
+	finalize := map[string]any{"uploadToken": upload.UploadToken, "parts": parts, "access": sessionartifacts.ShareAccessRestricted}
 	if tokens != nil {
 		finalize["files"] = tokens
 	}
@@ -669,7 +628,7 @@ type cloudArtifact struct {
 	SHA256 string `json:"sha256"`
 }
 
-func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScope, file, shareID, access string) (shareResult, error) {
+func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScope, file, shareID string) (shareResult, error) {
 	sessionPath := "/sessions/" + url.PathEscape(scope.session)
 	artifacts, err := c.cloudArtifacts(ctx, scope.session)
 	if err != nil {
@@ -683,12 +642,9 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 	if !ok {
 		return shareResult{}, fmt.Errorf("%s is not one of this session's artifacts; list them with `ao artifact ls %s --host cloud`", file, scope.session)
 	}
-	body := map[string]any{"path": file, "sha256": target.SHA256}
+	body := map[string]any{"path": file, "sha256": target.SHA256, "access": sessionartifacts.ShareAccessRestricted}
 	if shareID != "" {
 		body["shareId"] = shareID
-	}
-	if access != "" {
-		body["access"] = access
 	}
 	page := sharepage.IsPage(file) && target.Size <= cloudPageMaxBytes
 	var leftOut []string
@@ -779,106 +735,6 @@ func (c *commandContext) cloudPageText(ctx context.Context, session string, page
 		return "", errors.New("the page changed while it was being shared; run this again")
 	}
 	return string(data), nil
-}
-
-func (c *commandContext) changeShareGrants(ctx context.Context, scope shareScope, shareID string, invite, uninvite []string) (shareGrants, error) {
-	grantsPath := "/me/artifact-shares/" + url.PathEscape(shareID) + "/grants"
-	if len(invite) > 0 {
-		body := map[string]any{}
-		var emails, teams []string
-		for _, who := range invite {
-			switch kind, value := shareSubject(who); kind {
-			case "email":
-				emails = append(emails, value)
-			case "team":
-				id, err := c.teamID(ctx, value)
-				if err != nil {
-					return shareGrants{}, err
-				}
-				teams = append(teams, id)
-			case "workspace":
-				body["workspace"] = true
-			default:
-				return shareGrants{}, usageError{fmt.Errorf("%q is not an email, team:NAME or workspace", who)}
-			}
-		}
-		if len(emails) > 0 {
-			body["emails"] = emails
-		}
-		if len(teams) > 0 {
-			body["teamIds"] = teams
-		}
-		if len(teams) > 0 || body["workspace"] == true {
-			body["orgId"] = scope.org
-		}
-		if err := c.cloudCall(ctx, http.MethodPost, grantsPath, body, "", nil); err != nil {
-			return shareGrants{}, err
-		}
-	}
-	var grants shareGrants
-	if err := c.cloudCall(ctx, http.MethodGet, grantsPath, nil, "", &grants); err != nil {
-		return shareGrants{}, err
-	}
-	if len(uninvite) == 0 {
-		return grants, nil
-	}
-	for _, who := range uninvite {
-		kind, value := shareSubject(who)
-		var matched []shareGrant
-		switch kind {
-		case "email":
-			matched = slices.DeleteFunc(slices.Clone(grants.Grants), func(g shareGrant) bool { return !strings.EqualFold(g.Email, value) })
-		case "team":
-			matched = slices.DeleteFunc(slices.Clone(grants.Teams), func(g shareGrant) bool { return !strings.EqualFold(g.Name, value) && g.TeamID != value })
-		case "workspace":
-			matched = grants.Workspaces
-		default:
-			return shareGrants{}, usageError{fmt.Errorf("%q is not an email, team:NAME or workspace", who)}
-		}
-		if len(matched) == 0 {
-			return shareGrants{}, fmt.Errorf("the link is not shared with %s", who)
-		}
-		for _, grant := range matched {
-			if err := c.cloudCall(ctx, http.MethodDelete, grantsPath+"/"+url.PathEscape(grant.ID), nil, "", nil); err != nil {
-				return shareGrants{}, err
-			}
-		}
-	}
-	grants = shareGrants{}
-	err := c.cloudCall(ctx, http.MethodGet, grantsPath, nil, "", &grants)
-	return grants, err
-}
-
-func shareSubject(who string) (kind, value string) {
-	who = strings.TrimSpace(who)
-	switch {
-	case strings.EqualFold(who, "workspace"):
-		return "workspace", ""
-	case strings.HasPrefix(strings.ToLower(who), "team:"):
-		return "team", strings.TrimSpace(who[len("team:"):])
-	}
-	if address, err := mail.ParseAddress(who); err == nil && address.Address == who {
-		return "email", who
-	}
-	return "", who
-}
-
-func (c *commandContext) teamID(ctx context.Context, name string) (string, error) {
-	var teams struct {
-		Teams []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"teams"`
-	}
-	if err := c.cloudCall(ctx, http.MethodGet, "/teams", nil, "", &teams); err != nil {
-		return "", err
-	}
-	for _, team := range teams.Teams {
-		if team.ID == name || strings.EqualFold(team.Name, name) {
-			return team.ID, nil
-		}
-	}
-	return "", fmt.Errorf("no team named %q in this workspace", name)
 }
 
 func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, args []string, asJSON bool) error {

@@ -4,19 +4,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-// Only the CLI's share commands may call the share API; the daemon never publishes a link itself.
-func TestNoBackendPathPublishesShareLinks(t *testing.T) {
+// The daemon never publishes a link; the CLI's share commands make private links only and never share them.
+func TestShareLinksFromTheBackendArePrivate(t *testing.T) {
 	_, here, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("cannot locate the backend source")
 	}
 	backend := filepath.Join(filepath.Dir(here), "..", "..")
-	allowed := filepath.Join(backend, "internal", "cli", "artifact_share.go")
+	shareCommands := filepath.Join(backend, "internal", "cli", "artifact_share.go")
 	forbidden := []string{"/me/artifact-shares", "artifact-shares/uploads", "artifact-shares/finalize", "/artifacts/share", "shareSessionArtifact", "cloudShare:"}
 	err := filepath.WalkDir(backend, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -28,7 +29,7 @@ func TestNoBackendPathPublishesShareLinks(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == allowed {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == shareCommands {
 			return nil
 		}
 		source, err := os.ReadFile(path)
@@ -37,12 +38,32 @@ func TestNoBackendPathPublishesShareLinks(t *testing.T) {
 		}
 		for _, needle := range forbidden {
 			if strings.Contains(string(source), needle) {
-				t.Errorf("%s names %q: share links are published only with the person's own sign-in", path, needle)
+				t.Errorf("%s names %q: only `ao artifact share` publishes, and only private links", path, needle)
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	source, err := os.ReadFile(shareCommands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, access := range regexp.MustCompile(`"access":\s*([^,}\n]+)`).FindAllStringSubmatch(string(source), -1) {
+		if value := strings.TrimSpace(access[1]); value != "sessionartifacts.ShareAccessRestricted" && value != "share.access()" {
+			t.Errorf("the share commands send access %s: they make restricted links only", value)
+		}
+	}
+	for _, needle := range []string{"http.MethodPatch", `"emails":`, `"teamIds":`, `"workspace":`} {
+		if strings.Contains(string(source), needle) {
+			t.Errorf("the share commands name %s: only the user changes who a link opens for", needle)
+		}
+	}
+	for _, line := range strings.Split(string(source), "\n") {
+		if strings.Contains(line, "/grants") && !strings.Contains(line, "http.MethodGet") {
+			t.Errorf("the share commands change a link's grants: %s", strings.TrimSpace(line))
+		}
 	}
 }
