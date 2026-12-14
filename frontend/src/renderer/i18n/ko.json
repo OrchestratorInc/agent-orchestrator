@@ -7514,5 +7514,18 @@
 	"cloudDesktop.annotate.cancel": "Cancel",
 	"cloudDesktop.annotate.attached": "Attached to chat",
 	"cloudDesktop.annotate.chatUnavailable": "Open Chat to attach desktop comments.",
-	"cloudDesktop.annotate.regionAria": "Selected desktop region"
+	"cloudDesktop.annotate.regionAria": "Selected desktop region",
+	"cloudDesktop.live": "Live",
+	"cloudDesktop.stats.fps": "FPS",
+	"cloudDesktop.stats.fpsValue": "{{value}} fps",
+	"cloudDesktop.stats.ping": "Ping",
+	"cloudDesktop.stats.pingValue": "{{value}} ms",
+	"cloudDesktop.stats.pingEmpty": "— ms",
+	"cloudDesktop.controls.openMenu": "Stream controls",
+	"cloudDesktop.controls.moveOverlay": "Move controls corner",
+	"cloudDesktop.controls.trackpadMode": "Trackpad mode",
+	"cloudDesktop.controls.lockPointer": "Lock pointer",
+	"cloudDesktop.controls.showStats": "Show stats",
+	"cloudDesktop.controls.unmute": "Unmute",
+	"cloudDesktop.controls.audioUnavailable": "Audio stream is not available yet"
 }

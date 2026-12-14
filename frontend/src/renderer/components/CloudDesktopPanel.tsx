@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Camera, CircleAlert, Hand, LoaderCircle, Monitor, Play, RefreshCw, ScanSearch, Send, X } from "@/components/app-icons";
+import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, VolumeX, X } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Switch } from "./ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type DesktopStats = {
@@ -29,7 +31,14 @@ type DesktopStateMessage = {
 	viewers?: number;
 };
 
+type DesktopPongMessage = {
+	type: "pong";
+	ts?: number;
+};
+
 type DesktopStatus = "loading" | "idle" | "starting" | "connecting" | "connected" | "unavailable" | "error";
+
+type HudCorner = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
 export type DesktopRegionRect = {
 	x: number;
@@ -47,6 +56,8 @@ export type CloudDesktopPanelProps = {
 
 const FRAME_HEADER_BYTES = 20;
 const MIN_SELECTION_PX = 8;
+const SPARKLINE_POINTS = 24;
+const HUD_CORNER_ORDER: HudCorner[] = ["top-right", "top-left", "bottom-left", "bottom-right"];
 
 export function formatCloudDesktopAnnotation(
 	rect: DesktopRegionRect,
@@ -67,6 +78,27 @@ function normalizeRect(x0: number, y0: number, x1: number, y1: number): DesktopR
 	const x = Math.min(x0, x1);
 	const y = Math.min(y0, y1);
 	return { x, y, width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}
+
+function emptySeries(): number[] {
+	return Array.from({ length: SPARKLINE_POINTS }, () => 0);
+}
+
+function Sparkline({ samples, minCeiling }: { samples: number[]; minCeiling: number }) {
+	const ceiling = Math.max(minCeiling, ...samples);
+	const points = samples
+		.map((val, idx) => {
+			const x = (idx / Math.max(1, samples.length - 1)) * 80;
+			const y = 15 - (val / ceiling) * 13;
+			return `${x.toFixed(1)},${y.toFixed(1)}`;
+		})
+		.join(" ");
+	return (
+		<svg aria-hidden="true" className="h-4 w-20" viewBox="0 0 80 16">
+			<line className="stroke-border" strokeWidth="1" x1="0" x2="80" y1="15" y2="15" />
+			<polyline className="fill-none stroke-primary" points={points} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+		</svg>
+	);
 }
 
 async function cropCanvasRegion(
@@ -109,6 +141,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	const wsRef = useRef<WebSocket | null>(null);
 	const httpUrlRef = useRef<string | null>(null);
 	const wsUrlRef = useRef<string | null>(null);
+	const framesThisSecRef = useRef(0);
 	const isActiveRef = useRef(isActive);
 	isActiveRef.current = isActive;
 
@@ -118,6 +151,16 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	const [canControl, setCanControl] = useState(false);
 	const [owner, setOwner] = useState<"none" | "person">("none");
 	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
+
+	// Stream controls & live telemetry HUD state
+	const [trackpadMode, setTrackpadMode] = useState(true);
+	const [lockPointer, setLockPointer] = useState(false);
+	const [showStats, setShowStats] = useState(true);
+	const [hudCorner, setHudCorner] = useState<HudCorner>("top-right");
+	const [fps, setFps] = useState(0);
+	const [fpsSamples, setFpsSamples] = useState<number[]>(emptySeries);
+	const [pingMs, setPingMs] = useState<number | null>(null);
+	const [pingSamples, setPingSamples] = useState<number[]>(emptySeries);
 
 	// Area selector & comment state
 	const [selecting, setSelecting] = useState(false);
@@ -151,6 +194,11 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		closeSocket();
 		setStatus("connecting");
 		setErrorText(null);
+		framesThisSecRef.current = 0;
+		setFps(0);
+		setPingMs(null);
+		setFpsSamples(emptySeries());
+		setPingSamples(emptySeries());
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = "arraybuffer";
 		wsRef.current = ws;
@@ -159,14 +207,19 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			if (wsRef.current !== ws) return;
 			setStatus("connected");
 			ws.send(JSON.stringify({ type: "visibility", hidden: !isActiveRef.current }));
+			ws.send(JSON.stringify({ type: "ping", ts: performance.now() }));
 		};
 
 		ws.onmessage = (event) => {
 			if (wsRef.current !== ws) return;
 			if (typeof event.data === "string") {
 				try {
-					const msg = JSON.parse(event.data) as DesktopStateMessage | { type: "error"; message?: string };
-					if (msg.type === "state") {
+					const msg = JSON.parse(event.data) as DesktopStateMessage | DesktopPongMessage | { type: "error"; message?: string };
+					if (msg.type === "pong" && typeof msg.ts === "number") {
+						const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
+						setPingMs(rtt);
+						setPingSamples((prev) => [...prev.slice(1), rtt]);
+					} else if (msg.type === "state") {
 						setHolding(Boolean(msg.holding));
 						setCanControl(Boolean(msg.canControl));
 						setOwner(msg.owner === "person" ? "person" : "none");
@@ -209,6 +262,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 					}).catch(() => undefined);
 				}
 			}
+			framesThisSecRef.current += 1;
 			sendMessage({ type: "ack", seq });
 		};
 
@@ -311,6 +365,29 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		sendMessage({ type: "visibility", hidden: !isActive });
 	}, [isActive, sendMessage]);
 
+	// Sample FPS and send RTT ping once per second while connected.
+	useEffect(() => {
+		if (status !== "connected") return;
+		const timer = window.setInterval(() => {
+			const currentFps = framesThisSecRef.current;
+			framesThisSecRef.current = 0;
+			setFps(currentFps);
+			setFpsSamples((prev) => [...prev.slice(1), currentFps]);
+			sendMessage({ type: "ping", ts: performance.now() });
+		}, 1000);
+		return () => window.clearInterval(timer);
+	}, [sendMessage, status]);
+
+	// Keep Lock pointer switch synced with browser Pointer Lock state.
+	useEffect(() => {
+		const onLockChange = () => {
+			const locked = document.pointerLockElement === canvasRef.current;
+			if (!locked) setLockPointer(false);
+		};
+		document.addEventListener("pointerlockchange", onLockChange);
+		return () => document.removeEventListener("pointerlockchange", onLockChange);
+	}, []);
+
 	// Draw the selection overlay box directly onto the aligned overlay canvas
 	// so it tracks exact desktop pixels with zero inline layout styles.
 	useEffect(() => {
@@ -351,6 +428,30 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		};
 	};
 
+	const isPointerLocked = () => Boolean(canvasRef.current && document.pointerLockElement === canvasRef.current);
+
+	const handleToggleLockPointer = (next: boolean) => {
+		setLockPointer(next);
+		const canvas = canvasRef.current;
+		if (next) {
+			if (selecting) {
+				clearSelection();
+				setSelecting(false);
+			}
+			if (!holding && canControl) {
+				sendMessage({ type: "control", action: "take" });
+			}
+			canvas?.focus();
+			canvas?.requestPointerLock?.();
+		} else if (canvas && document.pointerLockElement === canvas) {
+			document.exitPointerLock?.();
+		}
+	};
+
+	const cycleHudCorner = () => {
+		setHudCorner((prev) => HUD_CORNER_ORDER[(HUD_CORNER_ORDER.indexOf(prev) + 1) % HUD_CORNER_ORDER.length]);
+	};
+
 	const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (selecting) {
 			if (!dragStart) return;
@@ -359,6 +460,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			return;
 		}
 		if (!holding) return;
+		if (isPointerLocked()) {
+			sendMessage({ type: "pointer", kind: "move_rel", x: Math.round(event.movementX), y: Math.round(event.movementY) });
+			return;
+		}
 		sendMessage({ type: "pointer", kind: "move", ...toDesktopCoords(event) });
 	};
 
@@ -375,6 +480,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		if (!holding) return;
 		event.preventDefault();
 		canvasRef.current?.focus();
+		if (lockPointer && !isPointerLocked()) {
+			canvasRef.current?.requestPointerLock?.();
+		}
+		if (isPointerLocked()) {
+			sendMessage({ type: "pointer", kind: "down_here", button: event.button + 1 });
+			return;
+		}
 		sendMessage({ type: "pointer", kind: "down", button: event.button + 1, ...toDesktopCoords(event) });
 	};
 
@@ -404,13 +516,24 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		}
 		if (!holding) return;
 		event.preventDefault();
+		if (isPointerLocked()) {
+			sendMessage({ type: "pointer", kind: "up_here", button: event.button + 1 });
+			return;
+		}
 		sendMessage({ type: "pointer", kind: "up", button: event.button + 1, ...toDesktopCoords(event) });
 	};
 
 	const handleWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
 		if (selecting || !holding) return;
 		event.preventDefault();
-		sendMessage({ type: "pointer", kind: "wheel", deltaY: Math.round(event.deltaY), ...toDesktopCoords(event) });
+		const scale = trackpadMode ? 1 : 1.5;
+		const deltaX = Math.round(event.deltaX * scale);
+		const deltaY = Math.round(event.deltaY * scale);
+		if (isPointerLocked()) {
+			sendMessage({ type: "pointer", kind: "wheel_here", deltaX, deltaY });
+			return;
+		}
+		sendMessage({ type: "pointer", kind: "wheel", deltaX, deltaY, ...toDesktopCoords(event) });
 	};
 
 	const handleKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -438,6 +561,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			setSelecting(false);
 			return;
 		}
+		if (lockPointer && isPointerLocked()) {
+			document.exitPointerLock?.();
+		}
+		setLockPointer(false);
 		if (holding) {
 			sendMessage({ type: "control", action: "release" });
 		}
@@ -449,6 +576,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		if (selecting) {
 			clearSelection();
 			setSelecting(false);
+		}
+		if (holding && isPointerLocked()) {
+			document.exitPointerLock?.();
+			setLockPointer(false);
 		}
 		sendMessage({ type: "control", action: holding ? "release" : "take" });
 		if (!holding) canvasRef.current?.focus();
@@ -488,6 +619,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 						: status === "idle"
 							? t("cloudDesktop.status.dormant")
 							: t("cloudDesktop.status.offline");
+
+	const hudCornerClass =
+		hudCorner === "top-left"
+			? "top-3 left-3"
+			: hudCorner === "bottom-left"
+				? "bottom-3 left-3"
+				: hudCorner === "bottom-right"
+					? "bottom-3 right-3"
+					: "top-3 right-3";
 
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background" data-testid="cloud-desktop-panel">
@@ -562,36 +702,153 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 				</div>
 			) : null}
 
-			<div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3">
+			<div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3">
 				{status === "connected" ? (
-					<div className="relative inline-flex max-h-full max-w-full items-center justify-center">
-						<canvas
-							aria-label={t("cloudDesktop.screenAria")}
-							className={cn(
-								"max-h-full max-w-full rounded-md border border-border bg-surface object-contain outline-none",
-								selecting && "cursor-crosshair",
-							)}
-							data-testid="cloud-desktop-canvas"
-							height={dimensions.height}
-							onContextMenu={(event) => { if (holding || selecting) event.preventDefault(); }}
-							onKeyDown={handleKeyDown}
-							onKeyUp={handleKeyUp}
-							onPointerDown={handlePointerDown}
-							onPointerMove={handlePointerMove}
-							onPointerUp={handlePointerUp}
-							onWheel={handleWheel}
-							ref={canvasRef}
-							tabIndex={0}
-							width={dimensions.width}
-						/>
-						<canvas
-							aria-hidden="true"
-							className="pointer-events-none absolute inset-0 size-full rounded-md object-contain"
-							height={dimensions.height}
-							ref={overlayCanvasRef}
-							width={dimensions.width}
-						/>
-					</div>
+					<>
+						<div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+							<canvas
+								aria-label={t("cloudDesktop.screenAria")}
+								className={cn(
+									"max-h-full max-w-full rounded-md border border-border bg-surface object-contain outline-none",
+									selecting && "cursor-crosshair",
+								)}
+								data-testid="cloud-desktop-canvas"
+								height={dimensions.height}
+								onContextMenu={(event) => { if (holding || selecting) event.preventDefault(); }}
+								onKeyDown={handleKeyDown}
+								onKeyUp={handleKeyUp}
+								onPointerDown={handlePointerDown}
+								onPointerMove={handlePointerMove}
+								onPointerUp={handlePointerUp}
+								onWheel={handleWheel}
+								ref={canvasRef}
+								tabIndex={0}
+								width={dimensions.width}
+							/>
+							<canvas
+								aria-hidden="true"
+								className="pointer-events-none absolute inset-0 size-full rounded-md object-contain"
+								height={dimensions.height}
+								ref={overlayCanvasRef}
+								width={dimensions.width}
+							/>
+						</div>
+
+						<div className={cn("absolute z-10 flex items-start gap-2", hudCornerClass)} data-testid="cloud-desktop-hud">
+							{showStats ? (
+								<>
+									<div className="flex flex-col gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 shadow-sm" data-testid="cloud-desktop-fps-card">
+										<div className="flex items-center justify-between gap-3">
+											<span className="text-caption text-muted-foreground">{t("cloudDesktop.stats.fps")}</span>
+											<span className="text-caption tabular-nums text-foreground" data-testid="cloud-desktop-fps-value">
+												{t("cloudDesktop.stats.fpsValue", { value: fps })}
+											</span>
+										</div>
+										<Sparkline minCeiling={15} samples={fpsSamples} />
+									</div>
+
+									<div className="flex flex-col gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 shadow-sm" data-testid="cloud-desktop-ping-card">
+										<div className="flex items-center justify-between gap-3">
+											<span className="text-caption text-muted-foreground">{t("cloudDesktop.stats.ping")}</span>
+											<span className="text-caption tabular-nums text-foreground" data-testid="cloud-desktop-ping-value">
+												{pingMs === null
+													? t("cloudDesktop.stats.pingEmpty")
+													: t("cloudDesktop.stats.pingValue", { value: pingMs })}
+											</span>
+										</div>
+										<Sparkline minCeiling={50} samples={pingSamples} />
+									</div>
+								</>
+							) : null}
+
+							<div className="flex items-center gap-1 rounded-lg border border-border bg-surface py-1 pr-1 pl-2.5 shadow-sm" data-testid="cloud-desktop-live-pill">
+								<span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+								<span className="pr-1 text-xs font-medium text-foreground">{t("cloudDesktop.live")}</span>
+								<Popover>
+									<PopoverTrigger asChild>
+										<Button
+											aria-label={t("cloudDesktop.controls.openMenu")}
+											data-testid="cloud-desktop-controls-btn"
+											size="icon-sm"
+											type="button"
+											variant="ghost"
+										>
+											<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
+										</Button>
+									</PopoverTrigger>
+									<PopoverContent align="end" className="w-60 p-1.5" data-testid="cloud-desktop-controls-menu">
+										<div className="flex flex-col gap-0.5">
+											<div className="flex items-center justify-between gap-2 rounded-sm px-2 py-1.5">
+												<div className="flex items-center gap-2.5">
+													<Hand aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+													<span className="text-control text-foreground">{t("cloudDesktop.controls.trackpadMode")}</span>
+												</div>
+												<Switch
+													aria-label={t("cloudDesktop.controls.trackpadMode")}
+													checked={trackpadMode}
+													data-testid="cloud-desktop-trackpad-switch"
+													onCheckedChange={setTrackpadMode}
+												/>
+											</div>
+
+											<div className="flex items-center justify-between gap-2 rounded-sm px-2 py-1.5">
+												<div className="flex items-center gap-2.5">
+													<MousePointer2 aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+													<span className="text-control text-foreground">{t("cloudDesktop.controls.lockPointer")}</span>
+												</div>
+												<Switch
+													aria-label={t("cloudDesktop.controls.lockPointer")}
+													checked={lockPointer}
+													data-testid="cloud-desktop-lock-pointer-switch"
+													disabled={!canControl}
+													onCheckedChange={handleToggleLockPointer}
+												/>
+											</div>
+
+											<div className="flex items-center justify-between gap-2 rounded-sm px-2 py-1.5">
+												<div className="flex items-center gap-2.5">
+													<ChartBar aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+													<span className="text-control text-foreground">{t("cloudDesktop.controls.showStats")}</span>
+												</div>
+												<Switch
+													aria-label={t("cloudDesktop.controls.showStats")}
+													checked={showStats}
+													data-testid="cloud-desktop-show-stats-switch"
+													onCheckedChange={setShowStats}
+												/>
+											</div>
+
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<div className="flex items-center gap-2.5 rounded-sm px-2 py-1.5">
+														<VolumeX aria-hidden="true" className="size-icon-sm text-passive" />
+														<span className="text-control text-passive">{t("cloudDesktop.controls.unmute")}</span>
+													</div>
+												</TooltipTrigger>
+												<TooltipContent>{t("cloudDesktop.controls.audioUnavailable")}</TooltipContent>
+											</Tooltip>
+										</div>
+									</PopoverContent>
+								</Popover>
+
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											aria-label={t("cloudDesktop.controls.moveOverlay")}
+											data-testid="cloud-desktop-move-hud-btn"
+											onClick={cycleHudCorner}
+											size="icon-sm"
+											type="button"
+											variant="ghost"
+										>
+											<GripVertical aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>{t("cloudDesktop.controls.moveOverlay")}</TooltipContent>
+								</Tooltip>
+							</div>
+						</div>
+					</>
 				) : status === "idle" ? (
 					<div className="flex max-w-xs flex-col items-center gap-3 text-center">
 						<Monitor aria-hidden="true" className="size-icon-lg text-muted-foreground" />

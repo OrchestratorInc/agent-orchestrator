@@ -80,6 +80,23 @@ describe("CloudDesktopPanel", () => {
 		expect(controlBtn).toHaveTextContent("Take control");
 		fireEvent.click(controlBtn);
 		expect(ws.sent.some((msg) => msg.includes('"action":"take"'))).toBe(true);
+
+		// Live HUD renders FPS & Ping sparkline cards and popover toggles.
+		expect(screen.getByTestId("cloud-desktop-live-pill")).toBeInTheDocument();
+		expect(screen.getByTestId("cloud-desktop-fps-card")).toBeInTheDocument();
+		expect(screen.getByTestId("cloud-desktop-ping-card")).toBeInTheDocument();
+
+		ws.onmessage?.({ data: JSON.stringify({ type: "pong", ts: performance.now() - 42 }) });
+		await waitFor(() => {
+			expect(screen.getByTestId("cloud-desktop-ping-value")).toHaveTextContent(/ms/);
+		});
+
+		fireEvent.click(screen.getByTestId("cloud-desktop-controls-btn"));
+		const statsSwitch = await screen.findByTestId("cloud-desktop-show-stats-switch");
+		fireEvent.click(statsSwitch);
+		await waitFor(() => {
+			expect(screen.queryByTestId("cloud-desktop-fps-card")).not.toBeInTheDocument();
+		});
 	});
 
 	it("lets the user drag a selector box, write a comment, and attach the region reference to chat", async () => {
