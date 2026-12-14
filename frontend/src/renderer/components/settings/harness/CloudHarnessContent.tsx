@@ -33,21 +33,25 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { org } = useCloudOrg();
 	const connections = useProviderConnections();
 	const cloudAgents = useCloudAgents(org?.id);
+	// Kept here, outside the page keyed by organization, so a focus request that was
+	// handled is not replayed when the organization changes.
+	const focusHandledRef = useRef(false);
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
 	if (cloudAgents.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(cloudAgents.error)}</p>;
 	if (connections.isPending || !cloudAgents.agents) return null;
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ agents, connections, focusAgentId, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef, onDetailChange, orgId, search }: {
 	agents: readonly CloudHarness[];
 	connections: CloudCpProviderConnection[] | undefined;
 	focusAgentId?: string;
+	focusHandledRef: { current: boolean };
 	onDetailChange?: (open: boolean) => void;
 	orgId: string;
 	search: string;
@@ -73,7 +77,6 @@ function CloudHarnessPages({ agents, connections, focusAgentId, onDetailChange, 
 	// Like the local list: one harness open at a time, its page has Account and Models tabs.
 	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
-	const focusHandledRef = useRef(false);
 	const offered = (agentId: CloudHarness) => agents.includes(agentId) && cloudAgentOffered(agentId, chatHarnesses);
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
 	const listed = [...agents, ...CLOUD_AGENT_PROVIDERS.filter((agentId) => !agents.includes(agentId))].filter((agentId) =>
