@@ -435,6 +435,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					usage: async () => ({ sessions: [] }),
 					delete: async () => ({}),
 					setDefault: async () => undefined,
+					hasSiteData: async () => true,
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
@@ -530,6 +531,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					disconnect: async () => undefined,
 					computerName: async () => "E2E computer",
 					previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+					previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
@@ -539,6 +541,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error(`No fake remote for ${url}`);
 					},
 					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
 					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
@@ -1538,6 +1541,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					usage: async () => ({ sessions: [] }),
 					delete: async () => ({}),
 					setDefault: async () => undefined,
+					hasSiteData: async () => true,
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
@@ -1619,6 +1623,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					disconnect: async () => undefined,
 					computerName: async () => "E2E computer",
 					previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+					previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
@@ -1628,6 +1633,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error(`No fake remote for ${url}`);
 					},
 					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
 					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
