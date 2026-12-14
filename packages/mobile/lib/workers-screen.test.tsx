@@ -11,6 +11,7 @@ const fixtures = vi.hoisted(() => {
 		platform: "ios",
 		back: new Set<() => boolean>(),
 		focused: true,
+		keyboardUp: false,
 		headerHeight: 155,
 		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
@@ -56,7 +57,7 @@ vi.mock("expo-router", async () => {
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
 	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
-	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
+	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
 	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
@@ -140,6 +141,7 @@ vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 import { startNewTask } from "./newTaskAction";
 import FleetScreen from "../app/(tabs)/(workers)/index";
 import { WorkerBoardList } from "./worker-board-list";
+import { SEARCH_KEYBOARD_RETRY_MS } from "./worker-search-bar";
 import { WorkerEnvironmentFilter } from "./worker-environment-filter";
 import { ALL_WORKER_ENVIRONMENTS } from "./worker-controls";
 
@@ -170,6 +172,10 @@ function choices(menu: ReactTestInstance): ReactTestInstance[] {
 /** The board's search field, there only while a search is open. */
 function searchField(): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
+}
+/** The open search's field laying out, as it does once it has its place on the page. */
+function layOutSearch() {
+	act(() => renderer.root.findByProps({ testID: "worker-search" }).props.onLayout());
 }
 function searchAction(): ReactTestInstance {
 	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
@@ -221,6 +227,7 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 beforeEach(() => {
 	fixtures.platform = "ios";
 	fixtures.focused = true;
+	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
 	fixtures.cloud = null;
@@ -231,6 +238,7 @@ beforeEach(() => {
 	fixtures.sharedEntries = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.refreshAll.mockClear();
+	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
@@ -356,11 +364,17 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
 		expect(searchField()).toBeUndefined();
 		act(() => searchAction().props.onPress());
-		expect(searchField()!.props.autoFocus).toBe(true);
+		expect(searchField()!.props.autoFocus).toBe(platform === "ios");
+		// The board scrolls to the field once it has its height, and only then.
+		expect(fixtures.scrollToOffset).not.toHaveBeenCalled();
+		layOutSearch();
+		layOutSearch();
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
 		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
-		// Search again with the field open gives it the keys again.
+		// Search again with the field open brings it back into view at once.
 		act(() => searchAction().props.onPress());
-		expect(focus).toHaveBeenCalledTimes(1);
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(2);
+		if (platform === "ios") expect(focus).toHaveBeenCalledTimes(1);
 		act(() => searchField()!.props.onChangeText("fix"));
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
 		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
@@ -369,6 +383,38 @@ describe("Workers filter menu", () => {
 		// Opened again, it starts empty.
 		act(() => searchAction().props.onPress());
 		expect(searchField()!.props.value).toBe("");
+	});
+
+	// The filter menu's popup drops a keyboard asked for before it has gone.
+	it("raises the Android keyboard once the menu has gone, and again only if it isn't up", () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.platform = "android";
+			fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+			const focus = vi.fn();
+			const blur = vi.fn();
+			act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus, blur } : null }); });
+			act(() => searchAction().props.onPress());
+			expect(focus).not.toHaveBeenCalled();
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[0]); });
+			expect(blur).toHaveBeenCalledTimes(1);
+			expect(focus).toHaveBeenCalledTimes(1);
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Chosen again with the field open and the keys already up, nothing more is asked.
+			act(() => searchAction().props.onPress());
+			fixtures.keyboardUp = true;
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Cancelled before the menu has gone, nothing is asked for.
+			fixtures.keyboardUp = false;
+			act(() => searchAction().props.onPress());
+			act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("closes the Android search on Back", () => {

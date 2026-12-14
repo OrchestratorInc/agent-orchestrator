@@ -197,13 +197,16 @@ export default function FleetScreen() {
 	}, [allProjects]);
 	const search = useWorkerSearch();
 	const openSearch = search.start;
-	// The field is at the top of the board: Search from further down brings it into view.
-	// Under iOS's clear glass bar the list is inset by the bar, so its top is above 0.
-	const startSearch = useCallback(() => {
+	const searchOpen = search.open;
+	// Search scrolls to the field once it has laid out; under iOS's glass bar the list's top is above 0.
+	const revealSearch = useCallback(() => {
 		const top = Platform.OS === "ios" && SYSTEM_GLASS_HEADER ? -headerOverlap : 0;
 		listRef.current?.scrollToOffset({ offset: top, animated: true });
+	}, [headerOverlap]);
+	const startSearch = useCallback(() => {
+		if (searchOpen) revealSearch();
 		openSearch();
-	}, [openSearch, headerOverlap]);
+	}, [openSearch, searchOpen, revealSearch]);
 	const endSearch = search.end;
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
@@ -363,7 +366,7 @@ export default function FleetScreen() {
 		<>
 			{largeTitle.header}
 			{largeTitle.accessory}
-			<WorkerSearchField search={search} />
+			<WorkerSearchField search={search} onShown={revealSearch} />
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter

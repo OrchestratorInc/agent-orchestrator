@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
-import { BackHandler, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { textSelectionColors } from "./textSelection";
 import type { Theme } from "./theme";
@@ -9,6 +9,9 @@ import { font, iconSize, radius, space, type } from "./tokens";
 
 /** The field's height, as the model search's. */
 const FIELD = 40;
+
+/** When Android asks for the keyboard: the filter menu's popup drops any ask made before it has gone. */
+export const SEARCH_KEYBOARD_RETRY_MS = [200, 800] as const;
 
 /**
  * Searching the Workers board. Nothing of it is on the page until Search is
@@ -20,12 +23,28 @@ export function useWorkerSearch() {
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
 	const field = useRef<TextInput>(null);
+	const raising = useRef<ReturnType<typeof setTimeout>[]>([]);
+	const stopRaising = useCallback(() => {
+		raising.current.forEach(clearTimeout);
+		raising.current = [];
+	}, []);
+	useEffect(() => stopRaising, [stopRaising]);
 	const start = useCallback(() => {
 		setOpen(true);
-		// Already open: the field is there to take the keys again. A new one
-		// takes them as it mounts (autoFocus).
-		field.current?.focus();
-	}, []);
+		if (Platform.OS !== "android") {
+			// Already open: the field is there to take the keys again. A new one
+			// takes them as it mounts (autoFocus).
+			field.current?.focus();
+			return;
+		}
+		stopRaising();
+		// A field React Native thinks focused ignores focus(), so it lets go first.
+		raising.current = SEARCH_KEYBOARD_RETRY_MS.map((ms) => setTimeout(() => {
+			if (Keyboard.isVisible() || !field.current) return;
+			field.current.blur();
+			field.current.focus();
+		}, ms));
+	}, [stopRaising]);
 	const end = useCallback(() => {
 		setOpen(false);
 		setQuery("");
@@ -45,19 +64,28 @@ export function useWorkerSearch() {
 
 export type WorkerSearch = ReturnType<typeof useWorkerSearch>;
 
-/** The open search's field and Cancel, at the top of the board. None while closed. */
-export function WorkerSearchField({ search }: { search: WorkerSearch }) {
+/** The open search's field and Cancel, at the top of the board; `onShown` once it has laid out. */
+export function WorkerSearchField({ search, onShown }: { search: WorkerSearch; onShown: () => void }) {
+	return search.open ? <OpenSearchField search={search} onShown={onShown} /> : null;
+}
+
+function OpenSearchField({ search, onShown }: { search: WorkerSearch; onShown: () => void }) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
-	if (!search.open) return null;
+	const shown = useRef(false);
+	const laidOut = () => {
+		if (shown.current) return;
+		shown.current = true;
+		onShown();
+	};
 	return (
-		<View style={styles.bar}>
+		<View style={styles.bar} onLayout={laidOut} testID="worker-search">
 			<View style={styles.field}>
 				<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
 				<TextInput
 					ref={search.field}
-					autoFocus
+					autoFocus={Platform.OS !== "android"}
 					value={search.query}
 					onChangeText={search.setQuery}
 					placeholder="Search workers"
