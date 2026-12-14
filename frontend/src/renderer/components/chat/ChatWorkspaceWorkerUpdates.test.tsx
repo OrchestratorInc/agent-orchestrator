@@ -14,7 +14,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -642,7 +642,8 @@ describe("background turns in the orchestrator chat", () => {
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
 		// The line's header carries the date, so worker update rows under it show only the time.
 		const update = within(rows[0]!).getByTestId("worker-update");
-		expect(within(update).getByText(/\d{2}:\d{2}/).textContent).toMatch(/^\d{2}:\d{2}$/);
+		expect(within(update).getByText(formatTime(at(1)))).toBeInTheDocument();
+		expect(within(update).queryByText(formatMessageTimestamp(at(1)))).toBeNull();
 	});
 
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {

@@ -9,6 +9,7 @@ import {
 	AssistantMessage,
 	ChatHostId,
 	formatMessageTimestamp,
+	formatTime,
 	HumanMessage,
 	BubbleReplies,
 	LiveResponseStatus,
@@ -769,25 +770,23 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(yesterday)}`)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+ 12:00$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(older)}`)).toBeInTheDocument();
 	});
 
 	it("formats message times with the date on any day but today", () => {
 		const now = new Date(2026, 11, 2, 15, 0);
-		const at = (year: number, month: number, day: number) => formatMessageTimestamp(new Date(year, month, day, 9, 30).toISOString(), now);
+		const at = (year: number, month: number, day: number) => new Date(year, month, day, 9, 30);
+		// The runtime locale picks the order and separators, so build each expected label with it.
+		const expected = (date: Date, parts: Intl.DateTimeFormatOptions) =>
+			new Intl.DateTimeFormat(undefined, { ...parts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
 
-		expect(at(2026, 11, 2)).toBe("09:30");
-		const thisYear = at(2026, 10, 28);
-		expect(thisYear).toMatch(/\b28\b.* 09:30$/);
-		expect(thisYear).not.toContain("2026");
-		// Year-first locales (ja, zh) put the year before the day, so check the parts separately.
-		const priorYear = at(2025, 10, 28);
-		expect(priorYear).toMatch(/\b28\b/);
-		expect(priorYear).toContain("2025");
-		expect(priorYear).toMatch(/09:30$/);
+		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
+		expect(shown(at(2026, 10, 28))).toBe(expected(at(2026, 10, 28), { month: "short", day: "numeric" }));
+		expect(shown(at(2025, 10, 28))).toBe(expected(at(2025, 10, 28), { year: "numeric", month: "short", day: "numeric" }));
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
