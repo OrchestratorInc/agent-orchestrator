@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
@@ -211,7 +212,37 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return renameWithRetry(tmpName, path)
+}
+
+// Windows refuses to replace a file that another process holds open without
+// FILE_SHARE_DELETE (an agent, editor, indexer or antivirus reading the hook
+// config), failing the rename with a sharing, lock or access-denied error
+// until that handle closes. Retry only those errors, and only briefly: the
+// temp file stays prepared, the target keeps its old contents until the one
+// rename that succeeds, and every other error returns on the first attempt.
+// Elsewhere nothing is retried. Vars so tests can drive the loop without
+// holding real locks.
+var (
+	// 12 tries, 11 sleeps: 10+20+40+80+160+250×6 = 1810ms at most.
+	renameAttempts   = 12
+	renameBackoff    = 10 * time.Millisecond
+	renameBackoffCap = 250 * time.Millisecond
+	renameFile       = os.Rename
+	renameRetryable  = isTransientRenameError
+	renameSleep      = time.Sleep
+)
+
+func renameWithRetry(source, target string) error {
+	delay := renameBackoff
+	for attempt := 1; ; attempt++ {
+		err := renameFile(source, target)
+		if err == nil || attempt >= renameAttempts || !renameRetryable(err) {
+			return err
+		}
+		renameSleep(delay)
+		delay = min(delay*2, renameBackoffCap)
+	}
 }
 
 // FinalAssistantTextJS is shared by the JavaScript extensions AO installs for

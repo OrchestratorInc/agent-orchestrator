@@ -229,6 +229,9 @@ jobs:
       - name: Test data-dir lock (LockFileEx)
         run: go test -race -count=1 ./internal/datadirlock/
 
+      - name: Test hook file publication through a held reader
+        run: go test -race -count=1 -v -run '^TestAtomicWriteFile' ./internal/adapters/agent/hookutil/
+
       - name: Test workspace teardown and session kill
         run: go test -race -count=1 -v -run 'Destroy|Discard|Sweep|Kill|RunPostCreate|TaskNaming|RenameTaskBranch' ./internal/adapters/workspace/... ./internal/session_manager/
 
