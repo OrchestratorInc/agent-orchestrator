@@ -36,6 +36,8 @@ import type { CloudCpCreditLedger,
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
+	CloudCpChatSkillsResponse,
+	CloudCpPersonalSkillLibrary,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
 	CloudCpComputeConnection,
@@ -675,6 +677,13 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
+	/** The `/` menu's skills and commands, answered by the session's worker. */
+	listChatSkills(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatSkillsResponse>;
+	listPersonalSkills(options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
+	/** Stores a packed skill (gzipped tar) as one synced from this computer. */
+	/** DELETE /me/skills/{folder}; with source and device, only that computer's laptop skill. */
+	deletePersonalSkill(folder: string, only?: { source: "laptop" | "cloud"; device?: string }, options?: CloudCpRequestOptions): Promise<void>;
+	putPersonalSkillSettings(body: { enabled?: boolean; orgIds?: string[]; preloadCount?: number }, options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
 	/** One review conversation's events (a review whose run has interfaceMode chat). */
@@ -1615,6 +1624,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		listChatModels: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
+		listChatSkills: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-skills`, { signal: o?.signal }),
+		listPersonalSkills: (o) => requestJson("GET", "/me/skills", { signal: o?.signal }),
+		deletePersonalSkill: (folder, only, o) =>
+			requestVoid("DELETE", `/me/skills/${seg(folder)}`, { query: { source: only?.source, device: only?.device }, signal: o?.signal }),
+		putPersonalSkillSettings: (body, o) => requestJson("PUT", "/me/skill-settings", { body, signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
 		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>
