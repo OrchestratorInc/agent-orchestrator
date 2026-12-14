@@ -8606,6 +8606,37 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/hosts/{hostId}/cloud-sessions:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    put:
+      operationId: setRemoteHostCloudSessions
+      tags: [Remote Hosts]
+      description: |
+        Turns on or off whether the account's own Cloud sessions may start
+        work on this machine with `ao spawn --host`. Off until turned on. Only
+        the account that lists the machine changes it; service keys cannot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ["on"]
+              properties:
+                "on":
+                  type: boolean
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: "`not_found`: the account does not list this machine."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
     parameters:
       - $ref: "#/components/parameters/PushInstallId"
@@ -9281,6 +9312,9 @@ components:
         updatedAt:
           type: string
           format: date-time
+        cloudSessions:
+          type: boolean
+          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -14318,6 +14352,24 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        host:
+          type: string
+          maxLength: 120
+          description: >-
+            Starts the worker on one of the session creator's linked machines
+            instead, by id or name (`ao spawn --host`), with projectId naming a
+            project on that machine. Refused with 403 HOST_REFUSED, naming the
+            rule, unless the session was started by its creator (not by an
+            automation, a bot or a service key) in a project shared with no one
+            else, and the machine's cloudSessions is on; 503 HOST_OFFLINE when
+            the machine is offline. Without projectId it is refused with 422
+            listing the machine's projects. The created session is the
+            machine's: it carries id, displayName, status, kind, harness,
+            projectId and branch.
+        projectId:
+          type: string
+          maxLength: 120
+          description: The project on the host machine; used only with host.
         branch:
           type: string
           minLength: 1
