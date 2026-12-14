@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 // runs outside the write lock because schedule checks can be slow; when another
 // write changed the row meanwhile, the edit is repeated on a fresh read.
 func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
-	for {
+	for range 8 {
 		cur, ok, err := s.GetAutomation(ctx, id)
 		if err != nil || !ok {
 			return false, err
@@ -120,17 +121,18 @@ func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, ed
 		if err != nil {
 			return false, err
 		}
-		saved, stale, err := s.saveAutomation(ctx, id, cur.UpdatedAt, rec)
+		saved, stale, err := s.saveAutomation(ctx, id, cur, rec)
 		if err != nil || !stale {
 			return saved, err
 		}
 	}
+	return false, errors.Errorf("update automation %s: changed by other writes on every attempt", id)
 }
 
-// saveAutomation writes rec when the stored row is still at readAt. Turning
+// saveAutomation writes rec when the stored row still equals read. Turning
 // off an automation that runs when called fails its queued calls in the same
 // transaction.
-func (s *Store) saveAutomation(ctx context.Context, id domain.AutomationID, readAt time.Time, rec domain.Automation) (saved, stale bool, err error) {
+func (s *Store) saveAutomation(ctx context.Context, id domain.AutomationID, read, rec domain.Automation) (saved, stale bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var rows int64
@@ -142,7 +144,7 @@ func (s *Store) saveAutomation(ctx context.Context, id domain.AutomationID, read
 		if err != nil {
 			return err
 		}
-		if !row.UpdatedAt.Equal(readAt) {
+		if !reflect.DeepEqual(automationFromGen(row), read) {
 			stale = true
 			return nil
 		}

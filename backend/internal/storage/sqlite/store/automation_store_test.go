@@ -365,13 +365,14 @@ func TestAutomationUpdateRepeatsAnEditOvertakenByAnotherWrite(t *testing.T) {
 		if edits == 1 {
 			// Another edit is saved while this one is being prepared.
 			if _, err := store.UpdateAutomation(ctx, rec.ID, func(other domain.Automation) (domain.Automation, error) {
-				other.Prompt, other.UpdatedAt = "Review pull requests", now.Add(time.Minute)
+				// The same timestamp: the conflict check must not rely on it.
+				other.Prompt = "Review pull requests"
 				return other, nil
 			}); err != nil {
 				t.Fatalf("inner UpdateAutomation: %v", err)
 			}
 		}
-		cur.DisplayName, cur.UpdatedAt = "Weekly triage", now.Add(2*time.Minute)
+		cur.DisplayName = "Weekly triage"
 		return cur, nil
 	})
 	if err != nil || !updated {
