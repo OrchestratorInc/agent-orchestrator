@@ -1633,7 +1633,8 @@ describe("CloudSessionChatSurface", () => {
 		];
 		const unheld = toSnapshot(session, events);
 		expect(unheld.turns[0]).toMatchObject({ state: "failed", usageLimit: { autoResume: false, resetsAt: "2026-11-27T11:00:00Z" } });
-		expect(unheld.turns[0]).not.toHaveProperty("providerTurnId");
+		// It started, so a turn retry may send it again, as for any failed turn a worker took.
+		expect(unheld.turns[0].providerTurnId).toBe("turn-1");
 		const hold = { turnId: "turn-1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
 		const held = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: hold } }, events);
 		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "turn-1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
