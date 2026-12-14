@@ -316,6 +316,64 @@ func TestPRFileRevisionRepresentsDeletedAfterSideAsMissing(t *testing.T) {
 	}
 }
 
+func TestPRFileRevisionsShowSubmodulePointersWithoutTheirCommits(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://example.test/acme/repo.git")
+	// None of these submodule commits were ever fetched into the repository.
+	oldLink, newLink, addedLink, goneLink := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40), strings.Repeat("4", 40)
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+oldLink+",sub")
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+goneLink+",gone")
+	runGit(t, repo, "commit", "-m", "submodules")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "update-index", "--cacheinfo", "160000,"+newLink+",sub")
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+addedLink+",added")
+	runGit(t, repo, "update-index", "--force-remove", "gone")
+	runGit(t, repo, "commit", "-m", "bump, add and remove submodules")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://example.test/acme/repo/-/merge_requests/42", Provider: "gitlab", Host: "example.test", Repo: "acme/repo", BaseSHA: base, HeadSHA: head}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+	pointer := func(id string) string { return "Subproject commit " + id + "\n" }
+
+	for _, tc := range []struct {
+		path          string
+		before, after string
+	}{
+		{"sub", pointer(oldLink), pointer(newLink)},
+		{"added", "", pointer(addedLink)},
+		{"gone", pointer(goneLink), ""},
+	} {
+		for _, side := range []struct {
+			side WorkspaceFileBlobSide
+			want string
+		}{{WorkspaceBlobBefore, tc.before}, {WorkspaceBlobAfter, tc.after}} {
+			whole, err := svc.GetPRFileRevision(ctx, "ao-1", 42, "", tc.path, side.side)
+			if err != nil {
+				t.Fatalf("%s %s: %v", tc.path, side.side, err)
+			}
+			atCommit, err := svc.GetPRFileRevisionAtCommit(ctx, "ao-1", 42, "", tc.path, side.side, head)
+			if err != nil {
+				t.Fatalf("%s %s at commit: %v", tc.path, side.side, err)
+			}
+			for _, got := range []WorkspaceFileRevision{whole, atCommit} {
+				if got.Exists != (side.want != "") || got.Content != side.want || got.Binary {
+					t.Fatalf("%s %s = %#v, want content %q", tc.path, side.side, got, side.want)
+				}
+			}
+		}
+
+		detail, err := svc.GetPRFileAtCommit(ctx, "ao-1", 42, "", tc.path, head)
+		if err != nil {
+			t.Fatalf("%s detail: %v", tc.path, err)
+		}
+		if detail.Content != tc.after || detail.Binary || detail.Deleted != (tc.after == "") {
+			t.Fatalf("%s detail = %+v, want content %q", tc.path, detail, tc.after)
+		}
+	}
+}
+
 func TestPRFilesSelectMatchingChildRepository(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")

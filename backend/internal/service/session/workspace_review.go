@@ -608,6 +608,9 @@ func readWorktreeRevision(root, rel string) ([]byte, int64, bool, bool, error) {
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
 	sizeOut, err := gitWorkspaceOutput(ctx, root, "cat-file", "-s", spec)
 	if err != nil {
+		if data, ok := gitlinkRevision(ctx, root, spec); ok {
+			return data, int64(len(data)), true, false, nil
+		}
 		//nolint:nilerr // A path missing from this comparison side is an absent revision.
 		return nil, 0, false, false, nil
 	}
@@ -620,10 +623,34 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	}
 	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", spec)
 	if err != nil {
+		if data, ok := gitlinkRevision(ctx, root, spec); ok {
+			return data, int64(len(data)), true, false, nil
+		}
 		//nolint:nilerr // A disappearing object is surfaced as an absent stale side.
 		return nil, 0, false, false, nil
 	}
 	return []byte(out), size, true, false, nil
+}
+
+// gitlinkRevision is Git's own "Subproject commit <id>" diff text when spec's
+// exact tree entry is a submodule gitlink. The ID comes from the parent tree,
+// so the submodule's commit never has to be fetched or read as a blob.
+func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool) {
+	rev, path, _ := strings.Cut(spec, ":")
+	if rev == "" || path == "" {
+		return nil, false
+	}
+	out, err := gitWorkspaceOutput(ctx, root, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path)
+	if err != nil {
+		return nil, false
+	}
+	// <mode> SP <type> SP <object> TAB <path> NUL
+	meta, entry, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+	fields := strings.Fields(meta)
+	if !ok || entry != path || len(fields) != 3 || fields[1] != "commit" {
+		return nil, false
+	}
+	return []byte("Subproject commit " + fields[2] + "\n"), true
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over
