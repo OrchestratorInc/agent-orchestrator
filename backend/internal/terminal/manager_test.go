@@ -1518,9 +1518,6 @@ func TestForgottenViewExitsInsteadOfReattaching(t *testing.T) {
 	}
 }
 
-// A Stream that marks the end of its replay promises it on "opened" and sends
-// "replay-end" between the replay's data and the live output's, never merged
-// into either.
 func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
 	pty := newBoundaryPTY()
 	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
@@ -1565,8 +1562,6 @@ func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
 	}
 }
 
-// A Stream without a boundary (tmux) promises none, so the client keeps
-// waiting for its replay to go quiet.
 func TestServeOpenedWithoutABoundaryPromisesNone(t *testing.T) {
 	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY()}}
 	src := &fakeSource{alive: true, spawner: sp}
@@ -1584,9 +1579,6 @@ func TestServeOpenedWithoutABoundaryPromisesNone(t *testing.T) {
 	}
 }
 
-// A view closed and reopened under the same id can leave the old attachment
-// running while its queued input drains. Its boundary must not reach the
-// client, where it would end the newer view's replay.
 func TestReplayEndComesOnlyFromTheRegisteredAttachment(t *testing.T) {
 	pty := newBoundaryPTY()
 	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
@@ -1617,8 +1609,7 @@ func TestReplayEndComesOnlyFromTheRegisteredAttachment(t *testing.T) {
 		return false
 	})
 
-	// Deregister it as closeTerminal does, but leave it running, as it stays
-	// while input queued before the close drains.
+	// Deregister it as closeTerminal does but keep it running, as queued input does.
 	old := c.lookup("t1")
 	defer old.close()
 	c.mu.Lock()

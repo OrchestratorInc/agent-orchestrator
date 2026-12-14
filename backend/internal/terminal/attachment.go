@@ -57,25 +57,21 @@ type attachment struct {
 	lockInput func() (unlock func())
 	// onInputReplay observes bytes replayed into the PTY while lockInput is held.
 	onInputReplay func([]byte)
-	// onReplayEnd fires, in order with onData, where the runtime's attach
-	// replay of earlier output ends, on Streams that report it (see
-	// replayBoundaryReader). nil ignores it.
+	// onReplayEnd fires, in order with onData, where the attach replay ends.
 	onReplayEnd func()
 
 	maxReattach int
 	resetGrace  time.Duration
 
-	mu     sync.Mutex
-	pty    ports.Stream
-	cancel context.CancelFunc
-	rows   uint16 // last size the client asked for; re-applied on every attach
-	cols   uint16
-	closed bool
-	exited bool
-	opened bool
-	// replayBoundary reports whether the current Stream marks the end of its
-	// replay; read it from onOpen through reportsReplayBoundary.
-	replayBoundary bool
+	mu             sync.Mutex
+	pty            ports.Stream
+	cancel         context.CancelFunc
+	rows           uint16 // last size the client asked for; re-applied on every attach
+	cols           uint16
+	closed         bool
+	exited         bool
+	opened         bool
+	replayBoundary bool // the current Stream reports where its replay ends
 	inputReady     bool
 	pendingInput   []pendingInput
 
@@ -216,11 +212,7 @@ func (a *attachment) run(ctx context.Context) {
 	}
 }
 
-// replayBoundaryReader is an optional Stream capability: ReadReplayBoundary
-// reads like Read and reports, once and in order with the bytes, where the
-// runtime's attach replay of earlier output ends (conpty). A Stream without it
-// (tmux) gives no boundary and the client falls back to waiting for the
-// replay to go quiet.
+// replayBoundaryReader is an optional Stream capability (conpty has it, tmux does not).
 type replayBoundaryReader interface {
 	ReadReplayBoundary(p []byte) (n int, replayEnd bool, err error)
 }
@@ -252,8 +244,6 @@ func (a *attachment) copyOut(p ports.Stream) error {
 	}
 }
 
-// reportsReplayBoundary reports whether the current Stream marks the end of
-// its replay, so the client knows to wait for that mark.
 func (a *attachment) reportsReplayBoundary() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

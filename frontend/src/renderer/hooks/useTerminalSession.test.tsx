@@ -806,8 +806,7 @@ describe("useTerminalSession", () => {
 					act(() => muxes[0].emitData("handle-1", chunk));
 				}
 				act(() => void vi.advanceTimersByTime(5)); // bounded batches land
-				// The 17th chunk is history queued behind the cap flush; a pause in
-				// it is not the end of the replay.
+				// The 17th chunk is history queued behind the cap flush.
 				act(() => void vi.advanceTimersByTime(300));
 				expect(view.result.current.replaySettled).toBe(false);
 				expect(terminal.sources.at(-1)).toBe("replay");
@@ -838,8 +837,7 @@ describe("useTerminalSession", () => {
 				expect(view.result.current.replaySettled).toBe(true);
 				expect(terminal.latestOutputRequests).toBe(1);
 
-				// The daemon re-attached the runtime on its own: the new replay and
-				// its boundary arrive as live output on the same attachment.
+				// A daemon-side re-attach: its replay and boundary arrive as live output.
 				act(() => muxes[0].emitData("handle-1", "re-attach replay"));
 				act(() => muxes[0].emitReplayEnd("handle-1"));
 				act(() => muxes[0].emitData("handle-1", "live"));

@@ -64,8 +64,6 @@ func TestBytePipeDeliversBufferedOutputBeforeTheCloseError(t *testing.T) {
 	}
 }
 
-// The replay boundary splits a read: bytes on either side never come back
-// together, and the boundary is reported with the last replay byte.
 func TestBytePipeReplayBoundarySplitsTheRead(t *testing.T) {
 	p := newBytePipe()
 	_, _ = p.Write([]byte("history"))
@@ -82,7 +80,6 @@ func TestBytePipeReplayBoundarySplitsTheRead(t *testing.T) {
 	}
 }
 
-// An empty replay reports the boundary at once, without waiting for output.
 func TestBytePipeReplayBoundaryWithNothingBuffered(t *testing.T) {
 	p := newBytePipe()
 	p.MarkReplayEnd()
@@ -106,7 +103,6 @@ func TestBytePipeReplayBoundaryWithNothingBuffered(t *testing.T) {
 	}
 }
 
-// Only the first mark counts, and plain Read passes over the boundary.
 func TestBytePipeReplayBoundaryIsOneShot(t *testing.T) {
 	p := newBytePipe()
 	_, _ = p.Write([]byte("ab"))

@@ -39,10 +39,7 @@ const (
 	MsgWatchTitleReq      byte = 0x0d // client -> host: empty; turns the connection into a title watcher
 	MsgTitleState         byte = 0x0e // host -> watcher: JSON TitlePayload, sent on change
 	MsgControlReq         byte = 0x0f // client -> host: empty; sent first, the connection gets no replay and no terminal output
-	// MsgReplayEnd (host -> viewer, empty) follows the attach snapshot, even an
-	// empty one: every MsgTerminalData before it is replayed history, every one
-	// after it is live output. Clients that predate it ignore the unknown type.
-	MsgReplayEnd byte = 0x10
+	MsgReplayEnd          byte = 0x10 // host -> viewer: empty; follows every snapshot, even an empty one
 )
 
 // JSON payload structs shared with later tasks (kept minimal).

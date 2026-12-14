@@ -623,10 +623,7 @@ func (h *host) handleConn(conn net.Conn) {
 				return
 			}
 		}
-		// Mark the end of the replay in the same hold, so it sits exactly
-		// between the snapshot and the first live chunk. The viewer can then
-		// show the replay as soon as it is parsed instead of waiting for the
-		// output to go quiet, which a busy program never does.
+		// Queued in the same hold, so it sits exactly between the snapshot and live output.
 		if !client.enqueue(replayEndFrame) {
 			h.mu.Unlock()
 			client.close(conn)

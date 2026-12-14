@@ -743,8 +743,7 @@ func (c *connState) handleTerminal(msg clientMsg) {
 // openTerminal opens this connection's own attach Stream for the pane. rows/cols
 // are the client's grid from the open frame; the manager arbitrates the shared
 // PTY size from it (see joinTerminal) and applies it to the Stream. role marks
-// the client primary/secondary for that arbitration (empty = primary). attach
-// is the client's number for this open, echoed on "opened" and "replay-end".
+// the client primary/secondary for that arbitration (empty = primary).
 func (c *connState) openTerminal(id string, rows, cols uint16, role string, attach uint64) {
 	if id == "" {
 		c.enqueue(serverMsg{Ch: chTerminal, Type: msgError, Error: "missing terminal id"})
@@ -784,13 +783,7 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string, atta
 		c.mgr.log)
 	a.lockInput = func() func() { return c.mgr.lockInputFence(id) }
 	a.onInputReplay = func(raw []byte) { c.mgr.recordInputAt(id, raw) }
-	// Enqueued by copyOut after the replay's data frames and before any live
-	// output's, so the queue keeps it at the seam (it never merges with data).
-	// A view closed and reopened under the same id can leave this attachment
-	// running until its queued input drains; its boundary must not end the
-	// newer view's replay, so only the registered attachment sends one. Frames
-	// it queued before the close still go out; the echoed attach number lets
-	// the client drop those.
+	// A closed view's attachment can outlive its close; its boundary must not end a reopened view's replay.
 	a.onReplayEnd = func() {
 		if c.lookup(id) != a {
 			return

@@ -6,8 +6,7 @@ import "encoding/json"
 // ("ch"), mirroring the legacy Node mux server so the existing xterm client can
 // connect unchanged. One socket carries every logical stream:
 //
-//	ch "terminal" — per-pane byte stream, keyed by an opaque runtime handle id;
-//	                "opened" may promise a "replay-end" marking where history ends
+//	ch "terminal" — per-pane byte stream, keyed by an opaque runtime handle id
 //	ch "subscribe" — the client opts into the session-state channel
 //	ch "sessions"  — server-pushed session-state messages (CDC-fed)
 //	ch "shell-agents" — agents running in shell terminals; the client sends
@@ -43,9 +42,7 @@ const (
 // server message types.
 const (
 	msgOpened = "opened"
-	// msgReplayEnd marks where the runtime's attach replay ends in a terminal's
-	// data stream: data before it is history, data after it is live. Sent only
-	// after an "opened" that carried ReplayBoundary, once per attach.
+	// msgReplayEnd separates replayed history from live output, once per attach.
 	msgReplayEnd = "replay-end"
 	msgExited    = "exited"
 	msgError     = "error"
@@ -82,10 +79,7 @@ type clientMsg struct {
 	// Role is the client's role for a terminal "open" (see roleSecondary). Empty
 	// means primary.
 	Role string `json:"role,omitempty"`
-	// Attach numbers a terminal "open" on this connection. The server echoes
-	// it on that attach's "opened" and "replay-end", so a client that closed
-	// and reopened the same id can tell them from frames the earlier attach
-	// sent before the close reached the server. Zero means unnumbered.
+	// Attach numbers an "open"; echoed so a reopened pane can drop stale frames.
 	Attach uint64 `json:"attach,omitempty"`
 	// SessionID and Layout are a ch "panes" / type "layout" report; a null
 	// Layout means the window no longer shows the session.
@@ -107,9 +101,7 @@ type serverMsg struct {
 	Cols  uint16 `json:"cols,omitempty"`
 	Rows  uint16 `json:"rows,omitempty"`
 	Error string `json:"error,omitempty"`
-	// ReplayBoundary on an "opened" frame promises a "replay-end" frame after
-	// the attach replay, so the client need not wait for the output to go
-	// quiet to know the replay is over.
+	// ReplayBoundary on "opened" promises a "replay-end" after the attach replay.
 	ReplayBoundary bool `json:"replayBoundary,omitempty"`
 	// Attach echoes the "open" frame's Attach on "opened" and "replay-end".
 	Attach  uint64         `json:"attach,omitempty"`

@@ -573,8 +573,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const webglLeaseRef = useRef<WebglLease | null>(null);
 	// Whether the live terminal's grid has been measured from its laid-out slot.
 	const gridMeasuredRef = useRef(false);
-	// The host box, cell size, pixel ratio and grid the last settled fit saw, if
-	// the terminal has stayed on screen since. Cleared when it is parked.
+	// Geometry of the last settled fit while visible; cleared when parked.
 	const settledGeometryRef = useRef<string | null>(null);
 	const notifyCursorSchemeRef = useRef<(scheme: Theme, force?: boolean, retry?: boolean) => void>(() => {});
 	const announcedCursorSchemeRef = useRef<Theme | null>(null);
@@ -1453,9 +1452,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		let fitAllowsHidden = false;
 		let disposed = false;
 		const fitSettledListeners = new Set<() => void>();
-		// Everything a fit depends on, or null while the host is not laid out or
-		// its cells are unmeasured. Equal to settledGeometryRef, a fit would
-		// propose the grid the terminal already has.
 		const currentGeometry = (): string | null => {
 			const width = host.clientWidth;
 			const height = host.clientHeight;
@@ -2037,12 +2033,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						});
 					});
 				};
-				// A terminal that stayed on screen since its last settled fit, in the
-				// same box, cell size and grid, has no slot left to settle: the reveal
-				// after its first replay is the common case. Fit now (a no-op that
-				// also completes any fit still waiting) and go straight to the paint
-				// frames. Any later change still reaches it through the observer, as
-				// it would after the reveal.
+				// Unchanged since the last settled fit: nothing left to settle.
 				const geometry = currentGeometry();
 				if (
 					geometry !== null &&
@@ -2055,10 +2046,9 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					flushScheduledFit();
 					return;
 				}
-				// The container is in its real slot but remains hidden, or its box
-				// moved. Wait for its dimensions to settle (including
-				// fullscreen/sidebar transitions), fit once, and avoid the old
-				// unconditional full-grid refresh.
+				// The container is in its real slot but remains hidden. Wait for its
+				// dimensions to settle (including fullscreen/sidebar transitions), fit
+				// once, and avoid the old unconditional full-grid refresh.
 				scheduleStableFit(true, finishAcrossPaintFrames);
 			});
 		};
@@ -2293,8 +2283,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 	useLayoutEffect(() => {
 		if (props.isVisible === false) {
-			// A parked terminal returns into a slot that may still be moving, so
-			// its next activation waits for a settled fit again.
 			settledGeometryRef.current = null;
 			setSearchOpen(false);
 			searchAddonRef.current?.clearDecorations();

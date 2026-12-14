@@ -14,16 +14,12 @@ const maxPipeBuffered = 1 << 20
 // (up to len(p)). io.Pipe hands the reader one Write at a time, so every small
 // pty-host frame became its own read and, downstream, its own WebSocket
 // message; under a burst that is thousands of tiny messages.
-//
-// It also carries one position in the stream: where the attach replay ends
-// (MarkReplayEnd), which ReadReplayBoundary reports in order with the bytes.
 type bytePipe struct {
 	mu      sync.Mutex
 	changed *sync.Cond
 	buf     []byte
 	err     error // set once closed; Read returns it after the buffer drains
-	// mark is the replay boundary's offset into buf, or -1 when none is
-	// pending. marked makes the boundary one-shot.
+	// mark is the replay boundary's offset into buf (-1: none); marked makes it one-shot.
 	mark   int
 	marked bool
 }
@@ -34,8 +30,7 @@ func newBytePipe() *bytePipe {
 	return p
 }
 
-// MarkReplayEnd records that every byte written so far is replay and every
-// later byte is live. Only the first call counts.
+// MarkReplayEnd marks every byte written so far as replay; only the first call counts.
 func (p *bytePipe) MarkReplayEnd() {
 	p.mu.Lock()
 	if !p.marked && p.err == nil {
@@ -69,11 +64,7 @@ func (p *bytePipe) Read(b []byte) (int, error) {
 	}
 }
 
-// ReadReplayBoundary is Read that never returns bytes from both sides of the
-// replay boundary. replayEnd reports, once, that every byte returned so far
-// was replay; it can come with n == 0 when the boundary is reached with
-// nothing more buffered (an empty replay, or one already read), so the reader
-// learns it without waiting for live output.
+// ReadReplayBoundary never mixes bytes across the boundary; replayEnd can come with n == 0.
 func (p *bytePipe) ReadReplayBoundary(b []byte) (n int, replayEnd bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

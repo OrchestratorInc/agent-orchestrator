@@ -120,14 +120,12 @@ type testClient struct {
 	parser *MessageParser
 }
 
-// newTestClient reads every frame except MsgReplayEnd, so tests that are not
-// about the replay boundary read the stream they always did.
+// newTestClient drops MsgReplayEnd so older tests read the stream they always did.
 func newTestClient(t *testing.T, addr string) *testClient {
 	t.Helper()
 	return dialTestClient(t, addr, false)
 }
 
-// newBoundaryTestClient also delivers MsgReplayEnd.
 func newBoundaryTestClient(t *testing.T, addr string) *testClient {
 	t.Helper()
 	return dialTestClient(t, addr, true)
@@ -386,8 +384,6 @@ collect:
 	}
 }
 
-// TestReplayEndFollowsTheSnapshot: a viewer gets its snapshot, then
-// MsgReplayEnd, then live output.
 func TestReplayEndFollowsTheSnapshot(t *testing.T) {
 	f := startServe(t, 125)
 	defer f.cancel()
@@ -417,8 +413,6 @@ func TestReplayEndFollowsTheSnapshot(t *testing.T) {
 	}
 }
 
-// TestReplayEndWithAnEmptySnapshot: a pane with nothing to replay still gets
-// the boundary, first, so a viewer need not wait to learn there is no replay.
 func TestReplayEndWithAnEmptySnapshot(t *testing.T) {
 	f := startServe(t, 126)
 	defer f.cancel()
@@ -436,10 +430,6 @@ func TestReplayEndWithAnEmptySnapshot(t *testing.T) {
 	}
 }
 
-// TestReplayEndSitsBetweenSnapshotAndLiveOutput: attaching while the program
-// streams, the boundary arrives exactly once, after at most the one snapshot
-// frame and before every live chunk, and the stream around it stays
-// contiguous.
 func TestReplayEndSitsBetweenSnapshotAndLiveOutput(t *testing.T) {
 	f := startServe(t, 127)
 	defer f.cancel()
@@ -467,8 +457,7 @@ func TestReplayEndSitsBetweenSnapshotAndLiveOutput(t *testing.T) {
 	dataBeforeEnd, ends := 0, 0
 	deadline := time.After(5 * time.Second)
 collect:
-	// The whole stream can fit in the snapshot, so the sentinel alone does not
-	// mean the boundary behind it has been read.
+	// The whole stream can fit in the snapshot, so wait for the boundary too.
 	for !strings.Contains(string(got), sentinel) || ends == 0 {
 		select {
 		case fr, ok := <-c.frameC:

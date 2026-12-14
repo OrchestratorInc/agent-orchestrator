@@ -195,8 +195,7 @@ func (s *safeBytes) string() string {
 	return string(s.b)
 }
 
-// boundaryPTY is a fakePTY that also reports a replay boundary, like the
-// conpty Stream: events are its output and its boundary, in order.
+// boundaryPTY is a fakePTY that reports a replay boundary, like the conpty Stream.
 type boundaryPTY struct {
 	*fakePTY
 	events chan boundaryEvent

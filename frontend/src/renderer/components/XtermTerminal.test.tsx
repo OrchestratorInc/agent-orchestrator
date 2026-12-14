@@ -579,8 +579,7 @@ describe("XtermTerminal", () => {
 			});
 			expect(revealed).toBe(true);
 
-			// A box that moved since the last settled fit (a sidebar opened, say)
-			// waits for it to settle again.
+			// A box that moved since the last settled fit waits again.
 			width.mockReturnValue(900);
 			let moved = false;
 			void terminal!.prepareForActivation().then(() => { moved = true; });
