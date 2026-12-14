@@ -865,6 +865,8 @@
 	"browser.importStart.profiles_one": "{{count}} 个配置文件",
 	"browser.importStart.profiles_other": "{{count}} 个配置文件",
 	"browser.importStart.skip": "跳过，全新开始",
+	"browser.importStart.cloudTitle": "将登录信息导入 Cloud",
+	"browser.importStart.cloudDescription": "选择这台电脑上的浏览器，再选择 {{project}} 中代理浏览器要保持登录的网站。只会发送你选择的网站。",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "前进",
 	"browser.muteTab": "静音标签页",

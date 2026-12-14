@@ -995,6 +995,21 @@ describe("BrowserPanel", () => {
 		await waitFor(() => expect(send).toHaveBeenCalledWith({ token: "t", sites: ["github.com"], orgId: "o", projectId: "p" }));
 	});
 
+	it("opens the Cloud sign-ins dialog on the browser picked from the blank tab, finding Safari's profiles first", async () => {
+		const chrome = { id: "chrome", name: "Chrome", family: "chromium" as const, profiles: [{ id: "Default", name: "Default", default: true }], cookieSupport: "supported" as const, cookieSupportReason: "chromium-encryption-partial" as const, historySupport: true as const };
+		const safari = { id: "safari", name: "Safari", family: "safari" as const, profiles: [], profilesDeferred: true as const, cookieSupport: "supported" as const, cookieSupportReason: "safari-plaintext" as const, historySupport: true as const };
+		const discover = vi.spyOn(aoBridge.browserProfiles, "discoverImportSources").mockImplementation(async (input) => input?.sourceId === "safari"
+			? { sources: [{ ...safari, profilesDeferred: undefined, profiles: [{ id: "personal", name: "Personal", default: true }] }] }
+			: { sources: [chrome, safari] });
+		const prepare = vi.spyOn(aoBridge.cloud, "prepareBrowserSignins").mockResolvedValue({ token: "t", sites: [], warnings: [] });
+		render(<CloudSigninsDialog initialSourceId="safari" open onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+
+		await waitFor(() => expect(discover).toHaveBeenCalledWith({ sourceId: "safari" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Read sign-ins" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Read sign-ins" }));
+		expect(prepare).toHaveBeenCalledWith({ sourceId: "safari", profileIds: ["personal"] });
+	});
+
 	it("does not let a status read from before Clear turn keeping back on", async () => {
 		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
 		let answerFirst: (status: { keepFromSessions: boolean }) => void = () => undefined;

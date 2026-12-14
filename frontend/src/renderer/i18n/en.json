@@ -832,6 +832,8 @@
 	"browser.importStart.profiles_one": "{{count}} profile",
 	"browser.importStart.profiles_other": "{{count}} profiles",
 	"browser.importStart.skip": "Skip, start fresh",
+	"browser.importStart.cloudTitle": "Bring your sign-ins to Cloud",
+	"browser.importStart.cloudDescription": "Pick a browser on this computer, then the sites the agent's browser in {{project}} should be signed in to. Only the sites you pick are sent.",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "Forward",
 	"browser.muteTab": "Mute tab",

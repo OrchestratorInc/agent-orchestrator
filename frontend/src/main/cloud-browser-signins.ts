@@ -34,7 +34,7 @@ export type CloudSigninsSaved = {
 	siteDataRefused: boolean;
 	partitionedDropped: boolean;
 };
-export type CloudSigninsStatus = { keepFromSessions: boolean | null };
+export type CloudSigninsStatus = { keepFromSessions: boolean | null; saved?: boolean };
 export type CloudSigninsKept = { keepFromSessions: boolean; sessions: number; failed: number };
 
 type WireCookie = {
@@ -190,6 +190,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	};
 
 	type Answer = {
+		saved?: boolean;
 		sites?: number;
 		cookies?: number;
 		storageOrigins?: number;
@@ -331,7 +332,10 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			return inOrder(async () => {
 				const { response, answer } = await write(orgId, projectId, undefined, "GET");
 				if (!response.ok) throw new AoError("CLOUD_SIGNINS_REFUSED", answer?.message || `Orchestrator Cloud answered ${response.status}.`);
-				return { keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null };
+				return {
+					keepFromSessions: typeof answer?.keepFromSessions === "boolean" ? answer.keepFromSessions : null,
+					...(typeof answer?.saved === "boolean" ? { saved: answer.saved } : {}),
+				};
 			});
 		},
 		async keep(input: unknown): Promise<CloudSigninsKept> {

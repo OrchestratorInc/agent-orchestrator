@@ -860,6 +860,8 @@
 	"browser.importStart.profiles_many": "{{count}} профилей",
 	"browser.importStart.profiles_other": "{{count}} профиля",
 	"browser.importStart.skip": "Пропустить и начать с нуля",
+	"browser.importStart.cloudTitle": "Перенесите свои входы в Cloud",
+	"browser.importStart.cloudDescription": "Выберите браузер на этом компьютере, а затем сайты, на которые должен быть выполнен вход в браузере агента в проекте {{project}}. Отправляются только выбранные сайты.",
 	"browser.sessionEnded": "Сессия завершена. Предпросмотр в браузере недоступен.",
 	"browser.forward": "Вперёд",
 	"browser.muteTab": "Выключить звук вкладки",

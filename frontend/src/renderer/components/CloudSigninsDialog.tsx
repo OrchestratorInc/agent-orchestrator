@@ -23,7 +23,7 @@ import { warningText } from "./settings/BrowserImportDialog";
 
 type Bridge = Partial<AoBridge>;
 type Prepared = Awaited<ReturnType<AoBridge["cloud"]["prepareBrowserSignins"]>>;
-type Saved = Awaited<ReturnType<AoBridge["cloud"]["sendBrowserSignins"]>>;
+export type CloudSigninsSent = Awaited<ReturnType<AoBridge["cloud"]["sendBrowserSignins"]>>;
 
 export function bridgeErrorMessage(reason: unknown): string {
 	const raw = reason instanceof Error ? reason.message : String(reason);
@@ -51,12 +51,14 @@ export function CloudSigninsDialog({
 	orgId,
 	projectId,
 	onSent,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
 	projectId: string;
-	onSent: (saved: Saved) => void;
+	onSent: (saved: CloudSigninsSent) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
@@ -83,8 +85,10 @@ export function CloudSigninsDialog({
 				if (!live()) return;
 				const found = profileChoices(discovery.sources);
 				setChoices(found);
-				setChoice(found.find((candidate) => candidate.profileId)?.key ?? "");
+				const preferred = found.find((candidate) => candidate.sourceId === initialSourceId);
+				setChoice((preferred?.profileId ? preferred : found.find((candidate) => candidate.profileId))?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
+				return preferred && !preferred.profileId ? choose(preferred.key, found) : undefined;
 			},
 			(reason) => live() && setError(bridgeErrorMessage(reason)),
 		).finally(() => live() && setBusy(""));
@@ -97,11 +101,11 @@ export function CloudSigninsDialog({
 	}, [query, read]);
 	const ticked = (read?.sites ?? []).filter((site) => picked.has(site.site));
 
-	async function choose(key: string): Promise<void> {
+	async function choose(key: string, known = choices): Promise<void> {
 		setChoice(key);
 		setRead(null);
 		setError("");
-		const picked = choices.find((candidate) => candidate.key === key);
+		const picked = known.find((candidate) => candidate.key === key);
 		if (!picked || picked.profileId || !bridge.browserProfiles) return;
 		const mine = generation.current;
 		setBusy("discover");

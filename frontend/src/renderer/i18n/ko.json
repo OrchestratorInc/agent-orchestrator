@@ -865,6 +865,8 @@
 	"browser.importStart.profiles_one": "프로필 {{count}}개",
 	"browser.importStart.profiles_other": "프로필 {{count}}개",
 	"browser.importStart.skip": "건너뛰고 새로 시작",
+	"browser.importStart.cloudTitle": "로그인 정보를 Cloud로 가져오기",
+	"browser.importStart.cloudDescription": "이 컴퓨터의 브라우저를 고른 다음, {{project}}에서 에이전트 브라우저가 로그인해 둘 사이트를 고르세요. 고른 사이트만 전송됩니다.",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "앞으로",
 	"browser.muteTab": "탭 음소거",

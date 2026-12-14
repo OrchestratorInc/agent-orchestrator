@@ -238,7 +238,7 @@ describe("browser sign-ins for Cloud", () => {
 			return new Response(null, { status: 204 });
 		}) as unknown as typeof fetch;
 		const signins = createCloudSignins(deps({ fetch: cloud }).value);
-		await expect(signins.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: false });
+		await expect(signins.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: false, saved: false });
 		await expect(signins.keep({ orgId: "o", projectId: "p", keep: true })).resolves.toEqual({ keepFromSessions: true, sessions: 1, failed: 0 });
 		expect(calls.slice(1).map((c) => `${c.method} ${c.url.replace("https://cp.example.test/api/cloud/v1/orgs/", "")}`)).toEqual([
 			"GET o/projects/p/browser-signins",
@@ -250,7 +250,7 @@ describe("browser sign-ins for Cloud", () => {
 		const older = createCloudSignins(deps({ fetch: (async (input: RequestInfo | URL) => String(input).endsWith("/keep")
 			? new Response("404 page not found", { status: 404 })
 			: Response.json({ saved: true, sites: 1, cookies: 2 })) as unknown as typeof fetch }).value);
-		await expect(older.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: null });
+		await expect(older.status({ orgId: "o", projectId: "p" })).resolves.toEqual({ keepFromSessions: null, saved: true });
 		await expect(older.keep({ orgId: "o", projectId: "p", keep: true })).rejects.toThrow(/cannot keep/);
 	});
 

@@ -865,6 +865,8 @@
 	"browser.importStart.profiles_one": "{{count}} 個のプロファイル",
 	"browser.importStart.profiles_other": "{{count}} 個のプロファイル",
 	"browser.importStart.skip": "スキップして新しく始める",
+	"browser.importStart.cloudTitle": "サインイン情報を Cloud に取り込む",
+	"browser.importStart.cloudDescription": "このコンピューターのブラウザーを選び、{{project}} のエージェントのブラウザーでサインインしておくサイトを選んでください。送信されるのは選んだサイトだけです。",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "進む",
 	"browser.muteTab": "タブをミュート",

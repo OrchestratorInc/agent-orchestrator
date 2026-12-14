@@ -865,6 +865,8 @@
 	"browser.importStart.profiles_one": "{{count}} Profil",
 	"browser.importStart.profiles_other": "{{count}} Profile",
 	"browser.importStart.skip": "Überspringen, neu beginnen",
+	"browser.importStart.cloudTitle": "Anmeldungen in die Cloud übernehmen",
+	"browser.importStart.cloudDescription": "Wählen Sie einen Browser auf diesem Computer und dann die Websites, bei denen der Browser des Agenten in {{project}} angemeldet sein soll. Nur die gewählten Websites werden gesendet.",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "Vorwärts",
 	"browser.muteTab": "Tab stummschalten",

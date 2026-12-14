@@ -883,6 +883,8 @@
 	"browser.importStart.profiles_many": "{{count}} profils",
 	"browser.importStart.profiles_other": "{{count}} profils",
 	"browser.importStart.skip": "Ignorer et repartir de zéro",
+	"browser.importStart.cloudTitle": "Récupérez vos connexions dans Cloud",
+	"browser.importStart.cloudDescription": "Choisissez un navigateur de cet ordinateur, puis les sites auxquels le navigateur de l’agent dans {{project}} doit être connecté. Seuls les sites choisis sont envoyés.",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "Suivant",
 	"browser.muteTab": "Rendre l’onglet muet",

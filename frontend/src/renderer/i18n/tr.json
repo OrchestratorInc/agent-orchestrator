@@ -832,6 +832,8 @@
 	"browser.importStart.profiles_one": "{{count}} profil",
 	"browser.importStart.profiles_other": "{{count}} profil",
 	"browser.importStart.skip": "Atla, sıfırdan başla",
+	"browser.importStart.cloudTitle": "Oturumlarınızı Cloud'a getirin",
+	"browser.importStart.cloudDescription": "Bu bilgisayardaki bir tarayıcıyı, ardından {{project}} içindeki ajan tarayıcısının oturum açık tutacağı siteleri seçin. Yalnızca seçtiğiniz siteler gönderilir.",
 	"browser.sessionEnded": "Oturum sona erdi. Tarayıcı önizlemesi kullanılamıyor.",
 	"browser.forward": "İleri",
 	"browser.muteTab": "Sekmeyi sustur",

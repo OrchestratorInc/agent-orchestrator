@@ -883,6 +883,8 @@
 	"browser.importStart.profiles_many": "{{count}} perfiles",
 	"browser.importStart.profiles_other": "{{count}} perfiles",
 	"browser.importStart.skip": "Omitir y empezar de cero",
+	"browser.importStart.cloudTitle": "Trae tus inicios de sesión a Cloud",
+	"browser.importStart.cloudDescription": "Elige un navegador de este equipo y luego los sitios en los que el navegador del agente en {{project}} debe tener la sesión iniciada. Solo se envían los sitios que elijas.",
 	"browser.sessionEnded": "Session ended — browser preview unavailable.",
 	"browser.forward": "Adelante",
 	"browser.muteTab": "Silenciar pestaña",

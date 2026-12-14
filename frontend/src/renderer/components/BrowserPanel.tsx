@@ -1,7 +1,7 @@
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
-import { BrowserImportStart } from "./BrowserImportStart";
+import { BrowserImportStart, CloudSigninsStart } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -108,7 +108,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
+import { bridgeErrorMessage, CloudSigninsDialog, type CloudSigninsSent } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -741,6 +741,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
+	const announceSigninsSent = (saved: CloudSigninsSent) => {
+		const notes = [
+			t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
+			...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
+			...(saved.partitionedDropped ? [t("browser.signins.partitionedDropped")] : []),
+			...(saved.skippedOrigins > 0 ? [t("browser.signins.siteDataTooBig")] : []),
+			...(saved.failed > 0 ? [t("browser.signins.notReloaded", { count: saved.failed })] : []),
+		];
+		showGlobalToast(notes.join(" "), undefined, "top-center");
+	};
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
@@ -1412,6 +1422,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</div>
 		</div>
 	);
+	const localImportStart = (
+		<BrowserImportStart
+			blank={navState.url === ""}
+			fallback={
+				<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+					<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+				</div>
+			}
+			onUseProfile={switchToImportedProfile}
+			profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
+		/>
+	);
 	return (
 		<div
 			className={cn(
@@ -1868,16 +1890,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{signinsTarget ? (
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
-						onSent={(saved) => {
-							const notes = [
-								t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
-								...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
-								...(saved.partitionedDropped ? [t("browser.signins.partitionedDropped")] : []),
-								...(saved.skippedOrigins > 0 ? [t("browser.signins.siteDataTooBig")] : []),
-								...(saved.failed > 0 ? [t("browser.signins.notReloaded", { count: saved.failed })] : []),
-							];
-							showGlobalToast(notes.join(" "), undefined, "top-center");
-						}}
+						onSent={announceSigninsSent}
 						open={signinsOpen}
 						orgId={signinsTarget.orgId}
 						projectId={signinsTarget.projectId}
@@ -1999,16 +2012,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					<BrowserImportStart
-						blank={navState.url === ""}
-						fallback={
-							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-								<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
-							</div>
-						}
-						onUseProfile={switchToImportedProfile}
-						profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
-					/>
+					{signinsTarget && hasNativeBrowser && !browserUnavailable ? (
+						<CloudSigninsStart
+							blank={navState.url === ""}
+							fallback={localImportStart}
+							onSent={announceSigninsSent}
+							orgId={signinsTarget.orgId}
+							projectId={signinsTarget.projectId}
+							projectName={session?.workspaceName}
+						/>
+					) : (
+						localImportStart
+					)}
 					{navState.error ? (
 						<p
 							className={cn(
