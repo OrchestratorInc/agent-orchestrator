@@ -17,10 +17,18 @@ type promptRestarter struct {
 	calls []domain.SessionID
 	// refuse makes RestartForNewPrompt report a provider that was not quiet.
 	refuse bool
+	// refuseOnce refuses one restart and runs while the refusal is in flight.
+	refuseOnce func()
 }
 
 func (r *promptRestarter) RestartForNewPrompt(_ context.Context, id domain.SessionID) (bool, error) {
 	r.mu.Lock()
+	if during := r.refuseOnce; during != nil {
+		r.refuseOnce = nil
+		r.mu.Unlock()
+		during()
+		return false, nil
+	}
 	defer r.mu.Unlock()
 	if r.refuse {
 		return false, nil
@@ -226,5 +234,41 @@ func TestRefreshOrchestratorPromptsWaitsForTheTurnToEnd(t *testing.T) {
 	}
 	if got := restarter.restarted(); len(got) != 1 || got[0] != "mer-orchestrator" {
 		t.Fatalf("after the turn ended restarted %v, want the orchestrator", got)
+	}
+}
+
+func TestRefreshOrchestratorPromptsRetriesWhenTheTurnEndsDuringARefusedRestart(t *testing.T) {
+	previous := promptRetryDelay
+	promptRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() { promptRetryDelay = previous })
+
+	restarter := &promptRestarter{recordingLauncher: &recordingLauncher{live: true}}
+	mgr, store, _ := newChatManager(t, restarter)
+	seedV2Orchestrator(store, domain.ActivityActive)
+	mode := domain.OrchestratorModeV1
+	mgr.SetOrchestratorMode(modeSetting(&mode))
+	ctx := context.Background()
+	if _, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true); err != nil {
+		t.Fatal(err)
+	}
+	mode = domain.OrchestratorModeV2
+
+	// The refresh read an active session; its turn ends while the restart is being refused.
+	restarter.refuseOnce = func() {
+		rec := store.sessions["mer-orchestrator"]
+		rec.Activity.State = domain.ActivityIdle
+		store.sessions[rec.ID] = rec
+		mgr.SessionTurnEnded(rec)
+	}
+	if err := mgr.RefreshOrchestratorPrompts(ctx, chatTestProject); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(restarter.restarted()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := restarter.restarted(); len(got) != 1 || got[0] != "mer-orchestrator" {
+		t.Fatalf("restarted %v, want the orchestrator once its turn ended", got)
 	}
 }

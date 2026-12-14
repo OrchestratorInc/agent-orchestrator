@@ -157,6 +157,12 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, sessions []domain.Ses
 			continue
 		}
 		if found && !latest.CreatedAt.Before(turn.StartedAt) {
+			// A silent report the filter never decided on failed to filter: replay it.
+			if latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
+				if err := h.handleReport(ctx, latest); err != nil {
+					errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
+				}
+			}
 			continue
 		}
 		mode, cached := modes[rec.ProjectID]
@@ -203,7 +209,11 @@ func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRec
 	if err != nil {
 		return err
 	}
-	event, err := domain.EventFromReport(created)
+	return h.handleReport(ctx, created)
+}
+
+func (h *HealthLoop) handleReport(ctx context.Context, rec domain.ReportRecord) error {
+	event, err := domain.EventFromReport(rec)
 	if err != nil {
 		return err
 	}

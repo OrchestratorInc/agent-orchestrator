@@ -120,22 +120,23 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		return nil
 	}
 	now := f.now().UTC()
-	for _, other := range earlier {
-		key, err := domain.EventFromReport(other)
-		if err != nil || key.DedupeKey != event.DedupeKey {
-			continue
-		}
-		absorbed, err := f.store.AbsorbRepeatReport(ctx, other, self, "repeat of "+other.ID, now)
-		if err != nil || absorbed {
-			return err
-		}
-	}
 	if err := f.disarmHeldStuck(ctx, self, earlier); err != nil {
 		return err
 	}
 	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
 		f.waker.Wake()
 		return err
+	}
+	for _, other := range earlier {
+		key, err := domain.EventFromReport(other)
+		// A held stuck may be disarmed; holdStuckRepeat merges same-note repeats and re-arms the cooldown.
+		if err != nil || key.DedupeKey != event.DedupeKey || (other.State == domain.ReportStuck && other.FilterDecision == domain.ReportFilterRideAlong) {
+			continue
+		}
+		absorbed, err := f.store.AbsorbRepeatReport(ctx, other, self, "repeat of "+other.ID, now)
+		if err != nil || absorbed {
+			return err
+		}
 	}
 	if held, err := f.holdStuckRepeat(ctx, self, earlier, event.Kind, now); err != nil || held {
 		f.waker.Wake()

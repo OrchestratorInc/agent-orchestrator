@@ -325,20 +325,35 @@ func TestAnAgentThatExitsOnItsOwnIsReportedOnceAsDied(t *testing.T) {
 	}
 }
 
-type fakeTurnRecorder struct{ events []string }
+type fakeTurnRecorder struct {
+	events []string
+	// m, when set, records whether each call held the lock that orders activity commits.
+	m        *Manager
+	unlocked int
+}
 
 func (f *fakeTurnRecorder) TurnStarted(rec domain.SessionRecord, _ time.Time) {
+	f.checkLocked()
 	f.events = append(f.events, "start:"+string(rec.ID))
 }
 
 func (f *fakeTurnRecorder) TurnEnded(rec domain.SessionRecord, _ time.Time) {
+	f.checkLocked()
 	f.events = append(f.events, "end:"+string(rec.ID))
+}
+
+func (f *fakeTurnRecorder) checkLocked() {
+	if f.m != nil && f.m.mu.TryLock() {
+		f.unlocked++
+		f.m.mu.Unlock()
+	}
 }
 
 func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
 	st := newFakeStore()
 	turns := &fakeTurnRecorder{}
 	m := New(st, nil, WithTurnRecorder(turns))
+	turns.m = m
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	m.clock = func() time.Time { return now }
 	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Kind: domain.KindWorker,
@@ -361,5 +376,9 @@ func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
 	}
 	if got := strings.Join(turns.events, ","); got != "start:s-1,end:s-1" {
 		t.Fatalf("turn events = %q, want one start and one end", got)
+	}
+	// Under the commit lock, a concurrent end cannot be recorded before its start.
+	if turns.unlocked != 0 {
+		t.Fatalf("%d turn events were recorded outside the activity commit lock", turns.unlocked)
 	}
 }

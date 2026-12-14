@@ -37,7 +37,7 @@ SELECT CASE WHEN instr((SELECT sql FROM sqlite_master WHERE type = 'table' AND n
 DROP TABLE worker_silent_schema_guard;
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TABLE worker_turns (
+CREATE TABLE IF NOT EXISTS worker_turns (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     turn_started_at TIMESTAMP,
     turn_ended_at TIMESTAMP
@@ -59,7 +59,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM reports WHERE state IN ('waiting', 'silen
 DROP TABLE worker_silent_schema_guard;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DROP TABLE worker_turns;
+DROP TABLE IF EXISTS worker_turns;
 -- +goose StatementEnd
 -- +goose StatementBegin
 PRAGMA writable_schema = ON;

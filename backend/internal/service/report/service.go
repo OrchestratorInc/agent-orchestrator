@@ -44,6 +44,7 @@ type Service struct {
 	newID     func() string
 	onCreated func(context.Context, domain.ReportRecord)
 	artifacts ArtifactRecorder
+	serialize func(func())
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -53,6 +54,8 @@ type Deps struct {
 	NewID     func() string
 	OnCreated func(context.Context, domain.ReportRecord)
 	Artifacts ArtifactRecorder
+	// Serialize runs each insert and its OnCreated together, so delivery cannot claim a report before OnCreated classifies it.
+	Serialize func(func())
 }
 
 // New constructs a report Service.
@@ -63,7 +66,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -152,12 +155,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
 	}
-	created, err := s.store.CreateReport(ctx, rec)
+	created, err := s.createAndClassify(ctx, rec)
 	if err != nil {
 		return created, err
-	}
-	if s.onCreated != nil {
-		s.onCreated(ctx, created)
 	}
 	// Synchronous on purpose: ao report --done is often the agent's last tool
 	// call, so a goroutine would race the turn's completion and could drop the
@@ -203,11 +203,23 @@ func (s *Service) FileForSubagent(ctx context.Context, subagent domain.SessionRe
 		rec.SettlementDeadline = now.Add(domain.ReportSettlementWindow)
 		rec.AvailableAt = rec.SettlementDeadline
 	}
-	created, err := s.store.CreateReport(ctx, rec)
-	if err == nil && s.onCreated != nil {
-		s.onCreated(ctx, created)
-	}
+	_, err = s.createAndClassify(ctx, rec)
 	return err
+}
+
+func (s *Service) createAndClassify(ctx context.Context, rec domain.ReportRecord) (created domain.ReportRecord, err error) {
+	run := func() {
+		created, err = s.store.CreateReport(ctx, rec)
+		if err == nil && s.onCreated != nil {
+			s.onCreated(ctx, created)
+		}
+	}
+	if s.serialize != nil {
+		s.serialize(run)
+	} else {
+		run()
+	}
+	return created, err
 }
 
 func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord) (domain.SessionID, error) {

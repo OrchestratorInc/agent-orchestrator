@@ -130,7 +130,7 @@ func (c *Coordinator) dueEvents(ctx context.Context, lane domain.ReportLane) []D
 	return events
 }
 
-func withDueEvents(events []DueEvent, text, key string) (string, string) {
+func withDueEvents(events []DueEvent, text string) (string, []string) {
 	parts := make([]string, 0, len(events)+1)
 	keys := make([]string, 0, len(events))
 	for _, e := range events {
@@ -140,10 +140,35 @@ func withDueEvents(events []DueEvent, text, key string) (string, string) {
 	if text != "" {
 		parts = append(parts, text)
 	}
-	if len(keys) > 0 {
-		key += ":" + strings.Join(keys, ",")
+	return strings.Join(parts, "\n\n"), keys
+}
+
+// deliveryKey is one delivery identity for a set of parts, in any order, that a terminal delivery id accepts.
+func deliveryKey(parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
 	}
-	return strings.Join(parts, "\n\n"), key
+	if len(kept) == 1 && validDeliveryKey(kept[0]) {
+		return kept[0]
+	}
+	slices.Sort(kept)
+	sum := sha256.Sum256([]byte(strings.Join(kept, "\x00")))
+	return "delivery:" + hex.EncodeToString(sum[:16])
+}
+
+func validDeliveryKey(key string) bool {
+	if key == "" || len(key) > 128 {
+		return false
+	}
+	for _, r := range key {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != ':' && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func commitDueEvents(ctx context.Context, events []DueEvent) {
@@ -203,6 +228,13 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 		earlyHold:           make(map[domain.ReportLane]time.Time),
 		started:             d.Now().UTC(),
 	}
+}
+
+// Exclusive runs fn with delivery paused, so nothing is claimed while fn runs. fn must not call the coordinator except Wake.
+func (c *Coordinator) Exclusive(fn func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fn()
 }
 
 // Wake asks the coordinator to inspect durable scheduling state.
@@ -487,8 +519,8 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 	}
 	events := c.dueEvents(ctx, lane)
-	message, key := withDueEvents(events, batch.Render(), batch.IdempotencyKey())
-	turnID, err := c.delivery.Submit(ctx, target.ID, message, key)
+	message, keys := withDueEvents(events, batch.Render())
+	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
 		if batch.fromSubagent() {
 			return c.awaitRecipient(ctx, lane, batch)
@@ -650,14 +682,18 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 		return err
 	}
 	events := c.dueEvents(ctx, domain.ReportLane{ProjectID: projectID})
-	text, key := withDueEvents(events, message, idempotencyKey)
+	text, keys := withDueEvents(events, message)
+	// An event without text of its own adds nothing, so a RunDue retry of the same batch and due events keeps this key.
+	if message != "" {
+		keys = append(keys, idempotencyKey)
+	}
 	if len(batch.Reports) > 0 {
-		text, key = strings.TrimPrefix(text+"\n\n"+batch.Render(), "\n\n"), key+":"+batch.IdempotencyKey()
+		text, keys = strings.TrimPrefix(text+"\n\n"+batch.Render(), "\n\n"), append(keys, batch.IdempotencyKey())
 	}
 	if text == "" {
 		return nil
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, text, key)
+	turnID, err := c.delivery.Submit(ctx, target.ID, text, deliveryKey(keys...))
 	if err != nil {
 		if len(batch.Reports) == 0 {
 			return err

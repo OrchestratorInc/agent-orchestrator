@@ -97,7 +97,7 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Set either a delay of up to 30 days or a worker state to watch for", nil)
 	}
 	if f.Kind == domain.FollowUpEventWatch || in.WorkerID != "" {
-		if err := s.requireWorker(ctx, caller.ProjectID, in.WorkerID); err != nil {
+		if err := s.requireWorker(ctx, caller.ProjectID, in.WorkerID, f.Kind == domain.FollowUpEventWatch); err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
 	}
@@ -200,7 +200,7 @@ func (s *FollowUps) orchestrator(ctx context.Context, id domain.SessionID) (doma
 	return rec, nil
 }
 
-func (s *FollowUps) requireWorker(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) error {
+func (s *FollowUps) requireWorker(ctx context.Context, projectID domain.ProjectID, id domain.SessionID, watch bool) error {
 	if id == "" {
 		return apierr.Invalid("INVALID_FOLLOW_UP", "A worker session id is required", nil)
 	}
@@ -210,6 +210,18 @@ func (s *FollowUps) requireWorker(ctx context.Context, projectID domain.ProjectI
 	}
 	if !ok || rec.ProjectID != projectID || rec.Kind != domain.KindWorker {
 		return apierr.NotFound("FOLLOW_UP_WORKER_NOT_FOUND", "No worker with that id in this project")
+	}
+	if !watch || rec.ParentSessionID == "" {
+		return nil
+	}
+	// A watch fires on the worker's reports, and these go to a parent worker, never to the orchestrator.
+	parent, found, err := s.store.GetSession(ctx, rec.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	if found && parent.Kind != domain.KindOrchestrator {
+		return apierr.Invalid("FOLLOW_UP_WORKER_REPORTS_TO_PARENT",
+			"That worker reports to worker "+string(parent.ID)+", not to you; watch "+string(parent.ID)+" or set a timer instead", nil)
 	}
 	return nil
 }

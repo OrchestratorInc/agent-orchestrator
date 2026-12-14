@@ -167,3 +167,42 @@ func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *
 		})
 	}
 }
+
+// insideStore records whether each insert ran inside the serialize hook.
+type insideStore struct {
+	fakeStore
+	inside   *bool
+	outsides int
+}
+
+func (s *insideStore) CreateReport(ctx context.Context, r domain.ReportRecord) (domain.ReportRecord, error) {
+	if !*s.inside {
+		s.outsides++
+	}
+	return s.fakeStore.CreateReport(ctx, r)
+}
+
+func TestCreateInsertsAndClassifiesInsideOneSerializedStep(t *testing.T) {
+	inside := false
+	st := &insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}
+	classified, classifiedOutside, serialized := 0, 0, 0
+	svc := New(Deps{
+		Store: st,
+		OnCreated: func(context.Context, domain.ReportRecord) {
+			classified++
+			if !inside {
+				classifiedOutside++
+			}
+		},
+		Serialize: func(fn func()) { serialized++; inside = true; fn(); inside = false },
+	})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FileForSubagent(context.Background(), domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindSubagent}, SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if serialized != 2 || classified != 2 || st.outsides != 0 || classifiedOutside != 0 {
+		t.Fatalf("serialized %d, classified %d; outside: inserts %d, classifications %d", serialized, classified, st.outsides, classifiedOutside)
+	}
+}

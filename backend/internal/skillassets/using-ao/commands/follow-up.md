@@ -34,6 +34,8 @@ characters.
   true. Only that report fires the watch; the worker's other checkpoints still
   wait. If the worker can't be sent that message, the command fails and no
   watch is kept.
+- A worker started by another worker reports to that worker, not to you, so it
+  can't be watched: watch the worker that started it, or set a timer.
 - `--timeout`: if the watch hasn't fired by then, you are woken anyway and the
   watch closes as `timed_out`. Checkpoint and any watches default to 2h; done,
   needs_input, stuck and silent watches have no timeout unless you set one.

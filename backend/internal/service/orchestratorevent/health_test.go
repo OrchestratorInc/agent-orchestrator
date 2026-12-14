@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func (f *flow) healthLoop(mode domain.OrchestratorMode) *HealthLoop {
@@ -430,5 +431,66 @@ func TestTimerWaitsForTheGatherWindowWhileTheOrchestratorIsIdle(t *testing.T) {
 	f.tick(h)
 	if len(f.delivery.sent) != 1 {
 		t.Fatalf("submissions = %+v, want the timer after the window", f.delivery.sent)
+	}
+}
+
+func TestSilentStopIsFilteredAgainAfterAFilterError(t *testing.T) {
+	f := newFlow(t)
+	project, _, _ := f.store.GetProject(f.ctx, "proj")
+	project.Config.SilentWorkers = domain.SilentWorkersWake
+	if err := f.store.UpsertProject(f.ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	worker := f.session(domain.KindWorker)
+	f.turn(worker, f.now, f.now.Add(time.Minute))
+	failOnce := true
+	h := NewHealthLoop(f.store, func(ctx context.Context, e domain.OrchestratorEvent) error {
+		if failOnce {
+			failOnce = false
+			return errors.New("store busy")
+		}
+		return f.filter.Handle(ctx, e)
+	}, func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, func() time.Time { return f.now }, nil)
+
+	f.now = f.now.Add(15 * time.Minute)
+	if err := h.Tick(f.ctx); err == nil {
+		t.Fatal("the first tick should report the filter error")
+	}
+	f.tick(h)
+	got := f.silentReports(worker)
+	if len(got) != 1 || got[0].FilterDecision != domain.ReportFilterWake {
+		t.Fatalf("silent reports = %+v, want the same one set to wake", got)
+	}
+	f.afterGather()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want the silent-stop wake", f.delivery.sent)
+	}
+}
+
+func TestTimerWakeKeyIsAValidDeliveryIDAndSurvivesARetry(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	due := f.now.Add(45 * time.Minute)
+	f.timerAt("fu_a", due)
+	f.timerAt("fu_b", due)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = due.Add(100 * time.Millisecond)
+	f.setActivity(worker, domain.ActivityActive)
+	f.report(worker, domain.ReportStuck, "migration fails")
+	f.now = due.Add(domain.WakeGatherWindow)
+
+	f.delivery.failNext = errors.New("prompt submission was not observed")
+	_ = h.Tick(f.ctx)
+	f.now = f.now.Add(time.Minute)
+	f.runDue()
+	if len(f.delivery.sent) != 2 {
+		t.Fatalf("submissions = %+v, want the failed wake and its retry", f.delivery.sent)
+	}
+	first, retry := f.delivery.sent[0], f.delivery.sent[1]
+	if id, ok := domain.ReportDeliveryID(domain.WrapReportDelivery(first.key, first.message)); !ok || id != first.key {
+		t.Fatalf("key %q is not a valid delivery id", first.key)
+	}
+	if retry.key != first.key || retry.message != first.message {
+		t.Fatalf("retry changed the delivery:\n%q %q\n%q %q", first.key, first.message, retry.key, retry.message)
 	}
 }

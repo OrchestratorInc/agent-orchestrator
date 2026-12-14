@@ -61,6 +61,11 @@ func (c *FollowUpsController) create(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	maxSeconds := int64(orchestratorevent.MaxFollowUpDelay / time.Second)
+	if req.DelaySeconds < 0 || req.DelaySeconds > maxSeconds || req.TimeoutSeconds < 0 || req.TimeoutSeconds > maxSeconds {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_FOLLOW_UP", "Delay and timeout must be from 1 second to 30 days", nil)
+		return
+	}
 	f, err := c.Svc.Create(r.Context(), orchestratorevent.CreateFollowUpInput{
 		SessionID: domain.SessionID(chi.URLParam(r, "sessionId")), Delay: time.Duration(req.DelaySeconds) * time.Second,
 		WorkerID: domain.SessionID(req.WorkerID), State: req.State, Instruction: req.Instruction,

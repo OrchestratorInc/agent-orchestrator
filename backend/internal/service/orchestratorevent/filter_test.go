@@ -16,11 +16,17 @@ import (
 
 type submission struct{ target, message, key string }
 
-type fakeDelivery struct{ sent []submission }
+type fakeDelivery struct {
+	sent []submission
+	// failNext fails the next Submit after recording it.
+	failNext error
+}
 
 func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, key string) (string, error) {
 	d.sent = append(d.sent, submission{string(id), message, key})
-	return "", nil
+	err := d.failNext
+	d.failNext = nil
+	return "", err
 }
 
 func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
@@ -72,7 +78,7 @@ func newFlow(t *testing.T) *flow {
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
 		Sink: f.filter.Handle,
 	})
-	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated})
+	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive})
 	return f
 }
 
@@ -514,9 +520,12 @@ func TestSameNoteStuckRidesAlongInsideTheCooldown(t *testing.T) {
 		t.Fatalf("same-note stuck = %s x%d, want ride_along x2", held.FilterDecision, held.RepeatCount)
 	}
 	f.now = f.now.Add(3 * time.Minute)
-	f.report(worker, domain.ReportStuck, "CI is red: TestCheckout")
-	if got := f.get(held.ID); got.RepeatCount != 3 || got.DeliveryState != domain.ReportPending {
+	third := f.report(worker, domain.ReportStuck, "CI is red: TestCheckout")
+	if got := f.get(third.ID); got.RepeatCount != 3 || got.DeliveryState != domain.ReportPending || got.FilterDecision != domain.ReportFilterRideAlong {
 		t.Fatalf("held repeat after the third = %+v, want x3 still waiting", got)
+	}
+	if got := f.get(held.ID); got.DeliveryState == domain.ReportPending {
+		t.Fatalf("the earlier held repeat is still pending: %+v", got)
 	}
 	f.afterGather()
 	if len(f.delivery.sent) != 1 {
@@ -638,5 +647,59 @@ func TestGatherWindowMergesNearbyWakes(t *testing.T) {
 	f.runDue()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "which region?") || !strings.Contains(f.delivery.sent[0].message, "tests hang") {
 		t.Fatalf("submissions = %+v, want one wake with both", f.delivery.sent)
+	}
+}
+
+func TestStuckAfterADisarmedHoldWakesOnceTheCooldownIsOver(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	first := f.deliveredStuck(worker, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportStuck, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportCheckpoint, "deploy fixed, rerunning")
+	f.now = first.AcknowledgedAt.Add(StuckCooldown + time.Minute)
+	fresh := f.report(worker, domain.ReportStuck, "deploy fails")
+	if fresh.DeliveryState != domain.ReportPending || fresh.FilterDecision != domain.ReportFilterWake {
+		t.Fatalf("fresh stuck = %s %s, want its own wake", fresh.DeliveryState, fresh.FilterDecision)
+	}
+	f.afterGather()
+	if len(f.delivery.sent) != 2 || !strings.Contains(f.delivery.sent[1].message, "deploy fails") {
+		t.Fatalf("submissions = %+v, want a second wake", f.delivery.sent)
+	}
+}
+
+func TestRepeatedReportStillFiresAWatchSetAfterTheFirst(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.session(domain.KindWorker) // still working, so no workers.idle wake
+	first := f.report(worker, domain.ReportDone, "ready")
+	if first.FilterDecision != domain.ReportFilterRideAlong {
+		t.Fatalf("first done = %s, want ride_along", first.FilterDecision)
+	}
+	watch, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "merge it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := f.report(worker, domain.ReportDone, "ready")
+	got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, watch.ID)
+	if err != nil || got.Status != domain.FollowUpFired || got.FiredReportID != again.ID {
+		t.Fatalf("watch = %+v, %v; want fired by the repeated report", got, err)
+	}
+}
+
+func TestWatchRefusesAWorkerThatReportsToAParentWorker(t *testing.T) {
+	f := newFlow(t)
+	parent := f.session(domain.KindWorker)
+	child := f.childWorker(parent)
+	_, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: child, State: "done", Instruction: "review it"})
+	if !hasCode(err, "FOLLOW_UP_WORKER_REPORTS_TO_PARENT") {
+		t.Fatalf("watch on a child worker: %v", err)
+	}
+	if _, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: parent, State: "done", Instruction: "review it"}); err != nil {
+		t.Fatalf("watch on the parent: %v", err)
+	}
+	if _, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: child, Delay: time.Hour, Instruction: "check it"}); err != nil {
+		t.Fatalf("timer about a child worker: %v", err)
 	}
 }

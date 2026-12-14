@@ -229,6 +229,8 @@ func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.Sessi
 		m.clearPromptRetry(id)
 		return err
 	}
+	// Registered first, so a turn that ends during the attempt finds it.
+	m.markPromptWaiting(id)
 	restarted, err := m.restartForPrompt(ctx, restarter, id)
 	if err != nil {
 		return err
@@ -240,9 +242,7 @@ func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.Sessi
 	}
 	if rec.Activity.State == domain.ActivityIdle {
 		m.schedulePromptRetry(id)
-		return nil
 	}
-	m.markPromptWaiting(id)
 	return nil
 }
 
