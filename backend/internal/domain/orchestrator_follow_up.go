@@ -78,7 +78,11 @@ func (f OrchestratorFollowUp) Validate() error {
 
 // ValidFollowUpMatch reports a state an event watch can wait for.
 func ValidFollowUpMatch(state string) bool {
-	return state == FollowUpMatchAny || ReportState(state).Valid()
+	switch ReportState(state) {
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportSilent:
+		return true
+	}
+	return state == FollowUpMatchAny
 }
 
 // Conditional reports an event watch whose text is a condition only its worker can confirm.

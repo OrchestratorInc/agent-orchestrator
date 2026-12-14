@@ -17,6 +17,8 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"done reports log", ProjectConfig{DoneReports: DoneReportsLog}, false},
 		{"done reports wake", ProjectConfig{DoneReports: DoneReportsWake}, false},
 		{"unknown done reports mode", ProjectConfig{DoneReports: "sometimes"}, true},
+		{"silent workers off", ProjectConfig{SilentWorkers: SilentWorkersOff}, false},
+		{"unknown silent workers mode", ProjectConfig{SilentWorkers: "loud"}, true},
 		{"good agent config", ProjectConfig{AgentConfig: AgentConfig{Model: "m", Permissions: PermissionModeAuto}}, false},
 		{"good agent mode", ProjectConfig{AgentConfig: AgentConfig{Mode: "ultra"}}, false},
 		{"bad agent mode", ProjectConfig{AgentConfig: AgentConfig{Mode: "turbo"}}, true},
@@ -300,6 +302,7 @@ func TestOrchestratorIdentityYAMLUsesStoredNames(t *testing.T) {
 		AutoReview     bool   `yaml:"autoReview"`
 		AutoInjectCI   *bool  `yaml:"autoInjectCI"`
 		DoneReports    string `yaml:"doneReports"`
+		SilentWorkers  string `yaml:"silentWorkers"`
 		WorkspaceRepos []struct {
 			Name          string `yaml:"name"`
 			RelativePath  string `yaml:"relative_path"`
@@ -334,6 +337,9 @@ func TestOrchestratorIdentityYAMLUsesStoredNames(t *testing.T) {
 	}
 	if !got.AutoReview || got.AutoInjectCI == nil || !*got.AutoInjectCI {
 		t.Errorf("autoReview/autoInjectCI = %v/%v", got.AutoReview, got.AutoInjectCI)
+	}
+	if got.SilentWorkers != string(SilentWorkersLog) {
+		t.Errorf("silentWorkers = %q, want the default written out", got.SilentWorkers)
 	}
 	if got.DoneReports != string(DoneReportsLog) {
 		t.Errorf("doneReports = %q, want the default written out", got.DoneReports)

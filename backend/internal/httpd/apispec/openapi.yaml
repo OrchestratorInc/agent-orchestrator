@@ -31831,13 +31831,15 @@ components:
           maxLength: 1000
           type: string
         state:
-          description: Report state to watch for.
+          description: Report state to watch for; silent fires when the worker stops
+            mid-task without reporting.
           enum:
           - checkpoint
           - needs_input
           - stuck
           - done
           - any
+          - silent
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -31875,6 +31877,7 @@ components:
           - needs_input
           - stuck
           - done
+          - waiting
           type: string
       required:
       - sessionId
@@ -35128,6 +35131,8 @@ components:
             $ref: '#/components/schemas/DomainReviewerConfig'
           type: array
         sessionPrefix:
+          type: string
+        silentWorkers:
           type: string
         symlinks:
           items:

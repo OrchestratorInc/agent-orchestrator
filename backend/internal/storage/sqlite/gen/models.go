@@ -1271,6 +1271,12 @@ type UsageTierRepair struct {
 	UsageSourceID int64
 }
 
+type WorkerTurn struct {
+	SessionID     string
+	TurnStartedAt sql.NullTime
+	TurnEndedAt   sql.NullTime
+}
+
 type WorkspaceRepo struct {
 	ProjectID     domain.ProjectID
 	Name          string

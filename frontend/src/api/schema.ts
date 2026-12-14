@@ -10935,10 +10935,10 @@ export interface components {
             /** @description What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm. */
             instruction: string;
             /**
-             * @description Report state to watch for.
+             * @description Report state to watch for; silent fires when the worker stops mid-task without reporting.
              * @enum {string}
              */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any";
+            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any" | "silent";
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
@@ -10955,7 +10955,7 @@ export interface components {
             outputs?: components["schemas"]["ReportOutputRequest"][];
             sessionId: string;
             /** @enum {string} */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done";
+            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "waiting";
         };
         CreateReportResponse: {
             id: string;
@@ -12187,6 +12187,7 @@ export interface components {
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
+            silentWorkers?: string;
             symlinks?: string[];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];

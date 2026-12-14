@@ -57,7 +57,7 @@ type ConversationFindResponse chatsvc.FindResult
 // not mutate or derive authoritative session status.
 type CreateReportRequest struct {
 	SessionID  string                `json:"sessionId"`
-	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done"`
+	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting"`
 	Note       string                `json:"note,omitempty" maxLength:"1000"`
 	Message    string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
@@ -115,7 +115,7 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any" description:"Report state to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any,silent" description:"Report state to watch for; silent fires when the worker stops mid-task without reporting."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 }

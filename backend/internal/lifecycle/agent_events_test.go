@@ -324,3 +324,42 @@ func TestAnAgentThatExitsOnItsOwnIsReportedOnceAsDied(t *testing.T) {
 		})
 	}
 }
+
+type fakeTurnRecorder struct{ events []string }
+
+func (f *fakeTurnRecorder) TurnStarted(rec domain.SessionRecord, _ time.Time) {
+	f.events = append(f.events, "start:"+string(rec.ID))
+}
+
+func (f *fakeTurnRecorder) TurnEnded(rec domain.SessionRecord, _ time.Time) {
+	f.events = append(f.events, "end:"+string(rec.ID))
+}
+
+func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
+	st := newFakeStore()
+	turns := &fakeTurnRecorder{}
+	m := New(st, nil, WithTurnRecorder(turns))
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Kind: domain.KindWorker,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}, FirstSignalAt: now.Add(-time.Hour)}
+	var states []string
+	for _, s := range []ports.ActivitySignal{
+		{Valid: true, State: domain.ActivityActive, Event: "user-prompt-submit"},
+		{Valid: true, State: domain.ActivityWaitingInput, Event: "permission-request"},
+		{Valid: true, State: domain.ActivityActive, Event: "permission-resolved"},
+		{Valid: true, State: domain.ActivityIdle, Event: "stop"},
+	} {
+		now = now.Add(time.Second)
+		if err := m.ApplyActivitySignal(ctx, "s-1", s); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, string(st.sessions["s-1"].Activity.State))
+	}
+	if got := strings.Join(states, ","); got != "active,waiting_input,active,idle" {
+		t.Fatalf("states = %q", got)
+	}
+	if got := strings.Join(turns.events, ","); got != "start:s-1,end:s-1" {
+		t.Fatalf("turn events = %q, want one start and one end", got)
+	}
+}

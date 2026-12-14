@@ -138,14 +138,25 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes now", self.AvailableAt)
 		return err
 	case domain.OrchestratorEventDone:
-		mode, err := f.doneReports(ctx, self.ProjectID)
+		cfg, err := f.projectConfig(ctx, self.ProjectID)
 		if err != nil {
 			return err
 		}
-		if mode == domain.DoneReportsWake {
+		if cfg.DoneReports.WithDefault() == domain.DoneReportsWake {
 			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "settles with the project's other workers", self.AvailableAt)
 			return err
 		}
+	case domain.OrchestratorEventSilent:
+		cfg, err := f.projectConfig(ctx, self.ProjectID)
+		if err != nil {
+			return err
+		}
+		if cfg.SilentWorkers.WithDefault() == domain.SilentWorkersWake {
+			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes with the other workers that stopped silently", self.CreatedAt.Add(domain.ReportEarlyFlushDebounce))
+			return err
+		}
+		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, "rides along on the next wake", self.CreatedAt.Add(RideAlongLimit+time.Hour))
+		return err
 	}
 	reason := "rides along on the next wake"
 	if kind == domain.OrchestratorEventDone {
@@ -165,27 +176,16 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 	return nil
 }
 
-func (f *Filter) doneReports(ctx context.Context, id domain.ProjectID) (domain.DoneReportsMode, error) {
-	project, ok, err := f.store.GetProject(ctx, string(id))
+func (f *Filter) projectConfig(ctx context.Context, id domain.ProjectID) (domain.ProjectConfig, error) {
+	project, _, err := f.store.GetProject(ctx, string(id))
 	if err != nil {
-		return "", errors.Errorf("read project %s for doneReports: %w", id, err)
+		return domain.ProjectConfig{}, errors.Errorf("read project %s config: %w", id, err)
 	}
-	if !ok {
-		return domain.DoneReportsLog, nil
-	}
-	return project.Config.DoneReports.WithDefault(), nil
+	return project.Config, nil
 }
 
 func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (string, error) {
 	switch event.Kind {
-	case domain.OrchestratorEventWorkerSilent:
-		var p domain.WorkerSilentPayload
-		if err := json.Unmarshal(event.Payload, &p); err != nil {
-			return "", errors.Errorf("decode worker.silent event: %w", err)
-		}
-		quiet := event.OccurredAt.Sub(p.LastActivityAt).Round(time.Minute)
-		return fmt.Sprintf("Worker %s has had no activity for %s and has not reported done or needs input. Check on it.",
-			f.sessionLink(ctx, event.ProjectID, p.SessionID), quiet), nil
 	case domain.OrchestratorEventWorkersIdle:
 		var p domain.WorkersIdlePayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {

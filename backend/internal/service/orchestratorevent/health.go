@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -12,12 +14,16 @@ import (
 // Health loop timing.
 const (
 	HealthInterval = time.Minute
-	SilentAfter    = 30 * time.Minute
+	// SilentStopAfter is how long a turn must be over, and the user quiet, before a stop counts as silent.
+	SilentStopAfter = 10 * time.Minute
 )
 
 // HealthStore is what the health loop reads, with no model or network call.
 type HealthStore interface {
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+	ListWorkerTurns(ctx context.Context) (map[domain.SessionID]domain.WorkerTurn, error)
+	CreateReport(ctx context.Context, rec domain.ReportRecord) (domain.ReportRecord, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
@@ -28,15 +34,13 @@ type HealthStore interface {
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 }
 
-// HealthLoop turns quiet workers and due follow-ups into events for the filter.
+// HealthLoop turns silent stops, idle projects and due follow-ups into events for the filter.
 type HealthLoop struct {
 	store  HealthStore
 	handle func(context.Context, domain.OrchestratorEvent) error
 	mode   func(context.Context) domain.OrchestratorMode
 	now    func() time.Time
 	logger *slog.Logger
-	// told holds, per worker, the last activity its worker.silent event was sent for.
-	told map[domain.SessionID]time.Time
 }
 
 // NewHealthLoop constructs a HealthLoop. now defaults to time.Now; logger to slog.Default.
@@ -47,7 +51,7 @@ func NewHealthLoop(store HealthStore, handle func(context.Context, domain.Orches
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, logger: logger, told: map[domain.SessionID]time.Time{}}
+	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, logger: logger}
 }
 
 // Start runs a tick every HealthInterval until ctx ends, and returns its completion signal.
@@ -88,7 +92,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 			orchestrated[rec.ProjectID] = true
 		}
 	}
-	return errors.Join(sweepErr, h.checkSilent(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, now),
+	return errors.Join(sweepErr, h.checkSilentStops(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, now),
 		h.checkWorkersIdle(ctx, sessions, orchestrated, now))
 }
 
@@ -105,39 +109,76 @@ func (h *HealthLoop) sweepRideAlong(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-func (h *HealthLoop) checkSilent(ctx context.Context, sessions []domain.SessionRecord, orchestrated map[domain.ProjectID]bool, now time.Time) error {
-	seen := map[domain.SessionID]bool{}
+// checkSilentStops reports each turn that ended mid-task without a report; the silent report itself ends the match.
+func (h *HealthLoop) checkSilentStops(ctx context.Context, sessions []domain.SessionRecord, orchestrated map[domain.ProjectID]bool, now time.Time) error {
+	turns, err := h.store.ListWorkerTurns(ctx)
+	if err != nil {
+		return err
+	}
+	modes := map[domain.ProjectID]domain.SilentWorkersMode{}
 	var errs []error
 	for _, rec := range sessions {
-		if rec.Kind != domain.KindWorker || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() ||
-			!orchestrated[rec.ProjectID] || rec.Activity.State == domain.ActivityActive {
+		turn, ok := turns[rec.ID]
+		if !ok || !h.stoppedSilently(rec, turn, orchestrated, now) {
 			continue
 		}
-		seen[rec.ID] = true
-		last := rec.Activity.LastActivityAt
-		if last.IsZero() || now.Sub(last) <= SilentAfter || h.told[rec.ID].Equal(last) {
-			continue
-		}
-		latest, ok, err := h.store.GetLatestReportBySession(ctx, rec.ID)
+		latest, found, err := h.store.GetLatestReportBySession(ctx, rec.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok && (latest.State == domain.ReportDone || latest.State == domain.ReportNeedsInput) {
+		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			continue
 		}
-		if err := h.handle(ctx, domain.WorkerSilentEvent(rec.ProjectID, rec.ID, last, now)); err != nil {
-			errs = append(errs, errors.Errorf("worker %s silent: %w", rec.ID, err))
+		mode, cached := modes[rec.ProjectID]
+		if !cached {
+			project, found, err := h.store.GetProject(ctx, string(rec.ProjectID))
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			mode = domain.SilentWorkersLog
+			if found {
+				mode = project.Config.SilentWorkers.WithDefault()
+			}
+			modes[rec.ProjectID] = mode
+		}
+		if mode == domain.SilentWorkersOff {
 			continue
 		}
-		h.told[rec.ID] = last
-	}
-	for id := range h.told {
-		if !seen[id] {
-			delete(h.told, id)
+		if err := h.reportSilentStop(ctx, rec, turn, now); err != nil {
+			errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (h *HealthLoop) stoppedSilently(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool, now time.Time) bool {
+	if rec.Kind != domain.KindWorker || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() ||
+		!orchestrated[rec.ProjectID] || rec.Activity.State != domain.ActivityIdle {
+		return false
+	}
+	if turn.StartedAt.IsZero() || turn.EndedAt.IsZero() || now.Sub(turn.EndedAt) < SilentStopAfter {
+		return false
+	}
+	prompt := rec.Metadata.LatestUserPromptAt
+	return prompt.IsZero() || now.Sub(prompt) >= SilentStopAfter
+}
+
+func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRecord, turn domain.WorkerTurn, now time.Time) error {
+	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
+		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
+		Note:      "Stopped mid-task without reporting; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
+		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
+	})
+	if err != nil {
+		return err
+	}
+	event, err := domain.EventFromReport(created)
+	if err != nil {
+		return err
+	}
+	return h.handle(ctx, event)
 }
 
 func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.ProjectID]bool, now time.Time) error {

@@ -155,8 +155,9 @@ type projectConfig struct {
 	Attribution *attributionConfig `json:"attribution,omitempty"`
 	// Identity round-trips for completeness; the daemon keeps the stored
 	// orchestrator identity on a config write either way.
-	Identity    *orchestratorIdentity `json:"identity,omitempty"`
-	DoneReports string                `json:"doneReports,omitempty"`
+	Identity      *orchestratorIdentity `json:"identity,omitempty"`
+	DoneReports   string                `json:"doneReports,omitempty"`
+	SilentWorkers string                `json:"silentWorkers,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.
@@ -198,6 +199,7 @@ type projectSetConfigOptions struct {
 	trackerLabel          string
 	reviewers             []string
 	doneReports           string
+	silentWorkers         string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -424,6 +426,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.trackerAssignee, "tracker-assignee", "", "Issue assignee required for intake eligibility")
 	f.StringVar(&opts.trackerLabel, "tracker-label", "", "Issue label also required for intake eligibility (default: any label)")
 	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
+	f.StringVar(&opts.silentWorkers, "silent-workers", "", "Orchestrator V2: when a worker stops mid-task without reporting: log (default), wake or off")
 	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: log (default) or wake")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
@@ -437,7 +440,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
-	"done-reports",
+	"done-reports", "silent-workers",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -490,6 +493,7 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
 	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
 	setIfChanged("done-reports", &cfg.DoneReports, opts.doneReports)
+	setIfChanged("silent-workers", &cfg.SilentWorkers, opts.silentWorkers)
 	if changed("tracker-intake") {
 		cfg.TrackerIntake.Enabled = opts.trackerIntake
 	}

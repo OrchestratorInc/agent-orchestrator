@@ -34,14 +34,15 @@ type OrchestratorEventKind string
 
 // Event kinds.
 const (
-	OrchestratorEventCheckpoint   OrchestratorEventKind = "checkpoint"
-	OrchestratorEventNeedsInput   OrchestratorEventKind = "needs_input"
-	OrchestratorEventStuck        OrchestratorEventKind = "stuck"
-	OrchestratorEventDone         OrchestratorEventKind = "done"
-	OrchestratorEventWorkerSilent OrchestratorEventKind = "worker.silent"
-	OrchestratorEventWorkersIdle  OrchestratorEventKind = "workers.idle"
-	OrchestratorEventFollowUpDue  OrchestratorEventKind = "follow_up.due"
-	OrchestratorEventRoutineDue   OrchestratorEventKind = "routine.due"
+	OrchestratorEventCheckpoint  OrchestratorEventKind = "checkpoint"
+	OrchestratorEventNeedsInput  OrchestratorEventKind = "needs_input"
+	OrchestratorEventStuck       OrchestratorEventKind = "stuck"
+	OrchestratorEventDone        OrchestratorEventKind = "done"
+	OrchestratorEventWaiting     OrchestratorEventKind = "waiting"
+	OrchestratorEventSilent      OrchestratorEventKind = "silent"
+	OrchestratorEventWorkersIdle OrchestratorEventKind = "workers.idle"
+	OrchestratorEventFollowUpDue OrchestratorEventKind = "follow_up.due"
+	OrchestratorEventRoutineDue  OrchestratorEventKind = "routine.due"
 )
 
 // ReportEventPayload is the payload of a worker report's event.
@@ -73,6 +74,10 @@ func ReportEventKind(state ReportState) OrchestratorEventKind {
 		return OrchestratorEventStuck
 	case ReportDone:
 		return OrchestratorEventDone
+	case ReportWaiting:
+		return OrchestratorEventWaiting
+	case ReportSilent:
+		return OrchestratorEventSilent
 	default:
 		return OrchestratorEventCheckpoint
 	}
@@ -118,12 +123,6 @@ func reportDedupeKey(rec ReportRecord) string {
 	return string(OrchestratorEventSourceWorkerReport) + ":" + hex.EncodeToString(sum[:])
 }
 
-// WorkerSilentPayload is the payload of a worker.silent event.
-type WorkerSilentPayload struct {
-	SessionID      SessionID `json:"sessionId"`
-	LastActivityAt time.Time `json:"lastActivityAt"`
-}
-
 // FollowUpDuePayload is the payload of a follow_up.due event.
 type FollowUpDuePayload struct {
 	FollowUpID      string    `json:"followUpId"`
@@ -133,16 +132,6 @@ type FollowUpDuePayload struct {
 	// WatchState is set when a watch timed out: the state it waited for.
 	WatchState string    `json:"watchState,omitempty"`
 	DueAt      time.Time `json:"dueAt,omitzero"`
-}
-
-// WorkerSilentEvent is the event of a worker quiet since lastActivity.
-func WorkerSilentEvent(projectID ProjectID, sessionID SessionID, lastActivity, now time.Time) OrchestratorEvent {
-	payload, _ := json.Marshal(WorkerSilentPayload{SessionID: sessionID, LastActivityAt: lastActivity})
-	return OrchestratorEvent{
-		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventWorkerSilent, ProjectID: projectID,
-		DedupeKey: "health:silent:" + string(sessionID) + ":" + lastActivity.UTC().Format(time.RFC3339Nano),
-		Payload:   payload, OccurredAt: now,
-	}
 }
 
 // FollowUpDueEvent is the event of a timer follow-up that is due.

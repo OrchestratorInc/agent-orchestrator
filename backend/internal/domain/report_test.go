@@ -41,6 +41,8 @@ func TestValidateReportContent(t *testing.T) {
 		{name: "note without state", note: "note", outputs: []ReportOutput{{Kind: ReportOutputArtifact, Reference: "result"}}, wantErr: true},
 		{name: "state missing note", state: ReportDone, wantErr: true},
 		{name: "unknown state", state: "working", note: "note", wantErr: true},
+		{name: "waiting", state: ReportWaiting, note: "CI running"},
+		{name: "silent is Orchestrator's own", state: ReportSilent, note: "stopped", wantErr: true},
 		{name: "long message", message: strings.Repeat("x", 1001), wantErr: true},
 		{name: "long note", state: ReportStuck, note: strings.Repeat("x", 1001), wantErr: true},
 		{name: "empty artifact", outputs: []ReportOutput{{Kind: ReportOutputArtifact}}, wantErr: true},

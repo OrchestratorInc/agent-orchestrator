@@ -60,6 +60,8 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	needs_input: { label: "needs you", attention: true },
 	stuck: { label: "stuck", attention: true },
 	done: { label: "done" },
+	waiting: { label: "waiting" },
+	silent: { label: "stopped without reporting" },
 };
 
 function decode(value: string): string {

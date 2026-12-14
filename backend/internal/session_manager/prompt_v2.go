@@ -37,7 +37,7 @@ const orchestratorV2WakeSection = `## How You Are Woken
 - Checkpoints do not wake you: the latest one from each worker comes with your next wake or the user's next message.
 - Done reports follow ` + "`doneReports`" + ` in orchestrator.yaml. With ` + "`log`" + ` (the default) they wait like checkpoints, and wake you only once no worker is running and no ` + "`ao follow-up in`" + ` timer is set. With ` + "`wake`" + ` a done report wakes you after waiting up to five minutes for the project's other workers.
 - When starting a worker whose done you must act on before the others finish (review, merge, a task that depends on it), watch it: ` + "`ao follow-up watch <worker> --state done`" + `.
-- Orchestrator also wakes you when a live worker has had no activity for 30 minutes without reporting done or needs input.
+- A worker whose turn ended mid-task without any report (and that the user isn't talking to) shows up 10 minutes later as a silent report. It follows ` + "`silentWorkers`" + ` in orchestrator.yaml: ` + "`log`" + ` (the default) adds it to your next turn, ` + "`wake`" + ` wakes you, ` + "`off`" + ` skips it. To be woken for one worker anyway, watch it: ` + "`ao follow-up watch <worker> --state silent \"...\"`" + `.
 - To be woken when something specific happens in a worker (CI passes, a migration runs), watch for it as a condition: ` + "`ao follow-up watch <worker> --state checkpoint \"CI passes on your PR\"`" + `. Orchestrator asks the worker to confirm it, and only that confirmation wakes you; if none comes within the timeout (default 2h, ` + "`--timeout`" + `), you are woken anyway.
 - To be woken later, use ` + "`ao follow-up in`" + `; see commands/follow-up.md.`
 

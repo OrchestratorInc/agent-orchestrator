@@ -11,6 +11,7 @@ ao report --checkpoint --note <text> [--follow-up <id>] [output flags]
 ao report --needs-input --note <text> [output flags]
 ao report --stuck --note <text> [output flags]
 ao report --done --note <text> [output flags]
+ao report --waiting --note <text>
 ```
 
 `--note` and free-form text are each limited to 1000 characters.
@@ -64,6 +65,15 @@ Killed workers do not hold it. Reports stay pending without an active orchestrat
 Under Orchestrator V2 a checkpoint never wakes the orchestrator by itself: your
 latest one reaches it with its next wake. A done report does the same unless
 the orchestrator asked to hear about it, or no other worker is still running.
+
+Under Orchestrator V2, if your turn ends mid-task without any report, the
+orchestrator is told you stopped without reporting. If you are deliberately
+waiting, such as for CI, say so with `--waiting`; it covers the current turn
+only:
+
+```bash
+ao report --waiting --note "CI running on PR #42"
+```
 
 When the orchestrator asks you to confirm a condition, it sends you a follow-up
 id. Once the condition is true, report it with that id, and use the id only for

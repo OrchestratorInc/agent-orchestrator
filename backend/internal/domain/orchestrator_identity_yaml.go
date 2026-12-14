@@ -39,6 +39,7 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 
 	settings := project.Config
 	settings.DoneReports = settings.DoneReports.WithDefault()
+	settings.SilentWorkers = settings.SilentWorkers.WithDefault()
 	config, err := jsonAsYAML(settings)
 	if err != nil {
 		return nil, errors.Errorf("render project config: %w", err)

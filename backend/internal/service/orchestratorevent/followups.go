@@ -76,7 +76,7 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	switch {
 	case in.State != "" && in.Delay == 0:
 		if !domain.ValidFollowUpMatch(in.State) {
-			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done or any", nil)
+			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done, silent or any", nil)
 		}
 		f.Kind, f.MatchState = domain.FollowUpEventWatch, in.State
 		if timeout := in.Timeout; timeout > 0 || f.Conditional() {

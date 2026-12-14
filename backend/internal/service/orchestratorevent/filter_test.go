@@ -400,17 +400,17 @@ func TestEventsWakeWithRideAlongReports(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	f.report(worker, domain.ReportCheckpoint, "halfway")
-	quiet := f.now
+	timer := domain.OrchestratorFollowUp{ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, Instruction: "check CI", CreatedAt: f.now, DueAt: f.now}
 	f.now = f.now.Add(40 * time.Minute)
-	if err := f.filter.Handle(f.ctx, domain.WorkerSilentEvent("proj", worker, quiet, f.now)); err != nil {
+	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(timer, f.now)); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.delivery.sent) != 1 {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
 	}
 	msg := f.delivery.sent[0].message
-	if !strings.Contains(msg, "no activity for 40m0s") || !strings.Contains(msg, "halfway") {
-		t.Fatalf("silent wake:\n%s", msg)
+	if !strings.Contains(msg, "fu_t is due: check CI") || !strings.Contains(msg, "halfway") {
+		t.Fatalf("timer wake:\n%s", msg)
 	}
 	pending, err := f.store.ListPendingReportsBySession(f.ctx, worker)
 	if err != nil || len(pending) != 0 {

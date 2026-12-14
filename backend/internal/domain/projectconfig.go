@@ -129,6 +129,28 @@ type ProjectConfig struct {
 
 	// DoneReports says whether a done report wakes a V2 orchestrator; empty means log.
 	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
+	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
+	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
+}
+
+// SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
+type SilentWorkersMode string
+
+const (
+	// SilentWorkersLog adds a line to the orchestrator's next turn.
+	SilentWorkersLog SilentWorkersMode = "log"
+	// SilentWorkersWake wakes the orchestrator.
+	SilentWorkersWake SilentWorkersMode = "wake"
+	// SilentWorkersOff skips the check.
+	SilentWorkersOff SilentWorkersMode = "off"
+)
+
+// WithDefault resolves an empty mode to SilentWorkersLog.
+func (m SilentWorkersMode) WithDefault() SilentWorkersMode {
+	if m == "" {
+		return SilentWorkersLog
+	}
+	return m
 }
 
 // DoneReportsMode is what a done report does in Orchestrator V2.
@@ -363,6 +385,9 @@ func (c ProjectConfig) Validate() error {
 	}
 	if m := c.DoneReports; m != "" && m != DoneReportsLog && m != DoneReportsWake {
 		return errors.Errorf("doneReports: must be %q or %q, not %q", DoneReportsLog, DoneReportsWake, m)
+	}
+	if m := c.SilentWorkers; m != "" && m != SilentWorkersLog && m != SilentWorkersWake && m != SilentWorkersOff {
+		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
 	}
 	return nil
 }

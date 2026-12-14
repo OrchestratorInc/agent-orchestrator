@@ -78,7 +78,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !domain.ValidFollowUpMatch(watchState) {
-				return usageError{errors.New("usage: --state must be checkpoint, needs_input, stuck, done or any")}
+				return usageError{errors.New("usage: --state must be checkpoint, needs_input, stuck, done, silent or any")}
 			}
 			if watchTimeout < 0 || (watchTimeout > 0 && watchTimeout < time.Minute) {
 				return usageError{errors.New("usage: --timeout must be at least 1m, such as 90m or 3h")}
@@ -90,7 +90,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 		},
 	}
-	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, needs_input, stuck, done or any")
+	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
 	ctx.bindJSON(watch, &watchJSON)
 
