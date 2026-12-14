@@ -197,7 +197,7 @@ import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorDialog";
-import { useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { isProjectBotWorkspace, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isBotSession } from "../lib/bots";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -2783,12 +2783,17 @@ function OrchestratorsSection({
 	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const [openOnMount, setOpenOnMount] = useState<string | null>(null);
+	// In Orchestrator V2 every project is its orchestrator, so the list is all
+	// of them from the start; nothing needs adding before it shows.
+	const v2 = useOrchestratorMode() === "v2";
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 	const listed = useMemo(() => {
-		const added = projectIds.flatMap((id) => {
-			const project = byId.get(id);
-			return project ? [project] : [];
-		});
+		const added = v2
+			? projects.filter(isProjectBotWorkspace)
+			: projectIds.flatMap((id) => {
+				const project = byId.get(id);
+				return project ? [project] : [];
+			});
 		if (sort === "name") return [...added].sort((a, b) => a.name.localeCompare(b.name));
 		// Newest message first; one that was never started keeps its place at the end.
 		const lastMessage = (project: WorkspaceSummary) => {
@@ -2796,7 +2801,7 @@ function OrchestratorsSection({
 			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
 		};
 		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, projectIds, sort]);
+	}, [byId, projectIds, projects, sort, v2]);
 	const densityLabel: Record<SidebarDensity, string> = {
 		compact: t("shell.densityCompact"),
 		detailed: t("shell.densityDetailed"),
@@ -2813,7 +2818,7 @@ function OrchestratorsSection({
 	// route, not storage, which the shell writes only after this render), else
 	// the last one they were in, else the first.
 	const starter =
-		listed.length > 0
+		v2 || listed.length > 0
 			? undefined
 			: (addable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
 				addable.find((project) => project.id === activeProjectId) ??
@@ -2823,8 +2828,20 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{/* New project leads; projects without a listed orchestrator follow.
-				    Its + is the onboarding highlight's add-project target. */}
+				{/* V2: the + makes a new orchestrator (the sidebar's New orchestrator
+				    flow answers the request); there is no project to pick or make. */}
+				{v2 ? (
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button aria-label={t("projectBots.create.title")} className={SECTION_HEADER_BUTTON_CLASS} data-ao-target="add-project" onClick={() => requestCreateProject()} size="none" type="button" variant="quiet">
+								<Plus aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("projectBots.create.title")}</TooltipContent>
+					</Tooltip>
+				) : (
+				/* New project leads; projects without a listed orchestrator follow.
+				   Its + is the onboarding highlight's add-project target. */
 				<DropdownMenu>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -2864,6 +2881,7 @@ function OrchestratorsSection({
 						))}
 					</DropdownMenuContent>
 				</DropdownMenu>
+				)}
 				{/* How the orchestrator rows look and the order they sit in. */}
 				<DropdownMenu>
 					<Tooltip>
@@ -3220,6 +3238,8 @@ function OrchestratorListRow({
 							</>
 						) : null}
 					</span>
+					{/* V2 lists every orchestrator, so there is no list to take one off. */}
+					{v2Bot ? null : (
 					<DropdownMenu
 						onOpenChange={(open) => {
 							setMenuOpen(open);
@@ -3242,6 +3262,7 @@ function OrchestratorListRow({
 							<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
+					)}
 				</div>
 			</HoverCardTrigger>
 			{preview.open ? (

@@ -1,13 +1,11 @@
 import { Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH } from "../../hooks/useProjectBot";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
@@ -75,42 +73,6 @@ function NameField({ bot }: { bot: BotView }) {
 			/>
 			<ErrorText error={ops.updateError ? apiErrorMessage(ops.updateError, t("bots.saveFailed")) : undefined} />
 		</div>
-	);
-}
-
-/** The objective a project's orchestrator works toward: saved when the field loses focus, Escape restores it. */
-function ObjectiveField({ objective, onSave }: { objective: string; onSave: (objective: string) => void }) {
-	const { t } = useTranslation();
-	const ops = useBotOps();
-	const [draft, setDraft] = useState(objective);
-	const cancelled = useRef(false);
-	useEffect(() => setDraft(objective), [objective]);
-	return (
-		<Textarea
-			aria-label={t("projectBots.objective.title")}
-			placeholder={t("projectBots.objective.placeholder")}
-			value={draft}
-			maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
-			rows={4}
-			disabled={ops.updating}
-			onChange={(event) => setDraft(event.target.value)}
-			onBlur={() => {
-				const next = draft.trim();
-				if (cancelled.current || next === objective.trim()) {
-					cancelled.current = false;
-					setDraft(objective);
-					return;
-				}
-				onSave(next);
-			}}
-			onKeyDown={(event) => {
-				if (event.key === "Escape") {
-					cancelled.current = true;
-					setDraft(objective);
-					event.currentTarget.blur();
-				}
-			}}
-		/>
 	);
 }
 
@@ -199,11 +161,6 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 				/>
 				<NameField bot={bot} />
 			</div>
-			{ops.setObjective && bot.objective !== undefined ? (
-				<Section id="bot-panel-objective" title={t("projectBots.objective.title")}>
-					<ObjectiveField objective={bot.objective} onSave={ops.setObjective} />
-				</Section>
-			) : null}
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.data?.length || sessions.failed ? (
 				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
