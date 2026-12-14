@@ -6,16 +6,14 @@ import type { ProjectAgentDefaults } from "./agent-select-options";
 // where new projects pick their agents, loadProjectAgentDefaults) and how
 // agents finish their work (the last page, written into each project's config
 // as it is added, createProjectConfig). They are ordinary project settings
-// from then on: agents and review in the project's settings, archive-on-merge
-// and the auto-fix switches per chat, issue intake on the Add Project sheet and
-// in project settings. Nothing changes for projects added before.
+// from then on: agents and review in the project's settings, the auto-fix
+// switches per chat, issue intake on the Add Project sheet and in project
+// settings. Nothing changes for projects added before.
 //
 // A per-viewer convenience kept in renderer storage, like the onboarding's
 // other resume state: without it, projects start on the daemon's defaults.
 
 export type ProjectDefaults = {
-	/** Archive a chat (terminate its session) once its pull request merges. */
-	archiveOnMerge: boolean;
 	/** A second agent reviews each pull request. */
 	review: boolean;
 	/** The agent that reviews, when `review` is on. */
@@ -34,7 +32,7 @@ export type ProjectDefaults = {
 };
 
 /** What onboarding's page shows before the person changes anything. */
-export const INITIAL_PROJECT_DEFAULTS: ProjectDefaults = { archiveOnMerge: true, review: true, assignedIssues: false, fixChecks: true, fixReviewComments: true };
+export const INITIAL_PROJECT_DEFAULTS: ProjectDefaults = { review: true, assignedIssues: false, fixChecks: true, fixReviewComments: true };
 
 const agentId = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
@@ -45,7 +43,6 @@ export function readProjectDefaults(): ProjectDefaults | null {
 		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<ProjectDefaults> | null;
 		if (!parsed || typeof parsed !== "object") return null;
 		return {
-			archiveOnMerge: parsed.archiveOnMerge === true,
 			review: parsed.review === true,
 			reviewerAgent: agentId(parsed.reviewerAgent),
 			assignedIssues: parsed.assignedIssues === true,
@@ -77,7 +74,6 @@ export function projectDefaultsConfig(defaults: ProjectDefaults | null, fallback
 	if (!defaults) return {};
 	const reviewer = defaults.reviewerAgent ?? fallbackReviewer;
 	return {
-		terminateOnPrMerge: defaults.archiveOnMerge,
 		autoInjectCI: defaults.fixChecks,
 		autoInjectReview: defaults.fixReviewComments,
 		...(defaults.review ? { autoReview: true, ...(reviewer ? { reviewers: [{ harness: reviewer }] } : {}) } : {}),

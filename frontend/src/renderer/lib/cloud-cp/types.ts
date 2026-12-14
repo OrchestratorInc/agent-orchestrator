@@ -602,6 +602,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
@@ -2175,6 +2176,15 @@ export interface CloudCpRestoreSessionResponse {
 	};
 }
 
+/** GET /orgs/{orgId}/sessions/{sessionId}/fork-options. */
+export type CloudCpSessionForkOptions = SessionForkOptions;
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/forks responds 201 with the new session. */
+export interface CloudCpForkSessionResponse {
+	session: CloudCpSession;
+	textHandoff: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Chat events (`event_handlers.go`)
 // ---------------------------------------------------------------------------
@@ -2210,6 +2220,42 @@ export interface CloudCpSteerTurnRequest {
 	composerEpoch?: number;
 	/** The people and teams the guidance notifies (at most 20); the agent reads only `text`. */
 	mentions?: CloudCpMentionToken[];
+}
+
+export interface CloudCpChatSkill {
+	name: string;
+	displayName: string;
+	description?: string;
+	inputHint?: string;
+	/** agent, repo, ao or user. */
+	source?: string;
+}
+
+export interface CloudCpChatSkillsResponse {
+	skills: CloudCpChatSkill[];
+}
+
+export interface CloudCpPersonalSkill {
+	folder: string;
+	name: string;
+	description: string;
+	source: "laptop" | "cloud";
+	/** The computer that uploaded a laptop skill. */
+	device: string | null;
+	hash: string;
+	bytes: number;
+	files: number;
+}
+
+export interface CloudCpPersonalSkillLibrary {
+	enabled: boolean;
+	/** Organizations besides the personal one whose sessions also get the skills. */
+	orgIds: string[];
+	preloadCount: number;
+	usedBytes: number;
+	limitBytes: number;
+	maxSkills: number;
+	skills: CloudCpPersonalSkill[];
 }
 
 export interface CloudCpChatModelsResponse {

@@ -54,6 +54,7 @@ describe("runtimeSourceFiles", () => {
 		expect(runtimeSourceFiles()).toEqual([
 			"package.json",
 			"package-lock.json",
+			"claude-host.mjs",
 		]);
 	});
 });
