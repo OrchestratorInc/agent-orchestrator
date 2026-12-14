@@ -2,6 +2,7 @@ package deepseekharness
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,6 +171,15 @@ func accountGrantHasToken(store any) bool {
 		return false
 	}
 	payload, _ := record["payload"].(map[string]any)
+	// Harness decodes the grant as {version: 1, token: non-empty, issuer: URL}
+	// and refuses anything else, so a grant that fails here is not a sign-in.
+	if !supportedStoreLayout(map[string]any{"version": payload["version"]}) {
+		return false
+	}
+	issuer, _ := payload["issuer"].(string)
+	if u, err := url.Parse(issuer); err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
 	token, _ := payload["token"].(string)
 	return strings.TrimSpace(token) != ""
 }
