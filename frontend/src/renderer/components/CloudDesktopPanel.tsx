@@ -189,6 +189,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const [commentText, setCommentText] = useState("");
 	const [attaching, setAttaching] = useState(false);
 	const [attachFeedback, setAttachFeedback] = useState<string | null>(null);
+	const [attachError, setAttachError] = useState<string | null>(null);
 
 	const sendMessage = useCallback((msg: Record<string, unknown>) => {
 		const ws = wsRef.current;
@@ -209,6 +210,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		setSelectionRect(null);
 		setPendingSelection(null);
 		setCommentText("");
+		setAttachError(null);
 	}, []);
 
 	const connectStream = useCallback((wsUrl: string) => {
@@ -640,14 +642,25 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (!pendingSelection || !addDesktopAnnotationToChat || attaching) return;
 		const gen = selectionGenRef.current;
 		const text = formatCloudDesktopAnnotation(pendingSelection.rect, dimensions, commentText);
+		setAttachError(null);
 		setAttaching(true);
 		try {
-			const accepted = await addDesktopAnnotationToChat({ file: pendingSelection.file, text });
+			const result = await addDesktopAnnotationToChat({ file: pendingSelection.file, text });
 			if (selectionGenRef.current !== gen) return;
-			if (accepted) {
+			if (result.accepted) {
 				clearSelection();
 				setSelecting(false);
 				setAttachFeedback(t("cloudDesktop.annotate.attached"));
+			} else {
+				const message =
+					result.reason === "attachment_limit"
+						? t("cloudDesktop.annotate.errorLimit")
+						: result.reason === "attachments_blocked"
+							? t("cloudDesktop.annotate.errorBlocked")
+							: result.reason === "upload_failed"
+								? t("cloudDesktop.annotate.errorUpload")
+								: t("cloudDesktop.annotate.errorBusy");
+				setAttachError(message);
 			}
 		} finally {
 			setAttaching(false);
@@ -967,6 +980,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 					<div className="mt-2 flex items-center justify-end gap-2">
 						{!addDesktopAnnotationToChat ? (
 							<span className="mr-auto text-caption text-muted-foreground">{t("cloudDesktop.annotate.chatUnavailable")}</span>
+						) : attachError ? (
+							<span className="mr-auto text-caption text-destructive" data-testid="cloud-desktop-attach-error">
+								{attachError}
+							</span>
 						) : null}
 						<Button onClick={clearSelection} size="sm" type="button" variant="secondary">
 							{t("cloudDesktop.annotate.cancel")}

@@ -16,7 +16,13 @@ export type ChatDesktopAnnotation = {
 	/** Structured coordinate reference and user comment appended to the chat draft. */
 	text: string;
 };
-type DesktopAnnotationListener = (annotation: ChatDesktopAnnotation) => boolean | void | Promise<boolean | void>;
+export type DesktopAnnotationRejectionReason = "attachment_limit" | "attachments_blocked" | "upload_failed" | "composer_busy";
+export type DesktopAnnotationResult =
+	| { accepted: true }
+	| { accepted: false; reason?: DesktopAnnotationRejectionReason };
+type DesktopAnnotationListener = (
+	annotation: ChatDesktopAnnotation,
+) => boolean | DesktopAnnotationResult | void | Promise<boolean | DesktopAnnotationResult | void>;
 type RevealListener = () => void;
 
 const composers = new Map<string, Set<ReferenceListener>>();
@@ -80,20 +86,35 @@ export function subscribeChatComposerDesktopAnnotation(sessionId: string, listen
 }
 
 /** Delivers a Cloud Desktop region crop and comment to the session's Chat composer. */
-export async function sendDesktopAnnotationToChat(sessionId: string, annotation: ChatDesktopAnnotation): Promise<boolean> {
+export async function sendDesktopAnnotationToChat(sessionId: string, annotation: ChatDesktopAnnotation): Promise<DesktopAnnotationResult> {
 	const listeners = desktopAnnotationComposers.get(sessionId);
-	if (!listeners?.size) return false;
+	if (!listeners?.size) return { accepted: false };
 	let accepted = false;
+	let reason: DesktopAnnotationRejectionReason | undefined;
 	for (const listener of [...listeners]) {
 		const result = await listener(annotation);
-		accepted = result !== false || accepted;
+		if (typeof result === "object" && result !== null) {
+			if (result.accepted) {
+				accepted = true;
+			} else if (!reason && result.reason) {
+				reason = result.reason;
+			}
+		} else if (result !== false) {
+			accepted = true;
+		}
 	}
-	if (accepted) for (const reveal of revealers.get(sessionId) ?? []) reveal();
-	return accepted;
+	if (accepted) {
+		for (const reveal of revealers.get(sessionId) ?? []) reveal();
+		return { accepted: true };
+	}
+	return { accepted: false, reason };
 }
 
 /** Adds a Cloud Desktop region selection + comment to the session's Chat composer draft. */
-export function useAddDesktopAnnotationToChat(sessionId: string, hostId?: string): ((annotation: ChatDesktopAnnotation) => Promise<boolean>) | undefined {
+export function useAddDesktopAnnotationToChat(
+	sessionId: string,
+	hostId?: string,
+): ((annotation: ChatDesktopAnnotation) => Promise<DesktopAnnotationResult>) | undefined {
 	const key = sessionUiKey(sessionId, hostId);
 	const getSnapshot = useCallback(() => (desktopAnnotationComposers.get(key)?.size ?? 0) > 0, [key]);
 	const available = useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);

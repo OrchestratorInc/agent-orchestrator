@@ -7507,5 +7507,9 @@
 	"cloudDesktop.controls.lockPointer": "Lock pointer",
 	"cloudDesktop.controls.showStats": "Show stats",
 	"cloudDesktop.controls.unmute": "Unmute",
-	"cloudDesktop.controls.audioUnavailable": "Audio stream is not available yet"
+	"cloudDesktop.controls.audioUnavailable": "Audio stream is not available yet",
+	"cloudDesktop.annotate.errorLimit": "Remove an attachment in Chat first (maximum reached).",
+	"cloudDesktop.annotate.errorBlocked": "Wait for the current upload in Chat to finish, then try again.",
+	"cloudDesktop.annotate.errorUpload": "Couldn’t upload the desktop crop. Try attaching again.",
+	"cloudDesktop.annotate.errorBusy": "Chat is busy right now. Try attaching again in a moment."
 }

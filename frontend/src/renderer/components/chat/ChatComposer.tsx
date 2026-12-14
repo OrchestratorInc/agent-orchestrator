@@ -2071,12 +2071,16 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (!draftSessionId || !draftScope) return;
 		return subscribeChatComposerDesktopAnnotation(draftSessionId, async (annotation) => {
-			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
-			if (annotation.file && (!desktopAttachRef.current.accepts() || !desktopAttachRef.current.hasRoom())) return false;
+			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) {
+				return { accepted: false, reason: "composer_busy" };
+			}
 			if (annotation.file) {
+				if (!desktopAttachRef.current.accepts()) return { accepted: false, reason: "attachments_blocked" };
+				if (!desktopAttachRef.current.hasRoom()) return { accepted: false, reason: "attachment_limit" };
 				const added = await desktopAttachRef.current.attach([annotation.file]);
-				if (!added.length || !composerMounted.current || getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) {
-					return false;
+				if (!added.length) return { accepted: false, reason: "upload_failed" };
+				if (!composerMounted.current || getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) {
+					return { accepted: false, reason: "composer_busy" };
 				}
 			}
 			const browse = historyBrowse.current;
@@ -2092,7 +2096,7 @@ export const ChatComposer = memo(function ChatComposer({
 			setHasText(hasTextRef.current);
 			persistComposerText(next);
 			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
-			return true;
+			return { accepted: true };
 		});
 	}, [draftSessionId, draftScope, persistComposerText]);
 

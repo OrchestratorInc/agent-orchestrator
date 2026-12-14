@@ -295,4 +295,50 @@ describe("CloudDesktopPanel", () => {
 		await waitFor(() => expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument());
 		expect(FakeWebSocket.instances).toHaveLength(1);
 	});
+
+	it("shows rejection feedback and preserves the crop when the composer is at attachment capacity", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const unsubscribe = subscribeChatComposerDesktopAnnotation("ses-full", () => ({
+			accepted: false,
+			reason: "attachment_limit",
+		}));
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-full" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas");
+			vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				width: 640,
+				height: 400,
+				right: 640,
+				bottom: 400,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+
+			fireEvent.click(screen.getByTestId("cloud-desktop-select-btn"));
+			fireEvent.pointerDown(canvas, { clientX: 50, clientY: 40, pointerId: 1 });
+			fireEvent.pointerMove(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+			fireEvent.pointerUp(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+
+			await screen.findByTestId("cloud-desktop-comment-input");
+			fireEvent.click(screen.getByTestId("cloud-desktop-attach-btn"));
+
+			const err = await screen.findByTestId("cloud-desktop-attach-error");
+			expect(err).toHaveTextContent("Remove an attachment in Chat first");
+			expect(screen.getByTestId("cloud-desktop-comment-composer")).toBeInTheDocument();
+		} finally {
+			unsubscribe();
+		}
+	});
 });
