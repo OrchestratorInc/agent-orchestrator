@@ -483,10 +483,6 @@ export function createBrowserViewHost(
     const tabId = resolveAgentActivityTabId(session, targetTabId);
     if (session.agentBrowserCommands > 0) {
       lastActivityTabId.set(session, tabId);
-      if (tabId) {
-        (session.turnTabIds ??= new Set()).add(tabId);
-        session.turnTabId = tabId;
-      }
     } else {
       lastActivityTabId.delete(session);
     }
@@ -517,6 +513,12 @@ export function createBrowserViewHost(
     control.take(sessionId);
     control.touch(sessionId, entry.tabId);
   };
+  // The run binds to the tab in front before it opens its own, so a tab counts once the agent moves to it or ends there.
+  const recordTurnTab = (session: BrowserSessionEntry, tabId: string | undefined): void => {
+    if (!tabId) return;
+    (session.turnTabIds ??= new Set()).add(tabId);
+    session.turnTabId = tabId;
+  };
   const setAgentTurns = (turns: BrowserAgentTurn[]): void => {
     for (const { sessionId, turn, composer } of turns) {
       const before = agentTurns.get(sessionId);
@@ -538,6 +540,7 @@ export function createBrowserViewHost(
     if (session.agentBrowserCommands <= 0) return;
     const nextTabId = resolveAgentActivityTabId(session, tabId);
     if (nextTabId === lastActivityTabId.get(session)) return;
+    recordTurnTab(session, nextTabId);
     emitAgentBrowserActivity(session, action, commandId, undefined, nextTabId);
   };
   const setAgentBrowserActivity = (
@@ -567,6 +570,7 @@ export function createBrowserViewHost(
     }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
+    if (!active) recordTurnTab(session, lastActivityTabId.get(session));
     emitAgentBrowserActivity(session, action, commandId, phase, targetTabId);
   };
   const liveViewportOverrides = new WeakMap<BrowserEntry, string>();
