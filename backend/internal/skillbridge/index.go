@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -24,7 +25,9 @@ type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Path is the skill's own folder: an index holds no copies.
-	Path string `json:"path"`
+	Path         string `json:"path"`
+	SourceRoot   string `json:"sourceRoot,omitempty"`
+	SourceFolder string `json:"sourceFolder,omitempty"`
 }
 
 // Catalog is one listing of a session's skills: the names it already has and
@@ -35,16 +38,17 @@ type Catalog struct {
 	nativeErr  error
 	candidates []skill
 	sourcesErr error
+	unreadable map[string]error
 }
 
 // Scan lists the native names and the source skills. When the native names
 // cannot be listed, the sources are not listed either: nothing may be offered
 // whose name the session could already have.
 func Scan(ctx context.Context, sources, native []string) *Catalog {
-	catalog := &Catalog{}
+	catalog := &Catalog{unreadable: map[string]error{}}
 	catalog.taken, catalog.nativeErr = nativeNames(ctx, native)
 	if catalog.nativeErr == nil {
-		catalog.candidates, catalog.sourcesErr = listSkills(ctx, sources)
+		catalog.candidates, catalog.sourcesErr = listSkills(ctx, sources, catalog.unreadable)
 	}
 	return catalog
 }
@@ -56,6 +60,24 @@ func Missing(ctx context.Context, sources, native []string) ([]Skill, error) {
 
 // Missing lists the catalog's source skills the session does not already have.
 func (c *Catalog) Missing() ([]Skill, error) {
+	skills, err := c.missing(nil)
+	return skills, errors.Join(err, c.rootReadError())
+}
+
+// RefreshIndex writes the current skills and retains eligible entries from unreadable roots.
+func (c *Catalog) RefreshIndex(dataDir, sessionID string) error {
+	var previous []Skill
+	if len(c.unreadable) > 0 {
+		previous = ReadIndex(dataDir, sessionID)
+	}
+	skills, err := c.missing(previous)
+	if err != nil {
+		return err
+	}
+	return errors.Join(WriteIndex(dataDir, sessionID, skills), c.rootReadError())
+}
+
+func (c *Catalog) missing(previous []Skill) ([]Skill, error) {
 	if err := errors.Join(c.nativeErr, c.sourcesErr); err != nil {
 		return nil, err
 	}
@@ -68,9 +90,33 @@ func (c *Catalog) Missing() ([]Skill, error) {
 		}
 		seen[candidate.real] = struct{}{}
 		taken.add(candidate)
-		skills = append(skills, Skill{Name: candidate.name, Description: candidate.description, Path: candidate.real})
+		skills = append(skills, Skill{
+			Name: candidate.name, Description: candidate.description, Path: candidate.real,
+			SourceRoot: candidate.sourceRoot, SourceFolder: candidate.folder,
+		})
+	}
+	for _, earlier := range previous {
+		candidate := skill{folder: earlier.SourceFolder, name: earlier.Name}
+		if _, duplicate := seen[earlier.Path]; duplicate || taken.has(candidate) || !c.canKeepFromRoot(earlier.SourceRoot) {
+			continue
+		}
+		seen[earlier.Path] = struct{}{}
+		taken.add(candidate)
+		skills = append(skills, earlier)
 	}
 	return skills, nil
+}
+
+func (c *Catalog) canKeepFromRoot(root string) bool {
+	return root == "" || c.unreadable[root] != nil
+}
+
+func (c *Catalog) rootReadError() error {
+	errs := make([]error, 0, len(c.unreadable))
+	for _, root := range slices.Sorted(maps.Keys(c.unreadable)) {
+		errs = append(errs, c.unreadable[root])
+	}
+	return errors.Join(errs...)
 }
 
 // IndexDocument is the file an agent reads to find a session's skills.
