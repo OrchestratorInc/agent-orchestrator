@@ -675,11 +675,13 @@ export interface ChatWorkspaceProps {
 	configOptionPending?: boolean;
 	configOptionError?: string;
 	/** Summarize earlier history to reclaim context. */
-	onCompact?: () => void;
+	onCompact?: () => void | Promise<unknown>;
 	/** A compaction is running provider-side. It takes seconds, not milliseconds. */
 	compacting?: boolean;
 	/** Why compaction is not available right now, from the daemon's typed refusal. */
 	compactUnavailable?: string;
+	/** What compacting does, when it is not the agent's own compaction (a Cloud chat restarts the agent from a summary). */
+	compactNote?: string;
 	/**
 	 * Discard a turn and everything after it, restoring the worktree too when the
 	 * confirmation listed its files, whose preview's planId is filePlanId. Absent
@@ -1047,6 +1049,7 @@ function ChatWorkspaceContent({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactNote,
 	onRollback,
 	onPreviewRollback,
 	rollbackPending,
@@ -2117,7 +2120,7 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
+					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
@@ -2193,7 +2196,7 @@ function ChatWorkspaceContent({
 		() =>
 			draftSettings ?? (
 				<>
-					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
+					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
 				</>
@@ -3037,6 +3040,7 @@ function ChatWorkspaceContent({
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
 										compacting={compacting}
 										compactUnavailable={compactRefusal}
+										compactDescription={compactNote}
 										compactBlocked={Boolean(durableTurn)}
 										draftSessionId={draftPersistenceAvailable && !queueEdit ? draftScope.sessionId : undefined}
 										draftSessionIncarnation={draftPersistenceAvailable ? draftScope.incarnation : undefined}
