@@ -3,6 +3,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
+import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
@@ -2149,6 +2150,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("device");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	// An agent's `ao computer ...` call in a Cloud sandbox auto-reveals the
+	// Desktop tab, matching how `ao preview` reveals Browser.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudCpReady && cloudCpBaseUrl);
+	const revealCloudDesktop = useCallback(() => {
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		transitionInspectorView("desktop");
+		setInspectorOpenForSession(uiSessionId, true);
+	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
 	// A completed session's HTML artifact is static output the daemon keeps
 	// serving, so an artifact preview the user opened stays visible; every other
 	// preview of a terminated session is a stale DB fact and is still torn down.
@@ -3745,6 +3755,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
+			{session?.cloud && cloudDesktopAvailable ? (
+				<CloudDesktopRevealWatcher
+					baseUrl={cloudCpBaseUrl}
+					enabled={cloudDesktopAvailable}
+					onReveal={revealCloudDesktop}
+					orgId={session.cloud.orgId}
+					sessionId={session.id}
+					terminated={terminated}
+					uiSessionId={uiSessionId}
+				/>
+			) : null}
 
 			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
 				!(pendingResume && transferState.data?.pending) ? (

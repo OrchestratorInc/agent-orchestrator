@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudDesktopPanel, formatCloudDesktopAnnotation } from "./CloudDesktopPanel";
+import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 
 class FakeWebSocket {
 	static OPEN = 1;
@@ -135,5 +137,35 @@ describe("CloudDesktopPanel", () => {
 		} finally {
 			unsubscribe();
 		}
+	});
+
+	it("auto-reveals the Desktop tab when the agent transitions desktop from dormant to running", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+
+		render(
+			<QueryClientProvider client={client}>
+				<CloudDesktopRevealWatcher
+					baseUrl="https://cloud.example.test"
+					enabled
+					onReveal={onReveal}
+					orgId="org-1"
+					sessionId="ses-reveal"
+					terminated={false}
+					uiSessionId="ses-reveal"
+				/>
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		expect(onReveal).not.toHaveBeenCalled();
+
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
 	});
 });
