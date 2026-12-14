@@ -2,6 +2,7 @@ package orchestratorevent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -24,19 +26,23 @@ type FollowUpStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 }
 
+// WorkerMessenger sends a message into a worker's conversation.
+type WorkerMessenger func(ctx context.Context, id domain.SessionID, message string) error
+
 // FollowUps lets a V2 orchestrator set, list and cancel its follow-ups.
 type FollowUps struct {
 	store FollowUpStore
 	mode  func(context.Context) domain.OrchestratorMode
+	tell  WorkerMessenger
 	now   func() time.Time
 }
 
 // NewFollowUps constructs FollowUps. now defaults to time.Now.
-func NewFollowUps(store FollowUpStore, mode func(context.Context) domain.OrchestratorMode, now func() time.Time) *FollowUps {
+func NewFollowUps(store FollowUpStore, mode func(context.Context) domain.OrchestratorMode, tell WorkerMessenger, now func() time.Time) *FollowUps {
 	if now == nil {
 		now = time.Now
 	}
-	return &FollowUps{store: store, mode: mode, now: now}
+	return &FollowUps{store: store, mode: mode, tell: tell, now: now}
 }
 
 // CreateFollowUpInput sets a timer (Delay) or an event watch (WorkerID and State).
@@ -46,6 +52,7 @@ type CreateFollowUpInput struct {
 	WorkerID    domain.SessionID
 	State       string
 	Instruction string
+	Timeout     time.Duration
 }
 
 // Create sets a follow-up for the calling orchestrator's project.
@@ -53,6 +60,9 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	caller, err := s.orchestrator(ctx, in.SessionID)
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
+	}
+	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && in.State == "") {
+		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "A timeout of up to 30 days can only be set on a watch", nil)
 	}
 	instruction := strings.TrimSpace(in.Instruction)
 	if instruction == "" || utf8.RuneCountInString(instruction) > domain.MaxReportTextCharacters {
@@ -69,6 +79,12 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done or any", nil)
 		}
 		f.Kind, f.MatchState = domain.FollowUpEventWatch, in.State
+		if timeout := in.Timeout; timeout > 0 || f.Conditional() {
+			if timeout == 0 {
+				timeout = domain.DefaultWatchTimeout
+			}
+			f.DueAt = now.Add(timeout)
+		}
 	case in.State == "" && in.Delay > 0 && in.Delay <= MaxFollowUpDelay:
 		f.Kind, f.DueAt = domain.FollowUpTimer, now.Add(in.Delay)
 	default:
@@ -79,7 +95,40 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 			return domain.OrchestratorFollowUp{}, err
 		}
 	}
-	return s.store.CreateOrchestratorFollowUp(ctx, f)
+	created, err := s.store.CreateOrchestratorFollowUp(ctx, f)
+	if err != nil || !created.Conditional() {
+		return created, err
+	}
+	if err := s.tellWorker(ctx, created); err != nil {
+		_, closeErr := s.store.CloseOrchestratorFollowUp(ctx, created.ID, domain.FollowUpCanceled, s.now().UTC())
+		return domain.OrchestratorFollowUp{}, errors.Join(apierr.Conflict("FOLLOW_UP_WORKER_UNREACHABLE",
+			"Could not ask the worker to confirm the condition, so the watch was not set: "+err.Error(), nil), closeErr)
+	}
+	return created, nil
+}
+
+func (s *FollowUps) tellWorker(ctx context.Context, f domain.OrchestratorFollowUp) error {
+	if s.tell == nil {
+		return errors.New("no way to message workers")
+	}
+	return s.tell(ctx, f.TargetSessionID, WatchRequest(f))
+}
+
+// WatchRequest is the message a worker gets when the orchestrator watches it for a condition.
+func WatchRequest(f domain.OrchestratorFollowUp) string {
+	return fmt.Sprintf("The orchestrator asked to be told when: %s\n\n"+
+		"When that is true, run:\nao report --checkpoint --follow-up %s --note \"<what happened>\"\n\n"+
+		"Use --follow-up only for this. The request expires in %s.",
+		f.Instruction, f.ID, shortDuration(f.DueAt.Sub(f.CreatedAt)))
+}
+
+func shortDuration(d time.Duration) string {
+	text := d.Round(time.Minute).String()
+	text = strings.TrimSuffix(text, "0s")
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
 }
 
 // List returns the caller's project follow-ups, only open ones unless all.

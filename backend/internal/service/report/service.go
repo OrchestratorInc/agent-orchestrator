@@ -27,6 +27,8 @@ type CreateInput struct {
 	Note      string
 	Message   string
 	Outputs   []domain.ReportOutput
+	// FollowUpID confirms the condition of an open watch aimed at this worker.
+	FollowUpID string
 }
 
 // ArtifactRecorder shows a reported artifact in the worker's chat thread. It
@@ -122,6 +124,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
 	}
 
+	if input.FollowUpID != "" {
+		if err := s.checkFollowUp(ctx, session, input.FollowUpID); err != nil {
+			return domain.ReportRecord{}, err
+		}
+	}
+
 	now := s.now().UTC()
 	var availableAt time.Time
 	var settlementDeadline time.Time
@@ -142,7 +150,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
-		SettlementDeadline: settlementDeadline, RepeatCount: 1,
+		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
 	}
 	created, err := s.store.CreateReport(ctx, rec)
 	if err != nil {
@@ -211,4 +219,24 @@ func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord)
 		return "", err
 	}
 	return parent.ID, nil
+}
+
+func (s *Service) checkFollowUp(ctx context.Context, worker domain.SessionRecord, id string) error {
+	reader, ok := s.store.(interface {
+		GetOrchestratorFollowUp(context.Context, string) (domain.OrchestratorFollowUp, bool, error)
+	})
+	if !ok {
+		return errors.New("report: follow-up reader is required")
+	}
+	f, found, err := reader.GetOrchestratorFollowUp(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found || f.ProjectID != worker.ProjectID || f.TargetSessionID != worker.ID || !f.Conditional() {
+		return apierr.Invalid("FOLLOW_UP_NOT_FOR_WORKER", "No watch with that id asked this worker to confirm a condition", nil)
+	}
+	if f.Status != domain.FollowUpOpen {
+		return apierr.Conflict("FOLLOW_UP_NOT_OPEN", "That watch already fired, timed out or was canceled; send the report without --follow-up", nil)
+	}
+	return nil
 }

@@ -1043,7 +1043,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Logger:   log,
 	})
 	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated})
-	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, nil)
+	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
+		return sessionSvc.Send(ctx, id, message, nil)
+	}, nil)
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	// The user's messages to a bot reach it on current repo copies and a
 	// current REPOS.md, as an invocation does.

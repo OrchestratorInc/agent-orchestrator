@@ -157,3 +157,43 @@ func TestHealthLoopLeavesWaitingDoneToAnOpenTimer(t *testing.T) {
 		t.Fatalf("submissions = %+v, want the timer wake carrying the done", f.delivery.sent)
 	}
 }
+
+func TestHealthLoopTimesOutWatches(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.setActivity(worker, domain.ActivityActive)
+	svc := f.followUps()
+	conditional, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "checkpoint", Timeout: 90 * time.Minute, Instruction: "CI passes on your PR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Timeout: 90 * time.Minute, Instruction: "merge it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = f.now.Add(89 * time.Minute)
+	f.setActivity(worker, domain.ActivityActive)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("timed out early: %+v", f.delivery.sent)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	f.setActivity(worker, domain.ActivityActive)
+	f.tick(h)
+	f.tick(h)
+	if len(f.delivery.sent) != 2 {
+		t.Fatalf("submissions = %+v, want one per watch", f.delivery.sent)
+	}
+	all := f.delivery.sent[0].message + "\n" + f.delivery.sent[1].message
+	for _, want := range []string{`has not confirmed "CI passes on your PR" within 1h30m`, "has not reported done within 1h30m", "Your follow-up for it: merge it"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("timeout wakes are missing %q:\n%s", want, all)
+		}
+	}
+	for _, id := range []string{conditional.ID, done.ID} {
+		if got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, id); err != nil || got.Status != domain.FollowUpTimedOut {
+			t.Fatalf("watch %s = %+v, %v", id, got, err)
+		}
+	}
+}

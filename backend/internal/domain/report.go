@@ -153,6 +153,8 @@ type ReportRecord struct {
 	// FilterDecision is empty until the V2 wake filter decides.
 	FilterDecision ReportFilterDecision
 	FilterReason   string
+	// FollowUpID is the conditional watch this report answers, sent with ao report --follow-up.
+	FollowUpID string
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.

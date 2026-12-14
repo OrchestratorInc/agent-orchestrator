@@ -85,7 +85,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 			return err
 		}
 	}
-	if fired, err := f.fireWatches(ctx, self, event.Kind, now); err != nil || fired {
+	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
 		f.waker.Wake()
 		return err
 	}
@@ -112,14 +112,14 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) (bool, error) {
+func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {
 		return false, err
 	}
 	var ids []string
 	for _, watch := range watches {
-		if watch.Matches(kind) {
+		if watch.Matches(self) {
 			ids = append(ids, watch.ID)
 		}
 	}
@@ -201,6 +201,9 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return "", errors.Errorf("decode follow_up.due event: %w", err)
 		}
+		if p.WatchState != "" {
+			return f.timedOutText(ctx, event.ProjectID, p), nil
+		}
 		text := fmt.Sprintf("Your follow-up %s is due: %s", p.FollowUpID, p.Instruction)
 		if p.TargetSessionID != "" {
 			text += "\nIt is about worker " + f.sessionLink(ctx, event.ProjectID, p.TargetSessionID) + "."
@@ -209,6 +212,16 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 	default:
 		return "", errors.Errorf("no wake text for %s events", event.Kind)
 	}
+}
+
+func (f *Filter) timedOutText(ctx context.Context, projectID domain.ProjectID, p domain.FollowUpDuePayload) string {
+	worker := f.sessionLink(ctx, projectID, p.TargetSessionID)
+	waited := shortDuration(p.DueAt.Sub(p.CreatedAt))
+	watch := domain.OrchestratorFollowUp{Kind: domain.FollowUpEventWatch, MatchState: p.WatchState}
+	if watch.Conditional() {
+		return fmt.Sprintf("Worker %s has not confirmed \"%s\" within %s. Watch %s is closed; check on it.", worker, p.Instruction, waited, p.FollowUpID)
+	}
+	return fmt.Sprintf("Worker %s has not reported %s within %s. Watch %s is closed. Your follow-up for it: %s", worker, p.WatchState, waited, p.FollowUpID, p.Instruction)
 }
 
 func (f *Filter) sessionLink(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) string {

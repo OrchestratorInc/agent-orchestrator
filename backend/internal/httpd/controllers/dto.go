@@ -56,11 +56,12 @@ type ConversationFindResponse chatsvc.FindResult
 // loopback API, it is not cryptographic proof of worker authorship. Reports do
 // not mutate or derive authoritative session status.
 type CreateReportRequest struct {
-	SessionID string                `json:"sessionId"`
-	State     string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done"`
-	Note      string                `json:"note,omitempty" maxLength:"1000"`
-	Message   string                `json:"message,omitempty" maxLength:"1000"`
-	Outputs   []ReportOutputRequest `json:"outputs,omitempty"`
+	SessionID  string                `json:"sessionId"`
+	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done"`
+	Note       string                `json:"note,omitempty" maxLength:"1000"`
+	Message    string                `json:"message,omitempty" maxLength:"1000"`
+	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
+	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open watch that asked this worker to confirm a condition; the report confirms it."`
 }
 
 // ReportOutputRequest is one ordered structured output reference.
@@ -112,17 +113,18 @@ type ListReportsQuery struct {
 
 // CreateFollowUpRequest sets a timer (delaySeconds) or an event watch (workerId and state).
 type CreateFollowUpRequest struct {
-	DelaySeconds int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
-	WorkerID     string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State        string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any" description:"Report state to watch for."`
-	Instruction  string `json:"instruction" maxLength:"1000" description:"What to do when it fires."`
+	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
+	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
+	State          string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any" description:"Report state to watch for."`
+	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
+	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
 type FollowUpResponse struct {
 	ID              string     `json:"id"`
 	Kind            string     `json:"kind" enum:"timer,event_watch,worker_reminder"`
-	Status          string     `json:"status" enum:"open,fired,canceled"`
+	Status          string     `json:"status" enum:"open,fired,canceled,timed_out"`
 	TargetSessionID string     `json:"targetSessionId,omitempty"`
 	DueAt           *time.Time `json:"dueAt,omitempty"`
 	State           string     `json:"state,omitempty"`

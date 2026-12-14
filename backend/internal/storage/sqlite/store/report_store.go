@@ -28,6 +28,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 			TargetSessionID: string(rec.TargetSessionID),
 			DeliveryState:   string(rec.DeliveryState),
+			FollowUpID:      rec.FollowUpID,
 		})
 		if err != nil {
 			return err
@@ -396,7 +397,8 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
 		DeliveredTurnID: r.DeliveredTurnID,
-		FilterDecision: domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
+		FilterDecision:  domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
+		FollowUpID: r.FollowUpID,
 	}
 }
 

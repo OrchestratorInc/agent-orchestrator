@@ -16,10 +16,11 @@ import (
 )
 
 type followUpAPIRequest struct {
-	DelaySeconds int64  `json:"delaySeconds,omitempty"`
-	WorkerID     string `json:"workerId,omitempty"`
-	State        string `json:"state,omitempty"`
-	Instruction  string `json:"instruction"`
+	DelaySeconds   int64  `json:"delaySeconds,omitempty"`
+	WorkerID       string `json:"workerId,omitempty"`
+	State          string `json:"state,omitempty"`
+	Instruction    string `json:"instruction"`
+	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty"`
 }
 
 type followUpAPIResponse struct {
@@ -65,20 +66,32 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 
 	var watchJSON bool
 	var watchState string
+	var watchTimeout time.Duration
 	watch := &cobra.Command{
-		Use:     "watch <worker> <instruction>",
-		Short:   "Wake as soon as a worker reports a state, even a checkpoint",
-		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"`,
-		Args:    usageArgs(cobra.MinimumNArgs(2)),
+		Use:   "watch <worker> <instruction or condition>",
+		Short: "Wake when a worker reports done, needs input or stuck, or confirms a condition",
+		Long: "With --state done, needs_input or stuck the text is your instruction, and any such report from the worker fires the watch.\n" +
+			"With --state checkpoint or any the text is a condition. The worker is asked to confirm it with ao report --follow-up,\n" +
+			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.",
+		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"
+  ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"`,
+		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !domain.ValidFollowUpMatch(watchState) {
 				return usageError{errors.New("usage: --state must be checkpoint, needs_input, stuck, done or any")}
 			}
-			req := followUpAPIRequest{WorkerID: strings.TrimSpace(args[0]), State: watchState, Instruction: strings.Join(args[1:], " ")}
+			if watchTimeout < 0 || (watchTimeout > 0 && watchTimeout < time.Minute) {
+				return usageError{errors.New("usage: --timeout must be at least 1m, such as 90m or 3h")}
+			}
+			req := followUpAPIRequest{
+				WorkerID: strings.TrimSpace(args[0]), State: watchState, Instruction: strings.Join(args[1:], " "),
+				TimeoutSeconds: int64(watchTimeout / time.Second),
+			}
 			return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 		},
 	}
 	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, needs_input, stuck, done or any")
+	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
 	ctx.bindJSON(watch, &watchJSON)
 
 	var listJSON, listAll bool
@@ -179,7 +192,13 @@ func (c *commandContext) followUpCancel(ctx context.Context, out io.Writer, id s
 
 func followUpLine(f followUpAPIResponse) string {
 	when := "when " + f.TargetSessionID + " reports " + f.State
-	if f.DueAt != nil {
+	if f.Kind == string(domain.FollowUpEventWatch) && (f.State == string(domain.ReportCheckpoint) || f.State == domain.FollowUpMatchAny) {
+		when = "when " + f.TargetSessionID + " confirms"
+	}
+	switch {
+	case f.Kind == string(domain.FollowUpEventWatch) && f.DueAt != nil:
+		when += ", times out " + f.DueAt.Local().Format("2006-01-02 15:04")
+	case f.DueAt != nil:
 		when = "at " + f.DueAt.Local().Format("2006-01-02 15:04")
 		if f.TargetSessionID != "" {
 			when += " about " + f.TargetSessionID

@@ -20,6 +20,7 @@ type HealthStore interface {
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
+	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
@@ -140,12 +141,16 @@ func (h *HealthLoop) checkSilent(ctx context.Context, sessions []domain.SessionR
 }
 
 func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.ProjectID]bool, now time.Time) error {
-	due, err := h.store.ListDueOrchestratorTimers(ctx, now)
+	timers, err := h.store.ListDueOrchestratorTimers(ctx, now)
+	if err != nil {
+		return err
+	}
+	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, now)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, f := range due {
+	for _, f := range append(timers, watches...) {
 		if !orchestrated[f.ProjectID] {
 			continue
 		}
@@ -153,7 +158,11 @@ func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.Pro
 			errs = append(errs, errors.Errorf("follow-up %s: %w", f.ID, err))
 			continue
 		}
-		if _, err := h.store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpFired, now); err != nil {
+		status := domain.FollowUpFired
+		if f.Kind == domain.FollowUpEventWatch {
+			status = domain.FollowUpTimedOut
+		}
+		if _, err := h.store.CloseOrchestratorFollowUp(ctx, f.ID, status, now); err != nil {
 			errs = append(errs, err)
 		}
 	}

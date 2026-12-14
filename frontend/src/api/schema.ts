@@ -10932,17 +10932,24 @@ export interface components {
              * @description Fire this many seconds from now (timer).
              */
             delaySeconds?: number;
-            /** @description What to do when it fires. */
+            /** @description What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm. */
             instruction: string;
             /**
              * @description Report state to watch for.
              * @enum {string}
              */
             state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any";
+            /**
+             * Format: int64
+             * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
+             */
+            timeoutSeconds?: number;
             /** @description Worker session the follow-up is about; required for a watch. */
             workerId?: string;
         };
         CreateReportRequest: {
+            /** @description Id of an open watch that asked this worker to confirm a condition; the report confirms it. */
+            followUpId?: string;
             message?: string;
             note?: string;
             outputs?: components["schemas"]["ReportOutputRequest"][];
@@ -11280,7 +11287,7 @@ export interface components {
             kind: "timer" | "event_watch" | "worker_reminder";
             state?: string;
             /** @enum {string} */
-            status: "open" | "fired" | "canceled";
+            status: "open" | "fired" | "canceled" | "timed_out";
             targetSessionId?: string;
         };
         GetPRStackResponse: {

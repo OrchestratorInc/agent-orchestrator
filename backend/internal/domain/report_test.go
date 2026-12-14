@@ -136,6 +136,7 @@ func TestEventFromReportKindDedupeAndPayload(t *testing.T) {
 		"state":  func(r *ReportRecord) { r.State = ReportDone },
 		"output": func(r *ReportRecord) { r.Outputs = nil },
 		"split":  func(r *ReportRecord) { r.Note, r.Message = "tests", " pass" },
+		"watch":  func(r *ReportRecord) { r.FollowUpID = "fu_1" },
 	} {
 		changed := base
 		change(&changed)

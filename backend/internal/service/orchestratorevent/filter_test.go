@@ -2,11 +2,13 @@ package orchestratorevent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -33,6 +35,20 @@ type flow struct {
 	reports     *reportsvc.Service
 	filter      *Filter
 	workers     []domain.SessionID
+	asked       []submission
+	tellErr     error
+}
+
+func (f *flow) tellWorker(_ context.Context, id domain.SessionID, message string) error {
+	if f.tellErr != nil {
+		return f.tellErr
+	}
+	f.asked = append(f.asked, submission{target: string(id), message: message})
+	return nil
+}
+
+func (f *flow) followUps() *FollowUps {
+	return NewFollowUps(f.store, func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, f.tellWorker, func() time.Time { return f.now })
 }
 
 func newFlow(t *testing.T) *flow {
@@ -234,32 +250,149 @@ func TestReportsToAParentWorkerKeepTheirTiming(t *testing.T) {
 	}
 }
 
-func TestEventWatchWakesAtOnceAndCarriesItsInstruction(t *testing.T) {
-	f := newFlow(t)
-	orchestrator := domain.SessionID("")
-	if recs, err := f.store.ListSessions(f.ctx, "proj"); err == nil && len(recs) > 0 {
-		orchestrator = recs[0].ID
+func hasCode(err error, code string) bool {
+	var apiErr *apierr.Error
+	return errors.As(err, &apiErr) && apiErr.Code == code
+}
+
+func (f *flow) orchestratorID() domain.SessionID {
+	f.t.Helper()
+	recs, err := f.store.ListSessions(f.ctx, "proj")
+	if err != nil {
+		f.t.Fatal(err)
 	}
+	for _, rec := range recs {
+		if rec.Kind == domain.KindOrchestrator {
+			return rec.ID
+		}
+	}
+	f.t.Fatal("no orchestrator")
+	return ""
+}
+
+func (f *flow) confirm(worker domain.SessionID, followUpID, note string) (domain.ReportRecord, error) {
+	f.t.Helper()
+	f.now = f.now.Add(time.Second)
+	rec, err := f.reports.Create(f.ctx, reportsvc.CreateInput{SessionID: worker, State: domain.ReportCheckpoint, Note: note, FollowUpID: followUpID})
+	if err != nil {
+		return rec, err
+	}
+	return f.get(rec.ID), nil
+}
+
+func TestDoneWatchWakesAtOnceAndCarriesItsInstruction(t *testing.T) {
+	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
-	watch, err := f.store.CreateOrchestratorFollowUp(f.ctx, domain.OrchestratorFollowUp{
-		ID: "fu_1", ProjectID: "proj", Kind: domain.FollowUpEventWatch, TargetSessionID: worker,
-		MatchState: string(domain.ReportCheckpoint), Instruction: "review the schema", CreatedBySessionID: orchestrator, CreatedAt: f.now,
-	})
+	watch, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "review the schema"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.report(worker, domain.ReportDone, "not what the watch waits for")
-	checkpoint := f.report(worker, domain.ReportCheckpoint, "schema drafted")
-	if checkpoint.FilterDecision != domain.ReportFilterWake || !checkpoint.AvailableAt.Equal(f.now) {
-		t.Fatalf("watched checkpoint = %s at %v, want wake now", checkpoint.FilterDecision, checkpoint.AvailableAt)
+	if len(f.asked) != 0 || !watch.DueAt.IsZero() {
+		t.Fatalf("a done watch asked the worker (%+v) or got a timeout (%v)", f.asked, watch.DueAt)
+	}
+	f.report(worker, domain.ReportCheckpoint, "not what the watch waits for")
+	done := f.report(worker, domain.ReportDone, "schema merged")
+	if done.FilterDecision != domain.ReportFilterWake || !done.AvailableAt.Equal(f.now) {
+		t.Fatalf("watched done = %s at %v, want wake now", done.FilterDecision, done.AvailableAt)
 	}
 	got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, watch.ID)
-	if err != nil || got.Status != domain.FollowUpFired || got.FiredReportID != checkpoint.ID {
+	if err != nil || got.Status != domain.FollowUpFired || got.FiredReportID != done.ID {
 		t.Fatalf("watch = %+v, %v", got, err)
 	}
 	f.runDue()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "Your follow-up for this: review the schema") {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+}
+
+func TestConditionalWatchAsksTheWorkerAndFiresOnlyOnItsID(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	watch, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "checkpoint", Instruction: "CI passes on your PR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !watch.DueAt.Equal(f.now.Add(domain.DefaultWatchTimeout)) {
+		t.Fatalf("timeout = %v, want the 2h default", watch.DueAt)
+	}
+	if len(f.asked) != 1 || f.asked[0].target != string(worker) {
+		t.Fatalf("worker messages = %+v", f.asked)
+	}
+	for _, want := range []string{"CI passes on your PR", "--follow-up " + watch.ID, "expires in 2h."} {
+		if !strings.Contains(f.asked[0].message, want) {
+			t.Fatalf("worker message is missing %q:\n%s", want, f.asked[0].message)
+		}
+	}
+
+	plain := f.report(worker, domain.ReportCheckpoint, "writing tests")
+	if plain.FilterDecision != domain.ReportFilterRideAlong {
+		t.Fatalf("plain checkpoint = %s, want ride_along", plain.FilterDecision)
+	}
+	if got, _, _ := f.store.GetOrchestratorFollowUp(f.ctx, watch.ID); got.Status != domain.FollowUpOpen {
+		t.Fatalf("a plain checkpoint used up the watch: %+v", got)
+	}
+
+	confirmed, err := f.confirm(worker, watch.ID, "CI is green")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.FilterDecision != domain.ReportFilterWake || confirmed.FollowUpID != watch.ID {
+		t.Fatalf("confirming report = %+v", confirmed)
+	}
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if !strings.Contains(msg, "CI is green\nYou asked to be woken when: CI passes on your PR") || !strings.Contains(msg, "writing tests") {
+		t.Fatalf("wake:\n%s", msg)
+	}
+}
+
+func TestFollowUpReportMustAnswerAnOpenWatchForThisWorker(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	other := f.session(domain.KindWorker)
+	svc := f.followUps()
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "any", Instruction: "the migration runs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "merge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		worker domain.SessionID
+		id     string
+		code   string
+	}{
+		"another worker": {other, watch.ID, "FOLLOW_UP_NOT_FOR_WORKER"},
+		"unknown id":     {worker, "fu_nope", "FOLLOW_UP_NOT_FOR_WORKER"},
+		"a done watch":   {worker, done.ID, "FOLLOW_UP_NOT_FOR_WORKER"},
+	} {
+		if _, err := f.confirm(tc.worker, tc.id, "x"); !hasCode(err, tc.code) {
+			t.Errorf("%s: err = %v, want %s", name, err, tc.code)
+		}
+	}
+	if _, err := f.confirm(worker, watch.ID, "it runs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.confirm(worker, watch.ID, "it runs again"); !hasCode(err, "FOLLOW_UP_NOT_OPEN") {
+		t.Fatalf("second confirm err = %v, want FOLLOW_UP_NOT_OPEN", err)
+	}
+}
+
+func TestWatchIsNotSetWhenTheWorkerCannotBeAsked(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.tellErr = errors.New("session exited")
+	svc := f.followUps()
+	if _, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "checkpoint", Instruction: "CI passes"}); !hasCode(err, "FOLLOW_UP_WORKER_UNREACHABLE") {
+		t.Fatalf("err = %v, want FOLLOW_UP_WORKER_UNREACHABLE", err)
+	}
+	if open, err := svc.List(f.ctx, f.orchestratorID(), false); err != nil || len(open) != 0 {
+		t.Fatalf("open after a failed ask = %+v, %v", open, err)
 	}
 }
 
@@ -304,7 +437,7 @@ func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 		t.Fatal(err)
 	}
 	mode := domain.OrchestratorModeV1
-	svc := NewFollowUps(f.store, func(context.Context) domain.OrchestratorMode { return mode }, func() time.Time { return f.now })
+	svc := NewFollowUps(f.store, func(context.Context) domain.OrchestratorMode { return mode }, f.tellWorker, func() time.Time { return f.now })
 	timer := CreateFollowUpInput{SessionID: orchestrator, Delay: time.Hour, Instruction: "check CI"}
 	if _, err := svc.Create(f.ctx, timer); err == nil {
 		t.Fatal("V1 set a follow-up")
@@ -316,6 +449,8 @@ func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 		"both delay and state":  {SessionID: orchestrator, Delay: time.Hour, WorkerID: worker, State: "done", Instruction: "x"},
 		"unknown state":         {SessionID: orchestrator, WorkerID: worker, State: "working", Instruction: "x"},
 		"too far":               {SessionID: orchestrator, Delay: MaxFollowUpDelay + time.Hour, Instruction: "x"},
+		"timeout on a timer":    {SessionID: orchestrator, Delay: time.Hour, Timeout: time.Hour, Instruction: "x"},
+		"timeout too long":      {SessionID: orchestrator, WorkerID: worker, State: "done", Timeout: MaxFollowUpDelay + time.Hour, Instruction: "x"},
 	} {
 		if _, err := svc.Create(f.ctx, in); err == nil {
 			t.Errorf("%s: accepted", name)

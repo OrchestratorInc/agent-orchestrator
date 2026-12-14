@@ -53,6 +53,7 @@ type ReportEventPayload struct {
 	Note            string              `json:"note,omitempty"`
 	Message         string              `json:"message,omitempty"`
 	Outputs         []ReportEventOutput `json:"outputs,omitempty"`
+	FollowUpID      string              `json:"followUpId,omitempty"`
 	CreatedAt       time.Time           `json:"createdAt"`
 }
 
@@ -86,7 +87,7 @@ func EventFromReport(rec ReportRecord) (OrchestratorEvent, error) {
 	payload, err := json.Marshal(ReportEventPayload{
 		ReportID: rec.ID, SessionID: rec.SessionID, TargetSessionID: rec.TargetSessionID,
 		State: rec.State, Note: rec.Note, Message: rec.Message, Outputs: outputs,
-		CreatedAt: rec.CreatedAt,
+		FollowUpID: rec.FollowUpID, CreatedAt: rec.CreatedAt,
 	})
 	if err != nil {
 		return OrchestratorEvent{}, err
@@ -111,7 +112,8 @@ func reportDedupeKey(rec ReportRecord) string {
 		Note    string
 		Message string
 		Outputs []ReportOutput
-	}{rec.SessionID, rec.State, rec.Note, rec.Message, rec.Outputs})
+		Watch   string `json:",omitempty"`
+	}{rec.SessionID, rec.State, rec.Note, rec.Message, rec.Outputs, rec.FollowUpID})
 	sum := sha256.Sum256(data)
 	return string(OrchestratorEventSourceWorkerReport) + ":" + hex.EncodeToString(sum[:])
 }
@@ -128,6 +130,9 @@ type FollowUpDuePayload struct {
 	TargetSessionID SessionID `json:"targetSessionId,omitempty"`
 	Instruction     string    `json:"instruction"`
 	CreatedAt       time.Time `json:"createdAt"`
+	// WatchState is set when a watch timed out: the state it waited for.
+	WatchState string    `json:"watchState,omitempty"`
+	DueAt      time.Time `json:"dueAt,omitzero"`
 }
 
 // WorkerSilentEvent is the event of a worker quiet since lastActivity.
@@ -144,6 +149,7 @@ func WorkerSilentEvent(projectID ProjectID, sessionID SessionID, lastActivity, n
 func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
 	payload, _ := json.Marshal(FollowUpDuePayload{
 		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
+		WatchState: f.MatchState, DueAt: f.DueAt,
 	})
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,

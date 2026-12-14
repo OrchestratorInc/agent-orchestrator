@@ -7,7 +7,7 @@ orchestrator.
 
 ```text
 ao report <free-form-text>
-ao report --checkpoint --note <text> [output flags]
+ao report --checkpoint --note <text> [--follow-up <id>] [output flags]
 ao report --needs-input --note <text> [output flags]
 ao report --stuck --note <text> [output flags]
 ao report --done --note <text> [output flags]
@@ -63,7 +63,15 @@ After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
 Under Orchestrator V2 a checkpoint never wakes the orchestrator by itself: your
 latest one reaches it with its next wake. A done report does the same unless
-the orchestrator asked to hear about it, or no other worker is still running. An exact repeat of a report it has not
+the orchestrator asked to hear about it, or no other worker is still running.
+
+When the orchestrator asks you to confirm a condition, it sends you a follow-up
+id. Once the condition is true, report it with that id, and use the id only for
+that report:
+
+```bash
+ao report --checkpoint --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
+``` An exact repeat of a report it has not
 received yet is counted on that report instead of sent again.
 
 **Examples:**

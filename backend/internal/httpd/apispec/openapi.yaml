@@ -31826,7 +31826,8 @@ components:
           minimum: 1
           type: integer
         instruction:
-          description: What to do when it fires.
+          description: What to do when it fires; for a checkpoint or any watch, the
+            condition the worker is asked to confirm.
           maxLength: 1000
           type: string
         state:
@@ -31838,6 +31839,12 @@ components:
           - done
           - any
           type: string
+        timeoutSeconds:
+          description: 'Watch only: wake the orchestrator if it has not fired this
+            many seconds from now. Checkpoint and any watches default to 2 hours.'
+          format: int64
+          minimum: 1
+          type: integer
         workerId:
           description: Worker session the follow-up is about; required for a watch.
           type: string
@@ -31846,6 +31853,10 @@ components:
       type: object
     CreateReportRequest:
       properties:
+        followUpId:
+          description: Id of an open watch that asked this worker to confirm a condition;
+            the report confirms it.
+          type: string
         message:
           maxLength: 1000
           type: string
@@ -32754,6 +32765,7 @@ components:
           - open
           - fired
           - canceled
+          - timed_out
           type: string
         targetSessionId:
           type: string

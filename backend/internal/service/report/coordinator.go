@@ -515,7 +515,7 @@ type PreparedBatch struct {
 	UndeliveredReports int
 	FailureCheckpoint  int
 	// FollowUps holds, by report id, instructions of the watches each report fired.
-	FollowUps map[string][]string
+	FollowUps map[string][]domain.OrchestratorFollowUp
 }
 
 func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (PreparedBatch, error) {
@@ -529,10 +529,10 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 		}
 	}
 	batchID := ""
-	var followUps map[string][]string
+	var followUps map[string][]domain.OrchestratorFollowUp
 	if len(reports) > 0 {
 		batchID = reports[0].DeliveryBatchID
-		followUps = c.followUpInstructions(ctx, reports)
+		followUps = c.firedFollowUps(ctx, reports)
 	}
 	undelivered := c.undeliveredReportsLocked(lane)
 	checkpoint := c.failureSeq[lane]
@@ -548,12 +548,12 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 	}, err
 }
 
-type followUpInstructionReader interface {
-	FollowUpInstructionsByReports(ctx context.Context, reportIDs []string) (map[string][]string, error)
+type firedFollowUpReader interface {
+	FiredFollowUpsByReports(ctx context.Context, reportIDs []string) (map[string][]domain.OrchestratorFollowUp, error)
 }
 
-func (c *Coordinator) followUpInstructions(ctx context.Context, reports []domain.ReportRecord) map[string][]string {
-	reader, ok := c.store.(followUpInstructionReader)
+func (c *Coordinator) firedFollowUps(ctx context.Context, reports []domain.ReportRecord) map[string][]domain.OrchestratorFollowUp {
+	reader, ok := c.store.(firedFollowUpReader)
 	if !ok {
 		return nil
 	}
@@ -563,11 +563,11 @@ func (c *Coordinator) followUpInstructions(ctx context.Context, reports []domain
 			ids = append(ids, report.ID)
 		}
 	}
-	instructions, err := reader.FollowUpInstructionsByReports(ctx, ids)
+	fired, err := reader.FiredFollowUpsByReports(ctx, ids)
 	if err != nil {
 		return nil
 	}
-	return instructions
+	return fired
 }
 
 // ErrNoActiveOrchestrator refuses an event wake for a project without a live orchestrator.
@@ -826,8 +826,12 @@ func (b PreparedBatch) Render() string {
 		for _, output := range report.Outputs {
 			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
 		}
-		for _, instruction := range b.FollowUps[report.ID] {
-			fmt.Fprintf(&out, "\nYour follow-up for this: %s", instruction)
+		for _, f := range b.FollowUps[report.ID] {
+			if f.Conditional() {
+				fmt.Fprintf(&out, "\nYou asked to be woken when: %s", f.Instruction)
+			} else {
+				fmt.Fprintf(&out, "\nYour follow-up for this: %s", f.Instruction)
+			}
 		}
 	}
 	if b.UndeliveredReports > 0 {

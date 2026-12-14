@@ -759,6 +759,7 @@ type Report struct {
 	FilterDecision         sql.NullString
 	FilterReason           sql.NullString
 	DeliveredTurnID        string
+	FollowUpID             string
 }
 
 type ReportOutput struct {

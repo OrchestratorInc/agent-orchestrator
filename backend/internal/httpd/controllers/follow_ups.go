@@ -64,6 +64,7 @@ func (c *FollowUpsController) create(w http.ResponseWriter, r *http.Request) {
 	f, err := c.Svc.Create(r.Context(), orchestratorevent.CreateFollowUpInput{
 		SessionID: domain.SessionID(chi.URLParam(r, "sessionId")), Delay: time.Duration(req.DelaySeconds) * time.Second,
 		WorkerID: domain.SessionID(req.WorkerID), State: req.State, Instruction: req.Instruction,
+		Timeout: time.Duration(req.TimeoutSeconds) * time.Second,
 	})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "FOLLOW_UP_CREATE_FAILED", "Unable to set the follow-up")

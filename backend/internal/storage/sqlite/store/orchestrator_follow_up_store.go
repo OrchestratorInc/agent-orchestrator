@@ -58,6 +58,15 @@ func (s *Store) ListOpenOrchestratorWatches(ctx context.Context, sessionID domai
 	return followUpsFromGen(rows), nil
 }
 
+// ListTimedOutOrchestratorWatches returns open watches whose timeout is at or before now.
+func (s *Store) ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListTimedOutOrchestratorWatches(ctx, nullTime(now.UTC()))
+	if err != nil {
+		return nil, errors.Errorf("list timed-out watches: %w", err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
 // ListDueOrchestratorTimers returns open timers due at or before now.
 func (s *Store) ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
 	rows, err := s.qr.ListDueOrchestratorTimers(ctx, nullTime(now.UTC()))
@@ -80,18 +89,18 @@ func (s *Store) CloseOrchestratorFollowUp(ctx context.Context, id string, status
 	return n > 0, nil
 }
 
-// FollowUpInstructionsByReports returns the instructions of watches each report fired.
-func (s *Store) FollowUpInstructionsByReports(ctx context.Context, reportIDs []string) (map[string][]string, error) {
+// FiredFollowUpsByReports returns the watches each report fired.
+func (s *Store) FiredFollowUpsByReports(ctx context.Context, reportIDs []string) (map[string][]domain.OrchestratorFollowUp, error) {
 	if len(reportIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := s.qr.ListOrchestratorFollowUpInstructionsByReports(ctx, reportIDs)
+	rows, err := s.qr.ListFiredOrchestratorFollowUpsByReports(ctx, reportIDs)
 	if err != nil {
-		return nil, errors.Errorf("list follow-up instructions: %w", err)
+		return nil, errors.Errorf("list fired follow-ups: %w", err)
 	}
-	out := map[string][]string{}
-	for _, row := range rows {
-		out[row.FiredReportID] = append(out[row.FiredReportID], row.Instruction)
+	out := map[string][]domain.OrchestratorFollowUp{}
+	for _, f := range followUpsFromGen(rows) {
+		out[f.FiredReportID] = append(out[f.FiredReportID], f)
 	}
 	return out, nil
 }

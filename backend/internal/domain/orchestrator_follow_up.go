@@ -43,7 +43,11 @@ const (
 	FollowUpOpen     FollowUpStatus = "open"
 	FollowUpFired    FollowUpStatus = "fired"
 	FollowUpCanceled FollowUpStatus = "canceled"
+	FollowUpTimedOut FollowUpStatus = "timed_out"
 )
+
+// DefaultWatchTimeout is how long a conditional watch waits for its worker to confirm.
+const DefaultWatchTimeout = 2 * time.Hour
 
 // FollowUpMatchAny makes an event watch match a report in any state.
 const FollowUpMatchAny = "any"
@@ -63,7 +67,7 @@ func (f OrchestratorFollowUp) Validate() error {
 			return ErrInvalidFollowUp
 		}
 	case FollowUpEventWatch:
-		if !f.DueAt.IsZero() || f.TargetSessionID == "" || !ValidFollowUpMatch(f.MatchState) {
+		if f.TargetSessionID == "" || !ValidFollowUpMatch(f.MatchState) || (f.Conditional() && f.DueAt.IsZero()) {
 			return ErrInvalidFollowUp
 		}
 	default:
@@ -77,7 +81,16 @@ func ValidFollowUpMatch(state string) bool {
 	return state == FollowUpMatchAny || ReportState(state).Valid()
 }
 
-// Matches reports whether an event watch fires for a report event of kind.
-func (f OrchestratorFollowUp) Matches(kind OrchestratorEventKind) bool {
-	return f.MatchState == FollowUpMatchAny || f.MatchState == string(kind)
+// Conditional reports an event watch whose text is a condition only its worker can confirm.
+func (f OrchestratorFollowUp) Conditional() bool {
+	return f.Kind == FollowUpEventWatch && (f.MatchState == string(ReportCheckpoint) || f.MatchState == FollowUpMatchAny)
+}
+
+// Matches reports whether an event watch fires for a report: a conditional
+// watch only for a report that names it, any other watch for its state.
+func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
+	if f.Conditional() {
+		return rec.FollowUpID == f.ID
+	}
+	return f.MatchState == string(ReportEventKind(rec.State))
 }
