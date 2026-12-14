@@ -386,7 +386,12 @@ func mergeKimiProviderConfig(existing string, providers map[string]any) (string,
 	if err != nil {
 		return "", errors.Errorf("encode Kimi providers: %w", err)
 	}
-	return joinKimiConfigParts(stripKimiProviderSections(existing, providers), kimiRemoveProvidersParent(string(block)), ""), nil
+	body := joinKimiConfigParts(stripKimiProviderSections(existing, providers), kimiRemoveProvidersParent(string(block)), "")
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(body), &parsed); err != nil {
+		return mergeKimiInlineProviderConfig(existing, providers)
+	}
+	return body, nil
 }
 
 // kimiRemoveProvidersParent drops the parent [providers] header so appending
@@ -419,8 +424,8 @@ func kimiProvidersAlreadySeeded(existing string, providers map[string]any) bool 
 	return true
 }
 
-// mergeKimiInlineProviderConfig handles a config that declares providers as an
-// inline table, which cannot be extended with a [providers.*] header.
+// mergeKimiInlineProviderConfig updates providers by parsing and re-marshaling
+// the config when text-based section replacement cannot produce valid TOML.
 func mergeKimiInlineProviderConfig(existing string, providers map[string]any) (string, error) {
 	hadHooks := strings.Contains(existing, kimiHooksSentinelStart)
 	text := removeKimiManagedHooks(existing)
