@@ -51,6 +51,7 @@ export const SURFACES = [
 	"connect",
 	"settings",
 	"settings_theme",
+	"settings_experimental",
 	"settings_machine",
 	"settings_cloud",
 	// A link to a route the app does not have, or expo-router's sitemap.
@@ -108,6 +109,7 @@ const ROUTES: Record<string, Surface> = {
 	connect: "connect",
 	settings: "settings",
 	"settings/theme": "settings_theme",
+	"settings/experimental": "settings_experimental",
 	"settings/machine/[id]": "settings_machine",
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/cloud": "settings_cloud",
