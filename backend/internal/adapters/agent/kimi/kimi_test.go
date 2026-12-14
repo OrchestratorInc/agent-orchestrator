@@ -1,8 +1,10 @@
 package kimi
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1160,6 +1162,49 @@ provider = "managed:kimi-code"
 	}
 	if got := strings.Count(string(data), kimiHooksSentinelStart); got != 1 {
 		t.Fatalf("managed hook start sentinel count = %d, want 1:\n%s", got, data)
+	}
+}
+
+func TestShareCredentialsIgnoresProviderSeedWriteFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directory permissions do not block root writes")
+	}
+	userHome := t.TempDir()
+	dataDir := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(kimiOAuthUserConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentialsDir := filepath.Join(userHome, "credentials")
+	if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	aoHome := kimiCodeHomeDir(dataDir)
+	if err := os.MkdirAll(aoHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(credentialsDir, filepath.Join(aoHome, "credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(aoHome, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(aoHome, 0o700) })
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	if err := ShareCredentials(dataDir); err != nil {
+		t.Fatalf("ShareCredentials err = %v, want best-effort seed write failure ignored", err)
+	}
+	if !strings.Contains(logs.String(), "failed to write seeded provider config") {
+		t.Fatalf("expected warning log for failed provider seed write, got:\n%s", logs.String())
 	}
 }
 
