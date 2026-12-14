@@ -11,11 +11,20 @@ const REPLAYED_SHARE = `    ${MARKER}
     }
 `;
 
+/** MainActivity.kt no longer matches what this plugin patches; the code says which part. */
+class ShareIntoTaskError extends Error {
+	constructor(code, message) {
+		super(`withShareIntoTask: ${message}`);
+		this.name = "ShareIntoTaskError";
+		this.code = code;
+	}
+}
+
 /** MainActivity.kt with replayed shares dropped once, at the top of onCreate. */
 function dropReplayedShare(contents) {
 	if (contents.includes(MARKER)) return contents;
 	const onCreate = /override fun onCreate\(savedInstanceState: Bundle\?\)\s*\{\n/;
-	if (!onCreate.test(contents)) throw new Error("withShareIntoTask: MainActivity.onCreate not found");
+	if (!onCreate.test(contents)) throw new ShareIntoTaskError("SHARE_INTO_TASK_NO_ONCREATE", "MainActivity.onCreate not found");
 	return contents.replace(onCreate, (open) => `${open}${REPLAYED_SHARE}`);
 }
 
@@ -24,7 +33,7 @@ function withShareIntoTask(config, props) {
 	const { scheme } = config;
 	const shared = withSharing({ ...config, scheme: Array.isArray(scheme) ? scheme[0] : scheme }, props);
 	const patched = withMainActivity(shared, (mod) => {
-		if (mod.modResults.language !== "kt") throw new Error("withShareIntoTask: expected a Kotlin MainActivity");
+		if (mod.modResults.language !== "kt") throw new ShareIntoTaskError("SHARE_INTO_TASK_NOT_KOTLIN", "expected a Kotlin MainActivity");
 		mod.modResults.contents = dropReplayedShare(mod.modResults.contents);
 		return mod;
 	});

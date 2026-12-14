@@ -1,3 +1,4 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { CloudError } from "./errors";
 import type { CloudClientEvent, CloudOrganization } from "./types";
 
@@ -72,16 +73,16 @@ export const STEER_UNCONFIRMED = "The agent didn't confirm the steer in time. Ch
 export const DELETE_UNCONFIRMED = "The delete wasn't confirmed in time. Check the queue to see whether the message is still there.";
 
 export function queuedSteerRefusal(error: unknown): Error {
-	if (!(error instanceof CloudError) || error.status === 0) return error instanceof Error ? error : new Error(couldNotSteer());
+	if (!(error instanceof CloudError) || error.status === 0) return error instanceof Error ? error : new AoError("QUEUED_STEER_FAILED", couldNotSteer());
 	switch (error.code) {
 		case "TURN_NOT_STEERABLE":
-			return new Error(couldNotSteer("The agent's running turn can't take guidance"));
+			return new AoError("QUEUED_STEER_TURN_NOT_STEERABLE", couldNotSteer("The agent's running turn can't take guidance"));
 		case "STEER_CONTENT_UNSUPPORTED":
-			return new Error(couldNotSteer("A steer carries text alone, and this message has files"));
+			return new AoError("QUEUED_STEER_CONTENT_UNSUPPORTED", couldNotSteer("A steer carries text alone, and this message has files"));
 		case "TURN_NOT_QUEUED":
-			return new Error("This message is no longer queued: the agent started on it, or it ended.");
+			return new AoError("QUEUED_STEER_NOT_QUEUED", "This message is no longer queued: the agent started on it, or it ended.");
 		case "STEER_IN_PROGRESS":
-			return new Error("This message is already being steered into the running turn.");
+			return new AoError("QUEUED_STEER_IN_PROGRESS", "This message is already being steered into the running turn.");
 		default:
 			return error;
 	}
@@ -89,20 +90,20 @@ export function queuedSteerRefusal(error: unknown): Error {
 
 /** Undefined when the turn had already finished, which leaves nothing to delete. */
 export function queuedDeleteRefusal(error: unknown): Error | undefined {
-	if (!(error instanceof CloudError) || error.status === 0) return error instanceof Error ? error : new Error("The message couldn't be deleted. Try again.");
+	if (!(error instanceof CloudError) || error.status === 0) return error instanceof Error ? error : new AoError("QUEUED_DELETE_FAILED", "The message couldn't be deleted. Try again.");
 	switch (error.code) {
 		case "TURN_FINISHED":
 			return undefined;
 		case "TURN_NOT_QUEUED":
-			return new Error("This message is no longer queued, so it wasn't deleted. If the agent started on it, stop that turn instead.");
+			return new AoError("QUEUED_DELETE_NOT_QUEUED", "This message is no longer queued, so it wasn't deleted. If the agent started on it, stop that turn instead.");
 		case "SESSION_TERMINATED":
-			return new Error("This session has ended, so this message can no longer be deleted.");
+			return new AoError("QUEUED_DELETE_SESSION_ENDED", "This session has ended, so this message can no longer be deleted.");
 		case "ALREADY_STEERED":
-			return new Error(ALREADY_DELIVERED);
+			return new AoError("QUEUED_DELETE_ALREADY_DELIVERED", ALREADY_DELIVERED);
 		case "STEER_IN_PROGRESS":
-			return new Error("This message is being steered into the running turn. Try again once that settles.");
+			return new AoError("QUEUED_DELETE_STEER_IN_PROGRESS", "This message is being steered into the running turn. Try again once that settles.");
 		case "forbidden":
-			return new Error("Only the person who sent this message, whoever started the session, or a workspace admin can delete it.");
+			return new AoError("QUEUED_DELETE_FORBIDDEN", "Only the person who sent this message, whoever started the session, or a workspace admin can delete it.");
 		default:
 			return error;
 	}
