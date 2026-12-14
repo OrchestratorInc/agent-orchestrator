@@ -756,9 +756,9 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	DeliveredTurnID        string
 	FilterDecision         sql.NullString
 	FilterReason           sql.NullString
-	DeliveredTurnID        string
 	FollowUpID             string
 }
 

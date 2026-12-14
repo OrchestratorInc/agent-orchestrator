@@ -5,7 +5,7 @@ package sqlite
 import "testing"
 
 func TestOrchestratorWakeFilterMigratesUpAndDown(t *testing.T) {
-	const before, version = 20261212114600000, 20261213080858000
+	const before, version = 20261214200100000, 20261214200200000
 	db := openMigratedDatabaseCopy(t, before)
 	upTo(t, db, version)
 

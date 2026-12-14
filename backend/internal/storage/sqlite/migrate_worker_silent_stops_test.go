@@ -21,7 +21,7 @@ func downToErr(db *sql.DB, version int64) error {
 }
 
 func TestWorkerSilentStopsMigratesUpAndDown(t *testing.T) {
-	const before, version = 20261214090000000, 20261214120000000
+	const before, version = 20261214200300000, 20261214200400000
 	db := openMigratedDatabaseCopy(t, before)
 	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('web', '/tmp/web', CURRENT_TIMESTAMP)`)
 	mustExec(t, db, `INSERT INTO sessions (id, project_id, num, harness, created_at, updated_at, activity_last_at)

@@ -5,7 +5,7 @@ package sqlite
 import "testing"
 
 func TestOrchestratorWatchConditionsMigratesUpAndDown(t *testing.T) {
-	const before, version = 20261213080858000, 20261214090000000
+	const before, version = 20261214200200000, 20261214200300000
 	db := openMigratedDatabaseCopy(t, before)
 	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('web', '/tmp/web', CURRENT_TIMESTAMP)`)
 	mustExec(t, db, `INSERT INTO sessions (id, project_id, num, harness, created_at, updated_at, activity_last_at)
