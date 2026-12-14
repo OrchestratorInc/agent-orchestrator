@@ -2020,6 +2020,9 @@ const editorHandoff = createEditorHandoff({
 	}),
 	logError: (message, error) => console.error(message, error),
 });
+// Terminal apps (cmux, Warp, ...) come from a Launch Services scan; run it
+// once in the background so the first "Open in" already lists them.
+void app.whenReady().then(() => editorHandoff.warmTerminals());
 
 const localFileService = createLocalFileService({
 	platform: process.platform,

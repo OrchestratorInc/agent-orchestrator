@@ -85,25 +85,29 @@ type ReportOutputResponse struct {
 
 // ReportResponse is one persisted worker claim, independent of delivery state.
 type ReportResponse struct {
-	ID          string                 `json:"id"`
-	SessionID   string                 `json:"sessionId"`
-	ProjectID   string                 `json:"projectId"`
-	State       string                 `json:"state,omitempty"`
-	Note        string                 `json:"note,omitempty"`
-	Message     string                 `json:"message,omitempty"`
-	Outputs     []ReportOutputResponse `json:"outputs,omitempty"`
-	CreatedAt   time.Time              `json:"createdAt"`
-	RepeatCount int64                  `json:"repeatCount"`
+	ID              string                 `json:"id"`
+	SessionID       string                 `json:"sessionId"`
+	ProjectID       string                 `json:"projectId"`
+	State           string                 `json:"state,omitempty"`
+	Note            string                 `json:"note,omitempty"`
+	Message         string                 `json:"message,omitempty"`
+	Outputs         []ReportOutputResponse `json:"outputs,omitempty"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	RepeatCount     int64                  `json:"repeatCount"`
+	DeliveryState   string                 `json:"deliveryState,omitempty" enum:"pending,claimed,acknowledged,failed,abandoned"`
+	DeliveredTurnID string                 `json:"deliveredTurnId,omitempty" description:"The orchestrator chat turn the report was delivered into. Empty while undelivered, for a terminal orchestrator, and for reports delivered before the daemon recorded it."`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
 type ListReportsResponse struct {
-	Reports []ReportResponse `json:"reports"`
+	Reports              []ReportResponse `json:"reports"`
+	RecordsDeliveredTurn bool             `json:"recordsDeliveredTurn" description:"True when this daemon records deliveredTurnId on the reports it delivers."`
 }
 
 // ListReportsQuery selects reports by stable project identity.
 type ListReportsQuery struct {
-	ProjectID string `query:"projectId" required:"true" description:"Stable project identifier."`
+	ProjectID string   `query:"projectId" required:"true" description:"Stable project identifier."`
+	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
 }
 
 // HTTP response envelopes for the projects surface — the SINGLE definition of
@@ -5071,6 +5075,8 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// ArchiveOnMerge archives a worker session once all its pull requests merge.
+	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -5117,6 +5123,11 @@ type UpdateComputerUseRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
+// UpdateArchiveOnMergeRequest turns archive on merge on or off.
+type UpdateArchiveOnMergeRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
 // UpdateAccountHandoffRequest turns the usage-limit account handoff on or off.
 type UpdateAccountHandoffRequest struct {
 	Enabled *bool `json:"enabled"`
@@ -5135,6 +5146,34 @@ type UpdateChatHibernationRequest struct {
 // UpdateBotsExperienceRequest switches the Bots Experience setting.
 type UpdateBotsExperienceRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+// LocalSkillFolderParam names one of the user's own skills on this computer.
+type LocalSkillFolderParam struct {
+	Folder string `path:"folder" description:"The skill's folder name."`
+}
+
+// LocalSkillResponse is one of the user's own skills on this computer.
+type LocalSkillResponse struct {
+	Folder      string `json:"folder"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Hash        string `json:"hash" description:"SHA-256 over the skill's files, as AO Cloud stores it."`
+	Bytes       int64  `json:"bytes"`
+	Files       int    `json:"files"`
+}
+
+// UnreadableLocalSkill is a skill folder that could not be read whole.
+type UnreadableLocalSkill struct {
+	Folder string `json:"folder"`
+	Reason string `json:"reason"`
+}
+
+// LocalSkillsResponse lists the user's own skills on this computer, for Cloud.
+type LocalSkillsResponse struct {
+	Device     string                 `json:"device" description:"This computer's id for the skills it uploads."`
+	Skills     []LocalSkillResponse   `json:"skills"`
+	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.
@@ -6385,4 +6424,23 @@ func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
 	n.enabledPresent = wire.Enabled != nil
 	n.MutedKinds = wire.MutedKinds
 	return nil
+}
+
+// TaskStatusQuery selects the task's turn.
+type TaskStatusQuery struct {
+	Turn string `query:"turn,omitempty" description:"A turn id, first (a worker's task), or latest (default): the newest turn that is not a worker report delivery."`
+}
+
+// TaskStatusResponse is one reading of a task by the `ao task wait --until done` rule.
+type TaskStatusResponse struct {
+	Status     string   `json:"status" enum:"starting,queued,running,needs_input,failed,done"`
+	TaskID     string   `json:"taskId" description:"session:turn; pass it to ao task wait."`
+	SessionIDs []string `json:"sessionIds" description:"The session and the workers the task started."`
+	Reason     string   `json:"reason"`
+	Fix        string   `json:"fix"`
+	Reply      string   `json:"reply,omitempty" description:"The orchestrator's final reply, when done."`
+	URL        string   `json:"url,omitempty"`
+	Phase      string   `json:"phase,omitempty"`
+	TurnID     string   `json:"turnId,omitempty"`
+	Harness    string   `json:"harness,omitempty"`
 }
