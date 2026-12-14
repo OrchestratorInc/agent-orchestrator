@@ -5293,6 +5293,8 @@
 	"sideChat.cancelHandoffHelp": "Отмена прекращает повторные попытки и сохраняет текущий черновик. Вопрос уже мог дойти до получателя.",
 	"sideChat.retryDelivery": "Повторить доставку",
 	"sideChat.sideChatIsUnavailable": "Дополнительный чат недоступен",
+	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
+	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "Запуск бокового чата…",
 	"sideChat.openingSideChat": "Открытие дополнительного чата…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Ваш черновик остаётся в этой ветке. Попробуйте загрузить её снова или вернитесь в основной чат, пока подключение восстанавливается автоматически.",
