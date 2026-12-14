@@ -3737,16 +3737,15 @@ export const ChatComposer = memo(function ChatComposer({
 							</Button>
 						) : null}
 						{canDictate ? (
-							// One pill that grows from the mic into an outlined level meter. Only
-							// the mic, and then only the check, are buttons: a click on the meter
-							// does nothing. Outlined with a check (stopping keeps the words), so
-							// it never reads as a second Stop turn beside the filled run button.
 							<span
 								// Keep focus in the editor, where the words appear.
-								onMouseDown={(event) => event.preventDefault()}
+								onMouseDown={(event) => {
+									event.preventDefault();
+									event.stopPropagation();
+								}}
 								className={cn(
 									"mr-1 inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
-									dictating ? "w-24 justify-between pl-2.5 pr-1 text-foreground ring-border-strong" : "w-7 ring-transparent",
+									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
 								)}
 							>
 								{dictating ? <DictationMeter listening={dictation.phase === "listening"} /> : null}
@@ -3757,7 +3756,7 @@ export const ChatComposer = memo(function ChatComposer({
 												<Button
 													type="button"
 													variant="secondary"
-													size="none"
+													size="icon-xs"
 													shape="pill"
 													onMouseDown={(event) => event.preventDefault()}
 													onClick={() => {
@@ -3767,7 +3766,6 @@ export const ChatComposer = memo(function ChatComposer({
 													data-shortcut-target="dictate"
 													data-telemetry-id="composer.dictation"
 													aria-label="Stop dictation"
-													className="size-5"
 												>
 													<Check aria-hidden="true" className="size-icon-xs" />
 												</Button>

@@ -486,7 +486,6 @@ describe("ChatWorkspace refused login", () => {
 				emit({ type: "text", text: "hello there", run });
 			});
 
-			// Only the stop square stops: a click on the level meter beside it does nothing.
 			const meter = screen.getByRole("button", { name: "Stop dictation" }).parentElement?.previousElementSibling;
 			expect(meter).toBeInstanceOf(HTMLElement);
 			await userEvent.click(meter as HTMLElement);
