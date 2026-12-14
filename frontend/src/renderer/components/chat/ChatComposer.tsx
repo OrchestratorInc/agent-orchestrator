@@ -2066,6 +2066,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!draftSessionId || !draftScope) return;
 		return subscribeChatComposerDesktopAnnotation(draftSessionId, (annotation) => {
 			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
+			if (annotation.file && !desktopAttachRef.current.accepts()) return false;
 			const browse = historyBrowse.current;
 			if (browse) {
 				historyBrowse.current = null;
@@ -2078,7 +2079,7 @@ export const ChatComposer = memo(function ChatComposer({
 			hasTextRef.current = next.trim().length > 0;
 			setHasText(hasTextRef.current);
 			persistComposerText(next);
-			if (annotation.file && desktopAttachRef.current.accepts()) {
+			if (annotation.file) {
 				void desktopAttachRef.current.attach([annotation.file]);
 			}
 			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
