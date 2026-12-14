@@ -5,6 +5,7 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
 	tap: vi.fn(),
+	modelPicker: false,
 }));
 
 vi.mock("./ThemeProvider", () => ({
@@ -27,6 +28,11 @@ vi.mock("./effort-slider", async () => {
 });
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 // The chat's own pickers, tested on their own; here, what New task hands them.
+vi.mock("./experiments/store", () => ({ useExperiment: (id: string) => id === "model-picker" && fixtures.modelPicker }));
+vi.mock("./model-wheel", async () => {
+	const React = await import("react");
+	return { ModelWheelHost: (props: object) => React.createElement("ModelWheelHost", props) };
+});
 vi.mock("./permission-picker", async () => {
 	const React = await import("react");
 	return {
@@ -107,6 +113,7 @@ import { rootTouchStart } from "./touchOutside";
 let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
+	fixtures.modelPicker = false;
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -457,5 +464,37 @@ describe("Android spawn model", () => {
 		expect(arrow()).toBeTruthy();
 		await report(300);
 		expect(text(trigger(root, "spawn-harness"))).toBe("Qwen3.5 27B Claude 4.6 Opus Reasoning Distilled");
+	});
+});
+
+describe("Android spawn model picker (experimental)", () => {
+	// As in chat: the capsule opens the model wheels over the keyboard, every
+	// agent and its models, the default first and starred; closing them on a
+	// model picks the agent and the model at once.
+	it("opens the chat's model wheels from the capsule, and picks an agent and its model from them", async () => {
+		fixtures.modelPicker = true;
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, opencode: { models: [{ id: "grok", label: "Grok Code" }], total: 1, allowCustom: true }, aider: { models: [], total: 0 } } });
+		const root = await render(props);
+		const wheels = () => root.findByType("ModelWheelHost" as never);
+		expect(wheels().props.slider.isOpen()).toBe(false);
+		await act(async () => trigger(root, "spawn-harness").props.onClick());
+		expect(wheels().props.slider.isOpen()).toBe(true);
+		expect(wheels().props.agents.map((agent: { id: string; models: { key: string; label: string; starred?: boolean }[] }) => [agent.id, agent.models.map((model) => [model.key, model.label, Boolean(model.starred)])])).toEqual([
+			["codex", [["__auto__", "GPT-6.1-Sol", true], ["gpt-5", "GPT-5", false], ["gpt-4", "GPT-4", false]]],
+			["opencode", [["__auto__", "Default model", true], ["grok", "Grok Code", false]]],
+			["aider", [["__auto__", "Default model", true]]],
+		]);
+		expect(wheels().props).toMatchObject({ chosenAgent: "codex", chosenModel: "__auto__", settings: [] });
+		expect(wheels().props.agents.map((agent: { catalogTotal?: number }) => agent.catalogTotal)).toEqual([undefined, 1, undefined]);
+		await act(async () => wheels().props.choose("opencode", "grok"));
+		expect(props.onSelectAgentModel).toHaveBeenCalledWith("opencode", "grok");
+		// The pair already in force changes nothing.
+		await act(async () => wheels().props.choose("codex", "__auto__"));
+		expect(props.onSelectAgentModel).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the menu, and no wheels, while the experiment is off", async () => {
+		const root = await render(baseProps());
+		expect(root.findAllByType("ModelWheelHost" as never)).toHaveLength(0);
 	});
 });
