@@ -63,7 +63,15 @@ import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { ChatWorkspace } from "./ChatWorkspace";
+import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
+import { createPortal } from "react-dom";
+import { useIndependentSideChats } from "./IndependentSideChats";
+import { useAttachSelectionToSide } from "./sideChatSelection";
+import type { SideChatSendRequest } from "./sideChatBackend";
+import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import type { OutgoingAttachment } from "../../lib/attachment-uploads";
+import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
@@ -118,9 +126,11 @@ type EventPayload = {
 	 * chat.turn_interrupted: why a turn ended before it started (deleted,
 	 * interface_switch, steered), or session_ended for a turn its session's end cut
 	 * off; chat.turn_aborted: author_cannot_write for a message the control plane
-	 * did not run.
+	 * did not run, usage_limit for a turn its agent's own usage limit stopped.
 	 */
 	reason?: unknown;
+	/** chat.turn_aborted of reason usage_limit: when the limit resets, when the provider said. */
+	resetsAt?: unknown;
 	/** chat.turn_interrupted of reason session_ended: who ended the session, when known. */
 	endedBy?: unknown;
 	/** chat.turn_interrupted without a reason: the person whose Stop ended the turn, when known. */
@@ -1174,6 +1184,33 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * them is not the session's first.
  */
 /**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn: its reset, whether it runs again on its own, and why it could not. Only a
+ * held turn is offered Resume and auto-resume (the chat's limit strip); a usage
+ * limit the control plane does not hold shows as a failure only. A reset that
+ * belongs to an account the session left is not shown, so the strip offers Resume.
+ */
+function cloudHeldUsageLimit(
+	session: WorkspaceSession,
+	turns: ReadonlyMap<string, ConversationTurn>,
+	humanMessages: ReadonlyMap<string, ConversationMessage>,
+): ConversationTurn | undefined {
+	const hold = session.cloud?.agentUsageLimit;
+	const turn = hold ? turns.get(hold.turnId) : undefined;
+	if (!hold || turn?.state !== "failed") return undefined;
+	turn.usageLimit = {
+		autoResume: hold.autoResume && !hold.accountChanged,
+		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
+		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
+	};
+	// The control plane runs the same turn again, its prompt as it was.
+	turn.providerTurnId = turn.id;
+	if (humanMessages.has(turn.id)) turn.hasHumanPrompt = true;
+	else turn.hasEventPrompt = true;
+	return turn;
+}
+
+/**
  * Marks the chat's latest turn refused for its login when it failed while the
  * agent has no working Cloud connection, so the chat offers the login once and
  * holds new messages until it takes, as a local chat does. The control plane
@@ -1443,9 +1480,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// so the turn is marked here: it then reads as a usage limit, with the
 			// provider's sentence instead of the transport dump.
 			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
-			if (limit) {
-				turn.errorMessage = limit;
-				turn.usageLimit = { autoResume: false };
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
+			const markedLimit = event.type === "chat.turn_aborted" && eventPayload(event).reason === "usage_limit";
+			const resetsAt = markedLimit ? eventPayload(event).resetsAt : undefined;
+			if (limit || markedLimit) {
+				if (limit) turn.errorMessage = limit;
+				turn.usageLimit = { autoResume: false, ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
 			} else if (turn.state === "failed" && turn.errorMessage) {
 				// Any other failed ACP prompt shows the agent's own words, never the
 				// worker's JSON-RPC envelope or the adapter's stderr.
@@ -1841,7 +1881,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// worker's until chat.turn_started: it cannot be stopped or steered.
 	const facts = cloudSessionFacts(session);
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
-	if (workerComing && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
+	// The turn its agent's usage limit holds keeps the queue behind it: nothing in it is the worker's yet.
+	const heldLimit = cloudHeldUsageLimit(session, turns, humanMessages);
+	if (workerComing && !heldLimit && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
 		const next = orderedTurns.find((turn) => turn.state === "queued");
 		if (next) {
 			next.state = "running";
@@ -2005,8 +2047,13 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	sideChatContainer,
+	onSideChatsChange,
 }: {
 	session: WorkspaceSession;
+	/** Where the inspector's Side chat tab shows this session's side chats. */
+	sideChatContainer?: HTMLDivElement | null;
+	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -2426,6 +2473,7 @@ export function CloudSessionChatSurface({
 	// A guest's grant is per session, so their chat box opens only once the
 	// server has said which role this session gives them.
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
@@ -2830,11 +2878,11 @@ export function CloudSessionChatSurface({
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
 	useEffect(() => {
 		onConversationWorkChange?.({
-			controllerBusy: snapshot.controller.state === "busy",
-			hasRunningTurn: Boolean(activeTurn),
+			controllerBusy: snapshot.controller.state === "busy" || sideWork,
+			hasRunningTurn: Boolean(activeTurn) || sideWork,
 			queuedTurnCount,
 		});
-	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state]);
+	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
@@ -2842,6 +2890,41 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
+	// The turn its agent's usage limit holds: Resume runs it again now, and
+	// auto-resume runs it at the reset. Both answer with the hold as it is now,
+	// which the session's next read carries.
+	const refreshHeldLimit = () => {
+		void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
+		void invalidate();
+	};
+	const resumeHeldLimit = useMutation({
+		mutationFn: async (turnId: string) => {
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
+			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimitAutoResume = useMutation({
+		mutationFn: async ({ turnId, enabled }: { turnId: string; enabled: boolean }) => {
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
+			return client.setSessionAgentUsageLimitAutoResume(cloud.orgId, session.id, turnId, enabled);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimit = session.cloud?.agentUsageLimit;
+	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
+		retry: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		// The control plane runs the held turn ahead of the messages queued behind it.
+		resumeOnPick: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		pending: resumeHeldLimit.isPending,
+		error: resumeHeldLimit.error ? apiErrorMessage(resumeHeldLimit.error) : undefined,
+		turnId: resumeHeldLimit.variables,
+		setAutoResume: (turnId, enabled) => heldLimitAutoResume.mutateAsync({ turnId, enabled }),
+		autoResumePending: heldLimitAutoResume.isPending,
+		autoResumeError: heldLimitAutoResume.error ? apiErrorMessage(heldLimitAutoResume.error) : undefined,
+		autoResumeTurnId: heldLimitAutoResume.variables?.turnId,
+	} : undefined;
 	const decide = useMutation({
 		mutationFn: async ({ requestId, decisionId }: { requestId: string; decisionId: string; key: string; leavesPlanFor?: ApprovalMode }) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
@@ -3083,6 +3166,85 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	// Side chats: a person's own conversations with a second copy of the agent,
+	// run in this session's sandbox and kept by the control plane.
+	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideSnapshotRef = useRef(snapshot);
+	sideSnapshotRef.current = snapshot;
+	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
+	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
+		toMessage: (request: SideChatSendRequest) => {
+			const extra = btwExtras.current.get(request.clientMessageId);
+			const excerpts = (request.references ?? []) as ChatDraftExcerptReference[];
+			const fileReferences = extra?.fileReferences ?? [];
+			const attachmentIds = [...(request.resources ?? []).flatMap((resource) => cloudAttachmentIdOf(resource.uri) ?? []), ...(extra?.attachmentIds ?? [])];
+			const numbered = excerpts.some((ref) => ref.snapshot?.referenceFormat === "numbered-v1") || fileReferences.some((ref) => ref.referenceFormat === "numbered-v1");
+			const body = request.text;
+			const agentText = numbered
+				? body + formatNumberedAnnotations(excerpts, fileReferences)
+				: formatCapturedFileReferences(body, fileReferences) + (excerpts.length ? cloudExcerptText(excerpts, sideSnapshotRef.current) : "");
+			const content = cloudAnnotationContent(excerpts, fileReferences);
+			return {
+				text: body === "" ? agentText.replace(/^\s+/, "") : agentText,
+				...(content.length ? { displayText: body, content } : {}),
+				...(attachmentIds.length ? { attachmentIds } : {}),
+			};
+		},
+	}) : undefined, [client, cloud?.orgId]);
+	// A side composer's files go to the session's attachments, as the main composer's do.
+	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
+		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
+		return Promise.all(items.map(async (item) => {
+			const name = item.name || "attachment";
+			const size = item.file && !item.data ? item.file.size : Math.floor(item.data.length * 3 / 4);
+			if (size > cloudAttachments.maxBytes) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", `${name} is larger than a Cloud chat file may be.`);
+			const file = item.file && !item.data ? { name, bytes: new Uint8Array(await item.file.arrayBuffer()) } : { name, data: item.data };
+			return cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, file));
+		}));
+	}, [attachmentSource, cloudAttachments]);
+	const sideUiSessionId = sessionUiKey(session.id);
+	const openSideInspector = useCallback(() => {
+		const ui = useUiStore.getState();
+		ui.setInspectorView(sideUiSessionId, "sideChat");
+		ui.setInspectorOpen(sideUiSessionId, true);
+	}, [sideUiSessionId]);
+	const sideComposerOptions = useMemo(() => ({
+		filePaths: filesQuery.data?.paths,
+		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
+		pasteAsFiles: true,
+	}), [filesQuery.data?.paths]);
+	const sideChats = useIndependentSideChats(
+		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		(annotation) => {
+			onSelectChat?.();
+			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
+		},
+		() => useUiStore.getState().setInspectorOpen(sideUiSessionId, false),
+		Boolean(sideEnabled && sideBackend),
+		undefined,
+		sideBackend,
+		sideComposerOptions,
+	);
+	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	// The inspector hides its Side chat tab while this surface will not host side
+	// chats, such as when a shared session's role turns to viewer.
+	const sideHosted = Boolean(sideEnabled && sideBackend);
+	const reportedSideState = useRef<SideChatsState | undefined>(undefined);
+	useEffect(() => {
+		if (!sideHosted) {
+			reportedSideState.current = { present: false, creating: false, unavailable: true };
+			onSideChatsChange?.(reportedSideState.current);
+			return;
+		}
+		// Coming back, clear the hidden state before the list has reloaded.
+		if (sideChatsPresent === undefined && !reportedSideState.current?.unavailable) return;
+		reportedSideState.current = { present: sideChatsPresent, creating: sideChats.pending };
+		onSideChatsChange?.(reportedSideState.current);
+	}, [onSideChatsChange, sideChats.pending, sideChatsPresent, sideHosted]);
+	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
+	const attachToSide = useAttachSelectionToSide(sideUiSessionId, session.id, sideChats, openSideInspector);
 	// The row a mention opens at: the message, or the steer its event asked for.
 	const mentionFocusItemId = useMemo(() => {
 		if (!mentionFocus || mentionFocus.sequence === undefined) return undefined;
@@ -3315,9 +3477,11 @@ export function CloudSessionChatSurface({
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
 		{accountSwitch.dialog}
+		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
 		<ChatWorkspace
 			snapshot={snapshot}
+			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
 			// A new orchestrator (openedNew) has none, so it opens as the new chat it
@@ -3336,7 +3500,7 @@ export function CloudSessionChatSurface({
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
-			skills={skills}
+			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
 			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
 			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
@@ -3366,7 +3530,8 @@ export function CloudSessionChatSurface({
 					...(shownOnly("reasoningEffort") ? { reasoningEffort: undefined } : {}),
 				});
 			}}
-			retryControl={chatControls.retryControl}
+			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
+			retryControl={heldLimitControl ?? chatControls.retryControl}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -3498,7 +3663,21 @@ export function CloudSessionChatSurface({
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
-			onSend={(text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
+			onSend={async (text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
+				// /btw opens a side chat and asks it there; the main chat keeps its place.
+				const btw = sideEnabled && sideBackend && !mentions?.length ? /^\/btw(?:\s+|$)/i.exec(displayText ?? text) : null;
+				if (btw) {
+					const { displayText: shown, attachmentIds } = cloudMessageAttachments(text, displayText, []);
+					const question = shown.slice(btw[0].length).trim();
+					openSideInspector();
+					const handoffId = clientMessageId ?? crypto.randomUUID();
+					const side = await sideChats.create(undefined, true, handoffId);
+					if (question || excerpts?.length || attachmentIds.length || fileReferences?.length) {
+						btwExtras.current.set(handoffId, { attachmentIds, fileReferences: fileReferences ?? [] });
+						await sideChats.send(side.id, question, [], excerpts, true, handoffId);
+					}
+					return SENT_OUTSIDE_TRANSCRIPT;
+				}
 				// Staged cloud files travel as the message's attachment ids, and the
 				// worker writes the real paths: no reference reaches the agent or the
 				// transcript. New attachments share one numbered reference section;

@@ -1130,6 +1130,8 @@ export interface CloudCpSession {
 	 * it resumes on its own once the org is entitled). Absent otherwise.
 	 */
 	pausedReason?: string;
+	/** The turn its coding agent stopped on at its own usage limit, while it is held. */
+	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 	/**
 	 * Why the session's worker has not started yet. Set while AO is retrying
 	 * startup and kept once it gives up (`runtimeState === "terminated"`);
@@ -1189,8 +1191,86 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
+	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
 	updatedAt: string;
+}
+
+/**
+ * The turn a Cloud session's coding agent stopped on at its own provider usage
+ * limit (not the plan's), held with the messages queued behind it until it runs
+ * again. Absent from a control plane that does not hold one.
+ */
+export interface CloudCpSessionAgentUsageLimit {
+	turnId: string;
+	heldAt: string;
+	/** Absent when the provider did not say, and while accountChanged. */
+	resetsAt?: string;
+	autoResume: boolean;
+	/** The session moved to another account or agent since: offer Resume, not auto-resume. */
+	accountChanged?: boolean;
+	resumeError?: string;
+}
+
+/** PUT .../agent-usage-limit/auto-resume and POST .../agent-usage-limit/resume */
+export interface CloudCpSessionAgentUsageLimitResponse {
+	sessionId: string;
+	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
+}
+
+/** Session.sideChats. */
+export interface CloudCpSideChatAvailability {
+	available: boolean;
+	reason?: string;
+}
+
+/** A side chat: a private conversation with a second copy of the session's agent, in the session's own sandbox. */
+export interface CloudCpSideChat {
+	id: string;
+	sessionId: string;
+	label: string;
+	manualLabel: boolean;
+	state: string;
+	contextMode: string;
+	harness?: string;
+	model?: string;
+	effort?: string;
+	errorMessage?: string;
+	hasWork: boolean;
+	contextRebuiltAt?: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages. */
+export interface CloudCpSideChatMessageRequest {
+	text: string;
+	displayText?: string;
+	content?: Array<{ type: string }>;
+	attachmentIds?: string[];
+}
+
+export interface CloudCpSideChatTurn {
+	id: string;
+	sideChatId: string;
+	clientMessageId?: string;
+	state: string;
+	createdAt: string;
+}
+
+export interface CloudCpSideChatEvent {
+	sessionId: string;
+	sequence: number;
+	type: string;
+	payload: Record<string, unknown>;
+	createdAt: string;
+}
+
+export interface CloudCpSideChatEventPage {
+	events: CloudCpSideChatEvent[];
+	hasMore: boolean;
+	nextAfter: number;
 }
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */

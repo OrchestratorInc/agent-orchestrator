@@ -54,6 +54,25 @@ describe("cloud conversation projection", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
+	// A turn the control plane holds at its agent's usage limit offers Resume
+	// and auto-resume at the reset; after an account move, Resume only.
+	it("offers a turn held at its agent's usage limit, with the queue behind it waiting", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Review it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }),
+			event("chat.user_message", { turnId: "t2", text: "Then this" }),
+		];
+		const hold = { turnId: "t1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
+		const held = cloudConversationSnapshot(session({ agentUsageLimit: hold }), events);
+		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "t1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
+		expect(held.turns[1].state).toBe("queued");
+		expect(held.controller.state).not.toBe("busy");
+		const moved = cloudConversationSnapshot(session({ agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } }), events);
+		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
+	});
+
 	it("shows a page the control plane recorded only when it names a render of this session", () => {
 		sequence = 0;
 		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
