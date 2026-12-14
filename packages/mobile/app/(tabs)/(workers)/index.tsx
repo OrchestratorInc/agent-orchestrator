@@ -34,7 +34,7 @@ import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
-import { useWorkerSearch, WorkerSearchBar } from "../../../lib/worker-search-bar";
+import { useWorkerSearch, WorkerSearchField } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -196,7 +196,12 @@ export default function FleetScreen() {
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
 	const search = useWorkerSearch();
-	const startSearch = search.start;
+	const openSearch = search.start;
+	// The field is at the top of the board: Search from further down brings it into view.
+	const startSearch = useCallback(() => {
+		listRef.current?.scrollToOffset({ offset: 0, animated: true });
+		openSearch();
+	}, [openSearch]);
 	const endSearch = search.end;
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
@@ -356,6 +361,7 @@ export default function FleetScreen() {
 		<>
 			{largeTitle.header}
 			{largeTitle.accessory}
+			<WorkerSearchField search={search} />
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter
@@ -483,10 +489,7 @@ export default function FleetScreen() {
 				// New task is the round button beside the tab bar (see
 				// app/(tabs)/_layout), which starts it on this page's filters through
 				// `setNewTaskHandler`; the header keeps settings and alerts.
-				<>
-					<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
-					<WorkerSearchBar search={search} />
-				</>
+				<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
 			)}
 		</View>
 	);

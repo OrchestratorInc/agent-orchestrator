@@ -7,6 +7,7 @@ import type { HostSnapshot } from "./otherHosts";
 const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
+		scrollToOffset: vi.fn(),
 		platform: "ios",
 		back: new Set<() => boolean>(),
 		focused: true,
@@ -54,7 +55,7 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
-	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
 	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
 	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
@@ -115,8 +116,10 @@ vi.mock("./ui", async () => {
 });
 vi.mock("./worker-board-list", async () => {
 	const React = await import("react");
-	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[] }) =>
-		React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null) };
+	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[]; listRef?: { current: unknown } }) => {
+		if (props.listRef) props.listRef.current = { scrollToOffset: fixtures.scrollToOffset };
+		return React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null);
+	} };
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
@@ -164,8 +167,9 @@ function chooseMachine(name: string) {
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
 	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
 }
-function searchBar(): ReactTestInstance[] {
-	return renderer.root.findAllByType("StackSearchBar" as never);
+/** The board's search field, there only while a search is open. */
+function searchField(): ReactTestInstance | undefined {
+	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
 }
 function searchAction(): ReactTestInstance {
 	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
@@ -342,68 +346,78 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
 
-	it.each(["ios", "android"] as const)("keeps the %s search in the header, focuses it from the filter each time, and clears it on close", (platform) => {
+	// Nothing of the search is on the board until Search is chosen: no header
+	// search bar on either platform, and Cancel takes the field and its query away.
+	it.each(["ios", "android"] as const)("shows the %s search field only once Search is chosen, and takes it away on Cancel", (platform) => {
 		fixtures.platform = platform;
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		const focus = vi.fn();
-		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus } : null }); });
-		expect(searchBar()).toHaveLength(1);
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus } : null }); });
+		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
+		expect(searchField()).toBeUndefined();
 		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.autoFocus).toBe(true);
+		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
+		// Search again with the field open gives it the keys again.
 		act(() => searchAction().props.onPress());
-		expect(focus).toHaveBeenCalledTimes(2);
-		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		expect(focus).toHaveBeenCalledTimes(1);
+		act(() => searchField()!.props.onChangeText("fix"));
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
-		act(() => searchBar()[0].props[platform === "ios" ? "onCancelButtonPress" : "onClose"]());
-		expect(searchBar()).toHaveLength(1);
+		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+		expect(searchField()).toBeUndefined();
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		// Opened again, it starts empty.
+		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.value).toBe("");
 	});
 
-	it.each([["the menu", "menu"], ["the bar's own icon", "icon"]] as const)("closes the Android search opened from %s on Back", (_label, from) => {
+	it("closes the Android search on Back", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		const cancelSearch = vi.fn();
-		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus: vi.fn(), cancelSearch } : null }); });
+		act(() => { renderer = create(<FleetScreen />); });
 		expect(fixtures.back.size).toBe(0);
-		act(() => from === "menu" ? searchAction().props.onPress() : searchBar()[0].props.onOpen());
-		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
 		let handled = false;
 		act(() => { handled = [...fixtures.back].some((handler) => handler()); });
 		expect(handled).toBe(true);
-		expect(cancelSearch).toHaveBeenCalledTimes(1);
+		expect(searchField()).toBeUndefined();
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 		expect(fixtures.back.size).toBe(0);
 	});
 
+	// A worker opened from the results keeps Back for itself, and the board it
+	// returns to still shows the query it is filtered by.
 	it("leaves Back to a screen pushed over an open Android search", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		const cancelSearch = vi.fn();
-		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus: vi.fn(), cancelSearch } : null }); });
+		act(() => { renderer = create(<FleetScreen />); });
 		act(() => searchAction().props.onPress());
-		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "pitstop" } }));
+		act(() => searchField()!.props.onChangeText("pitstop"));
 		fixtures.focused = false;
 		act(() => { renderer.update(<FleetScreen />); });
 		expect(fixtures.back.size).toBe(0);
 		fixtures.focused = true;
 		act(() => { renderer.update(<FleetScreen />); });
 		expect(fixtures.back.size).toBe(1);
-		expect(cancelSearch).not.toHaveBeenCalled();
+		expect(searchField()!.props.value).toBe("pitstop");
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("pitstop");
 	});
 
 	it("ends the search when the board is unpaired", () => {
-		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
 		const { configured, hostStates } = fixtures;
 		fixtures.configured = false;
 		fixtures.hostStates = [];
 		act(() => { renderer.update(<FleetScreen />); });
-		expect(searchBar()).toHaveLength(0);
+		expect(searchField()).toBeUndefined();
 		fixtures.configured = configured;
 		fixtures.hostStates = hostStates;
 		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchField()).toBeUndefined();
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
