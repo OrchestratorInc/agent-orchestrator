@@ -20,9 +20,13 @@ type fakeDelivery struct {
 	sent []submission
 	// failNext fails the next Submit after recording it.
 	failNext error
+	err      error
 }
 
 func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, key string) (string, error) {
+	if d.err != nil {
+		return "", d.err
+	}
 	d.sent = append(d.sent, submission{string(id), message, key})
 	err := d.failNext
 	d.failNext = nil
@@ -34,6 +38,7 @@ func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { retu
 type flow struct {
 	t           *testing.T
 	ctx         context.Context
+	mode        domain.OrchestratorMode
 	now         time.Time
 	store       *sqlite.Store
 	delivery    *fakeDelivery
@@ -65,18 +70,20 @@ func newFlow(t *testing.T) *flow {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	f := &flow{t: t, ctx: ctx, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}}
+	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}}
 	clock := func() time.Time { return f.now }
+	mode := func(context.Context) domain.OrchestratorMode { return f.mode }
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
 	f.session(domain.KindOrchestrator)
-	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock})
+	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock, Held: PausedCheck(store, mode)})
 	f.filter = NewFilter(store, f.coordinator, clock)
 	f.coordinator.SetEventSource(f.filter)
 	router := New(Deps{
-		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
-		Sink: f.filter.Handle,
+		Mode:     mode,
+		Sink:     f.filter.Handle,
+		V1Report: func(context.Context, domain.ReportRecord) { f.coordinator.Wake() },
 	})
 	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive})
 	return f

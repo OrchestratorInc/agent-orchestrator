@@ -689,6 +689,29 @@ func (q *Queries) GetReportInterrupt(ctx context.Context, sessionID string) (tim
 	return last_interrupted_at, err
 }
 
+const holdPendingProjectReports = `-- name: HoldPendingProjectReports :execrows
+UPDATE reports
+SET filter_decision = 'ride_along',
+    filter_reason = CASE WHEN filter_decision = 'ride_along' THEN filter_reason ELSE ?1 END,
+    available_at = ?2,
+    delivery_batch_id = ''
+WHERE project_id = ?3 AND target_session_id = '' AND delivery_state = 'pending'
+`
+
+type HoldPendingProjectReportsParams struct {
+	FilterReason sql.NullString
+	AvailableAt  time.Time
+	ProjectID    string
+}
+
+func (q *Queries) HoldPendingProjectReports(ctx context.Context, arg HoldPendingProjectReportsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, holdPendingProjectReports, arg.FilterReason, arg.AvailableAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const incrementUnacknowledgedReportBatch = `-- name: IncrementUnacknowledgedReportBatch :many
 UPDATE reports
 SET unacknowledged_attempts = unacknowledged_attempts + 1
@@ -715,6 +738,59 @@ func (q *Queries) IncrementUnacknowledgedReportBatch(ctx context.Context, arg In
 			return nil, err
 		}
 		items = append(items, unacknowledged_attempts)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHeldReports = `-- name: ListHeldReports :many
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id, filter_decision, filter_reason, follow_up_id FROM reports
+WHERE delivery_state = 'pending' AND filter_reason = ?1
+ORDER BY project_id, created_at, id
+`
+
+func (q *Queries) ListHeldReports(ctx context.Context, filterReason sql.NullString) ([]Report, error) {
+	rows, err := q.db.QueryContext(ctx, listHeldReports, filterReason)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Report{}
+	for rows.Next() {
+		var i Report
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.State,
+			&i.Note,
+			&i.Message,
+			&i.CreatedAt,
+			&i.DeliveryState,
+			&i.AvailableAt,
+			&i.SettlementDeadline,
+			&i.RepeatCount,
+			&i.ClaimToken,
+			&i.ClaimedAt,
+			&i.DeliveryAttempts,
+			&i.AcknowledgedAt,
+			&i.LastError,
+			&i.DeliveryBatchID,
+			&i.UnacknowledgedAttempts,
+			&i.TargetSessionID,
+			&i.DeliveredTurnID,
+			&i.FilterDecision,
+			&i.FilterReason,
+			&i.FollowUpID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1007,6 +1083,40 @@ func (q *Queries) ListPendingReportsOfDoneProjects(ctx context.Context) ([]Repor
 	return items, nil
 }
 
+const listReportIDsByProjectSince = `-- name: ListReportIDsByProjectSince :many
+SELECT id FROM reports
+WHERE project_id = ? AND created_at > ?
+ORDER BY created_at, id
+`
+
+type ListReportIDsByProjectSinceParams struct {
+	ProjectID string
+	CreatedAt time.Time
+}
+
+func (q *Queries) ListReportIDsByProjectSince(ctx context.Context, arg ListReportIDsByProjectSinceParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listReportIDsByProjectSince, arg.ProjectID, arg.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReportOutputs = `-- name: ListReportOutputs :many
 SELECT report_id, position, kind, reference, label FROM report_outputs WHERE report_id = ? ORDER BY position
 `
@@ -1173,24 +1283,35 @@ func (q *Queries) ListReportsBySession(ctx context.Context, sessionID string) ([
 }
 
 const listRideAlongReportsCreatedBefore = `-- name: ListRideAlongReportsCreatedBefore :many
-SELECT id FROM reports
-WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= ?
+SELECT id, project_id FROM reports
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= ?1
+  AND filter_reason IS NOT ?2
 ORDER BY created_at, id
 `
 
-func (q *Queries) ListRideAlongReportsCreatedBefore(ctx context.Context, createdAt time.Time) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, createdAt)
+type ListRideAlongReportsCreatedBeforeParams struct {
+	Cutoff     time.Time
+	HeldReason sql.NullString
+}
+
+type ListRideAlongReportsCreatedBeforeRow struct {
+	ID        string
+	ProjectID string
+}
+
+func (q *Queries) ListRideAlongReportsCreatedBefore(ctx context.Context, arg ListRideAlongReportsCreatedBeforeParams) ([]ListRideAlongReportsCreatedBeforeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, arg.Cutoff, arg.HeldReason)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListRideAlongReportsCreatedBeforeRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListRideAlongReportsCreatedBeforeRow
+		if err := rows.Scan(&i.ID, &i.ProjectID); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

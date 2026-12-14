@@ -34664,6 +34664,29 @@ components:
       - id
       - projectId
       type: object
+    OrchestratorRoutine:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        instruction:
+          type: string
+        name:
+          type: string
+        onlyIfChanged:
+          type:
+          - "null"
+          - boolean
+        schedule:
+          type: string
+      required:
+      - id
+      - name
+      - schedule
+      - instruction
+      type: object
     PRAttachmentAccessResponse:
       properties:
         allowed:
@@ -35114,6 +35137,8 @@ components:
           type: string
         orchestratorRulesFile:
           type: string
+        paused:
+          type: boolean
         postCreate:
           items:
             type: string
@@ -35129,6 +35154,10 @@ components:
         reviewers:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
+        routines:
+          items:
+            $ref: '#/components/schemas/OrchestratorRoutine'
           type: array
         sessionPrefix:
           type: string

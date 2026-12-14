@@ -551,11 +551,48 @@ func (s *Store) FireReportWatches(ctx context.Context, reportID string, followUp
 	return fired, nil
 }
 
-// ListRideAlongReportsCreatedBefore returns pending ride-along report ids created at or before cutoff.
-func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]string, error) {
-	ids, err := s.qr.ListRideAlongReportsCreatedBefore(ctx, cutoff.UTC())
+// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause, with only ID and ProjectID set.
+func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListRideAlongReportsCreatedBefore(ctx, gen.ListRideAlongReportsCreatedBeforeParams{
+		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused),
+	})
 	if err != nil {
 		return nil, errors.Errorf("list ride-along reports: %w", err)
+	}
+	out := make([]domain.ReportRecord, len(rows))
+	for i, row := range rows {
+		out[i] = domain.ReportRecord{ID: row.ID, ProjectID: domain.ProjectID(row.ProjectID)}
+	}
+	return out, nil
+}
+
+// HoldPendingProjectReports holds a project's pending orchestrator reports for a pause and puts them in one batch.
+func (s *Store) HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.HoldPendingProjectReports(ctx, gen.HoldPendingProjectReportsParams{
+		FilterReason: nullString(domain.ReportHeldPaused), AvailableAt: domain.ReportHeldUntil, ProjectID: string(projectID),
+	})
+	if err != nil {
+		return 0, errors.Errorf("hold reports of project %s: %w", projectID, err)
+	}
+	return int(n), nil
+}
+
+// ListHeldReports returns pending reports held for a pause, by project.
+func (s *Store) ListHeldReports(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListHeldReports(ctx, nullString(domain.ReportHeldPaused))
+	if err != nil {
+		return nil, errors.Errorf("list held reports: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
+// ListReportIDsByProjectSince returns the ids of a project's reports created after since.
+func (s *Store) ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error) {
+	ids, err := s.qr.ListReportIDsByProjectSince(ctx, gen.ListReportIDsByProjectSinceParams{ProjectID: string(projectID), CreatedAt: since.UTC()})
+	if err != nil {
+		return nil, errors.Errorf("list reports of project %s: %w", projectID, err)
 	}
 	return ids, nil
 }

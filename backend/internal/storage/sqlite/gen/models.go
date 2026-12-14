@@ -600,6 +600,15 @@ type OrchestratorFollowUp struct {
 	FiredReportID      string
 }
 
+type OrchestratorRoutineRun struct {
+	RoutineID       string
+	ProjectID       string
+	LastRunAt       sql.NullTime
+	LastFingerprint string
+	LastResult      string
+	UpdatedAt       time.Time
+}
+
 type PR struct {
 	URL                      string
 	SessionID                domain.SessionID

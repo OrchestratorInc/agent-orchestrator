@@ -982,6 +982,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
 	"ProjectIdentityView":               "OrchestratorIdentityView",
 	"DomainOrchestratorIdentity":        "OrchestratorIdentity",
+	"DomainOrchestratorRoutine":         "OrchestratorRoutine",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",

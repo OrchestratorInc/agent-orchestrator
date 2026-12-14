@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -34,15 +35,16 @@ type OrchestratorEventKind string
 
 // Event kinds.
 const (
-	OrchestratorEventCheckpoint  OrchestratorEventKind = "checkpoint"
-	OrchestratorEventNeedsInput  OrchestratorEventKind = "needs_input"
-	OrchestratorEventStuck       OrchestratorEventKind = "stuck"
-	OrchestratorEventDone        OrchestratorEventKind = "done"
-	OrchestratorEventWaiting     OrchestratorEventKind = "waiting"
-	OrchestratorEventSilent      OrchestratorEventKind = "silent"
-	OrchestratorEventWorkersIdle OrchestratorEventKind = "workers.idle"
-	OrchestratorEventFollowUpDue OrchestratorEventKind = "follow_up.due"
-	OrchestratorEventRoutineDue  OrchestratorEventKind = "routine.due"
+	OrchestratorEventCheckpoint    OrchestratorEventKind = "checkpoint"
+	OrchestratorEventNeedsInput    OrchestratorEventKind = "needs_input"
+	OrchestratorEventStuck         OrchestratorEventKind = "stuck"
+	OrchestratorEventDone          OrchestratorEventKind = "done"
+	OrchestratorEventWaiting       OrchestratorEventKind = "waiting"
+	OrchestratorEventSilent        OrchestratorEventKind = "silent"
+	OrchestratorEventWorkersIdle   OrchestratorEventKind = "workers.idle"
+	OrchestratorEventFollowUpDue   OrchestratorEventKind = "follow_up.due"
+	OrchestratorEventScheduledTick OrchestratorEventKind = "scheduled.tick"
+	OrchestratorEventUnpaused      OrchestratorEventKind = "orchestrator.unpaused"
 )
 
 // ReportEventPayload is the payload of a worker report's event.
@@ -136,10 +138,7 @@ type FollowUpDuePayload struct {
 
 // FollowUpDueEvent is the event of a timer follow-up that is due.
 func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
-	payload, _ := json.Marshal(FollowUpDuePayload{
-		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
-		WatchState: f.MatchState, DueAt: f.DueAt,
-	})
+	payload, _ := json.Marshal(FollowUpDuePayloadOf(f))
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,
 		DedupeKey: "follow_up:" + f.ID, Payload: payload, OccurredAt: now,
@@ -158,5 +157,89 @@ func WorkersIdleEvent(projectID ProjectID, lastReportID string, doneReports int,
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventWorkersIdle, ProjectID: projectID,
 		DedupeKey: "health:idle:" + lastReportID, Payload: payload, OccurredAt: now,
+	}
+}
+
+// ReportHeldPaused is the filter reason of a report held while its orchestrator is paused.
+const ReportHeldPaused = "held: paused"
+
+// ReportHeldUntil is the available_at of a held report, so the report coordinator never finds it due.
+var ReportHeldUntil = time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// RoutineDue is one routine that came due.
+type RoutineDue struct {
+	RoutineID   string    `json:"routineId"`
+	Name        string    `json:"name"`
+	Instruction string    `json:"instruction"`
+	DueAt       time.Time `json:"dueAt"`
+}
+
+// ScheduledTickPayload is the payload of a scheduled.tick event: every routine of the project due on one tick.
+type ScheduledTickPayload struct {
+	Routines []RoutineDue `json:"routines"`
+}
+
+// ScheduledTickEvent is the event of routines due together; each routine's key is its id and due time.
+func ScheduledTickEvent(projectID ProjectID, routines []RoutineDue, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(ScheduledTickPayload{Routines: routines})
+	keys := make([]string, len(routines))
+	for i, r := range routines {
+		keys[i] = routineDueKey(r)
+	}
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceRoutine, Kind: OrchestratorEventScheduledTick, ProjectID: projectID,
+		DedupeKey: "routine:" + strings.Join(keys, ","), Payload: payload, OccurredAt: now,
+	}
+}
+
+func routineDueKey(r RoutineDue) string {
+	return r.RoutineID + "@" + r.DueAt.UTC().Format(time.RFC3339)
+}
+
+// HeldReportSummary counts one worker's held reports in one state.
+type HeldReportSummary struct {
+	SessionID SessionID   `json:"sessionId"`
+	State     ReportState `json:"state"`
+	Count     int         `json:"count"`
+}
+
+// FiredWatch is an event watch a held report matched.
+type FiredWatch struct {
+	FollowUpID  string      `json:"followUpId"`
+	SessionID   SessionID   `json:"sessionId"`
+	ReportID    string      `json:"reportId"`
+	ReportState ReportState `json:"reportState"`
+	Instruction string      `json:"instruction"`
+	Conditional bool        `json:"conditional,omitempty"`
+}
+
+// UnpausedPayload is everything held while an orchestrator was paused.
+type UnpausedPayload struct {
+	Reports   []HeldReportSummary  `json:"reports,omitempty"`
+	Watches   []FiredWatch         `json:"watches,omitempty"`
+	FollowUps []FollowUpDuePayload `json:"followUps,omitempty"`
+	Routines  []RoutineDue         `json:"routines,omitempty"`
+}
+
+// Empty reports that nothing was held.
+func (p UnpausedPayload) Empty() bool {
+	return len(p.Reports) == 0 && len(p.Watches) == 0 && len(p.FollowUps) == 0 && len(p.Routines) == 0
+}
+
+// UnpausedEvent is the one wake that delivers what was held while paused.
+func UnpausedEvent(projectID ProjectID, p UnpausedPayload, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(p)
+	sum := sha256.Sum256(payload)
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventUnpaused, ProjectID: projectID,
+		DedupeKey: "unpaused:" + string(projectID) + ":" + hex.EncodeToString(sum[:8]), Payload: payload, OccurredAt: now,
+	}
+}
+
+// FollowUpDuePayloadOf is the payload a due timer or timed-out watch wakes with.
+func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
+	return FollowUpDuePayload{
+		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
+		WatchState: f.MatchState, DueAt: f.DueAt,
 	}
 }
