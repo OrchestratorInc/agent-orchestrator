@@ -39,6 +39,7 @@ import { useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
@@ -507,22 +508,22 @@ function SessionFileExplorerContent({
 		<div aria-label={t("files.viewMode")} className="inline-flex h-6 shrink-0 items-center rounded-(--radius-control) bg-interactive-active p-0.5" role="tablist">
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<button aria-label={t("files.reviewChanges")} aria-selected={showChanges} className={viewTab} data-active={showChanges} onClick={() => handleViewChange(true)} role="tab" type="button">
+					<Pressable aria-label={t("files.reviewChanges")} aria-selected={showChanges} className={viewTab} data-active={showChanges} onClick={() => handleViewChange(true)} role="tab" type="button">
 						<GitCompareArrows aria-hidden="true" className="size-icon-sm" />
-					</button>
+					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
 			</Tooltip>
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<button
+					<Pressable
 						aria-label={allFilesTabLabel}
 						aria-selected={!showChanges} className={viewTab} data-active={!showChanges} role="tab"
 						onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
 						type="button"
 					>
 						<Folders aria-hidden="true" className="size-icon-sm" />
-					</button>
+					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
 			</Tooltip>
