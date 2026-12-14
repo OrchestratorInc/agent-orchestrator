@@ -8,7 +8,15 @@ import (
 )
 
 func teamOperations() []operation {
-	responses := []respUnit{{http.StatusOK, controllers.TeamResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+	responses := []respUnit{
+		{http.StatusOK, controllers.TeamResponse{}},
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusUnauthorized, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/projects/{projectId}/team", id: "getProjectTeam", tag: "projects", summary: "Read project team roles, missions, tasks, and mailbox", pathParams: []any{controllers.TeamProjectParam{}}, resps: responses},
 		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/team", id: "applyProjectTeamAction", tag: "projects", summary: "Apply a Python-owned team workflow or mailbox action", pathParams: []any{controllers.TeamProjectParam{}}, reqBody: controllers.TeamRequest{}, resps: responses},

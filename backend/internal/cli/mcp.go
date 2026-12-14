@@ -119,6 +119,9 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 		resp.Result = map[string]any{}
 	case "tools/list":
 		tools := append(append([]map[string]any{}, mcpTools...), c.cuaTools(ctx, state)...)
+		if taskCLIAvailable() {
+			tools = append(tools, taskCLITool)
+		}
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
@@ -127,6 +130,8 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		switch p.Name {
+		case "task_cli":
+			resp.Result = c.taskCLI(ctx, p.Arguments)
 		case "html_preview":
 			resp.Result = c.callHTMLPreview(ctx, p.Arguments)
 		case "html_render":

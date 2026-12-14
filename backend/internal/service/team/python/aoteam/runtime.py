@@ -17,6 +17,7 @@ from .store import NOTICE, NOTICE_KEY, Store, now
 from .workflow import Workflow
 from .planning import Planning
 from . import threads as thread_module
+from .queue import TaskQueue, QueueError
 
 
 EXTRA_SCHEMA = """
@@ -419,9 +420,67 @@ class Team:
         from .memory import execute
         return execute(self, actor, operation, arguments)
 
+    def initialize_pilot(self):
+        # Internal startup only. No public team operation may modify enrollment.
+        store = self.open()
+        with store.connect(True) as db:
+            key = self.request["project_id"]
+            bound = db.execute("SELECT value FROM settings WHERE key='pilot_project'").fetchone()
+            if bound and bound[0] != key:
+                raise ContractError("Pilot project mismatch")
+            if not bound and db.execute("SELECT 1 FROM settings WHERE key='enabled'").fetchone():
+                raise ContractError("Refusing to adopt an existing team")
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('pilot_project',?)", (key,))
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('enabled','true')")
+            db.execute("""CREATE TABLE IF NOT EXISTS pilot_hosts (
+                       id TEXT PRIMARY KEY, agent TEXT NOT NULL UNIQUE, session TEXT UNIQUE NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pilot_sessions (
+                       host TEXT REFERENCES pilot_hosts(id), agent TEXT NOT NULL UNIQUE REFERENCES agents(id),
+                       session TEXT NOT NULL UNIQUE, PRIMARY KEY(host,session))""")
+            for worker in self.request["workers"]:
+                host = identifier(worker["host"])
+                agent = identifier(worker["agent"])
+                session = identifier(worker["session"])
+                if agent in RESERVED_IDS or host == "any":
+                    raise ContractError("Reserved pilot identity")
+                old = db.execute("SELECT agent,session FROM pilot_hosts WHERE id=?", (host,)).fetchone()
+                if old:
+                    if tuple(old) != (agent, session):
+                        raise ContractError("Enrolled host identity changed")
+                    continue
+                db.execute("INSERT INTO pilot_hosts VALUES (?,?,?)", (host, agent, session))
+                db.execute("INSERT INTO agents(id,tier,role,provider) VALUES (?,'worker','worker','codex')",
+                           (agent,))
+                db.execute("INSERT INTO native_agents(agent,session_id,request_id) VALUES (?,?,?)",
+                           (agent, session, 'pilot-' + session))
+        return {"project": key}
+
+    def desktop_actor(self):
+        """Resolve a native chat on a verified machine, independently of CLI arguments."""
+        host = self.request["execution_host"]
+        provider = self.request["desktop_provider"]
+        identity = "/".join((self.request["project_id"], host, provider, self.request["desktop_session"]))
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        session = "chat-" + digest
+        actor = provider + "-" + digest[:16]
+        with self.store.connect(True) as db:
+            if not db.execute("SELECT 1 FROM pilot_hosts WHERE id=? AND session=?",
+                              (host, self.request["session_id"])).fetchone():
+                raise ContractError("Unregistered execution host")
+            if not db.execute("SELECT 1 FROM pilot_sessions WHERE host=? AND session=? AND agent=?",
+                              (host, session, actor)).fetchone():
+                db.execute("INSERT INTO agents(id,tier,role,provider) VALUES (?,'worker','worker',?)",
+                           (actor, provider))
+                db.execute("INSERT INTO native_agents(agent,session_id,request_id,mode) VALUES (?,?,?,'chat')",
+                           (actor, session, session))
+                db.execute("INSERT INTO pilot_sessions(host,agent,session) VALUES (?,?,?)", (host, actor, session))
+        return actor, session
+
     def execute(self):
         operation = self.request["operation"]
         arguments = self.request.get("arguments") or {}
+        if operation == "pilot-init":
+            return self.initialize_pilot()
         if not self.exists and operation not in {"enable", "status"}:
             return {"managed": False} if operation in {"resolve", "instructions", "hook", "dispatch"} else self.disabled()
         if operation == "status" and not self.exists:
@@ -431,6 +490,9 @@ class Team:
             if operation == "startup-broadcast":
                 return self.broadcast(SYSTEM, arguments.get("reason"))
             if operation == "instructions":
+                if workspace := self.request.get("workspace_path"):
+                    from .memory import bind_workspace
+                    bind_workspace(self.project, workspace)
                 return {"text": self.instructions(arguments["agent"])}
             if operation == "wake-result":
                 with self.store.connect(True) as db:
@@ -438,6 +500,13 @@ class Team:
                 return {}
             return {"resolve": self.resolve, "attach": self.attach, "launch-result": self.launch_result, "native-failed": self.native_failed, "dispatch": self.dispatch, "wake": self.wake}[operation](**arguments)
         actor = self.actor()
+        if operation == "queue":
+            session = self.request.get("session_id")
+            if self.request.get("desktop_session"):
+                actor, session = self.desktop_actor()
+            return TaskQueue(self.store, actor, self.request["execution_host"], session,
+                             self.request.get("enrolled_hosts"),
+                             planner=self.request.get("pilot_planner") is True).execute(arguments)
         if operation == "enable":
             return self.enable(actor, **arguments)
         if operation == "status":
@@ -480,6 +549,9 @@ def main():
             raise ContractError("Team orchestration requires Python 3.11 or newer")
         request = json.load(sys.stdin)
         print(json.dumps({"result": Team(request).execute()}, ensure_ascii=False))
+    except QueueError as error:
+        print(json.dumps({"error": str(error), "code": error.code, "details": error.details}))
+        return 1
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, ImportError) as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=False))
         return 1

@@ -1,6 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
 import type { TeamState } from "../components/TeamView";
+import { teamQueryOptions, type TeamProject } from "../lib/team-api";
 
 export function boardTeamAssignments(teams: Array<{ projectId: string; state: TeamState }>) {
 	const result = new Map<string, { parentSessionId?: string; missions: Array<{ id: string; objective: string; status: string }> }>();
@@ -21,15 +21,7 @@ export function boardTeamAssignments(teams: Array<{ projectId: string; state: Te
 	return result;
 }
 
-export function useBoardTeamAssignments(projectIds: string[]) {
-	const queries = useQueries({ queries: projectIds.map((projectId) => ({
-		queryKey: ["project-team", projectId],
-		refetchInterval: 3000,
-		queryFn: async () => {
-			const { data, error } = await apiClient.GET("/api/v1/projects/{projectId}/team", { params: { path: { projectId } } });
-			if (error) throw new Error(apiErrorMessage(error));
-			return data?.result as TeamState;
-		},
-	})) });
-	return boardTeamAssignments(queries.flatMap((query, index) => query.data ? [{ projectId: projectIds[index], state: query.data }] : []));
+export function useBoardTeamAssignments(projects: TeamProject[]) {
+	const queries = useQueries({ queries: projects.map(teamQueryOptions) });
+	return boardTeamAssignments(queries.flatMap((query, index) => query.data ? [{ projectId: projects[index].id, state: query.data }] : []));
 }

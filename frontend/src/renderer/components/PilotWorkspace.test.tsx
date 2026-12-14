@@ -1,0 +1,100 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { aoBridge } from "../lib/bridge";
+import { PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import type { WorkspaceSummary } from "../types/workspace";
+import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspace";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("./ui/resizable", () => ({
+	ResizablePanelGroup: "div", ResizablePanel: "div", ResizableHandle: () => null,
+}));
+afterEach(() => { cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
+
+const leaf: PilotTask = { id: "T-2", seq: 2, creator: "pc-worker", revision: 1, parent: "T-1", summary: false, title: "Run native check", state: "running", priority: "P2", owner: "claude", hosts: ["any"], execution_host: "the-closet" };
+const group = { ...leaf, id: "T-1", seq: 1, parent: null, summary: true, state: "open", title: "Parent", progress: { done: 1, total: 2 }, children: [leaf, { ...leaf, id: "T-3", state: "done" }] };
+
+it("keeps the path to a matching task without altering the source tree", () => {
+	const result = filterTasks([group], "CLOSET", "running");
+	expect(result[0].id).toBe("T-1");
+	expect(result[0].children).toEqual([leaf]);
+	expect(group.children).toHaveLength(2);
+	expect(filterTasks([group], "", "review")).toEqual([]);
+});
+
+function mount(connected: boolean, host?: string, actor = "pc-worker") {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor, progress: group.progress, tasks: [group] });
+	const project = (hostId?: string) => ({ id: PILOT_PROJECT, hostId,
+		sessions: [{ id: "same", title: hostId ? "Remote chat" : "Local chat", kind: "worker", provider: "codex" }],
+	}) as WorkspaceSummary;
+	render(<QueryClientProvider client={new QueryClient()}>
+		<PilotWorkspace remoteId="paired" local={[project()]} remote={[project("paired")]} connected={connected}
+			composing sidebarOpen activeHost={host} onRetry={vi.fn()}>
+			<PilotMachinePicker host={host} disabled={false} fallback={null} />
+		</PilotWorkspace>
+	</QueryClientProvider>);
+}
+
+it("permits the enrolled principal to edit another creator's open group only", async () => {
+	mount(true, undefined, "principal");
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task: group, dependencies: [], dependents: [] });
+	fireEvent.click(await screen.findByRole("button", { name: "Edit T-1" }));
+	expect((await screen.findByLabelText("Title")).matches(":disabled")).toBe(false);
+	expect(screen.queryByLabelText("Edit T-2")).toBeNull();
+	expect(screen.queryByLabelText("Edit T-3")).toBeNull();
+});
+
+it("keeps other creators' plans read-only without desktop enrollment", async () => {
+	mount(true, undefined, "other-worker");
+	await screen.findByText("Parent");
+	expect(screen.queryByLabelText("Edit T-1")).toBeNull();
+});
+
+it("shows one project and tree with both chats, routing new agents by host", async () => {
+	mount(true);
+	expect(await screen.findByText("Parent")).toBeTruthy();
+	expect(screen.getAllByText("Shared tasks")).toHaveLength(1);
+	expect(screen.getByText("Local chat")).toBeTruthy();
+	expect(screen.getByText("Remote chat")).toBeTruthy();
+	fireEvent.click(screen.getByText("Parent"));
+	expect(screen.queryByText("Run native check")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "the-closet" }));
+	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: "paired" }, replace: true });
+});
+
+it("disables disconnected remote launches and permits an explicit switch back to PC", async () => {
+	mount(false, "paired");
+	await screen.findByText("Parent");
+	expect(screen.getByRole("button", { name: "the-closet" }).hasAttribute("disabled")).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "PC" }));
+	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: undefined }, replace: true });
+});
+
+it("creates a restricted subtask with a prerequisite from the group row", async () => {
+	mount(true);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...leaf, id: "T-4" } });
+	fireEvent.click(await screen.findByRole("button", { name: "Add subtask to T-1" }));
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Verify result" } });
+	fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "P1" } });
+	fireEvent.change(screen.getByRole("combobox", { name: "Allowed machines" }), { target: { value: "the-closet" } });
+	fireEvent.click(screen.getByRole("checkbox", { name: /T-2/ }));
+	fireEvent.click(screen.getByRole("button", { name: "Create subtask" }));
+	expect(await screen.findByText("T-4 saved")).toBeTruthy();
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", title: "Verify result", parent: "T-1", hosts: ["the-closet"], after: ["T-2"], priority: "P1" }));
+});
+
+it("reuses the request ID on an uncertain save and guards group edits by revision", async () => {
+	mount(true);
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task: group, dependencies: [], dependents: [] });
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValueOnce({ error: "No response", code: "UNKNOWN" })
+		.mockResolvedValueOnce({ task: group });
+	fireEvent.click(await screen.findByRole("button", { name: "Edit T-1" }));
+	fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "Changed" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	fireEvent.click(await screen.findByRole("button", { name: "Retry save" }));
+	expect(await screen.findByText("T-1 saved")).toBeTruthy();
+	expect(change.mock.calls[0][0]).toMatchObject({ kind: "edit", id: "T-1", title: "Changed", revision: 1, hosts: [] });
+	expect(change.mock.calls[0]).toEqual(change.mock.calls[1]);
+});

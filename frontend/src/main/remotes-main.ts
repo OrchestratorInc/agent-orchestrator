@@ -43,6 +43,7 @@ type IpcMainLike = {
 };
 
 export type RemotesIpcDeps = {
+	pilotHostId?: string;
 	file: string;
 	registry: RemoteRegistry;
 	requireAccount: () => Promise<void>;
@@ -73,7 +74,7 @@ type AccountHost = { hostId: string; label: string; url: string; token: string }
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
 	{
-		file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
+		file, registry, pilotHostId, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
 		probe = probeRemote, identity = readRemoteIdentity, pair = pairDevice, authErrorCode = readAuthErrorCode, deviceName = computerName,
 	}: RemotesIpcDeps,
 ): void {
@@ -163,6 +164,17 @@ export function registerRemotesIpc(
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
 	};
 
+	// An explicitly provisioned pilot uses a pinned device pairing. It cannot
+	// list account entries, pair additional hosts or send an account token.
+	const pairedPilot = async () => {
+		if (!pilotHostId) return undefined;
+		return (await readRemotes(file)).find((entry) => entry.hostId === pilotHostId &&
+			!entry.accountUserId && entry.password.startsWith(DEVICE_TOKEN_PREFIX));
+	};
+	ipcMain.handle("remotes:pilot", () => ordered(async () => {
+		const entry = await pairedPilot();
+		return entry ? toHostViews([entry])[0] : null;
+	}));
 	ipcMain.handle("remotes:list", () => ordered(async () => {
 		await accountID();
 		const localHostId = await localIdentity();
@@ -231,6 +243,20 @@ export function registerRemotesIpc(
 		return removeSavedRemote(file, url, disconnect);
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
+		const pilot = await pairedPilot();
+		if (pilot && hostId === pilot.hostId && url === pilot.url) {
+			const local = await requireLocalIdentity();
+			refuseSelf(hostId, local);
+			let actual: string;
+			try { actual = await identity(pilot); }
+			catch { throw new ExpectedIpcError(`host ${url} is offline`); }
+			if (actual !== pilot.hostId) throw new ExpectedIpcError("Pilot host identity changed");
+			const health = await probe(pilot);
+			if (health !== "online") throw new ExpectedIpcError(`host ${url} is ${health}`);
+			if (local !== await localIdentity() || (await pairedPilot())?.password !== pilot.password)
+				throw new LocalIdentityUnavailableError();
+			return registry.connect(pilot);
+		}
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
 		const entry = await findRemote(file, url, hostId);

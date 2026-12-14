@@ -94,6 +94,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamcredential"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
 
@@ -812,6 +813,24 @@ func Run(buildVersion string) (retErr error) {
 	}
 	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos})
 	teamSvc := teamsvc.New(cfg.DataDir, projectSvc, sessionSvc, log)
+	linkedQueue := os.Getenv("AO_QUEUE_WORKER_CONFIG")
+	if linkedQueue != "" {
+		if err := teamSvc.LinkQueue(linkedQueue); err != nil {
+			return fmt.Errorf("configure project queue: %w", err)
+		}
+	}
+	var teamCredentials *teamcredential.Credentials
+	if os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != "" {
+		teamCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)
+		if err != nil {
+			return fmt.Errorf("load team credentials: %w", err)
+		}
+		managed, ok := wiredSessMgr.(interface{ SetTeamSessionCredential(func(string) string) })
+		if !ok {
+			return errors.New("session manager does not support team session credentials")
+		}
+		managed.SetTeamSessionCredential(teamCredentials.Session)
+	}
 	if managed, ok := wiredSessMgr.(interface {
 		SetTeamInstructions(func(context.Context, domain.ProjectID, domain.SessionID) (string, error))
 	}); ok {
@@ -1254,6 +1273,7 @@ func Run(buildVersion string) (retErr error) {
 	defer func() { stopTeams(); <-teamDone }()
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		Team:               teamSvc,
+		TeamCredentials:    teamCredentials,
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,

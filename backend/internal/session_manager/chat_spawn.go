@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamcredential"
 )
 
 // The chat-mode controller launch.
@@ -301,7 +302,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ForkHandoffNote:         forkHandoffNote,
 		ForkFirstStart:          in.cfg.Fork != nil && in.cfg.Fork.PrepareChat != nil,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
-		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env),
+		MCPServers:              append(m.aoMCPServers(ctx, in.cfg.Harness, env), datashardMCPServers(in.workspace.Path, env)...),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -401,7 +402,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // on, read like the system prompt when the chat starts or restores. Chat
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
-// for this session, never a credential such as AO_BROWSER_CAPABILITY.
+// for this session. Linked queues get only the agent's session credential.
 func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
@@ -420,6 +421,11 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
+	}
+	if os.Getenv("AO_QUEUE_WORKER_CONFIG") != "" && env[teamcredential.AgentEnv] != "" && env[EnvProjectID] != "" {
+		serverEnv[EnvProjectID] = env[EnvProjectID]
+		serverEnv[teamcredential.AgentEnv] = env[teamcredential.AgentEnv]
+		serverEnv["AO_TASK_CLI"] = "1"
 	}
 	if m.computerUseEnabled(ctx) {
 		serverEnv[envComputerUse] = "1"
@@ -630,7 +636,7 @@ func (m *Manager) resumeChatController(
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env),
+		MCPServers:              append(m.aoMCPServers(ctx, rec.Harness, env), datashardMCPServers(launchPath, env)...),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {

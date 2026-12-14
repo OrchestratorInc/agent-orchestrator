@@ -7,6 +7,8 @@ import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { NameField, TeamDialog } from "./TeamDialog";
 import { uniqueId } from "../lib/team-ids";
+import { sessionUiKey } from "../lib/hosts";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
 
 export type Thread = {
 	id: string;
@@ -60,6 +62,8 @@ export function threadTitle(prompt: string): string {
  */
 export function TeamThreads({
 	projectId,
+	hostId,
+	providers = HARNESSES,
 	state,
 	busy,
 	error,
@@ -69,6 +73,8 @@ export function TeamThreads({
 	autoFocus = false,
 }: {
 	projectId: string;
+	hostId?: string;
+	providers?: readonly string[];
 	state: TeamState | undefined;
 	busy: boolean;
 	error?: string;
@@ -79,8 +85,15 @@ export function TeamThreads({
 	autoFocus?: boolean;
 }) {
 	const navigate = useNavigate();
+	const projectKey = sessionUiKey(projectId, hostId);
 	const [prompt, setPrompt] = useState("");
-	const [choice, setChoice] = useState(() => rememberedChoice(projectId));
+	const [preferredChoice, setChoice] = useState(() => rememberedChoice(projectKey));
+	const fallbackProvider = providers[0] ?? "";
+	const choice = providers.includes(preferredChoice.provider) ? preferredChoice : {
+		provider: fallbackProvider,
+		mode: terminalOnly(fallbackProvider) ? "tui" : "chat",
+		model: "",
+	};
 	const [starting, setStarting] = useState<string | null>(null);
 	const [promoting, setPromoting] = useState<Thread | null>(null);
 	const [draftTitle, setDraftTitle] = useState("");
@@ -94,24 +107,24 @@ export function TeamThreads({
 	const draftId = uniqueId(draftTitle, takenMissions, "mission");
 	const supervisors = (state?.agents ?? []).filter((agent) => agent.tier === "chief" || agent.tier === "orchestrator");
 
-	useEffect(() => setChoice(rememberedChoice(projectId)), [projectId]);
+	useEffect(() => setChoice(rememberedChoice(projectKey)), [projectKey]);
 
 	// Open the conversation once the daemon has launched the new thread's session.
 	const startedSession = starting ? state?.agents.find((agent) => agent.id === starting)?.session_id : null;
 	useEffect(() => {
 		if (!startedSession) return;
 		setStarting(null);
-		void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId, sessionId: startedSession } });
-	}, [navigate, projectId, startedSession]);
+		void navigate(sessionNavigateTarget(projectId, startedSession, hostId));
+	}, [navigate, projectId, hostId, startedSession]);
 
 	async function start(event?: FormEvent<HTMLFormElement>) {
 		event?.preventDefault();
 		const ask = prompt.trim();
 		const title = threadTitle(ask);
 		const thread = uniqueId(title, takenAgents, "thread");
-		if (!ask || !thread || busy) return;
+		if (!ask || !thread || busy || !choice.provider) return;
 		if (!enabled && !(await onEnable())) return;
-		rememberChoice(projectId, choice);
+		rememberChoice(projectKey, choice);
 		const model = choice.model.trim();
 		if (await onAction("thread-create", { thread, prompt: ask, title, provider: choice.provider, mode: choice.mode, ...(model ? { model } : {}) })) {
 			setPrompt("");
@@ -175,7 +188,7 @@ export function TeamThreads({
 				<div className="mt-2 flex flex-wrap gap-1">
 					{agent?.session_id && (
 						<Button asChild variant="secondary" size="sm">
-							<Link to="/projects/$projectId/sessions/$sessionId" params={{ projectId, sessionId: agent.session_id }}>
+							<Link {...sessionNavigateTarget(projectId, agent.session_id, hostId)}>
 								Open
 							</Link>
 						</Button>
@@ -235,7 +248,7 @@ export function TeamThreads({
 							setChoice({ ...choice, provider, mode: terminalOnly(provider) ? "tui" : choice.mode });
 						}}
 					>
-						{HARNESSES.map((provider) => (
+						{providers.map((provider) => (
 							<option key={provider} value={provider}>
 								{providerLabel(provider)}
 							</option>
@@ -259,7 +272,7 @@ export function TeamThreads({
 						onChange={(event) => setChoice({ ...choice, model: event.target.value })}
 						className="h-8 w-48"
 					/>
-					<Button type="submit" disabled={busy || !prompt.trim()}>
+					<Button type="submit" disabled={busy || !prompt.trim() || !choice.provider}>
 						{starting ? "Starting…" : "Start thread"}
 					</Button>
 				</div>

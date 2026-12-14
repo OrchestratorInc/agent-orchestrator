@@ -1,0 +1,126 @@
+# Agent task CLI
+
+In linked Codex and Claude chats, use the `task_cli` tool with arguments
+after `ao task`. For example, `{"args":["ready"]}` runs the ready command.
+The tool runs the same CLI in process with the current session identity.
+Supply one argument per array element. Shell syntax is unsupported.
+
+Queue commands run in managed AO agent sessions for an enabled local project
+team or under the [isolated native pilot](native-task-pilot.md) supervisor. The CLI resolves the project from the environment
+or session. The daemon checks the session's project and derives the host.
+A project override must match. There is no caller-supplied agent or host identity.
+
+Use `ao task` for all queue interactions. Commands return indented JSON by default.
+Use `--json` for compact version 1 output. IDs and revisions below are illustrative.
+Read the actual IDs, revisions and generation from each result.
+
+## Find work and claim it
+
+```sh
+ao task list --state running --owner me --json
+ao task ready --json
+ao task ready --owner unassigned --json
+ao task ready --owner me --json
+ao task why T-3 --json
+ao task deps T-3 --transitive --json
+ao task deps T-2 --reverse --json
+```
+
+Resume existing running work first. The ready set includes unassigned work and
+your own open work, including tasks returned for changes. It excludes summaries,
+tasks awaiting review, the designated reviewer's own review targets, ineligible
+machines and unfinished prerequisites. One running task per agent is allowed.
+P0 comes first, then P1 through P3, oldest first at each priority.
+Use `list --state open --owner any` to include other agents' work and blocked tasks.
+
+Choose **one** of the following. `next` selects and claims under the same lock.
+A successful response with `task: null` means no work is currently eligible.
+
+```sh
+ao task next --request-id run7-pick1 --json
+ao task claim T-2 --request-id run7-pick2 --json
+```
+
+Supply a new request ID for each intended mutation and reuse it only for an
+identical retry after an uncertain outcome. Receipts are scoped to project and
+actor. A response with `replayed: true` describes the original result, which
+may now be stale. Before resuming, use `show` and verify state, owner, host and
+generation. Never start a second execution from a replay. A new poll after an
+empty result needs a new ID.
+
+On a daemon rejection, inspect the nonzero exit and JSON error code. For
+`TASK_TAKEN` or `TASK_BUSY`, recheck running and ready work. For `TASK_BLOCKED`,
+use `why`. For `TASK_STALE`, read the current revision before deciding whether
+a change is still appropriate. Usage errors are reported locally on stderr.
+
+## Plan work
+
+```sh
+ao task create "Check the build" --summary --json
+ao task create "Run Linux tests" --parent T-1 --priority P1 --hosts the-closet --json
+ao task create "Publish results" --parent T-1 --after T-2 --review bob --json
+ao task tree T-1 --json
+ao task show T-3 --json
+ao task edit T-2 --rev 1 --hosts any --priority P0 --json
+ao task move T-3 --parent root --rev 1 --json
+ao task deps add T-3 T-4 --rev 2 --json
+ao task deps remove T-3 T-4 --rev 3 --json
+```
+
+Only summaries can have children. Moving a task never changes its prerequisites.
+Use existing executable IDs for dependencies. A cancelled prerequisite keeps its
+dependents blocked until the creator or Principal changes the edge. Only open
+work can be replanned. Host policy defaults to `any` or accepts a comma-separated
+allowlist matched case-insensitively to the local daemon hostname. Ordinary local teams use the daemon name and keep the remote team route
+closed. In the pilot the home accepts only enrolled placement IDs such as
+`pc` and `the-closet`. Remote workers connect through a separate authenticated route.
+
+### Task detail and batch planning
+
+`create` and `edit` support `--brief`, `--acceptance` and `--source`. For a plan
+of up to 100 tasks, pass a JSON array as one argument. Use a distinct key
+per task. Define parents first. Dependencies can refer to a later key or an
+existing task ID. A cycle returns the path and rolls back the whole plan.
+
+```sh
+ao task batch '[{"key":"group","title":"Release","summary":true},{"key":"publish","parent":"@group","title":"Publish","after":["@test"]},{"key":"test","parent":"@group","title":"Verify","acceptance":"All checks pass"}]' --request-id release-6 --json
+ao task tree --depth 2 --limit 20 --offset 0 --json
+```
+
+The batch result maps keys to project task IDs under `ids`. For a summary's
+next page, pass its ID and returned `next_offset` to `tree` using `--offset`.
+Expansion stops at 500 descendants per response. Progress counts all executable
+descendants, including those outside the current page.
+
+## Complete, release or review
+
+```sh
+ao task submit T-2 --rev 3 --result "Passed" --evidence ci/812 --json
+ao task release T-3 --rev 5 --reason "Cannot access fixture" --json
+ao task list --state review --reviewer me --json
+ao task review T-3 --rev 6 --approve --body "Verified ci/819" --json
+ao task review T-3 --rev 6 --return --body "Include the Windows log" --json
+```
+
+Submit evidence or release owned work. Submission completes work immediately
+unless the creator specified a reviewer. Only the reviewer or Principal can
+approve or return a submission. Return reopens the task for its original owner
+and records feedback. Only completion unlocks dependents. Principal review and
+cancellation are service operations pending desktop controls.
+
+## Discuss a task
+
+```sh
+ao task post T-2 --to bob --body "Can you verify the result?" --request-id ask-7 --json
+ao task inbox --unread --json
+ao task thread T-2 --root M-example --json
+ao task reply M-example --body "Verified" --request-id reply-8 --json
+ao task ack M-example --json
+```
+
+Use the returned message IDs. Each message has one recipient. Replies inherit
+the original task and root. Omit `--root` to inspect all discussions on a task.
+Reading a thread leaves receipts unchanged. The recipient's inbox marks delivery,
+and `ack` marks handling. Unacknowledged messages remain in `inbox --unread`.
+Task discussions are separate from legacy team mail. Automatic wakeups and
+desktop inspection are tracked in the [backlog](task-implementation-backlog.md).

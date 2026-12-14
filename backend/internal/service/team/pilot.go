@@ -1,0 +1,111 @@
+package team
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/netip"
+	"path/filepath"
+	"regexp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// PilotWorker is one provisioned execution slot. Only its public certificate
+// fingerprint is stored at the home. The fixed worker and desktop sessions
+// share this machine's placement ID but have separate queue identities.
+type PilotWorker struct {
+	Host               string `json:"host"`
+	Agent              string `json:"agent"`
+	Session            string `json:"session"`
+	Peer               string `json:"peer"`
+	Fingerprint        string `json:"fingerprint"`
+	PlannerFingerprint string `json:"planner_fingerprint,omitempty"`
+}
+
+type PilotHome struct {
+	service      *Service
+	project, dir string
+	workers      []PilotWorker
+	hosts        []string
+}
+
+func OpenPilot(ctx context.Context, dir, project string, workers []PilotWorker) (*PilotHome, error) {
+	if len(workers) == 0 || !safeID.MatchString(project) {
+		return nil, errors.New("pilot requires a project and workers")
+	}
+	home := &PilotHome{service: New(dir, nil, nil, slog.Default()), dir: dir, project: project, workers: workers}
+	seen := map[string]bool{}
+	for _, w := range workers {
+		if _, err := netip.ParseAddr(w.Peer); err != nil || len(w.Fingerprint) != 64 || seen[w.Fingerprint] || seen[w.Host] || w.Session == "" {
+			return nil, errors.New("invalid or duplicate enrollment")
+		}
+		seen[w.Fingerprint] = true
+		if fp := w.PlannerFingerprint; fp != "" {
+			if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(fp) || seen[fp] {
+				return nil, errors.New("invalid or duplicate desktop enrollment")
+			}
+			seen[fp] = true
+		}
+		seen[w.Host] = true
+		home.hosts = append(home.hosts, w.Host)
+	}
+	input := home.input()
+	input["operation"] = "pilot-init"
+	input["workers"] = workers
+	_, err := home.service.invokeRuntime(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return home, nil
+}
+
+func (h *PilotHome) input() map[string]any {
+	state, _ := h.service.statePath(domain.ProjectID(h.project))
+	return map[string]any{"project_id": h.project, "state_path": state, "project_path": filepath.Join(h.dir, "workspace")}
+}
+
+// Authenticate both the tailnet peer address and its enrolled certificate.
+// The caller receives a queue capability only, never a general team operation.
+func (h *PilotHome) Worker(peer, fingerprint string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	return h.worker(peer, fingerprint, "", "")
+}
+
+var nativeSession = regexp.MustCompile("^[a-f0-9]{32}$")
+
+func (h *PilotHome) NativeWorker(peer, fingerprint, provider, id string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	if (provider != "codex" && provider != "claude-code") || !nativeSession.MatchString(id) {
+		return nil
+	}
+	return h.worker(peer, fingerprint, provider, id)
+}
+
+func (h *PilotHome) worker(peer, fingerprint, provider, id string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	for _, w := range h.workers {
+		// Only a separately enrolled certificate can plan on behalf of the
+		// human. Never accept it as a worker or for a provider session.
+		planner := id == "" && w.PlannerFingerprint != "" && subtle.ConstantTimeCompare([]byte(fingerprint), []byte(w.PlannerFingerprint)) == 1
+		if w.Peer == peer && (planner || subtle.ConstantTimeCompare([]byte(fingerprint), []byte(w.Fingerprint)) == 1) {
+			return func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				input := h.input()
+				input["operation"] = "queue"
+				input["arguments"] = args
+				if planner {
+					input["pilot_planner"] = true
+				} else {
+					input["session_id"] = w.Session
+				}
+				if id != "" {
+					input["desktop_session"] = id
+					input["desktop_provider"] = provider
+				}
+				input["execution_host"] = w.Host
+				input["enrolled_hosts"] = h.hosts
+				return h.service.invokeRuntime(ctx, input)
+			}
+		}
+	}
+	return nil
+}

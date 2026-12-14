@@ -68,10 +68,15 @@ def configured_memory_root():
 def binding_path(project):
     """Return the project's memory binding, preferring the Datashard name."""
     project = Path(project)
-    for name in BINDING_FILES:
-        if (project / name).exists():
-            return project / name
-    return project / BINDING_FILES[0]
+    current, legacy = (project / name for name in BINDING_FILES)
+    if current.exists():
+        if legacy.exists():
+            current_identity = json.loads(current.read_text(encoding="utf-8"))
+            legacy_identity = json.loads(legacy.read_text(encoding="utf-8"))
+            if current_identity.get("project_id") != legacy_identity.get("project_id"):
+                raise ContractError(f"Conflicting Datashard project IDs in {current} and {legacy}")
+        return current
+    return legacy if legacy.exists() else current
 
 
 def memory_store_class():

@@ -61,13 +61,22 @@ type SavedHost = Pick<RemoteHost, "hostId" | "url">;
  * deep-link gate) settle on this instead of restating the enable rule, so the
  * two can never drift apart.
  */
-export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settled: boolean; refresh: () => Promise<void>; retryNow: () => Promise<void> } {
+export function useRemoteHosts(): { hosts: RemoteHost[]; pilotHostId?: string; listed: boolean; settled: boolean; refresh: () => Promise<void>; retryNow: () => Promise<void> } {
+	const [pilot, setPilot] = useState<Awaited<ReturnType<typeof aoBridge.remotes.pilot>> | undefined>(
+		typeof aoBridge.remotes.pilot === "function" ? undefined : null,
+	);
+	useEffect(() => {
+		let active = true;
+		void aoBridge.remotes.pilot?.().then((entry) => { if (active) setPilot(entry); })
+			.catch(() => { if (active) setPilot(null); });
+		return () => { active = false; };
+	}, []);
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status, session } = useCloudSession();
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const enabled = Boolean(pilot) || (remoteHostsEnabled && status === "authenticated" && Boolean(accountId));
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);
@@ -121,8 +130,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (!enabledRef.current) return;
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
-		let saved = await aoBridge.remotes.list();
-		if (cloudBaseUrl) {
+		let saved = pilot ? [pilot] : await aoBridge.remotes.list();
+		if (!pilot && cloudBaseUrl) {
 			try {
 				await aoBridge.remotes.syncAccountHosts(accountId);
 				saved = await aoBridge.remotes.list();
@@ -138,7 +147,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			status: previous.some((entry) => entry.hostId === host.hostId && entry.url === host.url && entry.status === "connected") ? "connected" : "connecting",
 		})));
 		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
-	}, [attempt, cloudBaseUrl, accountId]);
+	}, [attempt, cloudBaseUrl, accountId, pilot]);
 
 	const retryOfflineNow = useCallback(() => {
 		const due = hostsRef.current.filter((host) => host.status === "offline" && retries.current.has(host.hostId));
@@ -210,10 +219,11 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 
 	return {
 		hosts: enabled ? hosts : NO_HOSTS,
+		pilotHostId: pilot?.hostId,
 		listed: enabled && listed,
 		// Concluded, per the doc comment above. Deliberately mirrors the
 		// `enabled` computation's inputs so the two cannot drift.
-		settled: !remoteHostsEnabled || status === "unauthenticated" || listed,
+		settled: pilot === undefined ? false : pilot ? listed : !remoteHostsEnabled || status === "unauthenticated" || listed,
 		refresh,
 		retryNow,
 	};

@@ -170,6 +170,36 @@ Desktop connections saved before account linking keep their own credential
 and are not attributed to whichever account signs in next. Re-pair
 only if you want to replace that local credential with an account-scoped one.
 
+## Run project teams on the host
+
+Pair the desktop with a one-time code from the host. In Project teams, select
+the project with the host label. Team state, worktrees, and the mailbox live on
+the host. Install and authenticate the team's harnesses on that machine.
+The team picker uses the host's installed harnesses. Team views pause while
+the host is offline.
+
+For a new headless team host, add a systemd user service override for
+`ao-self-hosted.service` with these settings:
+
+```ini
+[Service]
+Environment=AO_TEAM_REQUIRE_CREDENTIALS=1
+Environment=DATASHARD_MEMORY_ROOT=%h/.datashard-memory
+```
+
+Install Datashard on the host and clone the memory repository at that path.
+Commit the project's `.datashard.json` binding so each clone resolves the same
+namespace. The old `.llmwiki.json` name is still recognized. Use the host's own
+memory clone when writing and pushing memory.
+
+With team credentials required, the host CLI reads the Principal credential
+from the daemon data directory. The daemon gives managed agents a credential
+for their own session and only accepts their team hooks locally. Restart
+agents launched before enabling this setting so they receive their credential.
+On the remote listener, team calls act as the Principal through a paired
+device credential. After pairing, enable
+`ao remote-host require-device-credentials on` on the host.
+
 ## If the VM does not show up
 
 | Symptom | Check |

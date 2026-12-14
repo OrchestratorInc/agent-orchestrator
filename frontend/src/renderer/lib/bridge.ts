@@ -454,6 +454,10 @@ export const aoBridge: AoBridge =
 		// ~/.ao/remotes.json. Reporting no hosts leaves the UI showing local only,
 		// which is the truth there.
 		remotes: {
+			pilot: async () => null,
+			taskTree: async () => { throw new Error("Desktop required"); },
+			taskDetails: async () => { throw new Error("Desktop required"); },
+			changePlan: async () => { throw new Error("Desktop required"); },
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
 			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },

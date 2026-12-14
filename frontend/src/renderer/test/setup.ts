@@ -505,6 +505,10 @@ if (typeof window !== "undefined") {
 			getActive: async () => null,
 		},
 		remotes: {
+			pilot: async () => null,
+			taskTree: async () => ({ actor: "pc-worker", tasks: [], progress: { done: 0, total: 0 } }),
+			taskDetails: async () => { throw new Error("Mock taskDetails"); },
+			changePlan: async () => { throw new Error("Mock changePlan"); },
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
 			linkAccountHost: async () => undefined,
