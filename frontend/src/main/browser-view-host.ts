@@ -523,7 +523,6 @@ export function createBrowserViewHost(
       agentTurns.set(sessionId, { turn, composer });
       const session = sessionById(sessionId);
       if (!session) continue;
-      if (!composer && control.hold(sessionId)) control.giveBack(sessionId);
       if (before?.turn === turn) continue;
       if (!control.hold(sessionId)) session.turnTabIds = undefined;
       session.turnTabId = undefined;

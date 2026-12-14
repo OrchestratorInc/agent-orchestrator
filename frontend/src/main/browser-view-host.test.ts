@@ -3910,6 +3910,7 @@ describe("agent browser runtime", () => {
 		press();
 		expect(activity().at(-1)).toMatchObject({ personControl: { holdId: expect.any(String) } });
 		expect(activity().at(-1)).not.toHaveProperty("turnTabId");
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: false }]);
 		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: true }]);
 		expect(activity().at(-1)).toMatchObject({ personControl: { holdId: expect.any(String) } });
 		const { holdId } = activity().at(-1)!.personControl as { holdId: string };
