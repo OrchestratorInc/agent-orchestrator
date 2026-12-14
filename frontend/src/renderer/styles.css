@@ -7070,6 +7070,11 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	animation-duration: 2.4s;
 }
 
+.browser-panel__tab-agent-ring--steady::before {
+	animation: none;
+	background: color-mix(in oklab, var(--color-status-working) 75%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.browser-panel__tab-agent-ring::before {
 		animation: none;

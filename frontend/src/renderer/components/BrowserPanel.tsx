@@ -1207,6 +1207,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
 									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
+									agentWaiting={agentBrowserActivity?.active === false && agentBrowserActivity.turnTabId === tab.id}
 									key={tab.id}
 									onClose={handleCloseTab}
 									onMute={handleMuteTab}
@@ -1983,6 +1984,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
 	agentWorking,
+	agentWaiting,
 	onSelect,
 	onClose,
 	onMute,
@@ -1990,6 +1992,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
 	agentWorking: boolean;
+	agentWaiting: boolean;
 	onSelect: (tabId: string) => void;
 	onClose: (tabId: string) => void;
 	onMute: (tabId: string, muted: boolean) => void;
@@ -2056,7 +2059,9 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				label={label.title}
 				onClose={close}
 			>
-				{agentWorking && <span aria-hidden="true" className="browser-panel__tab-agent-ring" />}
+				{agentWorking || agentWaiting ? (
+					<span aria-hidden="true" className={agentWorking ? "browser-panel__tab-agent-ring" : "browser-panel__tab-agent-ring browser-panel__tab-agent-ring--steady"} />
+				) : null}
 			</TerminalTabFrame>
 		</div>
 	);
