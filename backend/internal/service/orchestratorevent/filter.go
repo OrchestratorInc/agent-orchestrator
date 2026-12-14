@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.
@@ -25,7 +26,15 @@ type FilterStore interface {
 	FireReportWatches(ctx context.Context, reportID string, followUpIDs []string, reason string, at time.Time) (bool, error)
 	SetReportFilterDecision(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, availableAt time.Time) (bool, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
+	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
+	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
+	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
+	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
 }
+
+// StuckCooldown is how long a worker's further stuck reports ride along after one reached the orchestrator.
+const StuckCooldown = 15 * time.Minute
 
 // Waker delivers what the filter decided to wake for.
 type Waker interface {
@@ -53,11 +62,46 @@ func (f *Filter) Handle(ctx context.Context, event domain.OrchestratorEvent) err
 	if event.Source == domain.OrchestratorEventSourceWorkerReport {
 		return f.report(ctx, event)
 	}
+	if event.Kind == domain.OrchestratorEventFollowUpDue {
+		return f.waker.DeliverEvent(ctx, event.ProjectID, "", "orchestrator-event:"+event.DedupeKey)
+	}
 	message, err := f.render(ctx, event)
 	if err != nil {
 		return err
 	}
 	return f.waker.DeliverEvent(ctx, event.ProjectID, message, "orchestrator-event:"+event.DedupeKey)
+}
+
+// DueEvents renders the project's follow-ups due by at; each closes once its message is sent.
+func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at time.Time) ([]reportsvc.DueEvent, error) {
+	timers, err := f.store.ListDueOrchestratorTimers(ctx, at)
+	if err != nil {
+		return nil, err
+	}
+	watches, err := f.store.ListTimedOutOrchestratorWatches(ctx, at)
+	if err != nil {
+		return nil, err
+	}
+	var out []reportsvc.DueEvent
+	for _, fu := range append(timers, watches...) {
+		if fu.ProjectID != projectID {
+			continue
+		}
+		text, err := f.render(ctx, domain.FollowUpDueEvent(fu, at))
+		if err != nil {
+			return nil, err
+		}
+		status := domain.FollowUpFired
+		if fu.Kind == domain.FollowUpEventWatch {
+			status = domain.FollowUpTimedOut
+		}
+		id := fu.ID
+		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Commit: func(ctx context.Context) error {
+			_, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC())
+			return err
+		}})
+	}
+	return out, nil
 }
 
 func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) error {
@@ -89,11 +133,39 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		f.waker.Wake()
 		return err
 	}
+	if held, err := f.holdStuckRepeat(ctx, self, earlier, event.Kind, now); err != nil || held {
+		f.waker.Wake()
+		return err
+	}
 	if err := f.applyDefault(ctx, self, earlier, event.Kind, now); err != nil {
 		return err
 	}
 	f.waker.Wake()
 	return nil
+}
+
+// holdStuckRepeat makes a stuck inside StuckCooldown ride along with the burst's count, replacing earlier held repeats.
+func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) (bool, error) {
+	if kind != domain.OrchestratorEventStuck || self.TargetSessionID != "" {
+		return false, nil
+	}
+	prior, found, err := f.store.RecentDeliveredReport(ctx, self.SessionID, domain.ReportStuck, now.Add(-StuckCooldown))
+	if err != nil || !found {
+		return false, err
+	}
+	var repeats int64
+	var replaced []string
+	for _, older := range earlier {
+		if older.State == domain.ReportStuck && older.FilterDecision == domain.ReportFilterRideAlong {
+			repeats += older.RepeatCount
+			replaced = append(replaced, older.ID)
+		}
+	}
+	if len(replaced) == 0 {
+		repeats = prior.RepeatCount
+	}
+	reason := "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along"
+	return f.store.HoldRepeatReport(ctx, self, repeats, replaced, reason, self.CreatedAt.Add(RideAlongLimit+time.Hour), now)
 }
 
 func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord, []domain.ReportRecord) {
@@ -135,7 +207,7 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 	}
 	switch kind {
 	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck:
-		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes now", self.AvailableAt)
+		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes after the gather window", self.CreatedAt.Add(domain.WakeGatherWindow))
 		return err
 	case domain.OrchestratorEventDone:
 		cfg, err := f.projectConfig(ctx, self.ProjectID)
@@ -152,7 +224,7 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 			return err
 		}
 		if cfg.SilentWorkers.WithDefault() == domain.SilentWorkersWake {
-			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes with the other workers that stopped silently", self.CreatedAt.Add(domain.ReportEarlyFlushDebounce))
+			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes with the other workers that stopped silently", self.CreatedAt.Add(domain.WakeGatherWindow))
 			return err
 		}
 		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, "rides along on the next wake", self.CreatedAt.Add(RideAlongLimit+time.Hour))

@@ -152,10 +152,10 @@ func TestHealthLoopTimesOutWatches(t *testing.T) {
 	f.setActivity(worker, domain.ActivityActive)
 	f.tick(h)
 	f.tick(h)
-	if len(f.delivery.sent) != 2 {
-		t.Fatalf("submissions = %+v, want one per watch", f.delivery.sent)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake for both watches", f.delivery.sent)
 	}
-	all := f.delivery.sent[0].message + "\n" + f.delivery.sent[1].message
+	all := f.delivery.sent[0].message
 	for _, want := range []string{`has not confirmed "CI passes on your PR" within 1h30m`, "has not reported done within 1h30m", "Your follow-up for it: merge it"} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("timeout wakes are missing %q:\n%s", want, all)
@@ -217,7 +217,7 @@ func TestSilentStopRidesAlongOncePerTurn(t *testing.T) {
 		t.Fatalf("a silent stop woke the orchestrator by default: %+v", f.delivery.sent)
 	}
 	f.report(asker, domain.ReportNeedsInput, "which region?")
-	f.runDue()
+	f.afterGather()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "[silent] ") ||
 		!strings.Contains(f.delivery.sent[0].message, "Stopped mid-task without reporting; its turn ended 11m ago.") {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
@@ -294,7 +294,7 @@ func TestSilentStopsWakeOnceTogetherWithWakeSetting(t *testing.T) {
 	if len(f.delivery.sent) != 0 {
 		t.Fatalf("woke before the grouping delay: %+v", f.delivery.sent)
 	}
-	f.now = f.now.Add(domain.ReportEarlyFlushDebounce)
+	f.now = f.now.Add(domain.WakeGatherWindow)
 	f.runDue()
 	if len(f.delivery.sent) != 1 {
 		t.Fatalf("submissions = %+v, want one wake for both", f.delivery.sent)
@@ -320,5 +320,82 @@ func TestSilentWatchWakesEvenWhenLogged(t *testing.T) {
 	f.runDue()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "Your follow-up for this: restart it") {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+}
+
+func (f *flow) timerAt(id string, due time.Time) {
+	f.t.Helper()
+	if _, err := f.store.CreateOrchestratorFollowUp(f.ctx, domain.OrchestratorFollowUp{
+		ID: id, ProjectID: "proj", Kind: domain.FollowUpTimer, DueAt: due, Instruction: "check the deploy", CreatedAt: f.now,
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestTimerAndStuckJustAfterItShareOneWake(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	due := f.now.Add(45 * time.Minute)
+	f.timerAt("fu_t", due)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = due.Add(100 * time.Millisecond)
+	f.setActivity(worker, domain.ActivityActive)
+	f.report(worker, domain.ReportStuck, "migration fails")
+	f.now = due.Add(domain.WakeGatherWindow)
+	f.tick(h)
+	f.runDue()
+	f.now = f.now.Add(time.Minute)
+	f.runDue()
+	f.tick(h)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if !strings.Contains(msg, "fu_t is due: check the deploy") || !strings.Contains(msg, "migration fails") {
+		t.Fatalf("wake:\n%s", msg)
+	}
+}
+
+func TestStuckAndTimerJustAfterItShareOneWake(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.setActivity(worker, domain.ActivityActive)
+	due := f.now.Add(45*time.Minute + 900*time.Millisecond)
+	f.timerAt("fu_t", due)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = due.Add(100*time.Millisecond - time.Second)
+	f.report(worker, domain.ReportStuck, "migration fails")
+	f.now = f.now.Add(domain.WakeGatherWindow)
+	f.setActivity(worker, domain.ActivityActive)
+	f.runDue()
+	f.tick(h)
+	f.now = f.now.Add(time.Minute)
+	f.runDue()
+	f.tick(h)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if !strings.Contains(msg, "fu_t is due: check the deploy") || !strings.Contains(msg, "migration fails") {
+		t.Fatalf("wake:\n%s", msg)
+	}
+	if got, _, _ := f.store.GetOrchestratorFollowUp(f.ctx, "fu_t"); got.Status != domain.FollowUpFired {
+		t.Fatalf("timer = %+v, want fired with the report wake", got)
+	}
+}
+
+func TestNextWaitWakesForTheGatherWindowOfTheNextFollowUp(t *testing.T) {
+	f := newFlow(t)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	if got := h.NextWait(f.ctx); got != HealthInterval {
+		t.Fatalf("no follow-ups: %v", got)
+	}
+	f.timerAt("fu_far", f.now.Add(10*time.Minute))
+	if got := h.NextWait(f.ctx); got != HealthInterval {
+		t.Fatalf("far timer: %v", got)
+	}
+	f.timerAt("fu_near", f.now.Add(25*time.Second))
+	if got, want := h.NextWait(f.ctx), 25*time.Second+domain.WakeGatherWindow; got != want {
+		t.Fatalf("near timer: %v, want %v", got, want)
 	}
 }

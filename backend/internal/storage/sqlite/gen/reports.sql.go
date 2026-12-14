@@ -598,6 +598,50 @@ func (q *Queries) GetLatestReportBySession(ctx context.Context, sessionID string
 	return i, err
 }
 
+const getRecentDeliveredReportBySessionState = `-- name: GetRecentDeliveredReportBySessionState :one
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, filter_decision, filter_reason, follow_up_id FROM reports
+WHERE session_id = ?1 AND state = ?2 AND delivery_state = 'acknowledged'
+  AND acknowledged_at >= ?3 AND filter_decision IS NOT 'hold'
+ORDER BY acknowledged_at DESC, id DESC
+LIMIT 1
+`
+
+type GetRecentDeliveredReportBySessionStateParams struct {
+	SessionID string
+	State     string
+	Since     sql.NullTime
+}
+
+func (q *Queries) GetRecentDeliveredReportBySessionState(ctx context.Context, arg GetRecentDeliveredReportBySessionStateParams) (Report, error) {
+	row := q.db.QueryRowContext(ctx, getRecentDeliveredReportBySessionState, arg.SessionID, arg.State, arg.Since)
+	var i Report
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.ProjectID,
+		&i.State,
+		&i.Note,
+		&i.Message,
+		&i.CreatedAt,
+		&i.DeliveryState,
+		&i.AvailableAt,
+		&i.SettlementDeadline,
+		&i.RepeatCount,
+		&i.ClaimToken,
+		&i.ClaimedAt,
+		&i.DeliveryAttempts,
+		&i.AcknowledgedAt,
+		&i.LastError,
+		&i.DeliveryBatchID,
+		&i.UnacknowledgedAttempts,
+		&i.TargetSessionID,
+		&i.FilterDecision,
+		&i.FilterReason,
+		&i.FollowUpID,
+	)
+	return i, err
+}
+
 const getReport = `-- name: GetReport :one
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, filter_decision, filter_reason, delivered_turn_id, follow_up_id FROM reports WHERE id = ?
 `

@@ -97,6 +97,61 @@ type Coordinator struct {
 	earlyHold map[domain.ReportLane]time.Time
 	// started prevents immediate retries of batches recovered after restart.
 	started time.Time
+	events  DueEventSource
+}
+
+// DueEvent is a scheduled wake, such as a follow-up timer, that is due and goes out with the next message.
+type DueEvent struct {
+	Key    string
+	Text   string
+	Commit func(context.Context) error
+}
+
+// DueEventSource lists a project's scheduled wakes that are due at a time.
+type DueEventSource interface {
+	DueEvents(ctx context.Context, projectID domain.ProjectID, at time.Time) ([]DueEvent, error)
+}
+
+// SetEventSource makes every message to a project's orchestrator carry the wakes due by then.
+func (c *Coordinator) SetEventSource(src DueEventSource) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = src
+}
+
+func (c *Coordinator) dueEvents(ctx context.Context, lane domain.ReportLane) []DueEvent {
+	if c.events == nil || lane.Target != "" {
+		return nil
+	}
+	events, err := c.events.DueEvents(ctx, lane.ProjectID, c.now().UTC())
+	if err != nil {
+		return nil
+	}
+	return events
+}
+
+func withDueEvents(events []DueEvent, text, key string) (string, string) {
+	parts := make([]string, 0, len(events)+1)
+	keys := make([]string, 0, len(events))
+	for _, e := range events {
+		parts = append(parts, e.Text)
+		keys = append(keys, e.Key)
+	}
+	if text != "" {
+		parts = append(parts, text)
+	}
+	if len(keys) > 0 {
+		key += ":" + strings.Join(keys, ",")
+	}
+	return strings.Join(parts, "\n\n"), key
+}
+
+func commitDueEvents(ctx context.Context, events []DueEvent) {
+	for _, e := range events {
+		if e.Commit != nil {
+			_ = e.Commit(ctx)
+		}
+	}
 }
 
 // CoordinatorDeps configures durable scheduling and delivery.
@@ -431,7 +486,9 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			return deferErr
 		}
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
+	events := c.dueEvents(ctx, lane)
+	message, key := withDueEvents(events, batch.Render(), batch.IdempotencyKey())
+	turnID, err := c.delivery.Submit(ctx, target.ID, message, key)
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
 		if batch.fromSubagent() {
 			return c.awaitRecipient(ctx, lane, batch)
@@ -458,6 +515,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 		return c.retryLater(ctx, batch, err)
 	}
+	commitDueEvents(ctx, events)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
@@ -591,12 +649,15 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 	if err != nil {
 		return err
 	}
-	text := message
+	events := c.dueEvents(ctx, domain.ReportLane{ProjectID: projectID})
+	text, key := withDueEvents(events, message, idempotencyKey)
 	if len(batch.Reports) > 0 {
-		text += "\n\n" + batch.Render()
-		idempotencyKey += ":" + batch.IdempotencyKey()
+		text, key = strings.TrimPrefix(text+"\n\n"+batch.Render(), "\n\n"), key+":"+batch.IdempotencyKey()
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, text, idempotencyKey)
+	if text == "" {
+		return nil
+	}
+	turnID, err := c.delivery.Submit(ctx, target.ID, text, key)
 	if err != nil {
 		if len(batch.Reports) == 0 {
 			return err
@@ -604,6 +665,7 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
 		return errors.Join(err, deferErr)
 	}
+	commitDueEvents(ctx, events)
 	if len(batch.Reports) == 0 {
 		return nil
 	}
@@ -876,7 +938,7 @@ func (b PreparedBatch) stuckWorkers() []domain.SessionID {
 	seen := map[domain.SessionID]bool{}
 	var out []domain.SessionID
 	for _, report := range b.Reports {
-		if report.State == domain.ReportStuck && !report.FromSubagent && !seen[report.SessionID] {
+		if report.State == domain.ReportStuck && !report.FromSubagent && report.FilterDecision != domain.ReportFilterRideAlong && !seen[report.SessionID] {
 			seen[report.SessionID] = true
 			out = append(out, report.SessionID)
 		}

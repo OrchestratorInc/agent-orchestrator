@@ -31,10 +31,16 @@ type WorkerMessenger func(ctx context.Context, id domain.SessionID, message stri
 
 // FollowUps lets a V2 orchestrator set, list and cancel its follow-ups.
 type FollowUps struct {
-	store FollowUpStore
-	mode  func(context.Context) domain.OrchestratorMode
-	tell  WorkerMessenger
-	now   func() time.Time
+	store   FollowUpStore
+	mode    func(context.Context) domain.OrchestratorMode
+	tell    WorkerMessenger
+	now     func() time.Time
+	created func()
+}
+
+// OnCreated calls fn after each follow-up is set, so its time is watched from then on.
+func (s *FollowUps) OnCreated(fn func()) {
+	s.created = fn
 }
 
 // NewFollowUps constructs FollowUps. now defaults to time.Now.
@@ -96,6 +102,9 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		}
 	}
 	created, err := s.store.CreateOrchestratorFollowUp(ctx, f)
+	if err == nil && s.created != nil {
+		defer s.created()
+	}
 	if err != nil || !created.Conditional() {
 		return created, err
 	}

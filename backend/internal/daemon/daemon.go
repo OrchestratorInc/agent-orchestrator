@@ -1036,6 +1036,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
+	reportCoordinator.SetEventSource(wakeFilter)
 	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
 		Mode:     settingsSvc.OrchestratorMode,
 		Sink:     wakeFilter.Handle,
@@ -1062,7 +1063,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
 	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
 	subagentsDone := subagents.Start(ctx)
-	healthDone := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log).Start(ctx)
+	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
+	followUpSvc.OnCreated(healthLoop.Poke)
+	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()

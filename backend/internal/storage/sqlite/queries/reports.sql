@@ -216,3 +216,10 @@ ORDER BY created_at, id;
 SELECT * FROM reports
 WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision = 'ride_along'
 ORDER BY project_id, created_at, id;
+
+-- name: GetRecentDeliveredReportBySessionState :one
+SELECT * FROM reports
+WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'acknowledged'
+  AND acknowledged_at >= sqlc.arg(since) AND filter_decision IS NOT 'hold'
+ORDER BY acknowledged_at DESC, id DESC
+LIMIT 1;

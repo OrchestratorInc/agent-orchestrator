@@ -60,6 +60,8 @@ const (
 	ReportEarlyFlushDebounce = 15 * time.Second
 	// SubagentFlushDebounce is the same for subagents' results, which AO files once each has settled.
 	SubagentFlushDebounce = 2 * time.Second
+	// WakeGatherWindow is how long a V2 wake nobody asked for waits, so events landing together go out as one.
+	WakeGatherWindow = 20 * time.Second
 )
 
 // ReportState is an optional worker-originated coordination claim.

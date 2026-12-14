@@ -478,6 +478,51 @@ func (s *Store) AbsorbRepeatReport(ctx context.Context, kept, repeat domain.Repo
 
 var errRepeatNotPending = errors.New("repeat report is no longer pending")
 
+// RecentDeliveredReport returns a worker's newest report in state delivered to the orchestrator at or after since.
+func (s *Store) RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error) {
+	row, err := s.qr.GetRecentDeliveredReportBySessionState(ctx, gen.GetRecentDeliveredReportBySessionStateParams{
+		SessionID: string(id), State: string(state), Since: nullTime(since.UTC()),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return domain.ReportRecord{}, false, errors.Errorf("recent delivered %s report of %s: %w", state, id, err)
+	}
+	return reportFromGen(row), true, nil
+}
+
+// HoldRepeatReport makes report ride along with repeats more counted on it and retires the held repeats it replaces.
+func (s *Store) HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	held := false
+	err := s.inTx(ctx, "hold repeat report", func(q *gen.Queries) error {
+		n, err := q.SetReportFilterDecision(ctx, gen.SetReportFilterDecisionParams{
+			FilterDecision: nullString(string(domain.ReportFilterRideAlong)), FilterReason: nullString(reason), AvailableAt: availableAt.UTC(), ID: report.ID,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		if repeats > 0 {
+			if _, err := q.AddReportRepeats(ctx, gen.AddReportRepeatsParams{Repeats: repeats, ID: report.ID}); err != nil {
+				return err
+			}
+		}
+		for _, id := range replaced {
+			if _, err := q.RetireFilteredReport(ctx, retireParams(id, domain.ReportFilterHold, "superseded by "+report.ID, at)); err != nil {
+				return err
+			}
+		}
+		held = true
+		return nil
+	})
+	if err != nil {
+		return false, errors.Errorf("hold repeat report %s: %w", report.ID, err)
+	}
+	return held, nil
+}
+
 // FireReportWatches closes event watches for a report and wakes it now, together.
 func (s *Store) FireReportWatches(ctx context.Context, reportID string, followUpIDs []string, reason string, at time.Time) (bool, error) {
 	s.writeMu.Lock()

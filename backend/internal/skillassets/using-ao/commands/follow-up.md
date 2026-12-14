@@ -18,7 +18,7 @@ characters.
 
 ## When it fires
 
-- `in`: about a minute after the time passes, Orchestrator wakes you with the
+- `in`: about 20 seconds after the time passes, Orchestrator wakes you with the
   instruction. With no live orchestrator in the project it waits until there is
   one. `--worker` only names who it is about; the worker is not told.
 - `watch --state done|needs_input|stuck|silent`: the text is your instruction.

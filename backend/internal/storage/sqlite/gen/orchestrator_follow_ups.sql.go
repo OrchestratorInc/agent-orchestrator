@@ -89,6 +89,20 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 	return i, err
 }
 
+const getNextOrchestratorFollowUpDue = `-- name: GetNextOrchestratorFollowUpDue :one
+SELECT due_at FROM orchestrator_follow_ups
+WHERE status = 'open' AND due_at IS NOT NULL
+ORDER BY due_at
+LIMIT 1
+`
+
+func (q *Queries) GetNextOrchestratorFollowUpDue(ctx context.Context) (sql.NullTime, error) {
+	row := q.db.QueryRowContext(ctx, getNextOrchestratorFollowUpDue)
+	var due_at sql.NullTime
+	err := row.Scan(&due_at)
+	return due_at, err
+}
+
 const getOrchestratorFollowUp = `-- name: GetOrchestratorFollowUp :one
 SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id FROM orchestrator_follow_ups WHERE id = ?
 `

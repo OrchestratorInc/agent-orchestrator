@@ -67,6 +67,7 @@ func newFlow(t *testing.T) *flow {
 	f.session(domain.KindOrchestrator)
 	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock})
 	f.filter = NewFilter(store, f.coordinator, clock)
+	f.coordinator.SetEventSource(f.filter)
 	router := New(Deps{
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
 		Sink: f.filter.Handle,
@@ -113,6 +114,12 @@ func (f *flow) get(id string) domain.ReportRecord {
 	return got
 }
 
+func (f *flow) afterGather() {
+	f.t.Helper()
+	f.now = f.now.Add(domain.WakeGatherWindow)
+	f.runDue()
+}
+
 func (f *flow) runDue() {
 	f.t.Helper()
 	if _, err := f.coordinator.RunDue(f.ctx); err != nil {
@@ -145,6 +152,10 @@ func TestCheckpointsRideAlongAndOnlyTheLatestStays(t *testing.T) {
 
 	f.report(worker, domain.ReportNeedsInput, "which API version?")
 	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke inside the gather window: %+v", f.delivery.sent)
+	}
+	f.afterGather()
 	if len(f.delivery.sent) != 1 {
 		t.Fatalf("submissions = %d, want the needs_input wake", len(f.delivery.sent))
 	}
@@ -172,7 +183,7 @@ func TestExactRepeatsCollapseIntoOneReport(t *testing.T) {
 	if got := f.get(repeat.ID); got.DeliveryState != domain.ReportAcknowledged || got.FilterReason != "repeat of "+first.ID {
 		t.Fatalf("repeat = %+v, want retired as a repeat", got)
 	}
-	f.runDue()
+	f.afterGather()
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "repeated 3 times") {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
 	}
@@ -207,7 +218,7 @@ func TestDefaultDecisionsKeepUrgentAndDoneWaits(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	needs := f.report(worker, domain.ReportNeedsInput, "pick one")
-	if needs.FilterDecision != domain.ReportFilterWake || !needs.AvailableAt.Equal(needs.CreatedAt) {
+	if needs.FilterDecision != domain.ReportFilterWake || !needs.AvailableAt.Equal(needs.CreatedAt.Add(domain.WakeGatherWindow)) {
 		t.Fatalf("needs_input = %s at %v", needs.FilterDecision, needs.AvailableAt)
 	}
 	done := f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
@@ -400,7 +411,10 @@ func TestEventsWakeWithRideAlongReports(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	f.report(worker, domain.ReportCheckpoint, "halfway")
-	timer := domain.OrchestratorFollowUp{ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, Instruction: "check CI", CreatedAt: f.now, DueAt: f.now}
+	timer, err := f.store.CreateOrchestratorFollowUp(f.ctx, domain.OrchestratorFollowUp{ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, Instruction: "check CI", CreatedAt: f.now, DueAt: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.now = f.now.Add(40 * time.Minute)
 	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(timer, f.now)); err != nil {
 		t.Fatal(err)
@@ -475,5 +489,70 @@ func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 	}
 	if all, err := svc.List(f.ctx, orchestrator, true); err != nil || len(all) != 2 {
 		t.Fatalf("all = %+v, %v", all, err)
+	}
+}
+
+func TestStuckBurstRidesAlongInsideTheCooldown(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	asker := f.session(domain.KindWorker)
+	f.report(worker, domain.ReportStuck, "CI is red")
+	f.afterGather()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("first stuck = %+v, want one wake", f.delivery.sent)
+	}
+
+	f.now = f.now.Add(5 * time.Minute)
+	second := f.report(worker, domain.ReportStuck, "CI still red after the fix")
+	if second.FilterDecision != domain.ReportFilterRideAlong || second.RepeatCount != 2 {
+		t.Fatalf("second stuck = %s x%d, want ride_along x2", second.FilterDecision, second.RepeatCount)
+	}
+	f.afterGather()
+	f.now = f.now.Add(2 * time.Minute)
+	third := f.report(worker, domain.ReportStuck, "CI red again, same test")
+	if got := f.get(second.ID); got.DeliveryState != domain.ReportAcknowledged || got.FilterReason != "superseded by "+third.ID {
+		t.Fatalf("second stuck after the third = %+v, want replaced", got)
+	}
+	if third.FilterDecision != domain.ReportFilterRideAlong || third.RepeatCount != 3 {
+		t.Fatalf("third stuck = %s x%d, want ride_along x3", third.FilterDecision, third.RepeatCount)
+	}
+	f.afterGather()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("a stuck repeat woke the orchestrator: %+v", f.delivery.sent)
+	}
+
+	f.report(asker, domain.ReportNeedsInput, "which region?")
+	f.afterGather()
+	if len(f.delivery.sent) != 2 {
+		t.Fatalf("submissions = %d, want the needs_input wake", len(f.delivery.sent))
+	}
+	msg := f.delivery.sent[1].message
+	if !strings.Contains(msg, "(repeated 3 times)\nCI red again, same test") || strings.Contains(msg, "CI still red after the fix") {
+		t.Fatalf("held repeat in the wake:\n%s", msg)
+	}
+
+	f.now = f.now.Add(StuckCooldown)
+	after := f.report(worker, domain.ReportStuck, "new failure in deploy")
+	if after.FilterDecision != domain.ReportFilterWake {
+		t.Fatalf("stuck after the cooldown = %s, want wake", after.FilterDecision)
+	}
+}
+
+func TestGatherWindowMergesNearbyWakes(t *testing.T) {
+	f := newFlow(t)
+	first := f.session(domain.KindWorker)
+	second := f.session(domain.KindWorker)
+	f.report(first, domain.ReportNeedsInput, "which region?")
+	f.now = f.now.Add(5 * time.Second)
+	f.report(second, domain.ReportStuck, "tests hang")
+	f.now = f.now.Add(13 * time.Second)
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke inside the gather window: %+v", f.delivery.sent)
+	}
+	f.now = f.now.Add(10 * time.Second)
+	f.runDue()
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "which region?") || !strings.Contains(f.delivery.sent[0].message, "tests hang") {
+		t.Fatalf("submissions = %+v, want one wake with both", f.delivery.sent)
 	}
 }

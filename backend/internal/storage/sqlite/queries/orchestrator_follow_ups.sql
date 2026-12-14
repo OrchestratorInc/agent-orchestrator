@@ -38,3 +38,9 @@ WHERE id = sqlc.arg(id) AND status = 'open';
 SELECT * FROM orchestrator_follow_ups
 WHERE status = 'fired' AND fired_report_id IN (sqlc.slice(report_ids))
 ORDER BY created_at, id;
+
+-- name: GetNextOrchestratorFollowUpDue :one
+SELECT due_at FROM orchestrator_follow_ups
+WHERE status = 'open' AND due_at IS NOT NULL
+ORDER BY due_at
+LIMIT 1;

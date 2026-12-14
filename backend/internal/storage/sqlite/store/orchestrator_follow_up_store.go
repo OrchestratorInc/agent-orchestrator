@@ -67,6 +67,18 @@ func (s *Store) ListTimedOutOrchestratorWatches(ctx context.Context, now time.Ti
 	return followUpsFromGen(rows), nil
 }
 
+// NextFollowUpDueAt returns the earliest due time of an open timer or watch timeout.
+func (s *Store) NextFollowUpDueAt(ctx context.Context) (time.Time, bool, error) {
+	due, err := s.qr.GetNextOrchestratorFollowUpDue(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, errors.Errorf("next follow-up due: %w", err)
+	}
+	return timeFromNull(due), due.Valid, nil
+}
+
 // ListDueOrchestratorTimers returns open timers due at or before now.
 func (s *Store) ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
 	rows, err := s.qr.ListDueOrchestratorTimers(ctx, nullTime(now.UTC()))

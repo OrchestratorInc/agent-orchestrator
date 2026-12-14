@@ -27,6 +27,7 @@ type HealthStore interface {
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
+	NextFollowUpDueAt(ctx context.Context) (time.Time, bool, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
@@ -41,6 +42,7 @@ type HealthLoop struct {
 	mode   func(context.Context) domain.OrchestratorMode
 	now    func() time.Time
 	logger *slog.Logger
+	poke   chan struct{}
 }
 
 // NewHealthLoop constructs a HealthLoop. now defaults to time.Now; logger to slog.Default.
@@ -51,7 +53,7 @@ func NewHealthLoop(store HealthStore, handle func(context.Context, domain.Orches
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, logger: logger}
+	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, logger: logger, poke: make(chan struct{}, 1)}
 }
 
 // Start runs a tick every HealthInterval until ctx ends, and returns its completion signal.
@@ -59,20 +61,43 @@ func (h *HealthLoop) Start(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(HealthInterval)
-		defer ticker.Stop()
 		for {
 			if err := h.Tick(ctx); err != nil && ctx.Err() == nil {
 				h.logger.Warn("orchestrator health loop", "error", err)
 			}
+			timer := time.NewTimer(h.NextWait(ctx))
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
+			case <-timer.C:
+			case <-h.poke:
+				timer.Stop()
 			}
 		}
 	}()
 	return done
+}
+
+// Poke makes the loop look again now, such as after a follow-up was set.
+func (h *HealthLoop) Poke() {
+	select {
+	case h.poke <- struct{}{}:
+	default:
+	}
+}
+
+// NextWait is how long until the next pass: HealthInterval, or sooner when a follow-up's gather window ends first.
+func (h *HealthLoop) NextWait(ctx context.Context) time.Duration {
+	due, ok, err := h.store.NextFollowUpDueAt(ctx)
+	if err != nil || !ok {
+		return HealthInterval
+	}
+	wait := due.Add(domain.WakeGatherWindow).Sub(h.now())
+	if wait <= 0 || wait > HealthInterval {
+		return HealthInterval
+	}
+	return wait
 }
 
 // Tick runs one pass of the health checks.
@@ -181,30 +206,26 @@ func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRec
 	return h.handle(ctx, event)
 }
 
+// fireTimers wakes each project with a follow-up whose gather window is over; the wake carries and closes all due ones.
 func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.ProjectID]bool, now time.Time) error {
-	timers, err := h.store.ListDueOrchestratorTimers(ctx, now)
+	cutoff := now.Add(-domain.WakeGatherWindow)
+	timers, err := h.store.ListDueOrchestratorTimers(ctx, cutoff)
 	if err != nil {
 		return err
 	}
-	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, now)
+	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, cutoff)
 	if err != nil {
 		return err
 	}
+	fired := map[domain.ProjectID]bool{}
 	var errs []error
 	for _, f := range append(timers, watches...) {
-		if !orchestrated[f.ProjectID] {
+		if !orchestrated[f.ProjectID] || fired[f.ProjectID] {
 			continue
 		}
+		fired[f.ProjectID] = true
 		if err := h.handle(ctx, domain.FollowUpDueEvent(f, now)); err != nil {
 			errs = append(errs, errors.Errorf("follow-up %s: %w", f.ID, err))
-			continue
-		}
-		status := domain.FollowUpFired
-		if f.Kind == domain.FollowUpEventWatch {
-			status = domain.FollowUpTimedOut
-		}
-		if _, err := h.store.CloseOrchestratorFollowUp(ctx, f.ID, status, now); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
