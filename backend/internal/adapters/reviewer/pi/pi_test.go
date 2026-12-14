@@ -356,3 +356,114 @@ func TestReviewCommandRemovesCopiesWhenHostFilesDisappear(t *testing.T) {
 		t.Fatalf("stale auth.json copy remains: %v", err)
 	}
 }
+
+func piHost(t *testing.T, files map[string]string) string {
+	t.Helper()
+	host := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return host
+}
+
+func TestReviewCommandSeedsFromProjectPiDir(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{"auth.json": `{"daemon":{}}`}))
+	project := piHost(t, map[string]string{"auth.json": `{"project":{}}`})
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": project}
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json"))
+	if string(got) != `{"project":{}}` {
+		t.Fatalf("seeded from wrong profile: %s", got)
+	}
+}
+
+func TestReviewCommandRejectsLinkedPiDirs(t *testing.T) {
+	hostProfile := piHost(t, map[string]string{"auth.json": `{"a":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", hostProfile)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID, WorkspacePath: inv.WorkspacePath,
+		TaskPromptRoot: inv.TaskPromptRoot, Tasks: []reviewgateway.Task{{RunID: "run-1", PRURL: inv.PRURL, TargetSHA: inv.TargetSHA, TaskPromptFile: inv.TaskPromptFile}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(env.ConfigRoot, ".pi")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("linked .pi accepted")
+	}
+}
+
+func TestReviewCommandKeepsReviewerLocalLogin(t *testing.T) {
+	host := piHost(t, nil)
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	if err := os.WriteFile(local, []byte(`{"local":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(local); string(got) != `{"local":{}}` {
+		t.Fatalf("reviewer-local login removed: %s", got)
+	}
+}
+
+func TestReviewCommandClearsSeededDefaultsWhenHostSettingsUnusable(t *testing.T) {
+	for name, after := range map[string]string{"missing": "", "malformed": "{nope", "wrong-types": `{"defaultModel":["x"],"defaultProvider":{"a":1}}`} {
+		t.Run(name, func(t *testing.T) {
+			host := piHost(t, map[string]string{"settings.json": `{"defaultProvider":"p","defaultModel":"m"}`})
+			t.Setenv("PI_CODING_AGENT_DIR", host)
+			inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+			spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json")
+			if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p","defaultModel":"m","keep":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if after == "" {
+				_ = os.Remove(filepath.Join(host, "settings.json"))
+			} else if err := os.WriteFile(filepath.Join(host, "settings.json"), []byte(after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(settings)
+			if strings.Contains(string(raw), "default") || !strings.Contains(string(raw), "keep") {
+				t.Fatalf("settings = %s", raw)
+			}
+		})
+	}
+}
+
+func TestReviewCommandToleratesNullReviewerSettings(t *testing.T) {
+	host := piHost(t, map[string]string{"settings.json": `{"defaultProvider":"p"}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+}

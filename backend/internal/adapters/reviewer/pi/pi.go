@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -113,7 +114,11 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
-	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot); err != nil {
+	hostDir, hostOK := agentpi.ConfigDirFor(inv.ProjectEnv["PI_CODING_AGENT_DIR"])
+	if !hostOK {
+		hostDir = ""
+	}
+	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot, hostDir); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
 	}
 
@@ -201,86 +206,139 @@ const piPolicy = `Pi reviewer security policy
 
 You are running in Pi's interactive TUI with no built-in tools and no project or user resources. Use only the Orchestrator review tools supplied by the loaded Orchestrator extension. Use github_post_review instead of the task file's gh command, and use ao_review_submit instead of its ao CLI command. Those structured tools enforce the current review queue and do not provide arbitrary shell execution. Never ask for or attempt to enable other tools or resources.`
 
+// seedMarkerFilename records what seeding inherited from the host, so cleanup
+// removes only inherited entries and keeps reviewer-local logins and settings.
+const seedMarkerFilename = "ao-seeded.json"
+
+var defaultKeys = []string{"defaultProvider", "defaultModel"}
+
+type seedMarker struct {
+	Files    []string `json:"files"`
+	Defaults []string `json:"defaults"`
+}
+
 // seedHostConfig copies the host user's Pi logins (auth.json), custom provider
 // definitions (models.json) and default provider/model selection into the
 // isolated reviewer home, so Pi can authenticate and resolve custom providers
 // (#10825). Files are copied, never linked, so the reviewer cannot modify the
 // user's originals; settings, extensions and other resources are not carried
-// over. Missing source files are skipped.
-func seedHostConfig(ctx context.Context, configRoot string) error {
+// over. Inherited entries the host no longer has are removed again.
+func seedHostConfig(ctx context.Context, configRoot, hostDir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	hostDir, ok := agentpi.ConfigDir()
-	if !ok {
+	if hostDir == "" {
 		return nil
 	}
-	dstDir := filepath.Join(configRoot, ".pi", "agent")
+	piDir := filepath.Join(configRoot, ".pi")
+	dstDir := filepath.Join(piDir, "agent")
 	if filepath.Clean(hostDir) == filepath.Clean(dstDir) {
 		return nil
 	}
-	if err := os.MkdirAll(dstDir, 0o700); err != nil {
-		return err
+	for _, dir := range []string{piDir, dstDir} {
+		if err := ensureRealDir(dir); err != nil {
+			return err
+		}
 	}
+	markerPath := filepath.Join(piDir, seedMarkerFilename)
+	var prev seedMarker
+	if raw, err := os.ReadFile(markerPath); err == nil { //nolint:gosec // AO-owned reviewer home
+		_ = json.Unmarshal(raw, &prev)
+	}
+	var next seedMarker
 	for _, name := range []string{"auth.json", "models.json"} {
+		dst := filepath.Join(dstDir, name)
 		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
 		if errors.Is(err, os.ErrNotExist) {
-			if rmErr := os.Remove(filepath.Join(dstDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return rmErr
+			if slices.Contains(prev.Files, name) {
+				if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					return rmErr
+				}
 			}
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err := hookutil.AtomicWriteFile(filepath.Join(dstDir, name), data, 0o600); err != nil {
+		if err := hookutil.AtomicWriteFile(dst, data, 0o600); err != nil {
 			return err
 		}
+		next.Files = append(next.Files, name)
 	}
-	return seedDefaultModel(ctx, hostDir, dstDir)
-}
-
-// seedDefaultModel carries only defaultProvider/defaultModel from the host
-// settings.json so the reviewer starts on the user's usual model.
-func seedDefaultModel(ctx context.Context, hostDir, dstDir string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	defaults, err := syncDefaultModel(hostDir, dstDir, prev.Defaults)
 	if err != nil {
 		return err
 	}
-	var host map[string]any
-	if err := json.Unmarshal(raw, &host); err != nil {
-		// Malformed host settings must not block a review; skip the defaults.
-		return nil //nolint:nilerr // best-effort default model carry-over
+	next.Defaults = defaults
+	out, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	return hookutil.AtomicWriteFile(markerPath, out, 0o600)
+}
+
+// ensureRealDir creates path and refuses a symlink or non-directory, so a
+// linked .pi or agent component cannot redirect writes to the host profile.
+func ensureRealDir(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.Errorf("reviewer config path %s is not a real directory", path)
+	}
+	return nil
+}
+
+// syncDefaultModel carries only string defaultProvider/defaultModel from the
+// host settings.json. Keys seeded earlier but no longer provided (including
+// when the host file is missing or malformed) are removed; other reviewer
+// settings are kept. It returns the keys now inherited.
+func syncDefaultModel(hostDir, dstDir string, prevSeeded []string) ([]string, error) {
+	host := map[string]any{}
+	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if json.Unmarshal(raw, &host) != nil || host == nil {
+			host = map[string]any{}
+		}
 	}
 	dstPath := filepath.Join(dstDir, "settings.json")
 	dst := map[string]any{}
 	if existing, err := os.ReadFile(dstPath); err == nil { //nolint:gosec // AO-owned reviewer home
 		_ = json.Unmarshal(existing, &dst)
 	}
+	if dst == nil {
+		dst = map[string]any{}
+	}
+	var seeded []string
 	changed := false
-	for _, key := range []string{"defaultProvider", "defaultModel"} {
-		if v, ok := host[key]; ok {
-			if dst[key] != v {
+	for _, key := range defaultKeys {
+		if v, ok := host[key].(string); ok && v != "" {
+			if cur, isStr := dst[key].(string); !isStr || cur != v {
 				dst[key] = v
 				changed = true
 			}
-		} else if _, stale := dst[key]; stale {
-			delete(dst, key)
-			changed = true
+			seeded = append(seeded, key)
+		} else if slices.Contains(prevSeeded, key) {
+			if _, has := dst[key]; has {
+				delete(dst, key)
+				changed = true
+			}
 		}
 	}
 	if !changed {
-		return nil
+		return seeded, nil
 	}
 	out, err := json.Marshal(dst)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return hookutil.AtomicWriteFile(dstPath, out, 0o600)
+	return seeded, hookutil.AtomicWriteFile(dstPath, out, 0o600)
 }
