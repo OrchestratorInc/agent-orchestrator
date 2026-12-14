@@ -3181,11 +3181,7 @@ export interface CloudCpTeamDetail {
 	team: CloudCpTeam;
 	members: CloudCpTeamMember[];
 	shares: CloudCpShareEntry[];
-	/**
-	 * What people in the team left of its shares while staying in it, newest
-	 * first. Only someone who manages the team gets it (they can reinvite);
-	 * absent otherwise, and from a control plane that predates it.
-	 */
+	/** Shares members left, newest first; only for team managers and absent from older control planes. */
 	departures?: CloudCpTeamDeparture[];
 }
 

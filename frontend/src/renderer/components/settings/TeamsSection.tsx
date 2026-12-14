@@ -348,11 +348,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 		},
 		onSettled: settle,
 	});
-	// A team admin gives someone who left what the team shared (staying in the
-	// team) all of it back. Each member's request is tracked on its own, so a
-	// second member's reinvite does not re-enable the first one's button while
-	// its request is still in flight, and a failure is reported for that
-	// member (these callbacks run for every request, not only the latest).
+	// Pending state and failures are per member: these callbacks run for every request, not only the latest.
 	const [reinviting, setReinviting] = useState<ReadonlySet<string>>(() => new Set());
 	const reinvite = useMutation({
 		mutationKey: teamChange,
@@ -506,7 +502,6 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	const owners = data.members.filter((member) => member.role === "owner").length;
 	const members = showAll ? data.members : data.members.slice(0, MEMBERS_SHOWN);
 	const hidden = data.members.length - members.length;
-	// What each person left of the team's shares; only an admin gets it.
 	const leftBy = new Map<string, CloudCpTeamDeparture[]>();
 	for (const departure of manage ? data.departures ?? [] : []) {
 		leftBy.set(departure.memberId, [...(leftBy.get(departure.memberId) ?? []), departure]);
@@ -739,7 +734,6 @@ function confirmBody(t: TFunction, confirming: Confirming, data: CloudCpTeamDeta
 	return t("teams.deleteLoses", { count: impact.people, lost, team });
 }
 
-/** "Left Project One", or "Left fix login and 2 more", newest first. */
 function leftText(t: TFunction, left: CloudCpTeamDeparture[]): string {
 	const first = left[0]!;
 	const name = first.scope === "session" ? first.sessionName || first.projectName : first.projectName;
@@ -754,7 +748,6 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 	member: CloudCpTeamMember;
 	manage: boolean;
 	lastOwner: boolean;
-	/** What they left of the team's shares while staying in it (admins only). */
 	left?: CloudCpTeamDeparture[];
 	reinviting: boolean;
 	onReinvite: () => void;

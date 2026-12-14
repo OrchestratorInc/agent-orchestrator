@@ -410,7 +410,6 @@ describe("TeamsSection", () => {
 		renderSection();
 		await userEvent.click(await screen.findByText("Platform"));
 		expect(await screen.findByText("Left storefront and 1 more")).toBeInTheDocument();
-		// Only the person who left gets the button.
 		expect(screen.getAllByRole("button", { name: /^Reinvite / })).toHaveLength(1);
 		await userEvent.click(screen.getByRole("button", { name: "Reinvite Ben Ortiz" }));
 		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "reinviteTeamMember")).toEqual(["reinviteTeamMember", "org-north", "t-platform", "m-ben"]));
@@ -432,7 +431,6 @@ describe("TeamsSection", () => {
 		await userEvent.click(await screen.findByText("Platform"));
 		await userEvent.click(await screen.findByRole("button", { name: "Reinvite Ben Ortiz" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reinvite Farah Nasser" }));
-		// Starting Farah's reinvite doesn't free Ben's while his is in flight.
 		expect(screen.getByRole("button", { name: "Reinvite Ben Ortiz" })).toBeDisabled();
 		fireEvent.click(screen.getByRole("button", { name: "Reinvite Ben Ortiz" }));
 		expect(mocks.calls.filter((call) => call[0] === "reinviteTeamMember").map((call) => call[3])).toEqual(["m-ben", "m-farah"]);
@@ -464,7 +462,6 @@ describe("TeamsSection", () => {
 		mocks.fail.reinviteTeamMember = undefined;
 		await act(async () => farah.open());
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Reinvite Farah Nasser" })).toBeNull());
-		// Ben still left, and can be tried again.
 		expect(screen.getByRole("button", { name: "Reinvite Ben Ortiz" })).toBeEnabled();
 	});
 
