@@ -186,7 +186,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project)
+		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
 		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
 		fetched(nil)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)

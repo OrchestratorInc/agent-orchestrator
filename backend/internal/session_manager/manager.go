@@ -1700,7 +1700,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project)
+		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
 		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
 		fetched(nil)
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
@@ -2547,6 +2547,7 @@ type defaultBranchRefreshTarget struct {
 	repoPath         string
 	configuredBranch string
 	resolved         ports.WorkspaceDefaultBranch
+	waitForFetch     bool
 }
 
 // fetchRequestedBranchBestEffort updates origin/<branch> for a branch the
@@ -2569,7 +2570,7 @@ func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project do
 	}
 }
 
-func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord) map[string]string {
+func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) map[string]string {
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
 		return nil
 	}
@@ -2587,6 +2588,7 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		// adapter. An empty branch tells the resolver to inspect this
 		// repository's own remote HEAD; "auto" is not a Git branch name.
 		configuredBranch: project.Config.WorktreeBaseBranch(),
+		waitForFetch:     explicitBaseOverride,
 	}}
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
 		repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
@@ -2649,16 +2651,18 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 			m.recordDefaultBranchFetch(target.repoPath, target.resolved.BaseRef)
 			continue
 		}
-		// A base fetched moments ago for another start of the same project is
-		// fresh enough; the refresh is best effort either way.
-		if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
-			continue
-		}
-		// A base fetched within the fresh window starts this session as it is;
-		// the download runs in the background for the starts after it.
-		if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
-			m.fetchDefaultBranchInBackground(project.ID, refresher, target)
-			continue
+		if !target.waitForFetch {
+			// A base fetched moments ago for another start of the same project is
+			// fresh enough; the refresh is best effort either way.
+			if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
+				continue
+			}
+			// A base fetched within the fresh window starts this session as it is;
+			// the download runs in the background for the starts after it.
+			if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
+				m.fetchDefaultBranchInBackground(project.ID, refresher, target)
+				continue
+			}
 		}
 		if err := refresher.FetchDefaultBranch(fetchCtx, target.repoPath, target.resolved); err != nil {
 			m.logDefaultBranchFetchFailure(project.ID, target, err)
@@ -2764,7 +2768,6 @@ func (m *Manager) defaultBranchFresh(repoPath, baseRef string) bool {
 	at, ok := m.defaultBranchFreshAt[key]
 	return ok && now.Sub(at) < defaultBranchFreshWindow
 }
-
 func (m *Manager) createSessionWorkspace(ctx context.Context, project domain.ProjectRecord, cfg ports.SpawnConfig, id domain.SessionID, branch string, baseRefs map[string]string) (ports.WorkspaceInfo, *ports.WorkspaceProjectInfo, error) {
 	return m.createSessionWorkspaceAt(ctx, project, cfg, id, branch, baseRefs, "")
 }
