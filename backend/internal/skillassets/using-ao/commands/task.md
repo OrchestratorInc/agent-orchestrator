@@ -13,7 +13,7 @@ for a small, one-off change.
 ```
 ao task start "<brief>" [flags]
 ao task status <task-id> [--json]
-ao task wait <task-id> [--timeout <duration>] [--json]
+ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 ```
 
 ## Flags for `ao task start`
@@ -52,7 +52,7 @@ empty when no setting matches, and an empty `value` has the source
 | `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
-| `5` | Refused by the grant or the agent token: `reason` has `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or `AO_TOKEN is not an agent token`. Do not retry; tell the user what was refused (`ao whoami` shows the grant). When the JSON has a `taskId` (always for `status` and `wait`; for `start` when the refusal came after the task was submitted), the task was submitted and may still be running. A refused `--dry-run` prints its `Refused.` verdict instead of a task. |
+| `5` | Refused by the grant or the agent token: `reason` has `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token`. Do not retry; tell the user what was refused (`ao whoami` shows the grant). When the JSON has a `taskId` (always for `status` and `wait`; for `start` when the refusal came after the task was submitted), the task was submitted and may still be running. A refused `--dry-run` prints its `Refused.` verdict instead of a task. |
 
 `status` in the JSON is `starting`, `queued` (accepted; the agent runs it after
 its current turn), `running`, `done`, `failed`, or `needs_input`. A task counts
@@ -63,13 +63,21 @@ within `--timeout`. A task that was just created keeps its `taskId` even if its
 first status read fails.
 
 `--wait` and `ao task wait` confirm that the task **started**, not that it
-finished: they return once its turn has run for 5 seconds. An approval the
-agent asks for after that is not seen by that call. Once it has started,
-poll `ao task status <task-id>` every so often until `status` is `done`,
-`failed` or `needs_input`, and act on `needs_input` when it appears; another
-`ao task wait` would return again as soon as the task is running.
+finished: they return once its turn has run for 5 seconds. To wait until it
+finished, run `ao task wait <task-id> --until done` (default `--timeout`
+`30m`). It returns `done` with the orchestrator's final reply (`reply` in
+`--json`), or `failed` or `needs_input` as soon as one appears; a timeout
+exits `4`. It needs a Chat session on this computer or a remote host: it
+exits `2` on Orchestrator Cloud or for a terminal (TUI) task, and `1` on a host
+too old to record which turn a worker report was delivered into (update the
+host).
 
-That polling works for Chat sessions, which report turns, and for terminal
+Over MCP, the `session_wait` tool with `until: "done"` uses the same rule for
+the session's latest task. Each session in its answer has `taskStatus`,
+`reason`, `fix` and, when done, `reply`. One call waits at most 110 seconds;
+on `timedOut: true`, call it again.
+
+`ao task status` works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session
 history <id>` shows them). There a task reads `done` once its turn is recorded
 with a reply, even if it finished between two polls. A terminal session whose
@@ -102,7 +110,10 @@ orchestrator started for the task, not just its own turn:
 - `running` while the orchestrator or any worker is still working (the reason
   names the busy workers);
 - `failed` if a worker failed after the orchestrator finished its turn;
-- `done` only when the orchestrator's turn and every worker have finished.
+- `done` only when the orchestrator's turn and every worker have finished, no
+  report from those workers is still on its way to the orchestrator, the
+  orchestrator turns those reports started have finished (their workers
+  count too), and none of these sessions has a background task running.
 
 Each worker is read at the turn it is running now (otherwise its latest), so
 follow-up work the orchestrator sends it (such as review findings) keeps the
@@ -182,4 +193,5 @@ ao task start "Bump the lodash version" --worker --agent codex --wait --json
 # Check on a task later
 ao task status my-app-orchestrator:7a1f0c2e --json
 ao task wait my-app-3 --timeout 5m
+ao task wait my-app-orchestrator:7a1f0c2e --until done --json
 ```

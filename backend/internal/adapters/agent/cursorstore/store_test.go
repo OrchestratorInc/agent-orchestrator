@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 const testID = "11111111-1111-4111-8111-111111111111"
@@ -401,4 +403,9 @@ func TestDecodeRejectsMalformedNativeGraph(t *testing.T) {
 			t.Fatalf("accepted malformed protobuf %x", body)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := SessionPath(t.TempDir(), t.TempDir(), "../escape")
+	errorstest.RequireOriginStack(t, err, "adapters/agent/cursorstore")
 }

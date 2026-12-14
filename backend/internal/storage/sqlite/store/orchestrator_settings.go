@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -44,7 +43,7 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	var config domain.ProjectConfig
 	if project.Config.Valid {
 		if err := json.Unmarshal([]byte(project.Config.String), &config); err != nil {
-			return fmt.Errorf("decode orchestrator project settings: %w", err)
+			return errors.Errorf("decode orchestrator project settings: %w", err)
 		}
 	}
 	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != session.Harness {

@@ -13,6 +13,7 @@ import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
 import { AttachmentLightbox } from "./AttachmentLightbox";
+import { Pressable } from "../ui/pressable";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 
@@ -116,7 +117,8 @@ export function ToolImageThumbsRow({
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
 		<div
-			className="group/cmdrow flex min-h-7 min-w-0 cursor-pointer items-center"
+			className="group/cmdrow flex min-h-7 min-w-0 items-center"
+			data-pointer-control={onToggle ? "" : undefined}
 			onClick={(event) => {
 				if (event.target === event.currentTarget) onToggle?.();
 			}}
@@ -138,12 +140,12 @@ function ToolImageThumb({ path }: { path: string }) {
 	const name = path.split("/").pop() || path;
 	return (
 		<>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => setOpen(true)}
 				aria-label={t("chat.image.open", { name })}
 				title={name}
-				className="block shrink-0 cursor-zoom-in rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				className="text-center block shrink-0 cursor-zoom-in rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 			>
 				<img
 					// The daemon serves workspace files only to the app's own requests, so ask as the
@@ -155,9 +157,9 @@ function ToolImageThumb({ path }: { path: string }) {
 					decoding="async"
 					draggable={false}
 					onError={() => setFailed(true)}
-					className="block h-5 w-8 rounded-[3px] bg-surface object-cover object-top ring-1 ring-border"
+					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
-			</button>
+			</Pressable>
 			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />
 		</>
 	);

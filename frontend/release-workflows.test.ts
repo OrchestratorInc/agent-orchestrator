@@ -186,7 +186,7 @@ run: |
     const host = await readFile(path.join(workflowsDirectory, "linux-arm64-host.yml"), "utf8");
 
     expect(builder).toContain("uses: ./.github/workflows/linux-arm64-host.yml");
-    expect(builder).toContain("needs: [build, host-linux-arm64]");
+    expect(builder).toContain("needs: [build, host-linux-arm64, host-packages]");
     expect(host).toContain("workflow_call:");
     expect(host).toContain("runs-on: ubuntu-22.04-arm");
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
@@ -197,6 +197,28 @@ run: |
     expect(host).toContain("github.event.pull_request.number || github.run_id");
   });
 
+  it("builds the macOS and Linux x64 host packages install.sh downloads in every release build", async () => {
+    const builder = await readFile(artifactBuilder, "utf8");
+    const host = await readFile(path.join(workflowsDirectory, "host-packages.yml"), "utf8");
+    const arm64 = await readFile(path.join(workflowsDirectory, "linux-arm64-host.yml"), "utf8");
+
+    expect(builder).toContain("uses: ./.github/workflows/host-packages.yml");
+    expect(host).toContain("workflow_call:");
+    expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
+    // Unsigned here, like the app: the release conductor signs the macOS ones.
+    expect(host).not.toContain("${{ secrets.");
+    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-22.04", "linux-x64"]]) {
+      expect(host).toContain(`- os: ${os}\n            target: ${target}`);
+    }
+    // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
+    expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
+    expect(host).toContain("name: digest-${{ matrix.target }}-host");
+    // Every host package, linux-arm64 included, is installed with scripts/install.sh in CI.
+    expect(host).toContain('bash scripts/install.test.sh "frontend/dist-host/ao-host-$TARGET.tar.gz"');
+    expect(arm64).toContain("bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz");
+    expect(host).toContain("github.event.pull_request.number || github.run_id");
+  });
+
   it("takes Teams for stable builds only from the VITE_AO_TEAMS repository variable", async () => {
     const contents = await readFile(artifactBuilder, "utf8");
 
@@ -204,5 +226,11 @@ run: |
     // Never forced on in the workflow itself: stable gets Teams only when
     // someone sets the variable.
     expect(contents).not.toMatch(/VITE_AO_TEAMS:\s*["']?on\b/);
+  });
+
+  it("only runs maker-zip on macOS in the unsigned artifact builder", async () => {
+    const contents = await readFile(artifactBuilder, "utf8");
+
+    expect(contents).toContain("npm run make -- --targets @electron-forge/maker-zip");
   });
 });

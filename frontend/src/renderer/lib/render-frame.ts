@@ -1,8 +1,9 @@
-import type { ArtifactRef, ConversationActivity, RenderRef } from "../types/conversation";
+import type { ArtifactRef, ConversationActivity, MediaRef, RenderRef } from "../types/conversation";
 
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
+const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 export function clampRenderHeight(height: number): number {
@@ -27,6 +28,56 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 	// A malformed measurement costs only the measured first height, not the page.
 	if (isMeasuredHeights(render.heights)) ref.heights = render.heights;
 	return ref;
+}
+
+/** The photo or video a `media` activity points at, or undefined for anything malformed. */
+export function readMediaRef(detail: ConversationActivity["detail"]): MediaRef | undefined {
+	const media = detail?.event === "media" ? detail.media : undefined;
+	if (
+		!media ||
+		typeof media.id !== "string" ||
+		media.id === "" ||
+		(media.kind !== "image" && media.kind !== "video") ||
+		typeof media.mimeType !== "string" ||
+		typeof media.title !== "string" ||
+		typeof media.bytes !== "number" ||
+		!Number.isFinite(media.bytes) ||
+		media.bytes < 0 ||
+		typeof media.path !== "string" ||
+		!MEDIA_PATH.test(media.path)
+	) {
+		return undefined;
+	}
+	const ref: MediaRef = {
+		id: media.id,
+		kind: media.kind,
+		mimeType: media.mimeType,
+		title: media.title,
+		bytes: media.bytes,
+		path: media.path,
+	};
+	if (typeof media.caption === "string" && media.caption.trim() !== "") ref.caption = media.caption;
+	if (typeof media.filename === "string" && media.filename.trim() !== "") ref.filename = media.filename;
+	if (isPixelSize(media.width) && isPixelSize(media.height)) {
+		ref.width = media.width;
+		ref.height = media.height;
+	}
+	return ref;
+}
+
+function isPixelSize(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** Download file name for a posted photo or video, preserving its canonical extension. */
+export function mediaFileName(media: Pick<MediaRef, "id" | "title" | "filename">): string {
+	const dot = media.id.lastIndexOf(".");
+	const ext = dot > 0 ? media.id.slice(dot) : "";
+	const raw = media.title.trim() || media.filename?.trim() || "Media";
+	const withoutExt = ext && raw.toLowerCase().endsWith(ext.toLowerCase()) ? raw.slice(0, -ext.length) : raw;
+	const words = withoutExt.split(/[\s\p{Cc}\\/:*?"<>|]+/u).filter(Boolean);
+	const name = Array.from(words.join(" ")).slice(0, MAX_FILE_NAME_CHARS).join("").trimEnd();
+	return `${name || "Media"}${ext}`;
 }
 
 /** What the thread shows of a reported artifact: it names the file, and opens it by its path. */
@@ -217,6 +268,47 @@ export function readRenderImageRequest(data: unknown): { src: string; alt: strin
 	const src = params?.src;
 	if (typeof src !== "string" || !/^data:image\//i.test(src)) return undefined;
 	return { src, alt: typeof params?.alt === "string" ? params.alt : "" };
+}
+
+const MAX_CLIPBOARD_TEXT_LENGTH = 1_048_576;
+
+export function readRenderClipboardWriteRequest(data: unknown): { id: string; text: string } | undefined {
+	const params = rpc(data, "ao/clipboard-write");
+	if (!params) return undefined;
+	const id = (data as Record<string, unknown>).id;
+	const text = params.text;
+	if (typeof id !== "string" || !id || typeof text !== "string" || text.length > MAX_CLIPBOARD_TEXT_LENGTH) return undefined;
+	return { id, text };
+}
+
+function canWriteHostClipboard(): boolean {
+	return Boolean(
+		(typeof window !== "undefined" && window.ao?.clipboard?.writeText)
+		|| (typeof navigator !== "undefined" && navigator.clipboard?.writeText),
+	);
+}
+
+export function handleRenderClipboardWrite(
+	data: unknown,
+	frame: HTMLIFrameElement,
+	active: boolean,
+	writeText: (text: string) => Promise<void>,
+): boolean {
+	const clipboard = readRenderClipboardWriteRequest(data);
+	if (!clipboard) return false;
+	if (!active) {
+		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write denied" } }, "*");
+		return true;
+	}
+	if (!canWriteHostClipboard()) {
+		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write failed" } }, "*");
+		return true;
+	}
+	void writeText(clipboard.text).then(
+		() => frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, result: {} }, "*"),
+		() => frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write failed" } }, "*"),
+	);
+	return true;
 }
 
 export interface RenderRect {

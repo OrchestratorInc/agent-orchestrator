@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./cloud-cp/errors";

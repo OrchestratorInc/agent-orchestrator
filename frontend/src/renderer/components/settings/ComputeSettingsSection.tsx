@@ -136,7 +136,7 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 	// right content edge, over their "..." column.
 	const addButton = (
 		<Button type="button" variant="ghost" size="sm" className={ADD_BUTTON_CLASS} disabled={!providers.data?.length} onClick={() => setAdding(true)} data-compute-add="">
-			<Plus className="size-3.5" aria-hidden="true" />
+			<Plus className="size-icon-sm" aria-hidden="true" />
 			{t("settings.compute.add")}
 		</Button>
 	);
@@ -146,7 +146,7 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 			<SettingsSection title={t("settings.compute.connections")} sectionId="compute" titleHidden={titleHidden} grouped action={addButton}>
 				{connections.isLoading ? (
 					<div className="settings-row-bar justify-start gap-2 text-sm text-settings-muted" role="status">
-						<LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+						<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 						<span>{t("settings.compute.loading")}</span>
 					</div>
 				) : connections.isError ? (
@@ -279,7 +279,7 @@ function ComputeConnectionRow({ connection, provider, providers, busy, error, on
 			<span>{computeProviderLabel(connection.provider, providers)}</span>
 			<span aria-hidden="true">{" · "}</span>
 			<span className={cn("inline-flex items-center gap-1", failed && "text-error")} role={failed ? "alert" : working ? "status" : undefined} data-compute-status={busy ? `${busy}ing` : readiness}>
-				{working ? <LoaderCircle className="size-3 animate-spin text-status-working" aria-hidden="true" /> : null}
+				{working ? <LoaderCircle className="size-icon-xs animate-spin text-status-working" aria-hidden="true" /> : null}
 				{status}
 			</span>
 			{connection.sessionsActive > 0 ? (
@@ -300,7 +300,7 @@ function ComputeConnectionRow({ connection, provider, providers, busy, error, on
 				<DropdownMenu modal={false}>
 					<DropdownMenuTrigger asChild>
 						<Button type="button" variant="quiet" size="icon-sm" aria-label={t("settings.compute.moreActions", { label: connection.label })} disabled={busy !== undefined}>
-							<MoreHorizontal className="size-icon-base" aria-hidden="true" />
+							<MoreHorizontal className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end" className="w-44">

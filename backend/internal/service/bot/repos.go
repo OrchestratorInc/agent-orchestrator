@@ -37,7 +37,7 @@ func (GitRepos) InspectRepo(ctx context.Context, path string) (RepoFacts, error)
 	ctx, cancel := context.WithTimeout(ctx, repoInspectTimeout)
 	defer cancel()
 
-	top, err := gitOutput(ctx, path, "rev-parse", "--show-toplevel")
+	top, err := gitPathOutput(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return RepoFacts{}, errors.Errorf("not a git repo: %w", err)
 	}
@@ -79,6 +79,17 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitPathOutput runs git for a path it prints, trimming only git's one "\n":
+// gitOutput's TrimSpace would strip whitespace a folder name ends with.
+func gitPathOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // samePath compares two folders after resolving symlinks, so /tmp and

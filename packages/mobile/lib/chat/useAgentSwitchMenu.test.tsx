@@ -7,6 +7,12 @@ const fixture = vi.hoisted(() => ({
 	signals: [] as AbortSignal[],
 	reads: [] as string[],
 }));
+const pickerFlag = vi.hoisted(() => ({ on: false, listeners: new Set<() => void>(), set(on: boolean) { this.on = on; this.listeners.forEach((listener) => listener()); } }));
+vi.mock("../experiments/store", async () => {
+	const React = await import("react");
+	const subscribe = (listener: () => void) => { pickerFlag.listeners.add(listener); return () => { pickerFlag.listeners.delete(listener); }; };
+	return { useExperiment: (id: string) => React.useSyncExternalStore(subscribe, () => id === "model-picker" && pickerFlag.on) };
+});
 vi.mock("../api", () => ({
 	getAgents: async () => {
 		fixture.reads.push("agents");
@@ -38,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
+	pickerFlag.on = false;
 	vi.unstubAllGlobals();
 });
 
@@ -114,6 +121,20 @@ it("never offers the running agent from a list kept while the connection is away
 	expect(menu?.agents.map((agent) => agent.id)).toEqual(["cursor"]);
 });
 
+// A switch can start in Fast mode only on a model with a fast tier: the menu
+// reads which from each agent's catalog, and whether its default has one (the
+// pick that names no model).
+it("reads each agent's models with a Fast mode, and whether its default has one", async () => {
+	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex"
+		? { models: [{ id: "gpt-5.5", label: "GPT-5.5", isDefault: true, supportsFast: true }, { id: "gpt-5.5-codex", label: "GPT-5.5 Codex", supportsFast: true }, { id: "gpt-5.1-mini", label: "mini" }] }
+		: { models: [{ id: "auto", label: "Auto", isDefault: true }, { id: "fast-one", label: "Fast one", supportsFast: true }] }));
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.fast).toEqual({
+		codex: { models: ["gpt-5.5", "gpt-5.5-codex"], byDefault: true },
+		cursor: { models: ["fast-one"], byDefault: false },
+	});
+});
+
 // Reuse is per agent: switching away and back within the reuse window must
 // list the agents read for the agent now running, not the last one's list.
 it("lists the right agents after switching away and back", async () => {
@@ -167,4 +188,12 @@ it("lists Automatic for an agent whose catalog came back empty", async () => {
 	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex" ? null : { models: [] }));
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex).toBeDefined();
+});
+
+it("builds each agent's full model list only while the model picker is on", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+	expect(menu?.allModels?.codex).toBeUndefined();
+	await act(async () => pickerFlag.set(true));
+	expect(menu?.allModels?.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 });
