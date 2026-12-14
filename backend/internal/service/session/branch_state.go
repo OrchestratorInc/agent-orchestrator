@@ -266,6 +266,9 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 			files, ok := gitMergeConflictFiles(ctx, root, base, local)
 			state.Conflicts = ok && len(files) > 0
 			mergeUnknown = !ok
+			if mergeUnknown {
+				s.branchUnknownMerges[rec.ID] = s.now()
+			}
 		}
 	case base != "":
 		// Only a recorded commit: there is no base branch to be behind.
@@ -306,9 +309,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	} else {
 		delete(s.branchMissingBases, rec.ID)
 	}
-	if mergeUnknown {
-		s.branchUnknownMerges[rec.ID] = s.now()
-	} else {
+	if !mergeUnknown {
 		delete(s.branchUnknownMerges, rec.ID)
 	}
 	return nil
