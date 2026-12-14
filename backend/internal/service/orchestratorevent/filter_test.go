@@ -492,49 +492,133 @@ func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 	}
 }
 
-func TestStuckBurstRidesAlongInsideTheCooldown(t *testing.T) {
+func (f *flow) deliveredStuck(worker domain.SessionID, note string) domain.ReportRecord {
+	f.t.Helper()
+	first := f.report(worker, domain.ReportStuck, note)
+	f.afterGather()
+	if len(f.delivery.sent) != 1 {
+		f.t.Fatalf("first stuck = %+v, want one wake", f.delivery.sent)
+	}
+	return f.get(first.ID)
+}
+
+func TestSameNoteStuckRidesAlongInsideTheCooldown(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	asker := f.session(domain.KindWorker)
-	f.report(worker, domain.ReportStuck, "CI is red")
-	f.afterGather()
-	if len(f.delivery.sent) != 1 {
-		t.Fatalf("first stuck = %+v, want one wake", f.delivery.sent)
-	}
+	f.deliveredStuck(worker, "CI is red: TestCheckout")
 
-	f.now = f.now.Add(5 * time.Minute)
-	second := f.report(worker, domain.ReportStuck, "CI still red after the fix")
-	if second.FilterDecision != domain.ReportFilterRideAlong || second.RepeatCount != 2 {
-		t.Fatalf("second stuck = %s x%d, want ride_along x2", second.FilterDecision, second.RepeatCount)
+	f.now = f.now.Add(3 * time.Minute)
+	held := f.report(worker, domain.ReportStuck, "CI is red: TestCheckout")
+	if held.FilterDecision != domain.ReportFilterRideAlong || held.RepeatCount != 2 {
+		t.Fatalf("same-note stuck = %s x%d, want ride_along x2", held.FilterDecision, held.RepeatCount)
 	}
-	f.afterGather()
-	f.now = f.now.Add(2 * time.Minute)
-	third := f.report(worker, domain.ReportStuck, "CI red again, same test")
-	if got := f.get(second.ID); got.DeliveryState != domain.ReportAcknowledged || got.FilterReason != "superseded by "+third.ID {
-		t.Fatalf("second stuck after the third = %+v, want replaced", got)
-	}
-	if third.FilterDecision != domain.ReportFilterRideAlong || third.RepeatCount != 3 {
-		t.Fatalf("third stuck = %s x%d, want ride_along x3", third.FilterDecision, third.RepeatCount)
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportStuck, "CI is red: TestCheckout")
+	if got := f.get(held.ID); got.RepeatCount != 3 || got.DeliveryState != domain.ReportPending {
+		t.Fatalf("held repeat after the third = %+v, want x3 still waiting", got)
 	}
 	f.afterGather()
 	if len(f.delivery.sent) != 1 {
-		t.Fatalf("a stuck repeat woke the orchestrator: %+v", f.delivery.sent)
+		t.Fatalf("a same-note stuck woke the orchestrator: %+v", f.delivery.sent)
 	}
 
 	f.report(asker, domain.ReportNeedsInput, "which region?")
 	f.afterGather()
-	if len(f.delivery.sent) != 2 {
-		t.Fatalf("submissions = %d, want the needs_input wake", len(f.delivery.sent))
+	if len(f.delivery.sent) != 2 || !strings.Contains(f.delivery.sent[1].message, "(repeated 3 times)\nCI is red: TestCheckout") {
+		t.Fatalf("submissions = %+v, want the held repeat riding along", f.delivery.sent)
 	}
-	msg := f.delivery.sent[1].message
-	if !strings.Contains(msg, "(repeated 3 times)\nCI red again, same test") || strings.Contains(msg, "CI still red after the fix") {
-		t.Fatalf("held repeat in the wake:\n%s", msg)
-	}
+}
 
-	f.now = f.now.Add(StuckCooldown)
-	after := f.report(worker, domain.ReportStuck, "new failure in deploy")
-	if after.FilterDecision != domain.ReportFilterWake {
-		t.Fatalf("stuck after the cooldown = %s, want wake", after.FilterDecision)
+func TestDifferentNoteStuckStillWakes(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.deliveredStuck(worker, "CI is red: TestCheckout")
+	f.now = f.now.Add(3 * time.Minute)
+	next := f.report(worker, domain.ReportStuck, "CI is red: TestPayment now, TestCheckout passes")
+	if next.FilterDecision != domain.ReportFilterWake {
+		t.Fatalf("different-note stuck = %s, want wake", next.FilterDecision)
+	}
+	f.afterGather()
+	if len(f.delivery.sent) != 2 {
+		t.Fatalf("submissions = %d, want a second wake", len(f.delivery.sent))
+	}
+}
+
+func TestHeldStuckWakesOnceWhenTheCooldownEnds(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	first := f.deliveredStuck(worker, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportStuck, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportStuck, "deploy fails")
+
+	f.now = first.AcknowledgedAt.Add(StuckCooldown - time.Second)
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("woke before the cooldown ended: %+v", f.delivery.sent)
+	}
+	f.now = first.AcknowledgedAt.Add(StuckCooldown)
+	f.runDue()
+	f.now = f.now.Add(time.Minute)
+	f.runDue()
+	if len(f.delivery.sent) != 2 || !strings.Contains(f.delivery.sent[1].message, "(repeated 3 times)\ndeploy fails") {
+		t.Fatalf("submissions = %+v, want one safety wake", f.delivery.sent)
+	}
+}
+
+func TestNewerReportCancelsTheCooldownWake(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	first := f.deliveredStuck(worker, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportStuck, "deploy fails")
+	f.now = f.now.Add(3 * time.Minute)
+	f.report(worker, domain.ReportCheckpoint, "deploy fixed, rerunning")
+	f.now = first.AcknowledgedAt.Add(StuckCooldown + time.Minute)
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("a held stuck woke after the worker moved on: %+v", f.delivery.sent)
+	}
+}
+
+func TestGatherWindowStartsAtTheFirstEventAndDoesNotReset(t *testing.T) {
+	f := newFlow(t)
+	workers := []domain.SessionID{f.session(domain.KindWorker), f.session(domain.KindWorker), f.session(domain.KindWorker)}
+	start := f.now.Add(time.Second)
+	f.report(workers[0], domain.ReportNeedsInput, "which region?")
+	f.now = start.Add(10*time.Second - time.Second)
+	f.report(workers[1], domain.ReportStuck, "tests hang")
+	f.now = start.Add(19*time.Second - time.Second)
+	f.report(workers[2], domain.ReportNeedsInput, "which bucket?")
+	f.now = start.Add(domain.WakeGatherWindow - time.Millisecond)
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke before the window ended: %+v", f.delivery.sent)
+	}
+	f.now = start.Add(domain.WakeGatherWindow)
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake 20s after the first event", f.delivery.sent)
+	}
+	for _, want := range []string{"which region?", "tests hang", "which bucket?"} {
+		if !strings.Contains(f.delivery.sent[0].message, want) {
+			t.Fatalf("wake is missing %q:\n%s", want, f.delivery.sent[0].message)
+		}
+	}
+}
+
+func TestNoGatherWindowWhileTheOrchestratorIsInATurn(t *testing.T) {
+	f := newFlow(t)
+	f.setActivity(f.orchestratorID(), domain.ActivityActive)
+	needs := f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which region?")
+	if !needs.AvailableAt.Equal(needs.CreatedAt) {
+		t.Fatalf("needs_input due at %v, want at once while the orchestrator is in a turn", needs.AvailableAt)
+	}
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want the report queued at once", f.delivery.sent)
 	}
 }
 

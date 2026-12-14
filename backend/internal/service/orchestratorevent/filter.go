@@ -19,6 +19,7 @@ const RideAlongLimit = 23 * time.Hour
 // FilterStore is what the wake filter reads and decides on.
 type FilterStore interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 	AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error)
@@ -129,6 +130,9 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 			return err
 		}
 	}
+	if err := f.disarmHeldStuck(ctx, self, earlier); err != nil {
+		return err
+	}
 	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
 		f.waker.Wake()
 		return err
@@ -150,13 +154,13 @@ func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, 
 		return false, nil
 	}
 	prior, found, err := f.store.RecentDeliveredReport(ctx, self.SessionID, domain.ReportStuck, now.Add(-StuckCooldown))
-	if err != nil || !found {
+	if err != nil || !found || !sameReportText(prior, self) {
 		return false, err
 	}
 	var repeats int64
 	var replaced []string
 	for _, older := range earlier {
-		if older.State == domain.ReportStuck && older.FilterDecision == domain.ReportFilterRideAlong {
+		if older.State == domain.ReportStuck && older.FilterDecision == domain.ReportFilterRideAlong && sameReportText(older, self) {
 			repeats += older.RepeatCount
 			replaced = append(replaced, older.ID)
 		}
@@ -164,8 +168,39 @@ func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, 
 	if len(replaced) == 0 {
 		repeats = prior.RepeatCount
 	}
-	reason := "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along"
-	return f.store.HoldRepeatReport(ctx, self, repeats, replaced, reason, self.CreatedAt.Add(RideAlongLimit+time.Hour), now)
+	reason := "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along, or wakes when the cooldown ends"
+	return f.store.HoldRepeatReport(ctx, self, repeats, replaced, reason, prior.AcknowledgedAt.Add(StuckCooldown), now)
+}
+
+func sameReportText(a, b domain.ReportRecord) bool {
+	return a.Note == b.Note && a.Message == b.Message
+}
+
+// disarmHeldStuck stops a worker's held stuck repeat from waking at the cooldown's end once the worker reports again.
+func (f *Filter) disarmHeldStuck(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord) error {
+	for _, older := range earlier {
+		if older.State != domain.ReportStuck || older.FilterDecision != domain.ReportFilterRideAlong || sameReportText(older, self) {
+			continue
+		}
+		if _, err := f.store.SetReportFilterDecision(ctx, older.ID, domain.ReportFilterRideAlong, "rides along; a newer report replaced its cooldown wake", older.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// gatherFrom is when a wake nobody asked for may go out: after WakeGatherWindow if the orchestrator is idle, else now.
+func (f *Filter) gatherFrom(ctx context.Context, projectID domain.ProjectID, at time.Time) (time.Time, error) {
+	sessions, err := f.store.ListSessions(ctx, projectID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+			return at, nil
+		}
+	}
+	return at.Add(domain.WakeGatherWindow), nil
 }
 
 func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord, []domain.ReportRecord) {
@@ -207,7 +242,11 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 	}
 	switch kind {
 	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck:
-		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes after the gather window", self.CreatedAt.Add(domain.WakeGatherWindow))
+		at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
+		if err != nil {
+			return err
+		}
+		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes after the gather window", at)
 		return err
 	case domain.OrchestratorEventDone:
 		cfg, err := f.projectConfig(ctx, self.ProjectID)
@@ -224,7 +263,11 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 			return err
 		}
 		if cfg.SilentWorkers.WithDefault() == domain.SilentWorkersWake {
-			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes with the other workers that stopped silently", self.CreatedAt.Add(domain.WakeGatherWindow))
+			at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
+			if err != nil {
+				return err
+			}
+			_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes with the other workers that stopped silently", at)
 			return err
 		}
 		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, "rides along on the next wake", self.CreatedAt.Add(RideAlongLimit+time.Hour))

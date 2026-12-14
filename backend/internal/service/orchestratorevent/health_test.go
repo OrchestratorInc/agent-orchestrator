@@ -395,7 +395,40 @@ func TestNextWaitWakesForTheGatherWindowOfTheNextFollowUp(t *testing.T) {
 		t.Fatalf("far timer: %v", got)
 	}
 	f.timerAt("fu_near", f.now.Add(25*time.Second))
-	if got, want := h.NextWait(f.ctx), 25*time.Second+domain.WakeGatherWindow; got != want {
-		t.Fatalf("near timer: %v, want %v", got, want)
+	if got := h.NextWait(f.ctx); got != 25*time.Second {
+		t.Fatalf("near timer: %v, want its due time", got)
+	}
+	f.now = f.now.Add(26 * time.Second)
+	if got, want := h.NextWait(f.ctx), domain.WakeGatherWindow-time.Second; got != want {
+		t.Fatalf("after the due time: %v, want the end of its gather window %v", got, want)
+	}
+}
+
+func TestTimerFiresAtItsDueTimeWhileTheOrchestratorIsInATurn(t *testing.T) {
+	f := newFlow(t)
+	due := f.now.Add(10 * time.Minute)
+	f.timerAt("fu_t", due)
+	f.setActivity(f.orchestratorID(), domain.ActivityActive)
+	f.now = due
+	f.tick(f.healthLoop(domain.OrchestratorModeV2))
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "fu_t is due") {
+		t.Fatalf("submissions = %+v, want the timer at once", f.delivery.sent)
+	}
+}
+
+func TestTimerWaitsForTheGatherWindowWhileTheOrchestratorIsIdle(t *testing.T) {
+	f := newFlow(t)
+	due := f.now.Add(10 * time.Minute)
+	f.timerAt("fu_t", due)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = due.Add(domain.WakeGatherWindow - time.Second)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("fired inside the gather window: %+v", f.delivery.sent)
+	}
+	f.now = due.Add(domain.WakeGatherWindow)
+	f.tick(h)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want the timer after the window", f.delivery.sent)
 	}
 }

@@ -87,17 +87,19 @@ func (h *HealthLoop) Poke() {
 	}
 }
 
-// NextWait is how long until the next pass: HealthInterval, or sooner when a follow-up's gather window ends first.
+// NextWait is how long until the next pass: HealthInterval, or sooner when the next follow-up is due or its gather window ends.
 func (h *HealthLoop) NextWait(ctx context.Context) time.Duration {
 	due, ok, err := h.store.NextFollowUpDueAt(ctx)
 	if err != nil || !ok {
 		return HealthInterval
 	}
-	wait := due.Add(domain.WakeGatherWindow).Sub(h.now())
-	if wait <= 0 || wait > HealthInterval {
-		return HealthInterval
+	now := h.now()
+	for _, at := range []time.Time{due, due.Add(domain.WakeGatherWindow)} {
+		if wait := at.Sub(now); wait > 0 {
+			return min(wait, HealthInterval)
+		}
 	}
-	return wait
+	return HealthInterval
 }
 
 // Tick runs one pass of the health checks.
@@ -112,12 +114,14 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 		return errors.Join(sweepErr, err)
 	}
 	orchestrated := map[domain.ProjectID]bool{}
+	inTurn := map[domain.ProjectID]bool{}
 	for _, rec := range sessions {
 		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.Activity.State != domain.ActivityExited {
 			orchestrated[rec.ProjectID] = true
+			inTurn[rec.ProjectID] = inTurn[rec.ProjectID] || rec.Activity.State != domain.ActivityIdle
 		}
 	}
-	return errors.Join(sweepErr, h.checkSilentStops(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, now),
+	return errors.Join(sweepErr, h.checkSilentStops(ctx, sessions, orchestrated, now), h.fireTimers(ctx, orchestrated, inTurn, now),
 		h.checkWorkersIdle(ctx, sessions, orchestrated, now))
 }
 
@@ -206,21 +210,20 @@ func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRec
 	return h.handle(ctx, event)
 }
 
-// fireTimers wakes each project with a follow-up whose gather window is over; the wake carries and closes all due ones.
-func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated map[domain.ProjectID]bool, now time.Time) error {
-	cutoff := now.Add(-domain.WakeGatherWindow)
-	timers, err := h.store.ListDueOrchestratorTimers(ctx, cutoff)
+// fireTimers wakes each project with a due follow-up, after the gather window when its orchestrator is idle; the wake carries and closes all due ones.
+func (h *HealthLoop) fireTimers(ctx context.Context, orchestrated, inTurn map[domain.ProjectID]bool, now time.Time) error {
+	timers, err := h.store.ListDueOrchestratorTimers(ctx, now)
 	if err != nil {
 		return err
 	}
-	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, cutoff)
+	watches, err := h.store.ListTimedOutOrchestratorWatches(ctx, now)
 	if err != nil {
 		return err
 	}
 	fired := map[domain.ProjectID]bool{}
 	var errs []error
 	for _, f := range append(timers, watches...) {
-		if !orchestrated[f.ProjectID] || fired[f.ProjectID] {
+		if !orchestrated[f.ProjectID] || fired[f.ProjectID] || (!inTurn[f.ProjectID] && f.DueAt.Add(domain.WakeGatherWindow).After(now)) {
 			continue
 		}
 		fired[f.ProjectID] = true
