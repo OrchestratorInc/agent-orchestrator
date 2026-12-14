@@ -140,6 +140,28 @@ describe("root stack", () => {
 		}
 	});
 
+	// SDK 58 builds let each native screen choose the status bar, so iOS ignores
+	// <StatusBar>: without a style here the clock drew black on a dark board when
+	// the phone itself was light, and the device page kept its status bar.
+	it.each(["ios", "android"])("sets the status bar on the screens only on iOS, on %s", async (platform) => {
+		const renderer = await renderRoot(platform);
+		try {
+			const bar = renderer.root.findByType("StatusBar" as never).props.style;
+			const screenOptions = renderer.root.findByType("Stack" as never).props.screenOptions;
+			const device = renderer.root.findByProps({ name: "device/[id]" }).props.options;
+			if (platform === "ios") {
+				expect(["light", "dark"]).toContain(bar);
+				expect(screenOptions.statusBarStyle).toBe(bar);
+				expect(device.statusBarHidden).toBe(true);
+			} else {
+				expect(screenOptions).not.toHaveProperty("statusBarStyle");
+				expect(device).not.toHaveProperty("statusBarHidden");
+			}
+		} finally {
+			act(() => renderer.unmount());
+		}
+	});
+
 	it.each(["ios", "android"])("gives every pushed page the system back button and transition on %s", async (platform) => {
 		const renderer = await renderRoot(platform);
 		try {

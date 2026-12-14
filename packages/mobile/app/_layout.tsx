@@ -201,13 +201,15 @@ function Shell() {
 		}),
 		[t, scheme],
 	);
+	const statusBarStyle = scheme === "dark" ? "light" : "dark";
 	return (
 		// Themed backdrop behind the navigator. Every view above this one is
 		// transparent, so without it the transition between two screens revealed the
 		// platform's default view colour — a white flash around the page as it moved.
 		<View style={{ flex: 1, backgroundColor: t.bgBase }}>
-			{/* Light content on a dark app, dark content on a light one. */}
-			<StatusBar style={scheme === "dark" ? "light" : "dark"} />
+			{/* Light content on a dark app, dark content on a light one. iOS takes it
+			    from each native screen instead (`statusBarStyle` on the stack). */}
+			<StatusBar style={statusBarStyle} />
 			<TelemetryManager />
 			<PushManager />
 			<UpdatesManager />
@@ -229,7 +231,7 @@ function Shell() {
 			    the conversation and its header without a page of its own. */}
 			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
-			<Stack screenOptions={stackScreenOptions(t)}>
+			<Stack screenOptions={{ ...stackScreenOptions(t), ...(Platform.OS === "ios" ? { statusBarStyle } : null) }}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
 				    current one by title in the back button's long-press menu, and an
 				    untitled route shows up there as its file name. The board goes by
@@ -269,7 +271,7 @@ function Shell() {
 						: { title: "Open a shared session", ...GLASS_HEADER_OPTIONS }}
 				/>
 				<Stack.Screen name="preview/[id]" options={{ title: "Preview", ...GLASS_HEADER_OPTIONS }} />
-				<Stack.Screen name="device/[id]" options={{ title: "Device", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="device/[id]" options={{ title: "Device", ...GLASS_HEADER_OPTIONS, ...(Platform.OS === "ios" ? { statusBarHidden: true, statusBarAnimation: "fade" as const } : null) }} />
 				<Stack.Screen name="artifacts/[sessionId]" options={{ title: "Artifacts", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact/[sessionId]" options={{ title: "Artifact", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact-share/[sessionId]" options={{ title: "Share", ...GLASS_HEADER_OPTIONS }} />
