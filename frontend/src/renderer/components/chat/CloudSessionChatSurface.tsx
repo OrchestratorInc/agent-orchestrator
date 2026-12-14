@@ -2019,11 +2019,11 @@ export function CloudSessionChatSurface({
 	// A resume or workspace retry of this session already in flight, from any view: Retry waits for it.
 	const startRequestInFlight = useCloudSessionStartRequestInFlight(cloud?.orgId, session.id);
 	const retryStart = useMutation({
-		mutationFn: () => {
+		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string }) => {
 			retryAbort.current?.abort();
 			const abort = new AbortController();
 			retryAbort.current = abort;
-			return requestWorkspaceRetry(client, cloud?.orgId ?? "", session.id, abort.signal);
+			return requestWorkspaceRetry(client, orgId, sessionId, abort.signal);
 		},
 		onSuccess: () => {
 			setRetriedFailureAt(workspaceFailure?.at);
@@ -3468,7 +3468,7 @@ export function CloudSessionChatSurface({
 									variant="link"
 									className="mt-1"
 									disabled={retryStart.isPending || startRequestInFlight}
-									onClick={() => { if (!retryStart.isPending) retryStart.mutate(); }}
+									onClick={() => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
@@ -3574,6 +3574,8 @@ export function CloudSessionChatSurface({
 					: cloudMessageAttachments(text, displayText, fileReferences);
 				const content = cloudAnnotationContent(excerpts, fileReferences);
 				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+				// The session this send targets: a retry after it must not follow a later switch.
+				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
 				const sendMessage = (afterSwitch?: boolean) => send.mutateAsync({
 					sessionId: session.id,
 					orgId: cloud?.orgId,
@@ -3590,7 +3592,7 @@ export function CloudSessionChatSurface({
 				const deliver = () => {
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
-							if (agentStartBlocked && !retryStart.isPending) retryStart.mutate();
+							if (agentStartBlocked && !retryStart.isPending) retryStart.mutate(retryTarget);
 							return sent;
 						});
 					}
@@ -3635,7 +3637,7 @@ export function CloudSessionChatSurface({
 			// bounded (START_REQUEST_TIMEOUT_MS), and requestWorkspaceRetry waits
 			// out a worker that is still waking, so a click is a real request or
 			// an error shown here.
-			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate(); } : undefined}
+			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); } : undefined}
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
 			resumeError={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : undefined}
 			sessionRole={session.kind}
