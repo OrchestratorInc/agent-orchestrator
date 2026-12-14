@@ -39,6 +39,14 @@ characters.
 A follow-up fires once. `list` shows open ones; `--all` adds fired, timed-out
 and canceled ones. Cancel one you no longer need.
 
+## Which one to use
+
+- A worker's result must be acted on before the others finish (review, merge, a task that depends on it): `watch <worker> --state done`.
+- Something specific must happen inside a worker first (CI passes, a migration runs): `watch <worker> --state checkpoint "<condition>"`, with `--timeout` if 2h is wrong.
+- You want to hear if one particular worker goes quiet, even though silent workers don't wake you by default: `watch <worker> --state silent`.
+- You need to look again after some time, with nothing to watch for: `in <duration>`.
+- Don't set a follow-up for something that already wakes you, like needs_input or stuck.
+
 **Examples:**
 
 ```bash

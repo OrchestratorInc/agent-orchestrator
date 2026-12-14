@@ -496,3 +496,32 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 		}
 	}
 }
+
+func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2 := orchestratorV2SystemPrompt(project)
+	for _, want := range []string{
+		"## How You Are Woken",
+		"You are asleep between turns.",
+		"These do not wake you.",
+		"## When to Tell the User",
+		"The commands and which one to use are in the using-ao skill's commands/follow-up.md.",
+		"Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, a follow-up you set, or a monitor or background task you started that is still running.",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md"} {
+		if strings.Contains(v2, unwanted) {
+			t.Errorf("V2 prompt has %q", unwanted)
+		}
+	}
+	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
+	if strings.Contains(v1, "a follow-up you set") || !strings.Contains(v1, "something will bring it back to you: a worker's report, or a monitor") {
+		t.Error("the V1 orchestrator's rule changed")
+	}
+	if strings.Contains(v1, "## How You Are Woken") || strings.Contains(v1, "## When to Tell the User") {
+		t.Error("V1 prompt has the V2 wake sections")
+	}
+}

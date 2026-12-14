@@ -268,6 +268,8 @@ type orchestratorScope struct {
 	links bool
 	// reports: workers report back with `ao report`. Bot workers cannot yet.
 	reports bool
+	// bringsBack is what can bring a turn back to the orchestrator, in the "Never end a turn" rule.
+	bringsBack string
 	// cloud: its workers can move to Orchestrator Cloud, which the desktop
 	// app may offer (ao cloud advise). A bot's sessions cannot move.
 	cloud                                 bool
@@ -294,6 +296,7 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		firstStep:  `1. Inspect current state with ` + "`" + `ao status` + "`" + `.`,
 		links:      true,
 		reports:    true,
+		bringsBack: "a worker's report, or a monitor or background task you started that is still running",
 		cloud:      true,
 		projectID:  project.ID,
 		mergeRules: "project rules",
@@ -422,7 +425,7 @@ Your job is to coordinate work, not to perform implementation. `)
 `)
 	if s.reports {
 		b.WriteString(`
-- Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, or a monitor or background task you started that is still running.
+- Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: ` + s.bringsBack + `.
 - After a worker's final report (` + "`" + `--done` + "`" + `), ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
 	} else {
 		b.WriteString(`

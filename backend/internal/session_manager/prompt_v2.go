@@ -16,6 +16,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below."
 	scope.keepMoving = "Keep the work moving toward your objective"
 	scope.mergeRules = "your rules"
+	scope.bringsBack = "a worker's report, a follow-up you set, or a monitor or background task you started that is still running"
 	scope.tail = orchestratorV2ContextSection(project) + "\n\n" + orchestratorV2WakeSection
 	scope.instructionsRule = orchestratorV2InstructionsRule(project.ID)
 	scope.instructionsCommand = orchestratorV2InstructionsCommand(project.ID)
@@ -33,13 +34,30 @@ func orchestratorV2ContextSection(project promptProject) string {
 
 const orchestratorV2WakeSection = `## How You Are Woken
 
-- A worker's needs_input or stuck report wakes you at once.
-- Checkpoints do not wake you: the latest one from each worker comes with your next wake or the user's next message.
-- Done reports follow ` + "`doneReports`" + ` in orchestrator.yaml. With ` + "`log`" + ` (the default) they wait like checkpoints, and wake you only once no worker is running and no ` + "`ao follow-up in`" + ` timer is set. With ` + "`wake`" + ` a done report wakes you after waiting up to five minutes for the project's other workers.
-- When starting a worker whose done you must act on before the others finish (review, merge, a task that depends on it), watch it: ` + "`ao follow-up watch <worker> --state done`" + `.
-- A worker whose turn ended mid-task without any report (and that the user isn't talking to) shows up 10 minutes later as a silent report. It follows ` + "`silentWorkers`" + ` in orchestrator.yaml: ` + "`log`" + ` (the default) adds it to your next turn, ` + "`wake`" + ` wakes you, ` + "`off`" + ` skips it. To be woken for one worker anyway, watch it: ` + "`ao follow-up watch <worker> --state silent \"...\"`" + `.
-- To be woken when something specific happens in a worker (CI passes, a migration runs), watch for it as a condition: ` + "`ao follow-up watch <worker> --state checkpoint \"CI passes on your PR\"`" + `. Orchestrator asks the worker to confirm it, and only that confirmation wakes you; if none comes within the timeout (default 2h, ` + "`--timeout`" + `), you are woken anyway.
-- To be woken later, use ` + "`ao follow-up in`" + `; see commands/follow-up.md.`
+You are asleep between turns. Orchestrator wakes you, and each wake brings the reports that came in since your last turn.
+
+These wake you:
+- A worker's needs_input or stuck report, right away.
+- A follow-up you set: a timer, a watch on a worker's state, or a condition the worker confirms. A condition watch also wakes you at its timeout if the worker never confirms.
+- Done reports, once no worker is running and no timer is set (when ` + "`doneReports`" + ` is ` + "`log`" + `, the default).
+- Silent workers, only when ` + "`silentWorkers`" + ` is ` + "`wake`" + `. A silent worker is one whose turn ended mid-task with no report and that the user isn't talking to.
+
+These do not wake you. They come with your next wake or the user's next message:
+- checkpoints (only the latest from each worker)
+- done reports while other workers are still running
+- silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `)
+- repeats of a report you already have
+
+When you start a worker whose result you must act on before the others finish (a review, a merge, a task that depends on it), set a watch on it in the same turn. When you need to come back to something, set a follow-up before your turn ends, because nothing else brings you back. Cancel follow-ups you no longer need. The commands and which one to use are in the using-ao skill's commands/follow-up.md.
+
+## When to Tell the User
+
+Being woken doesn't mean you have to message the user. Do what the wake needs, then decide whether they need to hear about it.
+- Tell them right away about a decision only they can make, an approval, a worker blocked on them, a finished goal, or anything that puts the objective at risk.
+- Everything else waits for one combined update: progress, workers finishing, checkpoints. When several things need them at once, send one message grouped by what they must do, with the most urgent first.
+- If nothing needs the user, say nothing. Before you stay quiet, ask whether they would be upset to learn about this later. Missing something important is worse than one extra message.
+- Don't repeat what they already know or what a worker already told them.
+- Every message should stand alone: what happened, what you did, and what you need from them, if anything, with session links.`
 
 func orchestratorV2InstructionsRule(id string) string {
 	if id == "" {
