@@ -877,7 +877,8 @@ describe("BrowserProfileImportService", () => {
 		const level0Table = (number: number) => Buffer.concat([Buffer.from([7, 0, number, 0]), key("a"), key("z")]);
 		await writeFile(path.join(leveldb, "MANIFEST-000004"), Buffer.concat([Buffer.from(CHROMIUM_MANIFEST, "base64"), logRecord(Buffer.concat([Buffer.from([2, 3]), level0Table(7)]))]));
 		const tableMissing = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
-		expect(tableMissing.warnings).toContainEqual({ code: "local-storage-skipped", count: 1 });
+		expect(tableMissing.storage).toEqual([]);
+		expect(tableMissing.warnings).toContainEqual({ code: "local-storage-skipped" });
 
 		await writeFile(path.join(leveldb, "CURRENT"), "MANIFEST-000009\n");
 		const listedGone = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);

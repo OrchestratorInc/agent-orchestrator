@@ -197,6 +197,8 @@ export {
   shouldHandleAppShortcutInBrowserContext,
 };
 
+const AGENT_VIEWER_RETRY_MS = 15_000;
+
 export function createBrowserViewHost(
   options: BrowserViewHostOptions,
 ): BrowserViewHost {
@@ -735,8 +737,16 @@ export function createBrowserViewHost(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
       );
     });
-    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+    // A viewer that failed to load still marks its tab as the agent's, so the
+    // panel would wait on it: load it again while the tab is open.
+    let viewerRetry: ReturnType<typeof setTimeout> | undefined;
+    view.webContents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
       if (isMainFrame) navigationFailed(navigationUsage);
+      if (!isMainFrame || code === -3 || viewerRetry || entry.agentTab === undefined || !options.isAgentBrowserUrl?.(url)) return;
+      viewerRetry = setTimeout(() => {
+        viewerRetry = undefined;
+        if (isCurrentEntry() && !view.webContents.isDestroyed?.()) void view.webContents.loadURL(url).catch(() => undefined);
+      }, AGENT_VIEWER_RETRY_MS);
     });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
