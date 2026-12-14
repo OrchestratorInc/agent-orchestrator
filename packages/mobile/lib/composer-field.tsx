@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, type Ref } from "react";
-import { TextInput, type NativeSyntheticEvent, type TextInputProps, type TextInputSelectionChangeEventData } from "react-native";
+import { TextInput, type TextInputInstance, type TextInputProps, type TextInputSelectionChangeEvent } from "react-native";
 import { textSelectionColors } from "./textSelection";
 import { useTheme } from "./ThemeProvider";
 import type { EffortSliderSwitch } from "./useEffortSlider";
@@ -33,16 +33,16 @@ function useAnyOverlayOpen(overlays: readonly EffortSliderSwitch[]): boolean {
  */
 export function ComposerField({ overlays, caretHidden, onSelectionChange, onChangeText, ref, ...props }: TextInputProps & {
 	overlays: readonly EffortSliderSwitch[];
-	ref?: Ref<TextInput>;
+	ref?: Ref<TextInputInstance>;
 }) {
 	const t = useTheme();
 	const covered = useAnyOverlayOpen(overlays);
-	const field = useRef<TextInput | null>(null);
+	const field = useRef<TextInputInstance | null>(null);
 	const selection = useRef({ start: 0, end: 0 });
-	const attach = useCallback((instance: TextInput | null) => {
+	const attach = useCallback((instance: TextInputInstance | null) => {
 		field.current = instance;
 		if (typeof ref === "function") ref(instance);
-		else if (ref) (ref as { current: TextInput | null }).current = instance;
+		else if (ref) (ref as { current: TextInputInstance | null }).current = instance;
 	}, [ref]);
 	useEffect(() => {
 		if (!covered) return;
@@ -59,7 +59,7 @@ export function ComposerField({ overlays, caretHidden, onSelectionChange, onChan
 				for (const overlay of overlays) overlay.setOpen(false);
 				onChangeText?.(value);
 			}}
-			onSelectionChange={(event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+			onSelectionChange={(event: TextInputSelectionChangeEvent) => {
 				selection.current = event.nativeEvent.selection;
 				onSelectionChange?.(event);
 			}}

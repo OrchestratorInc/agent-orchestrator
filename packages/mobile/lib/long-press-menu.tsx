@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SFSymbol } from "sf-symbols-typescript";
 import { haptics } from "./haptics";
@@ -52,7 +52,7 @@ export function LongPressMenu<Id extends string>({ children, actions, onAction, 
 	const reduceMotion = useReducedMotion();
 	const window = useWindowDimensions();
 	const insets = useSafeAreaInsets();
-	const target = useRef<View>(null);
+	const target = useRef<ViewInstance>(null);
 	const [anchor, setAnchor] = useState<Anchor>();
 	const progress = useRef(new Animated.Value(0)).current;
 
