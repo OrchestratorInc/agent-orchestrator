@@ -51,7 +51,11 @@ func (c *SessionsController) listShareLinks(w http.ResponseWriter, r *http.Reque
 	if !c.shareLinksReady(w, r, http.MethodGet, shareLinksPath) {
 		return
 	}
-	records, generation := c.ShareLinks.Records()
+	records, generation, err := c.ShareLinks.Records()
+	if err != nil {
+		writeShareLinkError(w, r, err)
+		return
+	}
 	out := ShareLinksResponse{Records: make(map[string]ShareLinkRecord, len(records)), Generation: generation}
 	for key, record := range records {
 		out.Records[key] = ShareLinkRecord(record)

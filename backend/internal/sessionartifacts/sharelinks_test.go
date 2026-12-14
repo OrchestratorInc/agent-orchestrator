@@ -139,32 +139,32 @@ func TestShareLinksWrites(t *testing.T) {
 		t.Fatalf("applied %+v", files[0])
 	}
 
-	_, before := links.Records()
+	_, before, _ := links.Records()
 	if err := links.SetAccess("a", ShareAccessRestricted); err != nil {
 		t.Fatal(err)
 	}
 	if err := links.Sync("https://cp.test", nil, before); err != nil {
 		t.Fatal(err)
 	}
-	if record, _ := links.Record(byID); record.URL == "" || record.Access != ShareAccessRestricted {
+	if record, _ := recordAt(t, links, byID); record.URL == "" || record.Access != ShareAccessRestricted {
 		t.Fatalf("a list requested before the access change undid it: %+v", record)
 	}
-	_, now := links.Records()
+	_, now, _ := links.Records()
 	if err := links.Sync("https://cp.test", []ShareLinkState{{ShareID: "a", URL: "https://share.test/a2", Access: ShareAccessAnyone}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if record, _ := links.Record(byID); record.URL != "https://share.test/a2" || record.Access != ShareAccessAnyone || record.Fingerprint != "1:2" {
+	if record, _ := recordAt(t, links, byID); record.URL != "https://share.test/a2" || record.Access != ShareAccessAnyone || record.Fingerprint != "1:2" {
 		t.Fatalf("after sync %+v", record)
 	}
 
 	reread := NewShareLinks(dir, "https://cp.test")
-	if record, ok := reread.Record(byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" {
+	if record, ok := recordAt(t, reread, byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" {
 		t.Fatalf("reread %+v %v", record, ok)
 	}
 	if err := links.Forget("a"); err != nil {
 		t.Fatal(err)
 	}
-	if records, _ := reread.Records(); len(records) != 0 {
+	if records, _, _ := reread.Records(); len(records) != 0 {
 		t.Fatalf("after forget %v", records)
 	}
 	if err := links.Set(`["https://cp.test","sess-1"]`, ShareRecord{ShareID: "b"}); err == nil {
@@ -184,7 +184,20 @@ func TestShareLinksKeepAFileTheyCannotRead(t *testing.T) {
 	if err := links.Set(ShareRecordKey("https://cp.test", "sess-1", "a.html"), ShareRecord{ShareID: "a", URL: "https://share.test/a"}); err == nil {
 		t.Fatal("a write went ahead without reading the records it would replace")
 	}
+	if _, _, err := links.Records(); err == nil {
+		t.Fatal("unreadable records were listed as none")
+	}
 	if info, err := os.Stat(filepath.Join(dir, ShareLinksFile)); err != nil || !info.IsDir() {
 		t.Fatalf("the unreadable records were replaced: %v", err)
 	}
+}
+
+func recordAt(t *testing.T, links *ShareLinks, key string) (ShareRecord, bool) {
+	t.Helper()
+	records, _, err := links.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, ok := records[key]
+	return record, ok
 }

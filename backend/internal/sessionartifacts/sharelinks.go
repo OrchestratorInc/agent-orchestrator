@@ -161,20 +161,13 @@ func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFi
 }
 
 // Records returns every record by key, and the current write generation.
-func (l *ShareLinks) Records() (map[string]ShareRecord, uint64) {
+func (l *ShareLinks) Records() (map[string]ShareRecord, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_ = l.loadLocked()
-	return maps.Clone(l.records), l.writes
-}
-
-// Record returns the record at key.
-func (l *ShareLinks) Record(key string) (ShareRecord, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	_ = l.loadLocked()
-	record, ok := l.records[key]
-	return record, ok
+	if err := l.loadLocked(); err != nil {
+		return nil, 0, err
+	}
+	return maps.Clone(l.records), l.writes, nil
 }
 
 // Set records that the file at key was published to record's link.
