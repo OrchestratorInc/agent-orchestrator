@@ -7,18 +7,19 @@ import { useCloudRepoSources } from "./CloudRepoSources";
 
 const createGitHubRepository = vi.fn();
 const connect = vi.fn();
+let connectError: string | undefined;
 
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { createGitHubRepository } }) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory: async () => "/code/test" } } }));
 vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/cloud-folder-upload")>()),
-	// A folder that is on no GitHub: it is uploaded to a new private repository.
 	describeLocalFolder: async () => ({ remote: "" }),
 	pushFolderToCreatedRepository: vi.fn(),
 }));
 vi.mock("../CloudProjectSetup", () => ({
-	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: false, connect }),
+	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: false, connect, error: connectError }),
 	CloudGitHubConnectCard: ({ connection }: { connection: { connect: () => void } }) => <button type="button" onClick={connection.connect}>Connect repository</button>,
+	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string } }) => (connection.error ? <p>{connection.error}</p> : null),
 }));
 
 function Sources() {
@@ -38,7 +39,10 @@ async function uploadFolder() {
 }
 
 describe("useCloudRepoSources", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		connectError = undefined;
+	});
 
 	it("offers to change the GitHub App's access when it cannot create the folder's repository, as V1 Cloud does", async () => {
 		createGitHubRepository.mockRejectedValue(new CloudCpError("The AO GitHub App on acme cannot create repositories.", { status: 422, code: "github_installation_ineligible" }));
@@ -46,7 +50,14 @@ describe("useCloudRepoSources", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("cannot create repositories");
 		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
 		expect(connect).toHaveBeenCalled();
-		// Back from GitHub, the same review card creates and uploads it again.
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+	});
+
+	it("says why connecting to GitHub failed, beside the card", async () => {
+		connectError = "GitHub didn't finish connecting.";
+		createGitHubRepository.mockRejectedValue(new CloudCpError("The AO GitHub App on acme cannot create repositories.", { status: 422, code: "github_installation_ineligible" }));
+		await uploadFolder();
+		expect(await screen.findByText("GitHub didn't finish connecting.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
 	});
 
