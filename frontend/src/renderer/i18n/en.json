@@ -1090,6 +1090,7 @@
 	"createProject.sandboxProvider.nodeops": "NodeOps",
 	"createProject.sandboxProvider.coder": "Dev workspace (Coder)",
 	"createProject.sandboxProvider.freestyle": "Orchestrator VM",
+	"createProject.sandboxProvider.boat": "Orchestrator VM",
 	"createProject.sandboxProvider.ecs": "ECS",
 	"createProject.sandboxProvider.daytona": "Daytona",
 	"createProject.addWorkspace": "Open a workspace",
