@@ -725,16 +725,16 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	releaseLock, err := acquireHostLock(cfg.DataDir, cfg.SessionID)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	defer releaseLock()
 	token, err := randomToken()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -750,11 +750,11 @@ func Run(ctx context.Context, cfg Config) error {
 	configureProviderProcess(child)
 	stdin, err := child.StdinPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	stdout, err := child.StdoutPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The adapter's stderr is the only record of why a turn went silent. Keep it
 	// beside the descriptor instead of discarding it.
@@ -765,7 +765,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and before releasing the host lock.
@@ -779,7 +779,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
-		return err
+		return errors.WithStack(err)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
 	defer func() {
@@ -797,7 +797,7 @@ func Run(ctx context.Context, cfg Config) error {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
 	}
@@ -883,7 +883,7 @@ func Run(ctx context.Context, cfg Config) error {
 	case err := <-acceptDone:
 		if err != nil && !errors.Is(err, net.ErrClosed) {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 	}
 	_ = listener.Close()
@@ -891,7 +891,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
 	_ = wait()
-	return runErr
+	return errors.WithStack(runErr)
 }
 
 type host struct {
