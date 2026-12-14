@@ -995,6 +995,9 @@ AO Cloud and send none of these.
   `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
+- `model` is the session's chosen model when the refusal arrives, as a
+  family alias or `custom`. A model changed while the refused turn was still
+  running shows the new choice.
 - `reset_known` is whether the provider gave a reset time AO can use, and
   `reset_in_min` is the minutes from the refusal to that time.
 - `prompt_origin` is `human` for a person's message and `automation` for one
