@@ -96,7 +96,7 @@ function Sparkline({ samples, minCeiling }: { samples: number[]; minCeiling: num
 	return (
 		<svg aria-hidden="true" className="h-4 w-20" viewBox="0 0 80 16">
 			<line className="stroke-border" strokeWidth="1" x1="0" x2="80" y1="15" y2="15" />
-			<polyline className="fill-none stroke-primary" points={points} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+			<polyline className="fill-none stroke-status-working" points={points} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
 		</svg>
 	);
 }
@@ -705,11 +705,11 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			<div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3">
 				{status === "connected" ? (
 					<>
-						<div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+						<div className="relative flex min-h-0 min-w-0 max-h-full max-w-full items-center justify-center">
 							<canvas
 								aria-label={t("cloudDesktop.screenAria")}
 								className={cn(
-									"max-h-full max-w-full rounded-md border border-border bg-surface object-contain outline-none",
+									"block h-auto w-auto max-h-full max-w-full rounded-md border border-border bg-surface object-contain outline-none",
 									selecting && "cursor-crosshair",
 								)}
 								data-testid="cloud-desktop-canvas"
