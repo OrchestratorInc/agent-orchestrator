@@ -6,10 +6,10 @@
 // raw JSON string cannot represent.
 //
 //   ch "terminal" — per-pane byte stream keyed by an opaque runtime handle id
-//     client → open{id,cols,rows} | data{id,data} | resize{id,cols,rows,force?} | close{id}
-//     server → opened{id,replayBoundary?} | data{id,data} | replay-end{id} | exited{id} | error{id?,error}
+//     client → open{id,cols,rows,attach?} | data{id,data} | resize{id,cols,rows,force?} | close{id}
+//     server → opened{id,replayBoundary?,attach?} | data{id,data} | replay-end{id,attach?} | exited{id} | error{id?,error}
 //     (replayBoundary on opened promises a replay-end between the attach
-//     replay's data and the live output's)
+//     replay's data and the live output's; attach echoes the open's number)
 //   ch "system"   — ping/pong liveness
 //
 // The renderer connects directly to the loopback daemon (same host/port as the
@@ -22,6 +22,7 @@ type ServerFrame = {
 	data?: string;
 	error?: string;
 	replayBoundary?: boolean;
+	attach?: number;
 };
 
 // ---- pure framing helpers (unit-tested in terminal-mux.test.ts) ----
@@ -44,8 +45,8 @@ export function base64ToBytes(b64: string): Uint8Array {
 	return bytes;
 }
 
-export function openFrame(id: string, cols: number, rows: number): string {
-	return JSON.stringify({ ch: "terminal", type: "open", id, cols, rows });
+export function openFrame(id: string, cols: number, rows: number, attach?: number): string {
+	return JSON.stringify({ ch: "terminal", type: "open", id, cols, rows, ...(attach ? { attach } : {}) });
 }
 
 export function dataFrame(id: string, bytes: Uint8Array): string {
@@ -169,6 +170,14 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 	const exitListeners = new Map<string, Set<ExitListener>>();
 	const openedListeners = new Map<string, Set<OpenedListener>>();
 	const replayEndListeners = new Map<string, Set<ReplayEndListener>>();
+	// Each open is numbered, and the daemon echoes the number on that attach's
+	// opened and replay-end. After a close and reopen of the same id, frames
+	// the earlier attach sent before the close reached the daemon still
+	// arrive; a stale number keeps them from ending the new replay.
+	let attachSeq = 0;
+	const currentAttach = new Map<string, number>();
+	const isCurrentAttach = (id: string, attach: number | undefined) =>
+		attach !== undefined && attach === currentAttach.get(id);
 	const errorListeners = new Map<string, Set<ErrorListener>>();
 	const connectionListeners = new Set<ConnectionListener>();
 	let connectionState: MuxConnectionState | undefined;
@@ -237,9 +246,10 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		} else if (frame.type === "exited") {
 			exitListeners.get(frame.id)?.forEach((listener) => listener());
 		} else if (frame.type === "opened") {
-			const info: TerminalOpenedInfo = { replayBoundary: frame.replayBoundary === true };
+			const info: TerminalOpenedInfo = { replayBoundary: frame.replayBoundary === true && isCurrentAttach(frame.id, frame.attach) };
 			openedListeners.get(frame.id)?.forEach((listener) => listener(info));
 		} else if (frame.type === "replay-end") {
+			if (!isCurrentAttach(frame.id, frame.attach)) return;
 			replayEndListeners.get(frame.id)?.forEach((listener) => listener());
 		}
 	});
@@ -252,6 +262,7 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		exitListeners.clear();
 		openedListeners.clear();
 		replayEndListeners.clear();
+		currentAttach.clear();
 		errorListeners.clear();
 		connectionListeners.clear();
 		try {
@@ -263,7 +274,15 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 
 	return {
 		open: (id, cols, rows) => {
-			send(openFrame(id, cols, rows));
+			// The daemon ignores a second open of an id already open on this
+			// socket, so it keeps that attach's number; only a close ends it.
+			let attach = currentAttach.get(id);
+			if (attach === undefined) {
+				attachSeq += 1;
+				attach = attachSeq;
+				currentAttach.set(id, attach);
+			}
+			send(openFrame(id, cols, rows, attach));
 		},
 		sendInput: (id, input) => {
 			if (disposed) return;
@@ -278,6 +297,7 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 			send(resizeFrame(id, cols, rows, force));
 		},
 		close: (id) => {
+			currentAttach.delete(id);
 			send(closeFrame(id));
 		},
 		onData: (id, listener) => subscribeById(dataListeners, id, listener),

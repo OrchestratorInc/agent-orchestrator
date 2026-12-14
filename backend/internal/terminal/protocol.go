@@ -82,6 +82,11 @@ type clientMsg struct {
 	// Role is the client's role for a terminal "open" (see roleSecondary). Empty
 	// means primary.
 	Role string `json:"role,omitempty"`
+	// Attach numbers a terminal "open" on this connection. The server echoes
+	// it on that attach's "opened" and "replay-end", so a client that closed
+	// and reopened the same id can tell them from frames the earlier attach
+	// sent before the close reached the server. Zero means unnumbered.
+	Attach uint64 `json:"attach,omitempty"`
 	// SessionID and Layout are a ch "panes" / type "layout" report; a null
 	// Layout means the window no longer shows the session.
 	SessionID string          `json:"sessionId,omitempty"`
@@ -105,8 +110,10 @@ type serverMsg struct {
 	// ReplayBoundary on an "opened" frame promises a "replay-end" frame after
 	// the attach replay, so the client need not wait for the output to go
 	// quiet to know the replay is over.
-	ReplayBoundary bool           `json:"replayBoundary,omitempty"`
-	Session        *sessionUpdate `json:"session,omitempty"`
+	ReplayBoundary bool `json:"replayBoundary,omitempty"`
+	// Attach echoes the "open" frame's Attach on "opened" and "replay-end".
+	Attach  uint64         `json:"attach,omitempty"`
+	Session *sessionUpdate `json:"session,omitempty"`
 	// Agents is the ch "shell-agents" snapshot, already JSON-encoded.
 	Agents json.RawMessage `json:"agents,omitempty"`
 	// Command is a ch "panes" request for the window, already JSON-encoded.

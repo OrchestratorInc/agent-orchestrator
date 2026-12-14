@@ -343,7 +343,7 @@ func TestBufferedInputReplayUpdatesLastInputAt(t *testing.T) {
 			defer cancel()
 			c := &connState{mgr: mgr, conn: newFakeConn(), ctx: ctx, cancel: cancel, out: newOutQueue(), terms: map[string]*attachment{}, writers: map[string]*inputWriter{}}
 			defer c.cleanup()
-			c.openTerminal("t1", 24, 80, "")
+			c.openTerminal("t1", 24, 80, "", 0)
 			mgr.writeInput("t1", c.lookup("t1"), []byte(tc.data), func() {})
 			replayedAt := time.Now()
 			close(attached)
@@ -1534,9 +1534,13 @@ func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
 	defer cancel()
 	go mgr.Serve(ctx, conn)
 
-	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen}
-	if opened := recv(t, conn, chTerminal, msgOpened, time.Second); !opened.ReplayBoundary {
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Attach: 7}
+	opened := recv(t, conn, chTerminal, msgOpened, time.Second)
+	if !opened.ReplayBoundary {
 		t.Fatal(`"opened" did not promise a replay boundary`)
+	}
+	if opened.Attach != 7 {
+		t.Fatalf(`"opened" attach = %d, want the open's 7`, opened.Attach)
 	}
 	pty.events <- boundaryEvent{data: []byte("history")}
 	pty.events <- boundaryEvent{end: true}
@@ -1550,6 +1554,9 @@ func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
 			got, _ := base64.StdEncoding.DecodeString(m.Data)
 			seq = append(seq, string(got))
 		case msgReplayEnd:
+			if m.Attach != 7 {
+				t.Fatalf(`"replay-end" attach = %d, want the open's 7`, m.Attach)
+			}
 			seq = append(seq, "|")
 		}
 	}
@@ -1574,5 +1581,66 @@ func TestServeOpenedWithoutABoundaryPromisesNone(t *testing.T) {
 	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen}
 	if opened := recv(t, conn, chTerminal, msgOpened, time.Second); opened.ReplayBoundary {
 		t.Fatal(`"opened" promised a replay boundary for a Stream without one`)
+	}
+}
+
+// A view closed and reopened under the same id can leave the old attachment
+// running while its queued input drains. Its boundary must not reach the
+// client, where it would end the newer view's replay.
+func TestReplayEndComesOnlyFromTheRegisteredAttachment(t *testing.T) {
+	pty := newBoundaryPTY()
+	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
+		return pty, nil
+	}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &connState{mgr: mgr, conn: newFakeConn(), ctx: ctx, cancel: cancel, out: newOutQueue(), terms: map[string]*attachment{}, writers: map[string]*inputWriter{}}
+	defer c.cleanup()
+
+	c.openTerminal("t1", 24, 80, "", 1)
+	var frames []serverMsg
+	collect := func(done func() bool) {
+		t.Helper()
+		eventually(t, time.Second, func() bool {
+			frames = append(frames, c.out.drain()...)
+			return done()
+		})
+	}
+	collect(func() bool {
+		for _, m := range frames {
+			if m.Type == msgOpened {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Deregister it as closeTerminal does, but leave it running, as it stays
+	// while input queued before the close drains.
+	old := c.lookup("t1")
+	defer old.close()
+	c.mu.Lock()
+	delete(c.terms, "t1")
+	c.mu.Unlock()
+
+	pty.events <- boundaryEvent{data: []byte("history")}
+	pty.events <- boundaryEvent{end: true}
+	pty.events <- boundaryEvent{data: []byte("live")}
+	collect(func() bool {
+		var data []byte
+		for _, m := range frames {
+			if m.Type == msgData {
+				chunk, _ := base64.StdEncoding.DecodeString(m.Data)
+				data = append(data, chunk...)
+			}
+		}
+		return string(data) == "historylive"
+	})
+	for _, m := range frames {
+		if m.Type == msgReplayEnd {
+			t.Fatal(`a deregistered attachment sent "replay-end"`)
+		}
 	}
 }

@@ -711,7 +711,7 @@ func (c *connState) handle(msg clientMsg) {
 func (c *connState) handleTerminal(msg clientMsg) {
 	switch msg.Type {
 	case msgOpen:
-		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role)
+		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Attach)
 	case msgData:
 		raw, err := base64.StdEncoding.DecodeString(msg.Data)
 		if err != nil {
@@ -743,8 +743,9 @@ func (c *connState) handleTerminal(msg clientMsg) {
 // openTerminal opens this connection's own attach Stream for the pane. rows/cols
 // are the client's grid from the open frame; the manager arbitrates the shared
 // PTY size from it (see joinTerminal) and applies it to the Stream. role marks
-// the client primary/secondary for that arbitration (empty = primary).
-func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
+// the client primary/secondary for that arbitration (empty = primary). attach
+// is the client's number for this open, echoed on "opened" and "replay-end".
+func (c *connState) openTerminal(id string, rows, cols uint16, role string, attach uint64) {
 	if id == "" {
 		c.enqueue(serverMsg{Ch: chTerminal, Type: msgError, Error: "missing terminal id"})
 		return
@@ -761,7 +762,7 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 	var a *attachment
 	a = newAttachment(id, ports.RuntimeHandle{ID: id}, c.mgr.src,
 		func() {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary()})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary(), Attach: attach})
 		},
 		func(data []byte) {
 			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgData, raw: data})
@@ -787,12 +788,14 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 	// output's, so the queue keeps it at the seam (it never merges with data).
 	// A view closed and reopened under the same id can leave this attachment
 	// running until its queued input drains; its boundary must not end the
-	// newer view's replay, so only the registered attachment sends one.
+	// newer view's replay, so only the registered attachment sends one. Frames
+	// it queued before the close still go out; the echoed attach number lets
+	// the client drop those.
 	a.onReplayEnd = func() {
 		if c.lookup(id) != a {
 			return
 		}
-		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd})
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd, Attach: attach})
 	}
 	if err := c.mgr.track(a); err != nil {
 		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgError, Error: err.Error()})
