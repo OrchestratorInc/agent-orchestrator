@@ -990,8 +990,13 @@ const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm foc
  * it is now, named on the card and to screen readers. Hovering underlines the name;
  * the arrow stays as it is, since it only shows where the worker came from.
  */
-export function SpawnedAgentRow({ spawn, step = false }: { spawn: SpawnedWorker; /** A step in Worked for: the thread it hangs from is its arrow. */ step?: boolean }) {
-	const Row = step ? "div" : "li";
+export function SpawnedAgentRow({ spawn, as: Row = "li", arrow = true }: {
+	spawn: SpawnedWorker;
+	/** `div` for a row outside the spawn tree's list: a step in a turn's work. */
+	as?: "li" | "div";
+	/** Off under a thread, which already curves into the row. */
+	arrow?: boolean;
+}) {
 	const { sessionId } = spawn;
 	const session = useWorkerSession(sessionId);
 	const state = waitingState(session);
@@ -1018,7 +1023,7 @@ export function SpawnedAgentRow({ spawn, step = false }: { spawn: SpawnedWorker;
 	);
 	return (
 		<Row data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-control font-medium text-foreground">
-			{step ? null : <CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+			{arrow ? <CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
 			{href ? (
 				<SessionLabelLink
 					href={href}

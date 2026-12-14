@@ -687,6 +687,8 @@ describe("background turns in the orchestrator chat", () => {
 		const row = await screen.findByTestId("spawned-agent");
 		expect(within(row).getByRole("link", { name: /Fix CI/ })).toBeInTheDocument();
 		expect(within(row).getByText("Terminated")).toBeInTheDocument();
+		// A step of its own, not an item of the spawn tree's list, and still under its arrow.
+		expect(row.tagName).toBe("DIV");
 		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "Open session" })).not.toBeInTheDocument();

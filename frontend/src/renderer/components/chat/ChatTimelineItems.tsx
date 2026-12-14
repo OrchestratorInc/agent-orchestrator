@@ -2505,7 +2505,7 @@ export function ActivityTransition({
 function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
 	const insideRail = useContext(InsideActivityRail);
 	const spawn = spawnedWorker(activity);
-	return spawn ? <SpawnedAgentRow spawn={spawn} step={insideRail} /> : null;
+	return spawn ? <SpawnedAgentRow as="div" spawn={spawn} arrow={!insideRail} /> : null;
 }
 
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
