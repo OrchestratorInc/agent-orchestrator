@@ -523,7 +523,7 @@ export interface ChatWorkspaceProps {
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
 	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
+	 * A boat or Freestyle cloud orchestrator being created, before its session exists:
 	 * drawn as that session's in-place start (prompt suggestions and the queue
 	 * placeholder) so the handoff to it changes nothing on screen.
 	 */
@@ -675,11 +675,13 @@ export interface ChatWorkspaceProps {
 	configOptionPending?: boolean;
 	configOptionError?: string;
 	/** Summarize earlier history to reclaim context. */
-	onCompact?: () => void;
+	onCompact?: () => void | Promise<unknown>;
 	/** A compaction is running provider-side. It takes seconds, not milliseconds. */
 	compacting?: boolean;
 	/** Why compaction is not available right now, from the daemon's typed refusal. */
 	compactUnavailable?: string;
+	/** What compacting does, when it is not the agent's own compaction (a Cloud chat restarts the agent from a summary). */
+	compactNote?: string;
 	/**
 	 * Discard a turn and everything after it, restoring the worktree too when the
 	 * confirmation listed its files, whose preview's planId is filePlanId. Absent
@@ -1047,6 +1049,7 @@ function ChatWorkspaceContent({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactNote,
 	onRollback,
 	onPreviewRollback,
 	rollbackPending,
@@ -2117,7 +2120,7 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
+					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
@@ -2193,7 +2196,7 @@ function ChatWorkspaceContent({
 		() =>
 			draftSettings ?? (
 				<>
-					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
+					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
 				</>
@@ -2320,7 +2323,7 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
+	// A boat or Freestyle Chat session starting or waking stays on its conversation:
 	// the composer shimmers and its messages wait in the control plane's turn
 	// queue until the worker connects (cloudChatStartingInPlace).
 	const cloudStarting = cloudChatStartingInPlace(session);
@@ -2816,7 +2819,7 @@ function ChatWorkspaceContent({
 											}
 									}
 									openingStartedAt={openingStartedAt}
-									// A Freestyle Chat session started from this device: the row under its
+									// A boat or Freestyle Chat session started from this device: the row under its
 									// brief says the session is still starting until its worker connects.
 									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.startingSession") : undefined}
 									// A Cloud turn no agent has taken yet: the session is starting until its
@@ -3037,6 +3040,7 @@ function ChatWorkspaceContent({
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
 										compacting={compacting}
 										compactUnavailable={compactRefusal}
+										compactDescription={compactNote}
 										compactBlocked={Boolean(durableTurn)}
 										draftSessionId={draftPersistenceAvailable && !queueEdit ? draftScope.sessionId : undefined}
 										draftSessionIncarnation={draftPersistenceAvailable ? draftScope.incarnation : undefined}
