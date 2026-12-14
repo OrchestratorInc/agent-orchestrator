@@ -1136,6 +1136,19 @@ describe("InlineMedia", () => {
 		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
 	});
 
+	it("releases the recorded box when a JPEG decodes in the opposite orientation", () => {
+		render(<ActivityRow activity={mediaActivity({ mimeType: "image/jpeg", width: 300, height: 900 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img.style.width).toBe("128px");
+		expect(img.style.aspectRatio).toBe("300 / 900");
+
+		Object.defineProperties(img, { naturalWidth: { value: 900 }, naturalHeight: { value: 300 } });
+		fireEvent.load(img);
+		expect(img.style.width).toBe("");
+		expect(img.style.aspectRatio).toBe("");
+		expect(img).toHaveClass("h-auto", "max-h-96", "max-w-full");
+	});
+
 	it("replaces a photo that fails to load with an error and a retry", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={mediaActivity()} />);
