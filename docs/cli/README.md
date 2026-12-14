@@ -331,7 +331,7 @@ this grant is read, and session.send needs operate
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
-| `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
+| `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -739,7 +739,7 @@ the report. Re-running skips rows that already exist.
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
-| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused when the file's link is public or shared with someone. Inside a session, only that session. |
+| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. |
 | `ao artifact unshare [<session>] <path>` | `DELETE /me/artifact-shares/{shareId}` on Orchestrator Cloud, then `DELETE /api/v1/share-links/{shareId}` |
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |

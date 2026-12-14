@@ -17,7 +17,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -325,10 +324,11 @@ func (c *commandContext) privateShare(ctx context.Context, file, shareID string)
 		if err := c.cloudCall(ctx, http.MethodGet, "/me/artifact-shares/"+url.PathEscape(link.ID)+"/grants", nil, "", &grants); err != nil {
 			return "", err
 		}
-		if len(grants.names()) == 0 {
+		names := grants.names()
+		if len(names) == 0 {
 			return link.ID, nil
 		}
-		opensFor = strings.Join(grants.names(), ", ")
+		opensFor = strings.Join(names, ", ")
 	}
 	return "", exitError{code: exitRefused, err: fmt.Errorf("%s is shared at %s and opens for %s; only the user can change a link they made public or shared, from the Share menu in the Orchestrator app", file, link.url(), opensFor)}
 }
@@ -424,9 +424,6 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	if folder := path.Dir(snap.Path); folder != "." {
 		feature += "/" + folder
 	}
-	if shareID == "" {
-		feature += "\x00" + uuid.NewString()
-	}
 	start := map[string]any{"name": snap.Name, "size": snap.Size, "sha256": snap.SHA256, "project": res.Session.ProjectID, "feature": feature}
 	if shareID != "" {
 		start["shareId"] = shareID
@@ -489,18 +486,13 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	if err != nil {
 		return shareResult{}, err
 	}
-	if shareID != "" {
-		if _, err := c.privateShare(ctx, snap.Path, shareID); err != nil {
-			return shareResult{}, err
-		}
-	}
-	finalize := map[string]any{"uploadToken": upload.UploadToken, "parts": parts, "access": sessionartifacts.ShareAccessRestricted}
+	finalize := map[string]any{"uploadToken": upload.UploadToken, "parts": parts, "access": sessionartifacts.ShareAccessRestricted, "privateOnly": true}
 	if tokens != nil {
 		finalize["files"] = tokens
 	}
 	var published sharePublished
 	if err := c.cloudCall(ctx, http.MethodPost, "/me/artifact-shares/finalize", finalize, "", &published); err != nil {
-		return shareResult{}, err
+		return shareResult{}, ownerOnly(err)
 	}
 	finalized = true
 	share := published.Share
@@ -525,6 +517,14 @@ func artifactID(files []sessionArtifactDTO, file string) string {
 		}
 	}
 	return ""
+}
+
+func ownerOnly(err error) error {
+	var refused apiResponseError
+	if errors.As(err, &refused) && refused.ErrorBody.Code == "artifact_share_user_shared" {
+		return exitError{code: exitRefused, err: err}
+	}
+	return err
 }
 
 func cloudStatus(err error) int {
@@ -642,7 +642,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 	if !ok {
 		return shareResult{}, fmt.Errorf("%s is not one of this session's artifacts; list them with `ao artifact ls %s --host cloud`", file, scope.session)
 	}
-	body := map[string]any{"path": file, "sha256": target.SHA256, "access": sessionartifacts.ShareAccessRestricted}
+	body := map[string]any{"path": file, "sha256": target.SHA256, "access": sessionartifacts.ShareAccessRestricted, "privateOnly": true}
 	if shareID != "" {
 		body["shareId"] = shareID
 	}
@@ -686,7 +686,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 		} `json:"pageFiles"`
 	}
 	if err := c.cloudCall(ctx, http.MethodPost, sessionPath+"/artifacts/share", body, "", &published); err != nil {
-		return shareResult{}, err
+		return shareResult{}, ownerOnly(err)
 	}
 	share := published.Share
 	record := sessionartifacts.ShareRecord{ShareID: share.ID, Fingerprint: target.SHA256, URL: share.url(), Access: share.access()}

@@ -56,6 +56,12 @@ func TestShareLinksFromTheBackendArePrivate(t *testing.T) {
 			t.Errorf("the share commands send access %s: they make restricted links only", value)
 		}
 	}
+	if sent, private := strings.Count(string(source), `"access": sessionartifacts.ShareAccessRestricted`), strings.Count(string(source), `"privateOnly": true`); sent != 2 || private != sent {
+		t.Errorf("the share commands send restricted access %d times and privateOnly %d times: both publishes must send both", sent, private)
+	}
+	if regexp.MustCompile(`\["(access|emails|teamIds|workspace|privateOnly)"\]\s*=`).MatchString(string(source)) {
+		t.Error("the share commands set a link's access, grants or privateOnly outside the two publish bodies")
+	}
 	for _, needle := range []string{"http.MethodPatch", `"emails":`, `"teamIds":`, `"workspace":`} {
 		if strings.Contains(string(source), needle) {
 			t.Errorf("the share commands name %s: only the user changes who a link opens for", needle)

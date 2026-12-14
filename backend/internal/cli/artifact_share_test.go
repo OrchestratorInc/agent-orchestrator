@@ -154,6 +154,11 @@ func serveShares(f *cloudFake) *shareCloud {
 		case mine && rest == "/finalize":
 			id, _ := c.start["shareId"].(string)
 			replaced := id != ""
+			if replaced && body["privateOnly"] == true && (c.shares[id]["access"] != "restricted" || len(c.list(id)["grants"]) > 0) {
+				w.WriteHeader(http.StatusConflict)
+				write(map[string]any{"code": "artifact_share_user_shared", "message": "This file's link is public or shared with someone, so only its owner can change it."})
+				return true
+			}
 			if !replaced {
 				id = "00000000-0000-4000-8000-000000000001"
 				c.shares[id] = map[string]any{"id": id, "viewerUrl": "https://share.example/v/abc", "contentUrl": "https://share.example/c/abc", "access": body["access"]}
@@ -205,11 +210,11 @@ func TestArtifactShareFromALocalSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, `"url": "https://share.example/v/abc"`, `"access": "restricted"`, `"included": 1`, "https://cdn.example/x.js (outside)")
-	if feature, _ := cloud.start["feature"].(string); cloud.start["project"] != "p1" || !strings.HasPrefix(feature, "w1/proof\x00") || cloud.start["shareId"] != nil {
+	if feature, _ := cloud.start["feature"].(string); cloud.start["project"] != "p1" || feature != "w1/proof" || cloud.start["shareId"] != nil {
 		t.Fatalf("upload start = %v", cloud.start)
 	}
 	finalize := f.find(http.MethodPost, "/me/artifact-shares/finalize")
-	if len(finalize) != 1 || finalize[0].body["access"] != "restricted" || finalize[0].body["emails"] != nil {
+	if len(finalize) != 1 || finalize[0].body["access"] != "restricted" || finalize[0].body["privateOnly"] != true || finalize[0].body["emails"] != nil {
 		t.Fatalf("finalize = %v", finalize)
 	}
 	if files, _ := json.Marshal(finalize[0].body["files"]); string(files) != `[{"fileToken":"ft-shot.png"}]` {
@@ -253,7 +258,8 @@ func TestArtifactShareFromALocalSession(t *testing.T) {
 
 	cloud.onStart = func() { cloud.shares[id]["access"] = "anyone" }
 	_, err = runShare(t, "artifact", "share", "proof/index.html")
-	if !strings.Contains(fmt.Sprint(err), "only the user can change") || len(f.find(http.MethodPost, "/me/artifact-shares/finalize")) != 2 || len(f.find(http.MethodPost, "/me/artifact-shares/uploads/abort")) != 1 {
+	var refusal exitError
+	if !errors.As(err, &refusal) || refusal.code != exitRefused || !strings.Contains(err.Error(), "artifact_share_user_shared") || len(f.find(http.MethodPost, "/me/artifact-shares/finalize")) != 3 || len(f.find(http.MethodPost, "/me/artifact-shares/uploads/abort")) != 1 {
 		t.Fatalf("a link made public during the upload got the new file: %v", err)
 	}
 	cloud.onStart = nil
@@ -358,6 +364,11 @@ func TestArtifactShareOnCloud(t *testing.T) {
 			}})
 		case path == "/orgs/org_team/sessions/s1/artifacts/share":
 			id := "00000000-0000-4000-8000-000000000002"
+			if body["privateOnly"] == true && cloud.shares[id] != nil && cloud.shares[id]["access"] != "restricted" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "artifact_share_user_shared", "message": "This file's link is public or shared with someone, so only its owner can change it."})
+				return true
+			}
 			if cloud.shares[id] == nil {
 				cloud.shares[id] = map[string]any{"id": id, "viewerUrl": "https://share.example/v/cloud", "contentUrl": "https://share.example/c/cloud", "access": body["access"]}
 			}
@@ -375,7 +386,7 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	}
 	wantOutput(t, out, "Published proof/index.html: https://share.example/v/cloud", "Files the page uses that went with it: 1.", "gone.png (missing)")
 	shared := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/artifacts/share")
-	if len(shared) != 1 || shared[0].body["sha256"] != hexSum(page) || shared[0].body["access"] != "restricted" {
+	if len(shared) != 1 || shared[0].body["sha256"] != hexSum(page) || shared[0].body["access"] != "restricted" || shared[0].body["privateOnly"] != true {
 		t.Fatalf("share = %v", shared)
 	}
 	if files, _ := json.Marshal(shared[0].body["files"]); string(files) != `[{"artifactPath":"proof/shot.png","path":"shot.png","sha256":"`+hexSum("png")+`"}]` {
@@ -412,5 +423,12 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	}
 	if len(daemon.records) != 0 {
 		t.Fatalf("unshare kept the record: %v", daemon.records)
+	}
+
+	cloud.shares["00000000-0000-4000-8000-000000000002"] = map[string]any{"id": "00000000-0000-4000-8000-000000000002", "access": "anyone"}
+	_, err = f.run(t, "artifact", "share", "s1", "proof/index.html")
+	var refusal exitError
+	if !errors.As(err, &refusal) || refusal.code != exitRefused || !strings.Contains(err.Error(), "artifact_share_user_shared") {
+		t.Fatalf("share of a public Cloud link this machine has no record of: %v", err)
 	}
 }
