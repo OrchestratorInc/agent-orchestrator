@@ -247,8 +247,11 @@ jobs:
       - name: Test Windows Cue shell readiness and command delivery
         run: go test -race -count=1 -timeout=10m -run '^TestCue' ./internal/service/shellterm
 
+      # Runs even when an earlier, unrelated step failed, so provider cleanup
+      # (which can kill processes outside AO's tree) is never silently skipped.
       - name: Test Windows Chat host launch and provider cleanup
-        run: go test -race -count=1 -run '^(TestHostExecutable|TestCommandConfigRoundTrip|TestCommandConfigRejectsIncompleteLaunch|TestWindowsProviderJobReapsGrandchild|TestWindowsHostDescriptorReadAndRemovalDoNotBlockEachOther|TestWindowsHostDescriptorReadsPastMaxPath|TestExtendedLengthPathMatchesOS)$' ./internal/adapters/chatdriver/persistenthost/
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 -run '^(TestHostExecutable|TestCommandConfigRoundTrip|TestCommandConfigRejectsIncompleteLaunch|TestWindowsProviderJobReapsGrandchild|TestWindowsProviderTreeKillAfterReapEndsDescendants|TestWindowsHostDescriptorReadAndRemovalDoNotBlockEachOther|TestWindowsHostDescriptorReadsPastMaxPath|TestExtendedLengthPathMatchesOS)$' ./internal/adapters/chatdriver/persistenthost/
 
       - name: Test Windows Chat hibernate and native resume
         run: go test -race -count=1 -run '^(TestPersistentClaudeACPHibernateAndNativeResume|TestCodexHibernateStopsAppServerAndNativeResumesThread)$' ./internal/adapters/chatdriver/acp/ ./internal/adapters/chatdriver/codexappserver/

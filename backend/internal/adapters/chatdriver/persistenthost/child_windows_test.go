@@ -133,38 +133,7 @@ func TestWindowsProviderJobReapsGrandchild(t *testing.T) {
 				_ = Shutdown(context.Background(), dataDir, cfg.SessionID)
 			})
 			d := awaitDescriptor(t, dataDir, cfg.SessionID)
-			var pid int
-			deadline := time.Now().Add(3 * time.Second)
-			for time.Now().Before(deadline) {
-				raw, err := os.ReadFile(pidFile)
-				if err == nil {
-					// WriteFile can be visible before its bytes are, so an empty
-					// read is a retry, not a malformed pid.
-					parsed, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-					if parseErr == nil && parsed > 0 {
-						pid = parsed
-						break
-					}
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			if pid <= 0 {
-				t.Fatal("grandchild did not publish its pid")
-			}
-			grandchild, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE,
-				false, uint32(pid))
-			if err != nil {
-				t.Fatalf("open grandchild %d: %v", pid, err)
-			}
-			t.Cleanup(func() {
-				if status, err := windows.WaitForSingleObject(grandchild, 0); err == nil && status == uint32(windows.WAIT_TIMEOUT) {
-					_ = windows.TerminateProcess(grandchild, 1)
-				}
-				_ = windows.CloseHandle(grandchild)
-			})
-			if status, err := windows.WaitForSingleObject(grandchild, 0); err != nil || status != uint32(windows.WAIT_TIMEOUT) {
-				t.Fatalf("grandchild was not running, pid=%d status=%d err=%v", pid, status, err)
-			}
+			grandchild, pid := openRunningGrandchild(t, pidFile)
 			if tc.providerExit {
 				transport := awaitAttach(t, d)
 				if _, err := fmt.Fprintln(transport.Stdin, "exit"); err != nil {
@@ -186,6 +155,91 @@ func TestWindowsProviderJobReapsGrandchild(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Run reaps the bridge before it stops the provider tree, and reaping releases
+// the bridge's handle, so its pid may already name an unrelated process. The
+// stop must still end the descendants the bridge left behind, which a stop by
+// that pid (taskkill /T) can no longer find (#10182).
+func TestWindowsProviderTreeKillAfterReapEndsDescendants(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsProviderBridge$")
+	cmd.Env = append(os.Environ(), "AO_WINDOWS_JOB_BRIDGE=1", "AO_WINDOWS_JOB_PID_FILE="+pidFile)
+	configureProviderProcess(cmd)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := startProviderProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.close()
+	grandchild, pid := openRunningGrandchild(t, pidFile)
+
+	if _, err := fmt.Fprintln(stdin, "exit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("bridge exit: %v", err)
+	}
+	if status, err := windows.WaitForSingleObject(grandchild, 0); err != nil || status != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("grandchild %d ended with the bridge, want it left behind: status=%d err=%v", pid, status, err)
+	}
+
+	if err := tree.kill(context.Background()); err != nil {
+		t.Fatalf("kill reaped provider tree: %v", err)
+	}
+	if status, err := windows.WaitForSingleObject(grandchild, 2000); err != nil || status != windows.WAIT_OBJECT_0 {
+		t.Fatalf("grandchild %d survived the provider tree kill: status=%d err=%v", pid, status, err)
+	}
+	if err := tree.kill(context.Background()); err != nil {
+		t.Fatalf("second kill: %v", err)
+	}
+	tree.close()
+	if err := tree.kill(context.Background()); err != nil {
+		t.Fatalf("kill after close: %v", err)
+	}
+}
+
+// openRunningGrandchild waits for the bridge's grandchild to publish its pid
+// and returns a handle that outlives it, so a recycled pid cannot be mistaken
+// for it. Cleanup ends the grandchild if a test failed to.
+func openRunningGrandchild(t *testing.T, pidFile string) (windows.Handle, int) {
+	t.Helper()
+	var pid int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(pidFile)
+		if err == nil {
+			// WriteFile can be visible before its bytes are, so an empty
+			// read is a retry, not a malformed pid.
+			parsed, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if parseErr == nil && parsed > 0 {
+				pid = parsed
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pid <= 0 {
+		t.Fatal("grandchild did not publish its pid")
+	}
+	grandchild, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE,
+		false, uint32(pid))
+	if err != nil {
+		t.Fatalf("open grandchild %d: %v", pid, err)
+	}
+	t.Cleanup(func() {
+		if status, err := windows.WaitForSingleObject(grandchild, 0); err == nil && status == uint32(windows.WAIT_TIMEOUT) {
+			_ = windows.TerminateProcess(grandchild, 1)
+		}
+		_ = windows.CloseHandle(grandchild)
+	})
+	if status, err := windows.WaitForSingleObject(grandchild, 0); err != nil || status != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("grandchild was not running, pid=%d status=%d err=%v", pid, status, err)
+	}
+	return grandchild, pid
 }
 
 // Shutdown polls host.json while the exiting host deletes it. Each must still
