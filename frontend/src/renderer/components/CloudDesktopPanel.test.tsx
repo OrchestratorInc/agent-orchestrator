@@ -271,4 +271,28 @@ describe("CloudDesktopPanel", () => {
 			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
 		}
 	});
+
+	it("connects an already-mounted idle panel when detectedRunning flips to true", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const { rerender } = render(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={false} isActive orgId="org-1" sessionId="ses-already-open" />
+			</TooltipProvider>,
+		);
+
+		await screen.findByTestId("cloud-desktop-start-btn");
+		expect(FakeWebSocket.instances).toHaveLength(0);
+
+		rerender(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning isActive orgId="org-1" sessionId="ses-already-open" />
+			</TooltipProvider>,
+		);
+
+		await waitFor(() => expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument());
+		expect(FakeWebSocket.instances).toHaveLength(1);
+	});
 });

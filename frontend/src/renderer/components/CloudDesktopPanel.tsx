@@ -52,6 +52,7 @@ export type CloudDesktopPanelProps = {
 	orgId: string;
 	sessionId: string;
 	isActive: boolean;
+	detectedRunning?: boolean;
 };
 
 const FRAME_HEADER_BYTES = 20;
@@ -132,7 +133,7 @@ async function cropCanvasRegion(
 	}
 }
 
-export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: CloudDesktopPanelProps) {
+export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning }: CloudDesktopPanelProps) {
 	const { t } = useTranslation();
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -381,6 +382,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			closeSocket();
 		};
 	}, [closeSocket, probeDesktop]);
+
+	useEffect(() => {
+		if (!detectedRunning || status !== "idle") return;
+		if (wsUrlRef.current) {
+			connectStream(wsUrlRef.current);
+		} else {
+			void probeDesktop();
+		}
+	}, [connectStream, detectedRunning, probeDesktop, status]);
 
 	useEffect(() => {
 		sendMessage({ type: "visibility", hidden: !isActive });
