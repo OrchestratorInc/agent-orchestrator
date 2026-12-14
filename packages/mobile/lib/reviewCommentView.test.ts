@@ -46,6 +46,7 @@ describe("a comment row", () => {
 	it("previews a review from past the verdict it opens by restating", () => {
 		expect(commentPreview(comment({ kind: "summary", verdict: "changes_requested", body: "## Changes requested\n\nThe guard is missing." }))).toBe("The guard is missing.");
 		expect(commentPreview(comment({ body: "> [!NOTE]\n> **Rename** `snake_case`." }))).toBe("Rename snake_case.");
+		expect(commentPreview(comment({ resolved: true, body: "Guard the null case[^1].\n\n[^1]: Seen in #42." }))).toBe("Guard the null case.");
 	});
 
 	it("names where an inline comment is, shortened while folded", () => {

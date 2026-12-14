@@ -10,8 +10,7 @@
  * not lines of words.
  */
 export function commentTextLines(body: string): string[] {
-	return body
-		.replace(/<!--[\s\S]*?-->/g, "")
+	return withoutDefinedFootnotes(body.replace(/<!--[\s\S]*?-->/g, ""))
 		// Only tag-shaped spans outside inline code are HTML: `Map<string, number>`
 		// and `a < b && c > d` are words to keep.
 		.split(/(`[^`\n]*`)/)
@@ -40,6 +39,51 @@ export function commentTextLines(body: string): string[] {
 				.trim();
 		})
 		.filter(Boolean);
+}
+
+const codeFence = /^\s*(?:```|~~~)/;
+const footnoteDefinition = /^ {0,3}\[\^([^\]\s]+)\]:/;
+
+/**
+ * A footnote the comment defines is not part of its words: its "[^1]" marks and
+ * "[^1]: …" definitions go, outside code. A reference with no definition is text.
+ */
+function withoutDefinedFootnotes(body: string): string {
+	const lines = body.split("\n");
+	const defined = new Set<string>();
+	let inFence = false;
+	for (const line of lines) {
+		if (codeFence.test(line)) inFence = !inFence;
+		else if (!inFence) {
+			const label = footnoteDefinition.exec(line)?.[1];
+			if (label) defined.add(label.toLowerCase());
+		}
+	}
+	if (!defined.size) return body;
+	inFence = false;
+	let inDefinition = false;
+	return lines.flatMap((line) => {
+		if (codeFence.test(line)) {
+			inFence = !inFence;
+			inDefinition = false;
+			return [line];
+		}
+		if (inFence) return [line];
+		if (footnoteDefinition.test(line)) {
+			inDefinition = true;
+			return [];
+		}
+		// A definition runs on over blank lines and lines indented under it.
+		if (inDefinition && (!line.trim() || /^(?: {4}|\t)/.test(line))) return [];
+		inDefinition = false;
+		return [line
+			.split(/(`[^`\n]*`)/)
+			.map((part, index) => index % 2 === 1 ? part : part.replace(
+				/[ \t]*(\\?)\[\^([^\]\s]+)\]/g,
+				(reference, escape: string, label: string) => escape || !defined.has(label.toLowerCase()) ? reference : "",
+			))
+			.join("")];
+	}).join("\n");
 }
 
 /**
