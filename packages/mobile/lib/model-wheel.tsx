@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -260,7 +260,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 
 function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
 	const styles = useThemedStyles(makeStyles);
-	const rail = useRef<ScrollView>(null);
+	const rail = useRef<ScrollViewInstance>(null);
 	const placed = useRef<Record<string, number>>({});
 	const chosenNow = useRef(chosen);
 	chosenNow.current = chosen;
