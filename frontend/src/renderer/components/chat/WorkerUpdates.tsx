@@ -416,7 +416,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 	// Under a reports line, a row reads like a subagent's: the sender's mark where the
 	// thread's arm lands, its name and state on one line, the headline under them.
 	if (threaded) {
-		const time = formatTime(update.createdAt);
+		const time = formatMessageTimestamp(update.createdAt);
 		return (
 			<div className="min-w-0 text-xs" data-testid="worker-update">
 				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">

@@ -14,7 +14,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -424,6 +424,8 @@ describe("orchestrator worker updates", () => {
 		const row = screen.getByTestId("worker-update");
 		expect(row).toHaveTextContent("Check regressions");
 		expect(row).toHaveTextContent("One strong candidate: #7043");
+		// The line has no date of its own, so a row from before today shows its date.
+		expect(within(row).getByText(formatMessageTimestamp(at(1)))).toBeInTheDocument();
 		expect(screen.queryByText(/Reports since your previous turn/)).not.toBeInTheDocument();
 
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
