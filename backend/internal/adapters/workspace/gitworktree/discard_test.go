@@ -242,31 +242,49 @@ func TestDiscardKeepsGoingWhenThePostPruneProbeFails(t *testing.T) {
 // forever. Teardown reports it as a typed refusal instead, so the caller can
 // preserve the directory and still terminate the session.
 func TestDestroyReportsAMissingProjectRepoAsUnavailable(t *testing.T) {
-	git := requireGit(t)
-	tmp := t.TempDir()
-	repo := setupOriginClone(t, git, tmp)
-	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	ctx := context.Background()
-	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if err := os.RemoveAll(repo); err != nil {
-		t.Fatalf("remove project repo: %v", err)
-	}
-
-	err = ws.Destroy(ctx, info)
-	if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
-		t.Fatalf("destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
-	}
-	if _, statErr := os.Stat(info.Path); statErr != nil {
-		t.Fatalf("worktree must be left alone when git cannot be asked about it: %v", statErr)
-	}
-	if err := ws.ForceDestroy(ctx, info); !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
-		t.Fatalf("force destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
+	for _, emptySource := range []bool{false, true} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("emptySource=%v/force=%v", emptySource, force), func(t *testing.T) {
+				git := requireGit(t)
+				tmp := t.TempDir()
+				parent := setupOriginClone(t, git, filepath.Join(tmp, "parent"))
+				original := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+				repo := filepath.Join(parent, "child")
+				if err := os.Rename(original, repo); err != nil {
+					t.Fatal(err)
+				}
+				ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				info.RepoPath = repo
+				if err := os.Rename(repo, filepath.Join(tmp, "moved")); err != nil {
+					t.Fatal(err)
+				}
+				if emptySource {
+					if err := os.Mkdir(repo, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if force {
+					err = ws.ForceDestroy(ctx, info)
+				} else {
+					err = ws.Destroy(ctx, info)
+				}
+				ws.waitForDiscards()
+				if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					t.Errorf("destroy error = %v, want ports.ErrWorkspaceRepoUnavailable", err)
+				}
+				if _, statErr := os.Stat(info.Path); statErr != nil {
+					t.Fatalf("unavailable source lost its worktree: %v", statErr)
+				}
+			})
+		}
 	}
 }
 
@@ -1006,7 +1024,7 @@ func TestSkippedCleanupLiftsOnlyStaleAddLocks(t *testing.T) {
 						if err != nil || registered {
 							t.Fatalf("stale add lock prevented cleanup: %v, registered=%v", err, registered)
 						}
-					} else if err == nil || !registered || !rec.Locked {
+					} else if !errors.Is(err, ports.ErrWorkspaceLocked) || !registered || !rec.Locked {
 						t.Fatalf("deliberate lock lost: err=%v registered=%v locked=%v", err, registered, rec.Locked)
 					}
 				})

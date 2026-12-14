@@ -2086,3 +2086,81 @@ func TestWorkspaceIntegrationSkippedChildSurvivesRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceIntegrationCompletedChildRollbackSurvivesLateWrite(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	if err := os.WriteFile(filepath.Join(rootRepo, ".gitignore"), []byte("/missing\n/api\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, rootRepo, "add", ".gitignore")
+	runGit(t, git, rootRepo, "commit", "-m", "ignore nested directories")
+	runGit(t, git, rootRepo, "push", "origin", "HEAD:main")
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualRun := ws.run
+	var childPath, note string
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := actualRun(ctx, binary, args...)
+		joined := strings.Join(args, " ")
+		if err == nil && strings.Contains(joined, childRepo) {
+			if strings.Contains(joined, "worktree add") {
+				childPath = args[len(args)-2]
+				return out, context.Canceled
+			}
+			if strings.Contains(joined, "worktree prune") && note == "" {
+				note = filepath.Join(filepath.Dir(childPath), "missing", "notes.txt")
+				if err := os.MkdirAll(filepath.Dir(note), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(note, []byte("keep notes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return out, err
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "late-rollback", Branch: "ao/late-rollback", FreshBranch: true,
+		RootRepoPath: rootRepo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{
+			{Name: "missing", RelativePath: "missing", RepoPath: filepath.Join(rootRepo, "missing"), BaseBranch: "main"},
+			{Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main"},
+		},
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ports.ErrWorkspaceDirty) || note == "" {
+		t.Fatalf("creation = %v, late note = %q", err, note)
+	}
+	if len(info.Worktrees) != 1 || info.SkippedChildren["api"] != childPath {
+		t.Fatalf("completed child rollback lost its durable boundary: %+v", info)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep notes" {
+		t.Fatalf("late write lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(filepath.Dir(note)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(childPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	recovery := filepath.Join(childPath, "recovery.txt")
+	if err := os.WriteFile(recovery, []byte("new child data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy recreated child = %v", err)
+	}
+	if data, err := os.ReadFile(recovery); err != nil || string(data) != "new child data" {
+		t.Fatalf("recreated child data lost: %q, %v", data, err)
+	}
+	if err := os.RemoveAll(childPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.DestroyWorkspaceProject(context.Background(), info); err != nil {
+		t.Fatalf("retry after cleared boundaries: %v", err)
+	}
+}

@@ -493,9 +493,8 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		// A registered child can be moved or removed between sessions. Check
 		// its own metadata so Git cannot discover the parent repo in its place.
-		gitDir := filepath.Join(repoPath, ".git")
-		if _, err := os.Lstat(gitDir); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		if err := w.CheckRepository(ctx, repoPath); err != nil {
+			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
 				if skipped == nil {
 					skipped = make(map[string]string)
 				}
@@ -503,9 +502,6 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 				w.logf("gitworktree: skipping unavailable child repo %q at %q", child.Name, repoPath)
 				continue
 			}
-			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: inspect child repo %q: %w", child.Name, err)
-		}
-		if _, err := w.run(ctx, w.binary, "rev-parse", "--resolve-git-dir", gitDir); err != nil {
 			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: inspect child repo %q: %w", child.Name, err)
 		}
 		if err := w.enableWorktreeConfig(ctx, repoPath); err != nil {
@@ -694,6 +690,12 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 			break
 		}
 		delete(keep, row.Path)
+		if row.RepoName != domain.RootWorkspaceRepoName {
+			if out.SkippedChildren == nil {
+				out.SkippedChildren = make(map[string]string)
+			}
+			out.SkippedChildren[row.RepoName] = row.Path
+		}
 	}
 	remaining := ports.WorkspaceProjectInfo{SkippedChildren: out.SkippedChildren, Worktrees: make([]ports.WorkspaceRepoInfo, 0, len(keep))}
 	for _, row := range append(out.Worktrees, touched...) {
@@ -710,6 +712,19 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 		}
 	}
 	return remaining, cause
+}
+
+// CheckRepository validates a source checkout's own Git metadata.
+func (w *Workspace) CheckRepository(ctx context.Context, repoPath string) error {
+	gitDir := filepath.Join(repoPath, ".git")
+	if _, err := os.Lstat(gitDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.Errorf("gitworktree: source repository %q: %w", repoPath, ports.ErrWorkspaceRepoUnavailable)
+		}
+		return err
+	}
+	_, err := w.run(ctx, w.binary, "rev-parse", "--resolve-git-dir", gitDir)
+	return err
 }
 
 func (w *Workspace) resolveWorkspaceRootRefs(ctx context.Context, repo, configuredBranch string) (worktreeRefs, error) {
@@ -937,6 +952,11 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if err := w.requireReachableRepo(repo); err != nil {
 		return reclaim, err
 	}
+	if info.RepoPath != "" {
+		if err := w.CheckRepository(ctx, repo); err != nil {
+			return reclaim, err
+		}
+	}
 	if len(info.SkippedChildren) > 0 && reclaim == ports.WorkspaceReclaimAlreadyAbsent {
 		if err := requireEmptySkippedChildPaths(path, info.SkippedChildren); err != nil {
 			return reclaim, err
@@ -1044,6 +1064,11 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	defer unlock()
 	if err := w.requireReachableRepo(repo); err != nil {
 		return err
+	}
+	if info.RepoPath != "" {
+		if err := w.CheckRepository(ctx, repo); err != nil {
+			return err
+		}
 	}
 	if len(info.SkippedChildren) > 0 {
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {

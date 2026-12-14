@@ -39,6 +39,7 @@ var _ ports.Workspace = (*Workspace)(nil)
 var _ ports.WorkspaceDefaultBranchRefresher = (*Workspace)(nil)
 var _ ports.WorkspaceDefaultBranchBudgetedResolver = (*Workspace)(nil)
 var _ ports.WorkspaceProject = (*Workspace)(nil)
+var _ ports.WorkspaceRepositoryChecker = (*Workspace)(nil)
 var _ ports.WorkspaceObserver = (*Workspace)(nil)
 var _ ports.WorkspaceReclaimer = (*Workspace)(nil)
 var _ ports.WorkspacePreparationBranchCleaner = (*Workspace)(nil)
@@ -69,6 +70,18 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 // FetchDefaultBranch delegates default-branch fetching to the git workspace adapter.
 func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, target ports.WorkspaceDefaultBranch) error {
 	return w.git.FetchDefaultBranch(ctx, repoPath, target)
+}
+
+// CheckRepository delegates source repository validation to the Git adapter.
+func (w *Workspace) CheckRepository(ctx context.Context, repoPath string) error {
+	if w == nil || w.git == nil {
+		return errors.New("workspace router: git workspace is not configured")
+	}
+	checker, ok := w.git.(ports.WorkspaceRepositoryChecker)
+	if !ok {
+		return errors.New("workspace router: git workspace does not support repository inspection")
+	}
+	return checker.CheckRepository(ctx, repoPath)
 }
 
 // RenameTaskBranch delegates task branch naming to the Git adapter.

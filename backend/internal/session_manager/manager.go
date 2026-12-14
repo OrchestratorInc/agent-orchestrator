@@ -6178,7 +6178,11 @@ func (m *Manager) workspaceProjectRestoreRows(ctx context.Context, project domai
 
 func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []domain.SessionWorktreeRecord) ([]ports.WorkspaceRepoInfo, error) {
 	if len(rows) > 1 {
-		return m.sessionWorktreeRowsToRepoInfos(ctx, project, rec, rows)
+		infos, err := m.sessionWorktreeRowsToRepoInfos(ctx, project, rec, rows)
+		if err != nil {
+			return nil, err
+		}
+		return m.availableWorkspaceProjectRows(ctx, infos)
 	}
 	childRepos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -6204,6 +6208,9 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 		ProjectID: rec.ProjectID,
 	}}
 	for _, repo := range childRepos {
+		if repo.GitStatus.WithDefault() != domain.GitStatusReady {
+			continue
+		}
 		out = append(out, ports.WorkspaceRepoInfo{
 			RepoName:     repo.Name,
 			RepoPath:     filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
@@ -6213,6 +6220,39 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 			ProjectID:    rec.ProjectID,
 			RelativePath: repo.RelativePath,
 		})
+	}
+	return m.availableWorkspaceProjectRows(ctx, out)
+}
+
+func (m *Manager) availableWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) ([]ports.WorkspaceRepoInfo, error) {
+	checker, ok := m.workspace.(ports.WorkspaceRepositoryChecker)
+	if !ok {
+		return rows, nil
+	}
+	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
+	skipped := make(map[string]string)
+	for _, row := range rows {
+		if row.RepoName != domain.RootWorkspaceRepoName {
+			if err := checker.CheckRepository(ctx, row.RepoPath); err != nil {
+				if !errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+					return nil, errors.Errorf("inspect workspace repository %q: %w", row.RepoName, err)
+				}
+				m.logger.Warn("workspace: skipping unavailable child repository", "sessionID", row.SessionID, "repo", row.RepoName, "path", row.RepoPath)
+				skipped[row.RepoName] = row.Path
+				continue
+			}
+		}
+		out = append(out, row)
+	}
+	for i := range out {
+		if out[i].RepoName == domain.RootWorkspaceRepoName && len(skipped) > 0 {
+			if out[i].SkippedChildren == nil {
+				out[i].SkippedChildren = make(map[string]string)
+			}
+			for name, path := range skipped {
+				out[i].SkippedChildren[name] = path
+			}
+		}
 	}
 	return out, nil
 }
@@ -6248,7 +6288,8 @@ func (m *Manager) workspaceProjectRows(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return nil, false, err
 	}
-	return infos, true, nil
+	infos, err = m.availableWorkspaceProjectRows(ctx, infos)
+	return infos, true, err
 }
 
 func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []domain.SessionWorktreeRecord) ([]ports.WorkspaceRepoInfo, error) {

@@ -320,6 +320,9 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string, skip
 	if conclusive && locked && len(skipped) > 0 && w.liftStaleAddLock(ctx, repo, path) {
 		registered, locked, conclusive = w.worktreeRegistration(ctx, repo, path)
 	}
+	if conclusive && locked && len(skipped) > 0 {
+		return true, errors.Errorf("gitworktree: refusing to remove %q: %w", path, ports.ErrWorkspaceLocked)
+	}
 	if !conclusive || locked {
 		return false, nil
 	}

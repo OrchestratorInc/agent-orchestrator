@@ -547,6 +547,11 @@ type WorkspaceProject interface {
 	DestroyWorkspaceProject(ctx context.Context, info WorkspaceProjectInfo) error
 }
 
+// WorkspaceRepositoryChecker checks a source checkout without discovering a parent repository.
+type WorkspaceRepositoryChecker interface {
+	CheckRepository(ctx context.Context, repoPath string) error
+}
+
 // Workspace-level sentinels surfaced through Create/Restore/Destroy so callers
 // can map them to typed errors rather than collapsing every adapter failure
 // into an opaque 500. Adapters wrap these via fmt.Errorf("...: %w", sentinel).
@@ -783,7 +788,7 @@ type WorkspaceProjectRepoConfig struct {
 // WorkspaceProjectInfo returns the root worktree plus every child worktree.
 // Worktrees are ordered root first, then children in creation order.
 type WorkspaceProjectInfo struct {
-	// SkippedChildren maps deliberately omitted repositories to their managed output paths.
+	// SkippedChildren maps omitted or rolled-back repositories to their managed output paths.
 	SkippedChildren map[string]string
 	Root            WorkspaceInfo
 	Worktrees       []WorkspaceRepoInfo
