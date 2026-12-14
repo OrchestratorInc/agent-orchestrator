@@ -32,9 +32,9 @@ export function inspectorSizing(view: InspectorView): InspectorSizing {
 	return {
 		chatMinWidth: 560,
 		defaultWidth: 500,
-		minWidth: view === "files" ? 460 : 340,
+		minWidth: view === "files" || view === "changes" ? 460 : 340,
 		maxPercent: 55,
-		mode: view === "files" ? "files" : "utility",
+		mode: view === "files" || view === "changes" ? "files" : "utility",
 		storageKey: "ao.inspector.widthPx",
 	};
 }
