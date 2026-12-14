@@ -120,12 +120,13 @@ func queuedBatchIDs(batch []domain.QueuedTurn) []string {
 	return ids
 }
 
+func isUserQueuedTurn(turn domain.QueuedTurn) bool {
+	return turn.Origin == domain.MessageOriginHuman || turn.AuthoredByUser
+}
+
 // drainRun is how many queued messages, from the front, the next turn takes.
-// A message the user typed gets a turn of its own, so the agent answers each
-// one in order. Agent and Orchestrator messages waiting next to each other still
-// go as one input (#6500), stopping before the next message the user typed.
-// Steering is separate and still takes the whole queue. Either stops before a
-// message sent to another agent, which waits for its switch.
+// A message the user typed gets a turn of its own; adjacent agent/Orchestrator
+// messages still batch (#6500), stopping before typed messages or a provider switch.
 func drainRun(queue []domain.QueuedTurn) int {
 	if len(queue) == 0 {
 		return 0
@@ -135,6 +136,16 @@ func drainRun(queue []domain.QueuedTurn) int {
 	}
 	n := 1
 	for n < len(queue) && queue[n].Origin != domain.MessageOriginHuman && queue[n].ProviderSwitchJSON == "" {
+		n++
+	}
+	return n
+}
+
+// steerBatchRun takes only leading agent/Orchestrator messages ahead of any
+// user-queued message or provider switch, leaving user-queued messages in place.
+func steerBatchRun(queue []domain.QueuedTurn) int {
+	n := 0
+	for n < len(queue) && !isUserQueuedTurn(queue[n]) && queue[n].ProviderSwitchJSON == "" {
 		n++
 	}
 	return n

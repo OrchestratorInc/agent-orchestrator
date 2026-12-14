@@ -159,9 +159,9 @@ func TestSteeredBatchAttachmentIndicesMatchDeliveredContent(t *testing.T) {
 	caps[ports.ChatCapabilityImages] = true
 	provider.setCapabilities(caps)
 	for _, msg := range []ports.ChatUserMessage{
-		{Text: "context message", ClientMessageID: "steer-indexed-context", Origin: domain.MessageOriginHuman,
+		{Text: "context message", ClientMessageID: "steer-indexed-context", Origin: domain.MessageOriginAutomation,
 			Content: []ports.ChatContent{{Type: "text", Text: "verified context", Internal: true}}},
-		{Text: "image message", ClientMessageID: "steer-indexed-image", Origin: domain.MessageOriginHuman,
+		{Text: "image message", ClientMessageID: "steer-indexed-image", Origin: domain.MessageOriginAutomation,
 			Content: []ports.ChatContent{{Type: "image", Data: "cXVldWVk", MIMEType: "image/png"}}},
 	} {
 		if _, err := h.svc.Send(ctx, testSession, msg); err != nil {
@@ -623,7 +623,7 @@ func TestFailedSteeredBatchRetryKeepsEveryInputAndImage(t *testing.T) {
 	caps[ports.ChatCapabilityImages] = true
 	provider.setCapabilities(caps)
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-		Text: "queued guidance", ClientMessageID: "retry-steer-queued", Origin: domain.MessageOriginHuman,
+		Text: "queued guidance", ClientMessageID: "retry-steer-queued", Origin: domain.MessageOriginAutomation,
 		Content: []ports.ChatContent{{Type: "image", Data: "cXVldWVk", MIMEType: "image/png"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -806,4 +806,131 @@ func TestQueuedTypedMessagesDrainOnePerTurn(t *testing.T) {
 	if got := h.conv.sentTexts()[4]; got != "worker three" {
 		t.Fatalf("fifth provider input = %q", got)
 	}
+}
+
+func TestSteerKeepsUserQueuedMessagesInQueue(t *testing.T) {
+	t.Run("human queued messages", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		for _, msg := range []ports.ChatUserMessage{
+			{Text: "queued one", ClientMessageID: "keep-q1", Origin: domain.MessageOriginHuman},
+			{Text: "queued two", ClientMessageID: "keep-q2", Origin: domain.MessageOriginHuman},
+		} {
+			if turn, err := h.svc.Send(ctx, testSession, msg); err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("queue %q: turn=%+v err=%v", msg.Text, turn, err)
+			}
+		}
+
+		if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+			Text: "steer only this", ClientMessageID: "keep-steer", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("Steer: %v", err)
+		}
+
+		steers := provider.steers()
+		if len(steers) != 1 || steers[0].msg.Text != "steer only this" {
+			t.Fatalf("steered input = %+v, want only the new steer message", steers)
+		}
+		remaining, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+		if err != nil || len(remaining) != 2 || remaining[0].Text != "queued one" || remaining[1].Text != "queued two" {
+			t.Fatalf("remaining queue = %+v, %v, want both human messages still queued", remaining, err)
+		}
+
+		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(provider.sentTexts()) == 2 })
+		if got := provider.sentTexts()[1]; got != "queued one" {
+			t.Fatalf("first drained turn = %q, want %q", got, "queued one")
+		}
+		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(provider.sentTexts()) == 3 })
+		if got := provider.sentTexts()[2]; got != "queued two" {
+			t.Fatalf("second drained turn = %q, want %q", got, "queued two")
+		}
+	})
+
+	t.Run("user authored automation ahead of human", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		for _, msg := range []ports.ChatUserMessage{
+			{Text: "browser annotation", ClientMessageID: "authored-q1", Origin: domain.MessageOriginAutomation, AuthoredByUser: true},
+			{Text: "typed follow-up", ClientMessageID: "authored-q2", Origin: domain.MessageOriginHuman},
+		} {
+			if turn, err := h.svc.Send(ctx, testSession, msg); err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("queue %q: turn=%+v err=%v", msg.Text, turn, err)
+			}
+		}
+
+		if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+			Text: "steer now", ClientMessageID: "authored-steer", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("Steer: %v", err)
+		}
+
+		steers := provider.steers()
+		if len(steers) != 1 || steers[0].msg.Text != "steer now" {
+			t.Fatalf("steered input = %+v, want only the new steer message", steers)
+		}
+		remaining, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+		if err != nil || len(remaining) != 2 || remaining[0].Text != "browser annotation" || remaining[1].Text != "typed follow-up" {
+			t.Fatalf("remaining queue = %+v, %v", remaining, err)
+		}
+	})
+
+	t.Run("leading automation flushes while human stays queued", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		for _, msg := range []ports.ChatUserMessage{
+			{Text: "worker report", ClientMessageID: "mixed-worker", Origin: domain.MessageOriginAutomation},
+			{Text: "human queued", ClientMessageID: "mixed-human", Origin: domain.MessageOriginHuman},
+			{Text: "later worker report", ClientMessageID: "mixed-later", Origin: domain.MessageOriginAutomation},
+		} {
+			if turn, err := h.svc.Send(ctx, testSession, msg); err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("queue %q: turn=%+v err=%v", msg.Text, turn, err)
+			}
+		}
+
+		if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+			Text: "steer now", ClientMessageID: "mixed-steer", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("Steer: %v", err)
+		}
+
+		items := parseDeliveredBatch(t, provider.steers()[0].msg.Text)
+		if len(items) != 2 || items[0].Text != "worker report" || items[1].Kind != "steer" || items[1].Text != "steer now" {
+			t.Fatalf("steered batch = %+v, want only leading worker report and steer", items)
+		}
+		remaining, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+		if err != nil || len(remaining) != 2 || remaining[0].Text != "human queued" || remaining[1].Text != "later worker report" {
+			t.Fatalf("remaining queue = %+v, %v", remaining, err)
+		}
+	})
+
+	t.Run("steer-or-send fallback keeps human queued messages", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		for _, text := range []string{"queued A", "queued B"} {
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: text, ClientMessageID: text, Origin: domain.MessageOriginHuman,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		provider.failWith(ports.ErrChatNoSteerableTurn)
+		result, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+			Text: "steer fallback", ClientMessageID: "human-fallback-handle", Origin: domain.MessageOriginHuman,
+		}, false)
+		if err != nil || result.Steered || result.Turn.ProviderTurnID == "" {
+			t.Fatalf("fallback result = %+v, %v", result, err)
+		}
+		sent := provider.sentTexts()
+		if len(sent) != 2 || sent[1] != "steer fallback" {
+			t.Fatalf("provider sends = %+v, want fallback alone", sent)
+		}
+		remaining, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+		if err != nil || len(remaining) != 2 || remaining[0].Text != "queued A" || remaining[1].Text != "queued B" {
+			t.Fatalf("remaining queue = %+v, %v", remaining, err)
+		}
+	})
 }

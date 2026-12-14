@@ -322,16 +322,14 @@ function QueuedMessageRowContent({
 						aria-label="Steer this queued message into the running turn"
 						title="Steer into running turn"
 					>
-						{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
-						<span
-							className={cn(
-								"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
-								!enterSteers && "opacity-0",
-							)}
-							data-enter-steers={enterSteers ? "true" : undefined}
-						>
-							<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
-						</span>
+						{enterSteers ? (
+							<span
+								className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
+								data-enter-steers="true"
+							>
+								<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
+							</span>
+						) : null}
 						Steer
 					</Button>
 				) : null}
