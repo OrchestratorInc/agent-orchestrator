@@ -7302,7 +7302,6 @@
 	"files.defaultApp.executableRevealed": "In {{name}} angezeigt — ausführbare Dateien werden nicht automatisch geöffnet.",
 	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden",
 	"settings.models.unverifiedEfforts": "Unbestätigt — Anbieter hat keine Stufen gemeldet",
-	"settings.models.unverifiedTag": "unbestätigt",
 	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand…",
 	"common.apply": "Anwenden",
 	"cloudSignInLink.title": "Anmeldung abschließen",
@@ -7322,6 +7321,5 @@
 	"cloudSignInLink.error.network": "Orchestrator konnte den Anmeldedienst nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die gespeicherte Anmeldung gerade nicht lesen. Es wurde nichts geändert. Versuche es gleich noch einmal.",
 	"cloudSignInLink.error.other": "Orchestrator konnte die Anmeldung nicht abschließen. Versuche es erneut.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
-	"common.apply": "Übernehmen"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

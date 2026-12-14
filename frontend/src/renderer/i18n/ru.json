@@ -7770,7 +7770,6 @@
 	"files.defaultApp.executableRevealed": "Показано в {{name}} — исполняемые файлы не открываются автоматически.",
 	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию",
 	"settings.models.unverifiedEfforts": "Не проверено — провайдер не сообщил уровни",
-	"settings.models.unverifiedTag": "не проверено",
 	"settings.models.customEffortPlaceholder": "Свой уровень…",
 	"common.apply": "Применить",
 	"cloudSignInLink.title": "Завершите вход",
@@ -7790,6 +7789,5 @@
 	"cloudSignInLink.error.network": "Orchestrator не смог связаться со службой входа. Проверьте подключение и повторите попытку.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не может прочитать сохранённый вход. Ничего не изменено. Попробуйте ещё раз через минуту.",
 	"cloudSignInLink.error.other": "Orchestrator не смог завершить вход. Повторите попытку.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
-	"common.apply": "Применить"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

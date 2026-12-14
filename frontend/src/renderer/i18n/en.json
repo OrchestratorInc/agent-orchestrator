@@ -7282,7 +7282,6 @@
 	"files.defaultApp.executableRevealed": "Revealed in {{name}} — executable files aren't opened automatically.",
 	"files.defaultApp.openFailed": "Could not open file in default app",
 	"settings.models.unverifiedEfforts": "Unverified — provider did not report effort levels",
-	"settings.models.unverifiedTag": "unverified",
 	"settings.models.customEffortPlaceholder": "Custom effort…",
 	"common.apply": "Apply",
 	"cloudSignInLink.title": "Finish signing in",
@@ -7302,6 +7301,5 @@
 	"cloudSignInLink.error.network": "Orchestrator couldn't reach the sign-in service. Check your connection and try again.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator couldn't read its saved sign-in just now. Nothing was changed. Try again in a moment.",
 	"cloudSignInLink.error.other": "Orchestrator couldn't finish signing in. Try again.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
-	"common.apply": "Apply"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }
