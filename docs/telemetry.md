@@ -1015,7 +1015,7 @@ AO Cloud and send none of these.
 - `resolution` is `switched_agent` (moved to another agent, `target_harness`, with or without sending the prompt again),
   `switched_login` (AO moved the session to another login of the same agent
   and sent the prompt again), `auto_resumed` (AO sent it again when the limit
-  reset) or `retried` (the person pressed Retry on the same agent).
+  reset) or `retried` (the person pressed Retry on the same agent; counted when the retry is sent, even if it hits the limit again).
   `minutes_since_limit` is the time from the refusal. A new message typed on
   the same agent after a limit is not counted as a resolution.
 - `trigger` is `usage_limit` when the chat's latest turn had failed at a

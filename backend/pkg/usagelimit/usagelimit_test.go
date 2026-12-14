@@ -166,3 +166,24 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestKind(t *testing.T) {
+	for _, tc := range []struct{ message, kind string }{
+		{"You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "session"},
+		{"You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)", "session"},
+		{"You've hit your Opus limit · resets 10:20pm (Asia/Calcutta)", "model"},
+		{"You've reached your Fable limit. Switch to another model to continue.", "model"},
+		{"You have exhausted your quota on this model.", "model"},
+		{"You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "weekly"},
+		{"You're out of usage credits. /model to switch models.", "credits"},
+		{"Your org is out of usage · contact your admin", "credits"},
+		{"You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit", "credits"},
+		{"Your organization's prepaid balance is insufficient. Contact your administrator to add funds.", "credits"},
+		{"The Claude account has no available quota.", "usage"},
+		{"You've hit your usage limit · resets 12am (Asia/Kolkata)", "usage"},
+	} {
+		if got := Kind(tc.message); got != tc.kind {
+			t.Errorf("Kind(%q) = %q, want %q", tc.message, got, tc.kind)
+		}
+	}
+}
