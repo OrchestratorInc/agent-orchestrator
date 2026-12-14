@@ -3334,12 +3334,12 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteSession
-      x-ao-key-level: manage
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - name: deleteArtifacts
           in: query
-          description: Also delete the session's artifact files. A restored session comes back without them.
+          description: Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only.
           schema:
             type: boolean
         - name: moveId
