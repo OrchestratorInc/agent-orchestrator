@@ -794,7 +794,6 @@
 	"browser.youHaveControl": "You have control",
 	"browser.youHaveControlLabel": "You have control. The agent is waiting.",
 	"browser.giveBack": "Give back",
-	"browser.takeControl": "Take control",
 	"browser.handoffDone": "Done",
 	"browser.agentAsksLabel": "The agent needs you in the browser: {{reason}}",
 	"browser.find.close": "Close find",

@@ -100,6 +100,9 @@ export type BrowserFindStopInput = {
   focusPage?: boolean;
 };
 
+/** One session's turn as the app sees it: the agent is mid-turn, and a composer can give its browser back. */
+export type BrowserAgentTurn = { sessionId: string; turn: boolean; composer: boolean };
+
 export type BrowserAgentActivityState = {
   viewId: string;
   active: boolean;
@@ -113,6 +116,8 @@ export type BrowserAgentActivityState = {
    * when it asked for the handoff.
    */
   personControl?: { holdId: string; reason?: string };
+  /** The tab the agent used last in its current turn, while it thinks between commands. */
+  turnTabId?: string;
 };
 
 export type BrowserRuntimeState = {
@@ -633,6 +638,9 @@ export type BrowserSessionEntry = {
   // A tab ID left here after its tab closed (IDs are never reused) makes the
   // agent's next command fall back to the tab in front and say so.
   agentTargetTabId?: string;
+  // Tabs agent commands used since the session's turn last started or ended, and the latest.
+  turnTabIds?: Set<string>;
+  turnTabId?: string;
   // The agent's tab closed and its commands fell back to the tab in front:
   // the next result that carries a `target` reports `retargeted: true`, once.
   // `tabs` (no target) leaves it pending.

@@ -79,6 +79,7 @@ import {
   SITE_CHALLENGE_LOOP_MS,
   browserScrollbarCSS,
   type BrowserAgentActivityState,
+  type BrowserAgentTurn,
   type BrowserBoundsInput,
   type BrowserDevToolsInput,
   type BrowserDevToolsPlacement,
@@ -459,6 +460,8 @@ export function createBrowserViewHost(
     entries.get(viewIdsBySessionId.get(sessionId) ?? "");
   // A new hold is announced like a command start (`handoff` reveals the
   // routed session's Browser once); every other change is a passive update.
+  const agentTurns = new Map<string, Omit<BrowserAgentTurn, "sessionId">>();
+  const inTurn = (sessionId: string): boolean => agentTurns.get(sessionId)?.turn === true;
   const control = createBrowserControl((sessionId, fresh) => {
     const session = sessionById(sessionId);
     if (!session || options.mainWindow.isDestroyed?.()) return;
@@ -480,9 +483,17 @@ export function createBrowserViewHost(
     const tabId = resolveAgentActivityTabId(session, targetTabId);
     if (session.agentBrowserCommands > 0) {
       lastActivityTabId.set(session, tabId);
+      if (tabId) {
+        (session.turnTabIds ??= new Set()).add(tabId);
+        session.turnTabId = tabId;
+      }
     } else {
       lastActivityTabId.delete(session);
     }
+    const turnTabId =
+      inTurn(session.sessionId) && !control.hold(session.sessionId) && session.turnTabId && session.tabs.has(session.turnTabId)
+        ? session.turnTabId
+        : undefined;
     shellWebContents.send("browser:agentActivity", {
       viewId: session.viewId,
       active: session.agentBrowserCommands > 0,
@@ -491,7 +502,33 @@ export function createBrowserViewHost(
       ...(phase ? { phase } : {}),
       ...(commandId ? { commandId } : {}),
       ...(tabId ? { tabId } : {}),
+      ...(turnTabId ? { turnTabId } : {}),
     } satisfies BrowserAgentActivityState);
+  };
+  // A person's press, key or own load on a page: takes over when it lands on a tab the agent used this turn.
+  const personActed = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    const sessionId = session.sessionId;
+    const taskTab = agentCommandOnTab(session, entry) || (inTurn(sessionId) && session.turnTabIds?.has(entry.tabId) === true);
+    if (control.hold(sessionId)) {
+      if (taskTab || session.turnTabIds?.has(entry.tabId) || entry.tabId === session.agentTargetTabId) control.touch(sessionId, entry.tabId);
+      return;
+    }
+    if (!taskTab || agentTurns.get(sessionId)?.composer !== true) return;
+    control.take(sessionId);
+    control.touch(sessionId, entry.tabId);
+  };
+  const setAgentTurns = (turns: BrowserAgentTurn[]): void => {
+    for (const { sessionId, turn, composer } of turns) {
+      const before = agentTurns.get(sessionId);
+      agentTurns.set(sessionId, { turn, composer });
+      const session = sessionById(sessionId);
+      if (!session) continue;
+      if (!composer && control.hold(sessionId)) control.giveBack(sessionId);
+      if (before?.turn === turn) continue;
+      if (!control.hold(sessionId)) session.turnTabIds = undefined;
+      session.turnTabId = undefined;
+      if (!options.mainWindow.isDestroyed?.()) emitAgentBrowserActivity(session, "turn");
+    }
   };
   const updateAgentBrowserActivityTab = (
     session: BrowserSessionEntry,
@@ -1006,9 +1043,7 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
-    entry.agentDebugger = watchPersonInput(view.webContents, () => {
-      if (agentCommandOnTab(session, entry)) control.take(session.sessionId);
-    });
+    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry));
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
       () =>
@@ -3512,7 +3547,7 @@ export function createBrowserViewHost(
     const session = viewId ? entries.get(viewId) : undefined;
     if (!session?.tabs.size) return;
     const entry = activeEntry(session);
-    if (agentCommandOnTab(session, entry)) control.take(session.sessionId);
+    personActed(session, entry);
     personIntent((entry.navigationUsage ??= newNavigationUsage()));
   };
 
@@ -3785,10 +3820,8 @@ export function createBrowserViewHost(
     forwardAnnotationCancel,
     updateAnnotationState,
     discardAnnotationFromPage,
-    setPersonControl: (session, person, holdId) => {
-      if (person) control.take(session.sessionId);
-      else control.giveBack(session.sessionId, holdId);
-    },
+    giveBack: (session, holdId) => control.giveBack(session.sessionId, holdId),
+    setAgentTurns,
     pushPersonControl: (session) => {
       if (control.hold(session.sessionId)) emitAgentBrowserActivity(session, "person-control");
     },
@@ -4121,6 +4154,14 @@ export function createBrowserViewHost(
         const entry = session && liveAgentTargetTab(session);
         return entry ? sanitizeBrowserURL(entry.view.webContents.getURL()) : "";
       },
+      tabUrls: (sessionId, tabIds) => {
+        const session = sessionById(sessionId);
+        return tabIds.flatMap((tabId) => {
+          const contents = session?.tabs.get(tabId)?.view.webContents;
+          return contents && !contents.isDestroyed?.() ? [sanitizeBrowserURL(contents.getURL())] : [];
+        });
+      },
+      canHold: (sessionId) => agentTurns.get(sessionId)?.composer !== false,
       prepare: async (sessionId, signal) => {
         await ensureSessionReady(sessionId, undefined, undefined, true, signal);
       },

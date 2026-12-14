@@ -3890,6 +3890,34 @@ describe("native browser visibility", () => {
 });
 
 describe("agent browser runtime", () => {
+	it("hands the browser to a person who presses a tab the agent used this turn, even between commands", async () => {
+		const { host, invoke, sent, webContentsListeners } = setupHost();
+		const activity = () => sent.filter((event) => event.channel === "browser:agentActivity").map((event) => event.payload as Record<string, unknown>);
+		const press = () => webContentsListeners.get("before-mouse-event")?.({} as never, { type: "mouseDown" } as never);
+		await invoke("browser:ensure", "sess-1");
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: true }]);
+		await host.execute("sess-1", "tabs");
+		press();
+		expect(activity().at(-1)).not.toHaveProperty("personControl");
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: true, composer: false }]);
+		await host.execute("sess-1", "tabs");
+		press();
+		expect(activity().at(-1)).not.toHaveProperty("personControl");
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: true, composer: true }]);
+		await host.execute("sess-1", "tabs");
+		const tabId = activity().at(-1)?.turnTabId;
+		expect(tabId).toEqual(expect.any(String));
+		press();
+		expect(activity().at(-1)).toMatchObject({ personControl: { holdId: expect.any(String) } });
+		expect(activity().at(-1)).not.toHaveProperty("turnTabId");
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: true }]);
+		expect(activity().at(-1)).toMatchObject({ personControl: { holdId: expect.any(String) } });
+		const { holdId } = activity().at(-1)!.personControl as { holdId: string };
+		await invoke("browser:giveBack", { viewId: activity().at(-1)!.viewId, holdId });
+		expect(activity().at(-1)).not.toHaveProperty("personControl");
+		expect(activity().at(-1)).not.toHaveProperty("turnTabId");
+	});
+
 	it("emits started and finished activity with one command id", async () => {
 		const { host, sent } = setupHost();
 

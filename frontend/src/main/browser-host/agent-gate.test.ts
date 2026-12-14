@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { gateAgentCommands, handoffReason } from "./agent-gate";
 import { createBrowserControl } from "./browser-control";
 
-function setup(maxWaitMs = 10_000) {
+function setup(maxWaitMs = 10_000, canHold = true) {
   const control = createBrowserControl(() => undefined);
   const urls = new Map<string, string>([["s1", "http://a.test/form"], ["s2", "http://b.test/"]]);
   const execute = vi.fn(async (_id: string, _action: string, _args?: unknown, signal?: AbortSignal) =>
@@ -14,6 +14,8 @@ function setup(maxWaitMs = 10_000) {
   const gated = gateAgentCommands(execute as never, {
     control,
     pageUrl: (id) => urls.get(id) ?? "",
+    tabUrls: (_id, tabIds) => tabIds.map((tabId) => `http://tabs.test/${tabId}`),
+    canHold: () => canHold,
     prepare,
     maxWaitMs,
   });
@@ -97,6 +99,25 @@ describe("gateAgentCommands", () => {
     await expect(gated("s1", "click", {}, undefined, { requestApproval: vi.fn(), receivedAt: Date.now() + 1 } as never)).resolves.toBe("done");
     // Another session is unaffected.
     await expect(gated("s2", "click", {}, undefined, context)).resolves.toBe("done");
+  });
+
+  it("tells the next command once about a hold taken and given back between commands", async () => {
+    const { control, execute, gated } = setup();
+    control.take("s1");
+    control.touch("s1", "t2");
+    control.touch("s1", "t5");
+    control.giveBack("s1");
+    const result = (await gated("s1", "run", { code: "1" }, undefined, { requestApproval: vi.fn(), receivedAt: Date.now() + 1 } as never)) as Record<string, unknown>;
+    expect(result).toMatchObject({ userControl: "interrupted", notice: expect.stringContaining("did not run") });
+    expect(result.output).toBe("Page now: http://a.test/form\nPage the user worked in: http://tabs.test/t2\nPage the user worked in: http://tabs.test/t5");
+    expect(execute).not.toHaveBeenCalled();
+    await expect(gated("s1", "run", { code: "1" })).resolves.toBe("done");
+  });
+
+  it("refuses a handoff where no composer can give the browser back", async () => {
+    const { control, gated } = setup(10_000, false);
+    await expect(gated("s1", "run", { handoff: "Sign in" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    expect(control.hold("s1")).toBeUndefined();
   });
 
   it("lets commands that touch no page through", async () => {

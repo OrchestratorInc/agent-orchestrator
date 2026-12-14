@@ -827,7 +827,6 @@
 	"browser.youHaveControl": "你正在操作",
 	"browser.youHaveControlLabel": "你正在操作。代理正在等待。",
 	"browser.giveBack": "交还",
-	"browser.takeControl": "接管",
 	"browser.handoffDone": "完成",
 	"browser.agentAsksLabel": "代理需要你在浏览器中操作：{{reason}}",
 	"browser.find.close": "关闭查找",

@@ -8,8 +8,13 @@ export type Hold = {
   since: number;
   /** The agent's reason when it asked for the handoff; absent when the person took over. */
   reason?: string;
+  /** Tabs the person pressed or typed in during this hold: IDs only. */
+  touched: Set<string>;
   ended: Promise<HoldEnd>;
 };
+
+/** A hold the person gave back. `reported` once an agent command was told about it. */
+export type ReturnedHold = { since: number; endedAt: number; touched: string[]; reported: boolean };
 
 export type BrowserControl = ReturnType<typeof createBrowserControl>;
 
@@ -20,9 +25,7 @@ export type BrowserControl = ReturnType<typeof createBrowserControl>;
 export function createBrowserControl(onChange: (sessionId: string, fresh: boolean) => void) {
   const holds = new Map<string, Hold & { end: (how: HoldEnd) => void }>();
   const agentTurns = new Map<string, AbortController>();
-  // The last hold each session had, so a command sent before it ended (and
-  // queued behind another) is not run on a page the person changed.
-  const lastHolds = new Map<string, { since: number; endedAt: number }>();
+  const lastHolds = new Map<string, ReturnedHold>();
   const agentTurn = (sessionId: string): AbortController => {
     const turn = agentTurns.get(sessionId) ?? new AbortController();
     agentTurns.set(sessionId, turn);
@@ -34,17 +37,27 @@ export function createBrowserControl(onChange: (sessionId: string, fresh: boolea
     if (!hold || (holdId !== undefined && holdId !== hold.id)) return;
     holds.delete(sessionId);
     agentTurns.delete(sessionId);
-    if (how === "returned") lastHolds.set(sessionId, { since: hold.since, endedAt: Date.now() });
+    if (how === "returned") lastHolds.set(sessionId, { since: hold.since, endedAt: Date.now(), touched: [...hold.touched], reported: false });
     else lastHolds.delete(sessionId);
     hold.end(how);
     onChange(sessionId, false);
   };
   return {
     hold: (sessionId: string): Hold | undefined => holds.get(sessionId),
-    /** The hold that ended at or after `receivedAt`, if any: the command predates the person's changes. */
-    endedSince: (sessionId: string, receivedAt: number): { since: number; endedAt: number } | undefined => {
+    /**
+     * The returned hold a command must not run past: one that ended after the
+     * command was sent, or one no agent command has heard about yet. Marks it reported.
+     */
+    claimReturn: (sessionId: string, receivedAt?: number): ReturnedHold | undefined => {
       const last = lastHolds.get(sessionId);
-      return last && last.endedAt >= receivedAt ? last : undefined;
+      if (!last || (last.reported && (receivedAt === undefined || last.endedAt < receivedAt))) return undefined;
+      const claimed = { ...last };
+      last.reported = true;
+      return claimed;
+    },
+    /** Records that the person used `tabId` during the current hold. */
+    touch: (sessionId: string, tabId: string): void => {
+      holds.get(sessionId)?.touched.add(tabId);
     },
     /** Aborts when a person takes over; already aborted while they have control. */
     agentSignal: (sessionId: string): AbortSignal => agentTurn(sessionId).signal,
@@ -53,7 +66,7 @@ export function createBrowserControl(onChange: (sessionId: string, fresh: boolea
       const current = holds.get(sessionId);
       if (current) return current;
       const { promise: ended, resolve } = Promise.withResolvers<HoldEnd>();
-      const hold = { id: randomUUID(), since: Date.now(), ...(reason ? { reason } : {}), ended, end: resolve };
+      const hold = { id: randomUUID(), since: Date.now(), ...(reason ? { reason } : {}), touched: new Set<string>(), ended, end: resolve };
       holds.set(sessionId, hold);
       agentTurn(sessionId).abort();
       onChange(sessionId, true);

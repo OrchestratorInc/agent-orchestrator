@@ -843,7 +843,6 @@
 	"browser.youHaveControl": "Você está no controle",
 	"browser.youHaveControlLabel": "Você está no controle. O agente está aguardando.",
 	"browser.giveBack": "Devolver",
-	"browser.takeControl": "Assumir o controle",
 	"browser.handoffDone": "Concluído",
 	"browser.agentAsksLabel": "O agente precisa de você no navegador: {{reason}}",
 	"browser.find.close": "Fechar busca",

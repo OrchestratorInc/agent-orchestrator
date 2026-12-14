@@ -8,6 +8,10 @@ export type AgentGateHost = {
   control: BrowserControl;
   /** The agent's page as a URL safe to show it (sanitized), or "". */
   pageUrl: (sessionId: string) => string;
+  /** Sanitized URLs of these tabs that are still open. */
+  tabUrls: (sessionId: string, tabIds: string[]) => string[];
+  /** False when nothing in the app can give this session's browser back. */
+  canHold: (sessionId: string) => boolean;
   /** Opens the session's browser so a person has a page to act on. */
   prepare: (sessionId: string, signal?: AbortSignal) => Promise<void>;
   maxWaitMs: number;
@@ -30,11 +34,10 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): Execut
   const { control, pageUrl } = host;
   return async (sessionId, action, args = {}, signal, context) => {
     if (UNGATED.has(action)) return execute(sessionId, action, args, signal, context);
-    // Sent before a hold ended but queued behind another command: never run it.
-    const missed = context?.receivedAt !== undefined && !control.hold(sessionId) ? control.endedSince(sessionId, context.receivedAt) : undefined;
+    const missed = control.hold(sessionId) ? undefined : control.claimReturn(sessionId, context?.receivedAt);
     if (missed) {
-      const notice = `The user took over the browser for ${Math.round((missed.endedAt - missed.since) / 1000)} s while this command waited. This command did not run. ${AFTER_RETURN}`;
-      if (action === "run") return runNotice("interrupted", notice, pages("", pageUrl(sessionId)));
+      const notice = `The user took over the browser for ${Math.round((missed.endedAt - missed.since) / 1000)} s and gave it back. This command did not run. ${AFTER_RETURN}`;
+      if (action === "run") return runNotice("interrupted", notice, pages("", pageUrl(sessionId), host.tabUrls(sessionId, missed.touched)));
       throw browserError("BROWSER_USER_TOOK_OVER", notice);
     }
     if (action === "run" && args.handoff !== undefined) return handOff(host, sessionId, args, signal);
@@ -59,31 +62,35 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): Execut
       if (isRun) return runNotice("held", STILL_HELD);
       throw browserError("BROWSER_USER_HAS_CONTROL", STILL_HELD);
     }
+    const touched = host.tabUrls(sessionId, control.claimReturn(sessionId)?.touched ?? []);
     const to = pageUrl(sessionId);
     const notice =
       `The user took over the browser${hold ? ` for ${seconds(hold)} s` : ""} and gave it back. ` +
       (started ? "This command was stopped partway; what it already did stays done. " : "This command did not run. ") +
       AFTER_RETURN;
-    if (isRun) return runNotice("interrupted", notice, pages(from, to));
+    if (isRun) return runNotice("interrupted", notice, pages(from, to, touched));
     throw browserError("BROWSER_USER_TOOK_OVER", from === to ? notice : `${notice} The page went from ${from} to ${to}.`);
   };
 }
 
 const STILL_HELD = "The user still has control of the browser. End your turn; they will tell you when to go on.";
-const AFTER_RETURN = "Take a fresh snapshot before you act. Keep what the user changed; ask if it conflicts with the task.";
+const AFTER_RETURN = "Take a fresh snapshot of every page the user worked in, not only your last tab, before you act. Keep what the user changed; ask if it conflicts with the task.";
 
 async function handOff(host: AgentGateHost, sessionId: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const reason = handoffReason(args.handoff);
   if (!reason) throw browserError("INVALID_ARGUMENT", `handoff must be text of 1 to ${HANDOFF_REASON_MAX} characters`);
   if (args.code !== undefined || args.reset !== undefined)
     throw browserError("INVALID_ARGUMENT", "handoff cannot be combined with code or reset");
+  if (!host.canHold(sessionId))
+    throw browserError("INVALID_ARGUMENT", "This session has no chat composer to hand the browser back from. Ask the user in your reply instead.");
   await host.prepare(sessionId, signal);
   throwIfAborted(signal);
   const from = host.pageUrl(sessionId);
   const hold = host.control.take(sessionId, reason);
   const end = await waitFor(hold, host.maxWaitMs, signal);
   if (end === "held") return runNotice("held", STILL_HELD);
-  return runNotice("returned", `The user finished in the browser after ${seconds(hold)} s and handed it back. ${AFTER_RETURN}`, pages(from, host.pageUrl(sessionId)));
+  const touched = host.tabUrls(sessionId, host.control.claimReturn(sessionId)?.touched ?? []);
+  return runNotice("returned", `The user finished in the browser after ${seconds(hold)} s and handed it back. ${AFTER_RETURN}`, pages(from, host.pageUrl(sessionId), touched));
 }
 
 /** Plain, bounded text: no control characters, no newlines. "" when unusable. */
@@ -98,9 +105,10 @@ function runNotice(userControl: "interrupted" | "returned" | "held", notice: str
   return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice };
 }
 
-function pages(from: string, to: string): string {
-  if (!to) return "";
-  return from && from !== to ? `Page before: ${from}\nPage now: ${to}` : `Page now: ${to}`;
+function pages(from: string, to: string, touched: string[] = []): string {
+  const lines = !to ? [] : from && from !== to ? [`Page before: ${from}`, `Page now: ${to}`] : [`Page now: ${to}`];
+  for (const url of new Set(touched)) lines.push(`Page the user worked in: ${url}`);
+  return lines.join("\n");
 }
 
 const seconds = (hold: Hold): number => Math.round((Date.now() - hold.since) / 1000);

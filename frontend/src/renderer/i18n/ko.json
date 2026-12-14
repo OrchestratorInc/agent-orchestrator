@@ -827,7 +827,6 @@
 	"browser.youHaveControl": "직접 조작 중",
 	"browser.youHaveControlLabel": "직접 조작 중입니다. 에이전트가 기다리고 있습니다.",
 	"browser.giveBack": "돌려주기",
-	"browser.takeControl": "직접 조작",
 	"browser.handoffDone": "완료",
 	"browser.agentAsksLabel": "에이전트가 브라우저에서 도움을 요청합니다: {{reason}}",
 	"browser.find.close": "찾기 닫기",

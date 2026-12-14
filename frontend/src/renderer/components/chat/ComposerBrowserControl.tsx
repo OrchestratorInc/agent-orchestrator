@@ -1,53 +1,25 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { QuestionMark } from "@/components/app-icons";
 import { Button } from "@/components/ui/button";
 import { Pressable } from "@/components/ui/pressable";
-
-// Take control stays this long after a command ends, so the gap between two
-// scripts neither hides it under the pointer nor makes the row jump.
-const TAKE_CONTROL_LINGER_MS = 4_000;
 
 export type ComposerBrowserControlProps = {
 	/** The routed session's Browser view; nothing shows without one. */
 	viewId: string;
 	/** Set while a person holds this session's browser. */
 	personControl?: { holdId: string; reason?: string };
-	/** The agent is driving this session's browser right now. */
-	agentActive: boolean;
 	/** Shows this session's Browser panel. */
 	onReveal: () => void;
 };
 
 /**
- * The browser handoff tab at the composer's top-right edge: Take control while
- * the agent works, Give back while the person has it, and the agent's reason
- * with Done when the agent asked. It speaks for one session's view only.
+ * The browser handoff tab at the composer's top-right edge while a person has
+ * this session's browser: Give back, or the agent's reason with Done.
  */
-export function ComposerBrowserControl({ viewId, personControl, agentActive, onReveal }: ComposerBrowserControlProps) {
+export function ComposerBrowserControl({ viewId, personControl, onReveal }: ComposerBrowserControlProps) {
 	const { t } = useTranslation();
-	const working = useLinger(agentActive, TAKE_CONTROL_LINGER_MS);
-	if (!viewId || (!personControl && !working)) return null;
-	const setPersonControl = (person: boolean, holdId?: string) =>
-		void window.ao?.browser.setPersonControl({ viewId, person, ...(holdId ? { holdId } : {}) });
+	if (!viewId || !personControl) return null;
 
-	if (!personControl) {
-		return (
-			<div className="chat-composer-handoff" data-testid="composer-browser-handoff">
-				<Button
-					type="button"
-					size="xs"
-					variant="quiet"
-					onClick={() => {
-						setPersonControl(true);
-						onReveal();
-					}}
-				>
-					{t("browser.takeControl")}
-				</Button>
-			</div>
-		);
-	}
 	const reason = personControl.reason;
 	return (
 		<div className="chat-composer-handoff" data-testid="composer-browser-handoff" role="status">
@@ -67,24 +39,10 @@ export function ComposerBrowserControl({ viewId, personControl, agentActive, onR
 				size="xs"
 				variant="primary"
 				className="shrink-0"
-				onClick={() => setPersonControl(false, personControl.holdId)}
+				onClick={() => void window.ao?.browser.giveBack({ viewId, holdId: personControl.holdId })}
 			>
 				{reason ? t("browser.handoffDone") : t("browser.giveBack")}
 			</Button>
 		</div>
 	);
-}
-
-/** `value`, held true for `ms` after it turns false. */
-function useLinger(value: boolean, ms: number): boolean {
-	const [held, setHeld] = useState(value);
-	useEffect(() => {
-		if (value) {
-			setHeld(true);
-			return;
-		}
-		const timer = window.setTimeout(() => setHeld(false), ms);
-		return () => window.clearTimeout(timer);
-	}, [value, ms]);
-	return value || held;
 }

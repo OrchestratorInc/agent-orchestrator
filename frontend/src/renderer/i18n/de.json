@@ -827,7 +827,6 @@
 	"browser.youHaveControl": "Du hast die Kontrolle",
 	"browser.youHaveControlLabel": "Du hast die Kontrolle. Der Agent wartet.",
 	"browser.giveBack": "Zurückgeben",
-	"browser.takeControl": "Übernehmen",
 	"browser.handoffDone": "Fertig",
 	"browser.agentAsksLabel": "Der Agent braucht dich im Browser: {{reason}}",
 	"browser.find.close": "Suche schließen",

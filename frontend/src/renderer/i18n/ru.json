@@ -818,7 +818,6 @@
 	"browser.youHaveControl": "Управление у вас",
 	"browser.youHaveControlLabel": "Управление у вас. Агент ждёт.",
 	"browser.giveBack": "Вернуть",
-	"browser.takeControl": "Взять управление",
 	"browser.handoffDone": "Готово",
 	"browser.agentAsksLabel": "Агенту нужна ваша помощь в браузере: {{reason}}",
 	"browser.find.close": "Закрыть поиск",

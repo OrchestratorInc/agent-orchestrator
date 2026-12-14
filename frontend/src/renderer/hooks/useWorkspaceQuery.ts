@@ -1571,6 +1571,26 @@ function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] 
 	return entries;
 }
 
+export type BrowserTurnEntry = { sessionId: string; turn: boolean; composer: boolean };
+
+function selectBrowserTurns(workspaces: WorkspaceSummary[]): BrowserTurnEntry[] {
+	return workspaces.flatMap((workspace) =>
+		workspace.sessions.map((session) => {
+			const state = session.activity?.state;
+			return {
+				sessionId: session.id,
+				turn: state === "active" || state === "waiting_input" || state === "blocked",
+				composer: session.mode === "chat" && session.isTerminated !== true && !session.cloud,
+			};
+		}),
+	);
+}
+
+/** Each local session's agent turn, and whether a composer can give its browser back. */
+export function useBrowserTurnSessions() {
+	return useQuery({ ...workspaceQueryOptions, select: selectBrowserTurns });
+}
+
 /**
  * The tray lives for the whole app lifetime, but only attention-worthy worker
  * sessions affect its native payload. Select that compact projection at the

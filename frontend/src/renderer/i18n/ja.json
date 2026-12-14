@@ -827,7 +827,6 @@
 	"browser.youHaveControl": "操作中です",
 	"browser.youHaveControlLabel": "操作中です。エージェントは待機しています。",
 	"browser.giveBack": "返す",
-	"browser.takeControl": "操作を引き継ぐ",
 	"browser.handoffDone": "完了",
 	"browser.agentAsksLabel": "エージェントがブラウザーでの操作を求めています: {{reason}}",
 	"browser.find.close": "検索を閉じる",

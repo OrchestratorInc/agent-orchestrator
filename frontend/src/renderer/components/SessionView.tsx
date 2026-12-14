@@ -3402,11 +3402,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				<ComposerBrowserControl
 					viewId={browserView.viewId}
 					personControl={browserView.agentBrowserActivity?.personControl}
-					agentActive={browserView.agentBrowserActive}
 					onReveal={revealBrowserPanel}
 				/>
 			) : null,
-		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, browserView.agentBrowserActive, revealBrowserPanel],
+		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, revealBrowserPanel],
 	);
 
 	const navigate = useNavigate();

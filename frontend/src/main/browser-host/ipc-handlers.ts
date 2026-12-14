@@ -17,6 +17,7 @@ import type { BrowserDownloadActionInput } from "../../shared/browser-downloads"
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
+  BrowserAgentTurn,
   BrowserBoundsInput,
   BrowserDevToolsInput,
   BrowserDevToolsPlacement,
@@ -112,7 +113,8 @@ export type BrowserIpcContext = {
     input: BrowserAnnotationModeInput,
   ) => void;
   destroy: (viewId: string) => void;
-  setPersonControl: (session: BrowserSessionEntry, person: boolean, holdId?: string) => void;
+  giveBack: (session: BrowserSessionEntry, holdId?: string) => void;
+  setAgentTurns: (turns: BrowserAgentTurn[]) => void;
   pushPersonControl: (session: BrowserSessionEntry) => void;
   forwardAnnotationSubmit: (
     event: IpcMainInvokeEvent,
@@ -172,7 +174,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     openUserTab,
     setAnnotationMode,
     destroy,
-    setPersonControl,
+    giveBack,
+    setAgentTurns,
     pushPersonControl,
     forwardAnnotationSubmit,
     captureAnnotation,
@@ -478,11 +481,18 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // A renderer can still show a tab removed by another close or by its page.
     return closeUserTab(session, input.tabId);
   });
-  handle("browser:personControl", (event, input: { viewId: string; person: boolean; holdId?: string }) => {
+  handle("browser:giveBack", (event, input: { viewId: string; holdId?: string }) => {
     const session = entries.get(input?.viewId);
     if (!session || !isRendererOwned(event, input.viewId)) return;
-    const holdId = typeof input.holdId === "string" ? input.holdId : undefined;
-    setPersonControl(session, input.person === true, holdId);
+    giveBack(session, typeof input.holdId === "string" ? input.holdId : undefined);
+  });
+  handle("browser:agentTurns", (event, turns: BrowserAgentTurn[]) => {
+    if (event.sender.id !== shellWebContents.id || !Array.isArray(turns)) return;
+    setAgentTurns(
+      turns.flatMap((t) =>
+        t && typeof t.sessionId === "string" ? [{ sessionId: t.sessionId, turn: t.turn === true, composer: t.composer === true }] : [],
+      ),
+    );
   });
   handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
     const session = entries.get(input.viewId);
