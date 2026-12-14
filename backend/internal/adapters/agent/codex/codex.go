@@ -555,7 +555,7 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 
 const codexLookupMarker = "AO_CODEX_PATH="
 
-const codexLookupScript = `p=$(command -v codex) && printf '\n` + codexLookupMarker + `%s\n' "$p"`
+const codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n' "$(command -v codex)"`
 
 var loginShellLookupTimeout = 1500 * time.Millisecond
 
