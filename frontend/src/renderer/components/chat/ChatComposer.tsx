@@ -2077,21 +2077,31 @@ export const ChatComposer = memo(function ChatComposer({
 			if (annotation.file) {
 				if (!desktopAttachRef.current.accepts()) return { accepted: false, reason: "attachments_blocked" };
 				if (!desktopAttachRef.current.hasRoom()) return { accepted: false, reason: "attachment_limit" };
+			}
+			const restoreHeldDraft = () => {
+				const browse = historyBrowse.current;
+				if (!browse) return;
+				historyBrowse.current = null;
+				textRef.current = browse.draft;
+				editor.current?.setText(browse.draft, "end", browse.draftMentions);
+				hasTextRef.current = browse.draft.trim().length > 0;
+				setHasText(hasTextRef.current);
+				draftWorthDiscarding.current = false;
+			};
+			restoreHeldDraft();
+			if (annotation.file) {
 				const added = await desktopAttachRef.current.attach([annotation.file]);
 				if (!added.length) return { accepted: false, reason: "upload_failed" };
 				if (!composerMounted.current || getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) {
 					return { accepted: false, reason: "composer_busy" };
 				}
+				restoreHeldDraft();
 			}
-			const browse = historyBrowse.current;
-			if (browse) {
-				historyBrowse.current = null;
-			}
-			const baseText = browse ? browse.draft : textRef.current;
-			const current = baseText.replace(/\s+$/, "");
+			const mentions = editor.current?.getSnapshot().mentionChips ?? [];
+			const current = textRef.current.replace(/\s+$/, "");
 			const next = current ? `${current}\n\n${annotation.text}\n\n` : `${annotation.text}\n\n`;
 			textRef.current = next;
-			editor.current?.setText(next, "end");
+			editor.current?.setText(next, "end", mentions);
 			hasTextRef.current = next.trim().length > 0;
 			setHasText(hasTextRef.current);
 			persistComposerText(next);
