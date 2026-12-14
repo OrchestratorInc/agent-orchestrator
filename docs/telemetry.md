@@ -985,7 +985,9 @@ AO Cloud and send none of these.
 
 - Each refused turn is reported once while the daemon runs, and only within
   10 minutes of the refusal, so a history the agent replays later is not
-  counted again.
+  counted again. The daemon remembers the last 4,096 refusals and
+  resolutions it reported, so a restart, or a very busy daemon past that
+  count, can report a turn's resolution a second time.
 - A limit is recognized only from the provider's fixed refusal sentences (the
   same rules AO uses to offer auto-resume). The refusal text is never sent.
   `limit_kind` is `session` (the rolling 5-hour or session window), `weekly`,
