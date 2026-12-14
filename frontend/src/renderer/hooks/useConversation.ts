@@ -166,6 +166,23 @@ export function conversationConfigOptionsQueryKey(sessionId: string, hostId?: st
 	return hostId ? (["remote-conversation-config-options", hostId, sessionId] as const) : (["conversation-config-options", sessionId] as const);
 }
 
+export function conversationConfigOptionsWriteKey(sessionId: string, hostId?: string) {
+	return [...conversationConfigOptionsQueryKey(sessionId, hostId), "write"] as const;
+}
+
+export function conversationConfigOptionsWriting(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
+}
+
+const configOptionsChangedWhileWriting = new Set<string>();
+
+// A read landing inside a save could restore the old value, so it waits for the save to settle.
+export function readConversationConfigOptionsNow(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	if (!conversationConfigOptionsWriting(queryClient, sessionId, hostId)) return true;
+	configOptionsChangedWhileWriting.add(JSON.stringify(conversationConfigOptionsQueryKey(sessionId, hostId)));
+	return false;
+}
+
 const conversationDispatchTrackingQueryKey = ["conversation-dispatch-tracking"] as const;
 const conversationLocalEchosQueryKey = ["conversation-local-echos"] as const;
 type ConversationDispatchOperation = "edit" | "retry" | "send";
@@ -2586,6 +2603,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		},
 	});
 	const mutation = useMutation({
+		mutationKey: conversationConfigOptionsWriteKey(sessionId ?? "", hostId),
 		// Held across the whole write, paired with the cancel below: `onMutate`
 		// runs before the request and `onSettled` after the result is committed,
 		// so no poll can start or land inside that window.
@@ -2620,6 +2638,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
 				setWriting(false);
+				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
 		mutationFn: async ({

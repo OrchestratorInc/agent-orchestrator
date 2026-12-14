@@ -3676,6 +3676,232 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	}
 }
 
+func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.IsTerminated = true
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	restored := st.sessions["mer-1"]
+	if restored.IsTerminated {
+		t.Fatal("restored session must be live")
+	}
+	if restored.TerminateOnPRMerge {
+		t.Fatal("restoring a session whose PRs are already merged must disarm auto-archive")
+	}
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, LaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls after unarchive = %d, want 0", terminator.calls)
+	}
+}
+
+func TestMarkSpawned_RestoringOpenPRSessionKeepsAutoArchive(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.IsTerminated = true
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1"}}
+
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if !st.sessions["mer-1"].TerminateOnPRMerge {
+		t.Fatal("restoring a session with an open PR must keep auto-archive armed")
+	}
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls once open PR merges = %d, want 1", terminator.calls)
+	}
+}
+
+func TestPRObservation_ArchiveOnMergeSettingOffKeepsWorkerOpen(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	enabled := false
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return enabled })
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	merged := ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", merged); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls with the setting off = %d, want 0", terminator.calls)
+	}
+	enabled = true
+	if err := m.ApplyPRObservation(ctx, "mer-1", merged); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls after turning the setting on = %d, want 1", terminator.calls)
+	}
+}
+
+func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
+	m, st, _ := newManager()
+	m.SetCompletionTerminator(&fakeCompletionTerminator{})
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return false })
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	admitted, retry := m.admitDeferredMergeTeardown(ctx, "mer-1")
+	if admitted || retry || m.teardownAdmitted["mer-1"] {
+		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
+	}
+}
+
+// admissionRecordingTerminator records whether each killed session was
+// admitted for teardown when Kill ran.
+type admissionRecordingTerminator struct {
+	m        *Manager
+	admitted []bool
+}
+
+func (a *admissionRecordingTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+	a.m.mu.Lock()
+	a.admitted = append(a.admitted, a.m.teardownAdmitted[id])
+	a.m.mu.Unlock()
+	return true, nil
+}
+
+func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &admissionRecordingTerminator{m: m}
+	m.SetCompletionTerminator(terminator)
+
+	merged := domain.PullRequest{URL: "pr1", Merged: true}
+	add := func(id domain.SessionID, kind domain.SessionKind, state domain.ActivityState, prs ...domain.PullRequest) domain.SessionRecord {
+		rec := exited(id)
+		rec.Kind = kind
+		rec.TerminateOnPRMerge = true
+		rec.Activity.State = state
+		st.sessions[id] = rec
+		st.prs[id] = prs
+		return rec
+	}
+	sessions := []domain.SessionRecord{
+		add("merged-idle", domain.KindWorker, domain.ActivityIdle, merged),
+		add("merged-active", domain.KindWorker, domain.ActivityActive, merged),
+		add("one-open", domain.KindWorker, domain.ActivityIdle, merged, domain.PullRequest{URL: "pr2"}),
+		add("orchestrator", domain.KindOrchestrator, domain.ActivityIdle, merged),
+	}
+
+	m.ArchiveMergedWorkers(ctx, sessions)
+	// Admitted while Kill runs, so a prompt arriving then cannot start a turn
+	// that the kill would cut off.
+	if len(terminator.admitted) != 1 || !terminator.admitted[0] {
+		t.Fatalf("kills = %v, want one admitted kill (merged-idle only)", terminator.admitted)
+	}
+}
+
+// An admitted teardown has been dropping activity signals; skipping it when the
+// setting turns off afterwards would leave a running worker recorded as idle.
+func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	reads := 0
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool {
+		reads++
+		return reads == 1
+	})
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+	if terminator.calls != 1 || reads != 1 {
+		t.Fatalf("terminator calls = %d, setting reads = %d; want 1 and 1 (read once, at admission)", terminator.calls, reads)
+	}
+}
+
+func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	listed := []domain.SessionRecord{rec}
+
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "user-prompt-submit"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions["mer-1"].Activity.State != domain.ActivityActive {
+		t.Fatalf("activity after prompt = %s, want active", st.sessions["mer-1"].Activity.State)
+	}
+
+	m.ArchiveMergedWorkers(ctx, listed)
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls = %d, want 0 for a worker that resumed", terminator.calls)
+	}
+	if m.teardownAdmitted["mer-1"] {
+		t.Fatal("a refused teardown must not stay admitted")
+	}
+}
+
+func TestPRObservation_OrchestratorNeverAutoArchivesOnMerge(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-orch")
+	rec.Kind = domain.KindOrchestrator
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-orch"] = rec
+	st.prs["mer-orch"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	if err := m.ApplyPRObservation(ctx, "mer-orch", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("orchestrator terminator calls = %d, want 0", terminator.calls)
+	}
+}
+
 // A PR stacked on an open parent (its target branch is the parent's source
 // branch) is exempt from the merge-conflict nudge: conflicts there are expected
 // until the parent merges.
