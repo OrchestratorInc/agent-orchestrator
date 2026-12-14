@@ -157,11 +157,14 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
 	CloudCpRestoreSessionResponse,
+	CloudCpForkSessionResponse,
+	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
+	CloudCpRenderAccessResponse,
 	CloudCpArtifactVersion,
 	CloudCpArtifactVersionSummary,
 	CloudCpChatSearchResponse,
@@ -369,6 +372,13 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpArtifactAccessResponse>;
+	/** A short-lived path that serves one of a session's chat renders to a sandboxed frame, without a bearer header. */
+	createSessionRenderAccess(
+		orgId: string,
+		sessionId: string,
+		renderId: string,
+		options?: CloudCpRequestOptions,
+	): Promise<CloudCpRenderAccessResponse>;
 	/** The links other people shared with the signed-in person, by email or team. */
 	listSharedArtifacts(options?: CloudCpRequestOptions): Promise<{ artifacts: CloudCpSharedArtifact[] }>;
 	/** A link's details with a contentUrl that opens its file for the signed-in person; 404 when it does not open for them. */
@@ -658,6 +668,10 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpRestoreSessionResponse>;
+	/** Whether a session can be forked and at which turns, where it came from, and its forks. */
+	getSessionForkOptions(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionForkOptions>;
+	/** Start a new session from this one at a finished turn (the latest when turnId is omitted). 409 with a FORK_* code when it cannot. */
+	forkSession(orgId: string, sessionId: string, body: { turnId?: string }, options?: CloudCpMutationOptions): Promise<CloudCpForkSessionResponse>;
 	/**
 	 * Re-arm startup for a session whose worker never started: resets the
 	 * startup window and retries bootstrap on the existing workspace. 409
@@ -1355,6 +1369,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/resume`, { body: { turnId }, signal: o?.signal }),
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
+		createSessionRenderAccess: (orgId, sessionId, renderId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/renders/${seg(renderId)}/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),
 		// A 403 is about the link (not shared with this person), not a stale org.
 		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
@@ -1614,6 +1630,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		restoreSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/restore`, {
 				signal: o?.signal,
+			}),
+		getSessionForkOptions: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/fork-options`, { signal: o?.signal }),
+		forkSession: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/forks`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
 		retrySessionStartup: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/startup-retry`, {

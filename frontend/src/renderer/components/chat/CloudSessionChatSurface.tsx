@@ -12,6 +12,7 @@ import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_ST
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
+import { ForkSessionContext } from "../SessionForkControls";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -25,6 +26,7 @@ import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { sessionArtifactPath } from "../../lib/session-links";
+import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
@@ -1460,9 +1462,24 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			// A page the agent rendered (ao render, html_render) is the one
+			// exception: the control plane records it, and it is framed only when
+			// it names a render of this session, which the control plane serves.
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
-				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (activities.has(key)) continue;
+				const render = session.cloud?.orgId ? readCloudRenderRef(detail as ConversationActivity["detail"], session.cloud.orgId, session.id) : undefined;
+				if (render) {
+					const activity: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title,
+						detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, activity);
+					items.push(activity);
+					continue;
+				}
+				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary,
@@ -3149,6 +3166,7 @@ export function CloudSessionChatSurface({
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
 		{accountSwitch.dialog}
+		<ForkSessionContext.Provider value={session}>
 		<ChatWorkspace
 			snapshot={snapshot}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
@@ -3398,6 +3416,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>
 		</MentionTintContext.Provider>
