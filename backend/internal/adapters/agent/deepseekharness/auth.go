@@ -173,7 +173,17 @@ func accountGrantHasToken(store any) bool {
 	payload, _ := record["payload"].(map[string]any)
 	// Harness decodes the grant as {version: 1, token: non-empty, issuer: URL}
 	// and refuses anything else, so a grant that fails here is not a sign-in.
-	if !supportedStoreLayout(map[string]any{"version": payload["version"]}) {
+	// The payload version must be the number 1; a quoted "1" fails z.literal(1).
+	switch version := payload["version"].(type) {
+	case int:
+		if version != 1 {
+			return false
+		}
+	case float64:
+		if version != 1 {
+			return false
+		}
+	default:
 		return false
 	}
 	issuer, _ := payload["issuer"].(string)

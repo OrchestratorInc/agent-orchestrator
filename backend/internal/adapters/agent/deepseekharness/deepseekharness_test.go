@@ -329,6 +329,20 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
+			name: "account grant with a quoted payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: "1"
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
 			name: "account grant without payload version",
 			store: `
 version: 1
