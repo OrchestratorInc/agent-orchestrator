@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -159,10 +160,10 @@ func waitSessionIDs(args map[string]any) ([]string, error) {
 		}
 	}
 	if len(ids) == 0 || len(ids) > maxWaitSessions {
-		return nil, fmt.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
+		return nil, errors.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
 	}
 	if caller := callerSession(); slices.Contains(ids, caller) {
-		return nil, fmt.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
+		return nil, errors.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
 	}
 	return ids, nil
 }
@@ -175,6 +176,9 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	timeout := min(max(intArg(args, "timeoutSec", defaultWaitSeconds), 1), maxWaitSeconds)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
+	if stringArg(args, "until") == "done" {
+		return waitTasksDone(ctx, s, ids)
+	}
 
 	recheck := waitPollInterval
 	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
@@ -270,6 +274,114 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	}
 }
 
+type taskStatusReply struct {
+	Status     string   `json:"status"`
+	TaskID     string   `json:"taskId"`
+	SessionIDs []string `json:"sessionIds"`
+	Reason     string   `json:"reason"`
+	Fix        string   `json:"fix"`
+	Reply      string   `json:"reply"`
+}
+
+func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
+	open := func(ctx context.Context) (io.ReadCloser, error) { return s.daemon.Stream(ctx, "events?after=latest") }
+	var (
+		wake        <-chan struct{}
+		watched     []string
+		streamDown  bool
+		stopStream  = func() {}
+		last        []map[string]any
+		replyBudget = min(maxTurnTextChars, sessionReadBudget/len(ids))
+	)
+	streams, stopStreams := context.WithCancel(ctx)
+	defer stopStreams()
+	for {
+		round := make([]map[string]any, 0, len(ids))
+		settled, watch := true, slices.Clone(ids)
+		for _, id := range ids {
+			var st taskStatusReply
+			err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, "/task"), nil, &st)
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil {
+				var status daemonStatusError
+				answered := errors.As(err, &status)
+				if answered && status.status == http.StatusNotFound && strings.Contains(status.text, "has no handler") {
+					err = errors.New(`the Orchestrator on this machine is too old for until "done"; update it, or call session_wait without until`)
+				}
+				round = append(round, map[string]any{"id": id, "error": err.Error()})
+				if !answered || status.status >= 500 && status.status != http.StatusNotImplemented {
+					settled = false
+				}
+				continue
+			}
+			round = append(round, map[string]any{
+				"id": id, "taskStatus": st.Status, "taskId": st.TaskID, "sessionIds": st.SessionIDs,
+				"reason": st.Reason, "fix": st.Fix, "reply": st.Reply,
+			})
+			if st.Status != "done" && st.Status != "failed" && st.Status != "needs_input" {
+				settled = false
+			}
+			for _, w := range st.SessionIDs {
+				if !slices.Contains(watch, w) {
+					watch = append(watch, w)
+				}
+			}
+		}
+		if len(round) == len(ids) {
+			last = round
+		}
+		if ctx.Err() != nil {
+			if last == nil {
+				last = round
+			}
+			return fitTaskReplies(true, last, replyBudget), nil
+		}
+		if settled {
+			return fitTaskReplies(false, last, replyBudget), nil
+		}
+		if !streamDown && (wake == nil || slices.ContainsFunc(watch, func(id string) bool { return !slices.Contains(watched, id) })) {
+			stopStream()
+			streamCtx, stop := context.WithCancel(streams)
+			stopStream = stop
+			wake, watched = cdc.OpenSessionWakes(streamCtx, watch, open), watch
+			streamDown = wake == nil
+		}
+		recheck := waitPollInterval
+		if wake != nil {
+			recheck = waitStreamFallback
+		}
+		select {
+		case <-ctx.Done():
+			return fitTaskReplies(true, last, replyBudget), nil
+		case _, ok := <-wake:
+			if !ok {
+				wake, streamDown = nil, true
+			}
+		case <-time.After(recheck):
+		}
+	}
+}
+
+func fitTaskReplies(timedOut bool, sessions []map[string]any, budget int) map[string]any {
+	out := map[string]any{"timedOut": timedOut, "sessions": sessions}
+	full := make([]string, len(sessions))
+	for i, session := range sessions {
+		full[i], _ = session["reply"].(string)
+	}
+	for ; ; budget /= 2 {
+		for i, session := range sessions {
+			if full[i] != "" {
+				session["reply"] = clip(full[i], budget)
+			}
+		}
+		if encoded, err := encodeResult(out); err != nil || len(encoded) <= maxToolResultChars || budget < 64 {
+			return out
+		}
+	}
+}
+
 func callPendingList(ctx context.Context, s *server, args map[string]any) (any, error) {
 	var conversation struct {
 		Activities []map[string]any `json:"activities"`
@@ -321,7 +433,7 @@ func resolveProjectID(ctx context.Context, s *server, args map[string]any) (stri
 		} `json:"session"`
 	}
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &own); err != nil {
-		return "", fmt.Errorf("could not resolve this session's project; pass projectId: %w", err)
+		return "", errors.Errorf("could not resolve this session's project; pass projectId: %w", err)
 	}
 	if own.Session.ProjectID == "" {
 		return "", errors.New("this session has no project; pass projectId")
@@ -352,9 +464,9 @@ func fetchProjectConfig(ctx context.Context, s *server, projectID string) (map[s
 	}
 	if resp.Status != "ok" {
 		if msg := strings.TrimSpace(resp.Project.ResolveError); msg != "" {
-			return nil, fmt.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
+			return nil, errors.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
 		}
-		return nil, fmt.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
+		return nil, errors.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
 	}
 	return resp.Project.Config, nil
 }
@@ -530,18 +642,18 @@ func (s *server) awaitSessionStart(ctx context.Context, id string) (map[string]a
 			Session map[string]any `json:"session"`
 		}
 		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
-			return nil, fmt.Errorf("session %s: wait for start: %w", id, err)
+			return nil, errors.Errorf("session %s: wait for start: %w", id, err)
 		}
 		session := current.Session
 		switch {
 		case session["isTerminated"] == true:
-			return nil, fmt.Errorf("session %s was archived before it started", id)
+			return nil, errors.Errorf("session %s was archived before it started", id)
 		case session["provisionState"] == "failed":
 			reason, _ := session["provisionError"].(string)
 			if reason = strings.TrimSpace(reason); reason == "" {
 				reason = "unknown error"
 			}
-			return nil, fmt.Errorf("session %s failed to start: %s", id, reason)
+			return nil, errors.Errorf("session %s failed to start: %s", id, reason)
 		case session["provisionState"] != "provisioning":
 			return session, nil
 		}

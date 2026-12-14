@@ -125,9 +125,12 @@ export type CreateGitHubScratchProjectResponse =
   Schemas["CreateGitHubScratchProjectResponse"];
 
 export type Session = Schemas["Session"];
+export type SessionForkOptions = Schemas["SessionForkOptions"];
+export type ForkSessionInput = Schemas["ForkSessionInput"];
 export type SessionArtifact = Schemas["SessionArtifact"];
 export type SessionArtifactList = Schemas["SessionArtifactList"];
 export type SessionArtifactAccess = Schemas["SessionArtifactAccess"];
+export type SessionRenderAccess = Schemas["SessionRenderAccess"];
 export type SessionArtifactResult = Schemas["SessionArtifactResult"];
 export type SaveSessionArtifactInput = Schemas["SaveSessionArtifactInput"];
 export type SessionArtifactVersionSummary = Schemas["SessionArtifactVersionSummary"];
@@ -148,6 +151,9 @@ export type CreateSessionInput = Schemas["CreateSessionInput"];
 export type DeleteSessionResponse = Schemas["DeleteSessionResponse"];
 export type UpdateSessionInput = Schemas["UpdateSessionInput"];
 export type SessionPinResponse = Schemas["SessionPinResponse"];
+export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
+export type SessionAgentUsageLimitResponse =
+  Schemas["SessionAgentUsageLimitResponse"];
 export type SessionPage = Schemas["SessionPage"];
 export type SessionInterfaceMode = Schemas["SessionInterfaceMode"];
 export type SessionInterfaceTransitionPolicy =

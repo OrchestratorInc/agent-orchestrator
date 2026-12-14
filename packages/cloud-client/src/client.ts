@@ -24,6 +24,7 @@ import type {
   DeleteProjectResponse,
   DeleteSessionResponse,
   SessionPinResponse,
+  SessionAgentUsageLimitResponse,
   UpdateSessionInput,
   ErrorEnvelope,
   EventReplayOptions,
@@ -66,6 +67,7 @@ import type {
   RequestOptions,
   Session,
   SessionArtifactAccess,
+  SessionRenderAccess,
   SessionArtifactList,
   SessionInterfaceTransition,
   SessionInterfaceTransitionStatus,
@@ -597,6 +599,25 @@ export class CloudClient {
     );
   }
 
+  /**
+   * Returns a short-lived path that serves one of the session's chat renders
+   * without a bearer header, for a sandboxed frame.
+   */
+  getRenderAccess(
+    orgId: string,
+    sessionId: string,
+    renderId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionRenderAccess> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/renders/${encodeURIComponent(renderId)}/access`,
+      ),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
   /** Saves an edit of one artifact file; 409 artifact_changed when the file changed since it was read. */
   saveArtifact(
     orgId: string,
@@ -798,6 +819,42 @@ export class CloudClient {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
+    );
+  }
+
+  /**
+   * Turns on or off whether the turn the session's coding agent stopped on at
+   * its own usage limit runs again on its own at the reset.
+   */
+  setSessionAgentUsageLimitAutoResume(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    enabled: boolean,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/auto-resume`,
+      ),
+      { method: "PUT", body: { turnId, enabled }, signal: options.signal },
+    );
+  }
+
+  /** Runs the turn the session's coding agent stopped on at its usage limit again now. */
+  resumeSessionAgentUsageLimit(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/resume`,
+      ),
+      { method: "POST", body: { turnId }, signal: options.signal },
     );
   }
 
