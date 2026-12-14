@@ -141,6 +141,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	const wsRef = useRef<WebSocket | null>(null);
 	const httpUrlRef = useRef<string | null>(null);
 	const wsUrlRef = useRef<string | null>(null);
+	const opIdRef = useRef(0);
 	const framesThisSecRef = useRef(0);
 	const isActiveRef = useRef(isActive);
 	isActiveRef.current = isActive;
@@ -286,10 +287,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 	}, [closeSocket, sendMessage]);
 
 	const probeDesktop = useCallback(async () => {
+		const opId = ++opIdRef.current;
 		setStatus("loading");
 		setErrorText(null);
 		try {
 			const endpoint = await aoBridge.cloudCp.desktopEndpoint(baseUrl, orgId, sessionId);
+			if (opIdRef.current !== opId) return;
 			if (!endpoint) {
 				setStatus("unavailable");
 				setErrorText("Sign in to Orchestrator Cloud to view this sandbox's desktop.");
@@ -299,6 +302,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			wsUrlRef.current = endpoint.wsUrl;
 
 			const res = await fetch(`${endpoint.httpUrl}/stats`);
+			if (opIdRef.current !== opId) return;
 			if (res.status === 409) {
 				setStatus("unavailable");
 				setErrorText("Cloud desktop is not connected yet for this sandbox.");
@@ -310,12 +314,14 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 				return;
 			}
 			const stats = (await res.json()) as DesktopStats;
+			if (opIdRef.current !== opId) return;
 			if (stats.running) {
 				connectStream(endpoint.wsUrl);
 			} else {
 				setStatus("idle");
 			}
 		} catch (error) {
+			if (opIdRef.current !== opId) return;
 			setStatus("error");
 			setErrorText(error instanceof Error ? error.message : "Could not reach cloud desktop.");
 		}
@@ -328,10 +334,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			await probeDesktop();
 			return;
 		}
+		const opId = ++opIdRef.current;
 		setStatus("starting");
 		setErrorText(null);
 		try {
 			const res = await fetch(`${httpUrl}/start`, { method: "POST" });
+			if (opIdRef.current !== opId) return;
 			if (!res.ok) {
 				setStatus("error");
 				setErrorText(res.status === 403 ? "Only session editors can start the cloud desktop." : `Could not start cloud desktop (${res.status}).`);
@@ -339,6 +347,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			}
 			connectStream(wsUrl);
 		} catch (error) {
+			if (opIdRef.current !== opId) return;
 			setStatus("error");
 			setErrorText(error instanceof Error ? error.message : "Failed to start cloud desktop.");
 		}
@@ -364,7 +373,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 
 	useEffect(() => {
 		void probeDesktop();
-		return () => closeSocket();
+		return () => {
+			opIdRef.current += 1;
+			closeSocket();
+		};
 	}, [closeSocket, probeDesktop]);
 
 	useEffect(() => {
