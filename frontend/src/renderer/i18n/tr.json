@@ -1152,6 +1152,7 @@
 	"createProject.sandboxProvider.nodeops": "NodeOps",
 	"createProject.sandboxProvider.coder": "Geliştirme çalışma alanı (Coder)",
 	"createProject.sandboxProvider.freestyle": "Orchestrator VM",
+	"createProject.sandboxProvider.boat": "Orchestrator VM",
 	"createProject.sandboxProvider.ecs": "ECS",
 	"createProject.sandboxProvider.daytona": "Daytona",
 	"createProject.addWorkspace": "Çalışma alanı aç",
