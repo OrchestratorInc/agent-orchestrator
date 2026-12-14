@@ -3144,7 +3144,13 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
-					<CommandCopyReveal text={command} />
+					{/* Instant reveal: animating the width would re-lay out the command every frame. */}
+					<span
+						data-command-copy=""
+						className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100"
+					>
+						<CopyButton compact size="icon-xs" text={command} label="Copy command" className="shrink-0 [&_svg]:size-icon-xs" />
+					</span>
 				</div>
 			) : null}
 
@@ -3167,18 +3173,6 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 				</div>
 			) : null}
 		</div>
-	);
-}
-
-/** Instant reveal: animating the width would re-lay out the command every frame. */
-function CommandCopyReveal({ text }: { text: string }) {
-	return (
-		<span
-			data-command-copy=""
-			className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100"
-		>
-			<CopyButton compact size="icon-xs" text={text} label="Copy command" className="shrink-0 [&_svg]:size-icon-xs" />
-		</span>
 	);
 }
 
