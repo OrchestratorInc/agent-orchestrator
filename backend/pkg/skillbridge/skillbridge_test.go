@@ -1,7 +1,11 @@
 package skillbridge
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -191,8 +195,12 @@ func TestSyncMakesRealCopiesAndKeepsLinksInsideTheSkill(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(filepath.Join(copied, "scripts", "run.sh"))
-		if err != nil || info.Mode().Perm() != 0o755 {
-			t.Fatalf("run.sh mode = %v, %v, want executable and replaceable", info.Mode(), err)
+		if err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("run.sh mode = %v, %v, want executable, replaceable and the owner's alone", info.Mode(), err)
+		}
+		info, err = os.Stat(filepath.Join(copied, "SKILL.md"))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("SKILL.md mode = %v, %v, want the owner's alone", info.Mode(), err)
 		}
 	}
 }
@@ -544,5 +552,212 @@ func TestProjectRootsNeverCountHome(t *testing.T) {
 	}
 	if got, want := folders(nested), []string{nested, repo}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("a repository inside home: %v, want %v", got, want)
+	}
+}
+
+func tarGz(t *testing.T, entries ...tar.Header) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	zw := gzip.NewWriter(&out)
+	tw := tar.NewWriter(zw)
+	for _, header := range entries {
+		body := []byte(header.Linkname)
+		if header.Typeflag == tar.TypeReg {
+			header.Size = int64(len(body))
+			header.Linkname = ""
+		}
+		if err := tw.WriteHeader(&header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := tw.Write(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := errors.Join(tw.Close(), zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func file(name, body string, mode int64) tar.Header {
+	return tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Linkname: body}
+}
+
+const skillDoc = "---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n"
+
+func TestPackedSkillUnpacksWholeWithAStableHash(t *testing.T) {
+	outside := t.TempDir()
+	dir := writeSkill(t, t.TempDir(), "deploy", "deploy", "Run scripts/run.sh.")
+	writeFile(t, filepath.Join(dir, "scripts", "run.sh"), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(dir, "scripts", "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, ".git", "config"), "[core]")
+	writeFile(t, filepath.Join(outside, "secret"), "s3cret")
+	symlink(t, filepath.Join(outside, "secret"), filepath.Join(dir, "leak"))
+
+	packed, info, err := PackSkill(context.Background(), dir, BundleLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "deploy" || info.Description != "Does deploy." || info.Files != 2 {
+		t.Fatalf("info = %+v", info)
+	}
+	read, err := ReadBundle(bytes.NewReader(packed), BundleLimits)
+	if err != nil || read != info {
+		t.Fatalf("ReadBundle = %+v, %v, want %+v", read, err, info)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "SKILL.md"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, again, err := PackSkill(context.Background(), dir, BundleLimits); err != nil || again.Hash != info.Hash {
+		t.Fatalf("hash after touching = %s, %v, want %s", again.Hash, err, info.Hash)
+	}
+
+	dest := filepath.Join(t.TempDir(), "cache", "deploy")
+	writeFile(t, filepath.Join(dest, "stale"), "old")
+	if unpacked, err := UnpackSkill(bytes.NewReader(packed), dest, BundleLimits); err != nil || unpacked != info {
+		t.Fatalf("UnpackSkill = %+v, %v", unpacked, err)
+	}
+	for _, absent := range []string{"stale", "leak", ".git"} {
+		if _, err := os.Lstat(filepath.Join(dest, absent)); !os.IsNotExist(err) {
+			t.Errorf("%s is in the unpacked skill", absent)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for name, want := range map[string]os.FileMode{"SKILL.md": 0o600, "scripts/run.sh": 0o700} {
+			if stat, err := os.Stat(filepath.Join(dest, name)); err != nil || stat.Mode().Perm() != want {
+				t.Errorf("%s mode = %v, %v, want %v", name, stat.Mode(), err, want)
+			}
+		}
+	}
+}
+
+func cutTrailer(bundle []byte) []byte { return bundle[:len(bundle)-4] }
+
+func TestPackSkillLeavesOutSecretsAndDescribesWhatItPacked(t *testing.T) {
+	dir := writeSkill(t, t.TempDir(), "deploy", "deploy", "Run it.")
+	for _, name := range []string{".env", ".env.local", "certs/server.key", "id_ed25519", "notes.md", ".env.example", "id_ed25519.pub"} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "x")
+	}
+	symlinks := runtime.GOOS != "windows"
+	if symlinks {
+		if err := os.Symlink(".env", filepath.Join(dir, "config.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("notes.md", filepath.Join(dir, "guide.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packed, info, err := PackSkill(context.Background(), dir, BundleLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	described, err := DescribeSkill(context.Background(), dir, BundleLimits)
+	if err != nil || described != info {
+		t.Fatalf("DescribeSkill = %+v, %v, want %+v", described, err, info)
+	}
+	dest := filepath.Join(t.TempDir(), "deploy") + string(filepath.Separator)
+	if _, err := UnpackSkill(bytes.NewReader(packed), dest, BundleLimits); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".env.local", "certs/server.key", "id_ed25519"} {
+		if _, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("%s was packed", name)
+		}
+	}
+	for _, name := range []string{"SKILL.md", "notes.md", ".env.example", "id_ed25519.pub"} {
+		if _, err := os.Lstat(filepath.Join(dest, name)); err != nil {
+			t.Errorf("%s was left out: %v", name, err)
+		}
+	}
+	if symlinks {
+		if _, err := os.Lstat(filepath.Join(dest, "config.txt")); !os.IsNotExist(err) {
+			t.Error("a link to .env was packed")
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "guide.md")); err != nil {
+			t.Errorf("a link to notes.md was left out: %v", err)
+		}
+	}
+}
+
+func TestPackSkillRefusesPathsTheReaderRefuses(t *testing.T) {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		t.Skip("needs a case-sensitive file system")
+	}
+	dir := writeSkill(t, t.TempDir(), "deploy", "deploy", "Run it.")
+	writeFile(t, filepath.Join(dir, "README.md"), "a")
+	writeFile(t, filepath.Join(dir, "readme.md"), "b")
+	if _, _, err := PackSkill(context.Background(), dir, BundleLimits); err == nil {
+		t.Fatal("PackSkill packed two paths that differ only in case")
+	}
+}
+
+func TestBundleRefusesWhatIsNotOneSkill(t *testing.T) {
+	cases := map[string][]byte{
+		"not gzip":        []byte("plain"),
+		"no SKILL.md":     tarGz(t, file("README.md", "hi", 0o644)),
+		"bad SKILL.md":    tarGz(t, file("SKILL.md", "no frontmatter", 0o644)),
+		"parent path":     tarGz(t, file("SKILL.md", skillDoc, 0o644), file("../escape", "x", 0o644)),
+		"absolute path":   tarGz(t, file("SKILL.md", skillDoc, 0o644), file("/etc/escape", "x", 0o644)),
+		"backslash path":  tarGz(t, file("SKILL.md", skillDoc, 0o644), file(`a\..\..\escape`, "x", 0o644)),
+		"git folder":      tarGz(t, file("SKILL.md", skillDoc, 0o644), file(".git/config", "x", 0o644)),
+		"symlink":         tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeSymlink, Name: "leak", Linkname: "/etc/passwd"}),
+		"hard link":       tarGz(t, file("SKILL.md", skillDoc, 0o644), tar.Header{Typeflag: tar.TypeLink, Name: "leak", Linkname: "SKILL.md"}),
+		"duplicate":       tarGz(t, file("SKILL.md", skillDoc, 0o644), file("skill.md", skillDoc, 0o644)),
+		"too large":       tarGz(t, file("SKILL.md", skillDoc, 0o644), file("big", strings.Repeat("x", 2048), 0o644)),
+		"too many files":  tarGz(t, file("SKILL.md", skillDoc, 0o644), file("a", "", 0o644), file("b", "", 0o644), file("c", "", 0o644)),
+		"file and folder": tarGz(t, file("SKILL.md", skillDoc, 0o644), file("scripts", "x", 0o644), file("scripts/run.sh", "x", 0o644)),
+		"folder and file": tarGz(t, file("SKILL.md", skillDoc, 0o644), file("scripts/run.sh", "x", 0o644), file("scripts", "x", 0o644)),
+		"cut gzip":        cutTrailer(tarGz(t, file("SKILL.md", skillDoc, 0o644))),
+	}
+	limits := Limits{SkillBytes: 1024, SkillFiles: 3}
+	for name, bundle := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ReadBundle(bytes.NewReader(bundle), limits); !errors.Is(err, ErrInvalidBundle) {
+				t.Fatalf("ReadBundle err = %v, want ErrInvalidBundle", err)
+			}
+			dest := filepath.Join(t.TempDir(), "skill")
+			writeFile(t, filepath.Join(dest, "SKILL.md"), skillDoc)
+			if _, err := UnpackSkill(bytes.NewReader(bundle), dest, limits); !errors.Is(err, ErrInvalidBundle) {
+				t.Fatalf("UnpackSkill err = %v, want ErrInvalidBundle", err)
+			}
+			if got := readFile(t, filepath.Join(dest, "SKILL.md")); got != skillDoc {
+				t.Fatalf("a refused bundle changed the folder: %q", got)
+			}
+		})
+	}
+}
+
+func TestListWithUnreadableFailsWhenItCannotLookEverywhere(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions that apply")
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "skills")
+	writeSkill(t, root, "deploy", "deploy", "Run it.")
+	writeSkill(t, root, "locked", "locked", "Run it.")
+	empty := filepath.Join(home, "missing")
+	skills, unreadable, err := ListWithUnreadable(context.Background(), []string{root, empty})
+	if err != nil || len(skills) != 2 || len(unreadable) != 0 {
+		t.Fatalf("ListWithUnreadable = %v, %v, %v", skills, unreadable, err)
+	}
+	if err := os.Chmod(filepath.Join(root, "locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o700) })
+	skills, unreadable, err = ListWithUnreadable(context.Background(), []string{root})
+	if err != nil || len(skills) != 1 || unreadable["locked"] == nil {
+		t.Fatalf("a locked folder: %v, %v, %v", skills, unreadable, err)
+	}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, _, err := ListWithUnreadable(context.Background(), []string{root}); err == nil {
+		t.Fatal("a root that cannot be listed passed as empty")
 	}
 }

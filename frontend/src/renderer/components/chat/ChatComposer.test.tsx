@@ -2478,6 +2478,21 @@ describe("slash commands", () => {
 		expect(screen.queryByText("Loading skills…")).toBeNull();
 	});
 
+	it("closes the skills failure note with Escape and keeps the key from stopping the turn", async () => {
+		const { field } = renderComposer({ skills: [], skillsFailed: true });
+		await typeInComposer(field, "/zzzz");
+		expect(screen.getByText("Couldn't load this session's skills.")).toBeInTheDocument();
+		const reachedPage = vi.fn();
+		document.addEventListener("keydown", reachedPage);
+		try {
+			await userEvent.keyboard("{Escape}");
+		} finally {
+			document.removeEventListener("keydown", reachedPage);
+		}
+		expect(screen.queryByText("Couldn't load this session's skills.")).toBeNull();
+		expect(reachedPage).not.toHaveBeenCalled();
+	});
+
 	it("says the files are loading on the first @, and closes with Escape", async () => {
 		const { field } = renderComposer({ filePaths: [], filePathsLoading: true });
 		await typeInComposer(field, "@src");

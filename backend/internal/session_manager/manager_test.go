@@ -6585,7 +6585,7 @@ func TestSpawn_InheritsAutoReviewFromProjectConfig(t *testing.T) {
 func TestSpawn_TerminateOnPRMergeResolution(t *testing.T) {
 	boolPtr := func(b bool) *bool { return &b }
 
-	t.Run("hardcoded false default", func(t *testing.T) {
+	t.Run("hardcoded true default for workers and false for orchestrators", func(t *testing.T) {
 		t.Setenv("AO_TERMINATE_ON_PR_MERGE", "")
 		m, st, _, _ := newManager()
 		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -6593,21 +6593,28 @@ func TestSpawn_TerminateOnPRMergeResolution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.sessions[s.ID].TerminateOnPRMerge {
-			t.Fatal("terminate_on_pr_merge must default to false")
+		if !st.sessions[s.ID].TerminateOnPRMerge {
+			t.Fatal("worker terminate_on_pr_merge must default to true")
+		}
+		orch, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.sessions[orch.ID].TerminateOnPRMerge {
+			t.Fatal("orchestrator terminate_on_pr_merge must default to false")
 		}
 	})
 
 	t.Run("global default via env var", func(t *testing.T) {
-		t.Setenv("AO_TERMINATE_ON_PR_MERGE", "true")
+		t.Setenv("AO_TERMINATE_ON_PR_MERGE", "false")
 		m, st, _, _ := newManager()
 		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 		s, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !st.sessions[s.ID].TerminateOnPRMerge {
-			t.Fatal("terminate_on_pr_merge must inherit global env default true")
+		if st.sessions[s.ID].TerminateOnPRMerge {
+			t.Fatal("terminate_on_pr_merge must inherit global env default false")
 		}
 	})
 
@@ -6626,14 +6633,14 @@ func TestSpawn_TerminateOnPRMergeResolution(t *testing.T) {
 			Messenger:          &fakeMessenger{},
 			Lifecycle:          &fakeLCM{store: st},
 			LookPath:           lookPath,
-			TerminateOnPRMerge: boolPtr(true),
+			TerminateOnPRMerge: boolPtr(false),
 		})
 		s, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !st.sessions[s.ID].TerminateOnPRMerge {
-			t.Fatal("terminate_on_pr_merge must inherit manager deps default true")
+		if st.sessions[s.ID].TerminateOnPRMerge {
+			t.Fatal("terminate_on_pr_merge must inherit manager deps default false")
 		}
 	})
 
@@ -6777,34 +6784,34 @@ func TestSpawn_TerminateOnPRMergeResolution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.sessions[s.ID].TerminateOnPRMerge {
-			t.Fatal("initial terminate_on_pr_merge must be false")
+		if !st.sessions[s.ID].TerminateOnPRMerge {
+			t.Fatal("initial terminate_on_pr_merge must be true")
 		}
 
-		// Toggle on via store and verify
-		ok, err := st.SetSessionTerminateOnPRMerge(ctx, s.ID, true, time.Now())
+		// Toggle off via store and verify
+		ok, err := st.SetSessionTerminateOnPRMerge(ctx, s.ID, false, time.Now())
 		if err != nil || !ok {
-			t.Fatalf("set terminate_on_pr_merge true: %v, %v", ok, err)
+			t.Fatalf("set terminate_on_pr_merge false: %v, %v", ok, err)
 		}
 		got, ok, err := st.GetSession(ctx, s.ID)
 		if err != nil || !ok {
 			t.Fatalf("get session: %v, %v", ok, err)
 		}
-		if !got.TerminateOnPRMerge {
-			t.Fatal("per-session toggle must override to true")
+		if got.TerminateOnPRMerge {
+			t.Fatal("per-session toggle must override to false")
 		}
 
-		// Toggle off via store and verify
-		ok, err = st.SetSessionTerminateOnPRMerge(ctx, s.ID, false, time.Now())
+		// Toggle on via store and verify
+		ok, err = st.SetSessionTerminateOnPRMerge(ctx, s.ID, true, time.Now())
 		if err != nil || !ok {
-			t.Fatalf("set terminate_on_pr_merge false: %v, %v", ok, err)
+			t.Fatalf("set terminate_on_pr_merge true: %v, %v", ok, err)
 		}
 		got, ok, err = st.GetSession(ctx, s.ID)
 		if err != nil || !ok {
 			t.Fatalf("get session: %v, %v", ok, err)
 		}
-		if got.TerminateOnPRMerge {
-			t.Fatal("per-session toggle must override to false")
+		if !got.TerminateOnPRMerge {
+			t.Fatal("per-session toggle must override to true")
 		}
 	})
 }
@@ -12540,13 +12547,13 @@ func TestSendSemanticTUIRequiresCorrelatedPromptAcceptance(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	if err := m.SendSemantic(context.Background(), "s1", "Reports since your previous turn:", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "Reports since your previous turn:", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("pane writes = %d, want 1", len(msg.msgs))
 	}
-	if err := m.SendSemantic(context.Background(), "s1", "retry", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "retry", deliveryID); err != nil {
 		t.Fatalf("idempotent SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
@@ -12573,7 +12580,7 @@ func TestSendSemanticTUIAcceptsCheckpointRecordedBeforeUpgrade(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = newFakeSemanticReceiptStore(st)
 
-	if err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 0 {
@@ -12597,7 +12604,7 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unaccepted")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unaccepted")
 	if !errors.Is(err, ErrTerminated) {
 		t.Fatalf("SendSemantic error = %v, want terminated", err)
 	}
@@ -12629,7 +12636,7 @@ func TestSendSemanticTUIReadsReceiptBeforeLaterOwnerExit(t *testing.T) {
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 	m.store = receipts
 
-	if err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
+	if _, err := m.SendSemantic(context.Background(), "s1", "report", deliveryID); err != nil {
 		t.Fatalf("SendSemantic: %v", err)
 	}
 	if len(msg.msgs) != 1 {
@@ -12649,7 +12656,7 @@ func TestSendSemanticTUIRejectsAdapterWithoutAcceptanceSignal(t *testing.T) {
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 	m.store = receipts
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
 	if !errors.Is(err, ErrSemanticAcceptanceUnsupported) {
 		t.Fatalf("SendSemantic error = %v", err)
 	}
@@ -12668,7 +12675,7 @@ func TestSendSemanticTUIRejectsMissingReceiptStore(t *testing.T) {
 	msg := &fakeMessenger{}
 	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
 
-	err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
+	_, err := m.SendSemantic(context.Background(), "s1", "report", "report-batch:unsupported")
 	if !errors.Is(err, ErrSemanticAcceptanceUnsupported) {
 		t.Fatalf("SendSemantic error = %v, want unsupported", err)
 	}
