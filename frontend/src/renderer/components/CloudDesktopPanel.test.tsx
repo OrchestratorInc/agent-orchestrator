@@ -185,4 +185,58 @@ describe("CloudDesktopPanel", () => {
 		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
 		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
 	});
+
+	it("serializes dirty-rect frame draws in arrival order even when decodes finish out of order", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const drawn: number[] = [];
+		const resolvers: Array<(bmp: ImageBitmap) => void> = [];
+		const origCreateImageBitmap = globalThis.createImageBitmap;
+		vi.stubGlobal("createImageBitmap", vi.fn(() => new Promise<ImageBitmap>((resolve) => {
+			resolvers.push(resolve);
+		})));
+
+		const makeFrame = (seq: number, x: number) => {
+			const buf = new ArrayBuffer(24);
+			const view = new DataView(buf);
+			view.setUint32(4, seq, false);
+			view.setUint16(8, x, false);
+			view.setUint16(10, 0, false);
+			view.setUint16(12, 100, false);
+			view.setUint16(14, 100, false);
+			view.setUint16(16, 1280, false);
+			view.setUint16(18, 800, false);
+			return buf;
+		};
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-order" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas") as HTMLCanvasElement;
+			vi.spyOn(canvas, "getContext").mockReturnValue({
+				drawImage: (_bmp: unknown, x: number) => { drawn.push(x); },
+			} as unknown as CanvasRenderingContext2D);
+
+			const ws = FakeWebSocket.instances[0];
+			ws.onmessage?.({ data: makeFrame(1, 10) });
+			ws.onmessage?.({ data: makeFrame(2, 20) });
+			expect(resolvers).toHaveLength(2);
+
+			// Resolve second frame before first frame.
+			resolvers[1]({ close: vi.fn() } as unknown as ImageBitmap);
+			await Promise.resolve();
+			expect(drawn).toEqual([]);
+
+			resolvers[0]({ close: vi.fn() } as unknown as ImageBitmap);
+			await waitFor(() => expect(drawn).toEqual([10, 20]));
+		} finally {
+			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
+		}
+	});
 });

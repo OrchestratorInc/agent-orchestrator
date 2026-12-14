@@ -202,6 +202,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = "arraybuffer";
 		wsRef.current = ws;
+		let drawChain = Promise.resolve();
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
@@ -246,24 +247,29 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive }: Cloud
 			const fullW = view.getUint16(16, false);
 			const fullH = view.getUint16(18, false);
 
-			const canvas = canvasRef.current;
-			if (canvas && fullW > 0 && fullH > 0) {
-				if (canvas.width !== fullW || canvas.height !== fullH) {
-					canvas.width = fullW;
-					canvas.height = fullH;
-					setDimensions({ width: fullW, height: fullH });
+			const blob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
+			const decode = fullW > 0 && fullH > 0 && typeof createImageBitmap === "function"
+				? createImageBitmap(blob).catch(() => null)
+				: Promise.resolve(null);
+			drawChain = drawChain.then(async () => {
+				const bitmap = await decode;
+				if (wsRef.current !== ws) {
+					bitmap?.close();
+					return;
 				}
-				const blob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
-				if (typeof createImageBitmap === "function") {
-					void createImageBitmap(blob).then((bitmap) => {
-						const ctx = canvas.getContext("2d");
-						ctx?.drawImage(bitmap, x, y, w, h);
-						bitmap.close();
-					}).catch(() => undefined);
+				const canvas = canvasRef.current;
+				if (bitmap && canvas && fullW > 0 && fullH > 0) {
+					if (canvas.width !== fullW || canvas.height !== fullH) {
+						canvas.width = fullW;
+						canvas.height = fullH;
+						setDimensions({ width: fullW, height: fullH });
+					}
+					canvas.getContext("2d")?.drawImage(bitmap, x, y, w, h);
 				}
-			}
-			framesThisSecRef.current += 1;
-			sendMessage({ type: "ack", seq });
+				bitmap?.close();
+				framesThisSecRef.current += 1;
+				sendMessage({ type: "ack", seq });
+			});
 		};
 
 		ws.onerror = () => {
