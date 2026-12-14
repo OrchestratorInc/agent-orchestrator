@@ -467,3 +467,55 @@ func TestReviewCommandToleratesNullReviewerSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewCommandKeepsReplacedLocalLoginWhenHostFileDisappears(t *testing.T) {
+	host := piHost(t, map[string]string{
+		"auth.json":     `{"host":{}}`,
+		"settings.json": `{"defaultModel":"hostm"}`,
+	})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := spec.Env["PI_CODING_AGENT_DIR"]
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"local":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultModel":"localm"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	_ = os.Remove(filepath.Join(host, "settings.json"))
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "auth.json")); string(got) != `{"local":{}}` {
+		t.Fatalf("local login removed: %s", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "settings.json")); !strings.Contains(string(got), "localm") {
+		t.Fatalf("local default removed: %s", got)
+	}
+}
+
+func TestReviewCommandRecoversProvenanceAfterPartialSeedFailure(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"host":{}}`})
+	if err := os.Mkdir(filepath.Join(host, "models.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected seeding to fail on unreadable models.json")
+	}
+	_ = os.Remove(filepath.Join(host, "models.json"))
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("inherited copy survived host deletion: %v", err)
+	}
+}

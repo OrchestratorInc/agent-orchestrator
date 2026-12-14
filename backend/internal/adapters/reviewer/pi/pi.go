@@ -3,11 +3,13 @@ package pi
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -212,9 +214,17 @@ const seedMarkerFilename = "ao-seeded.json"
 
 var defaultKeys = []string{"defaultProvider", "defaultModel"}
 
+// seedMarker maps inherited file names to a content hash and inherited default
+// keys to their value, so cleanup can tell inherited content from a local
+// replacement.
 type seedMarker struct {
-	Files    []string `json:"files"`
-	Defaults []string `json:"defaults"`
+	Files    map[string]string `json:"files"`
+	Defaults map[string]string `json:"defaults"`
+}
+
+func contentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // seedHostConfig copies the host user's Pi logins (auth.json), custom provider
@@ -223,7 +233,7 @@ type seedMarker struct {
 // (#10825). Files are copied, never linked, so the reviewer cannot modify the
 // user's originals; settings, extensions and other resources are not carried
 // over. Inherited entries the host no longer has are removed again.
-func seedHostConfig(ctx context.Context, configRoot, hostDir string) error {
+func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -245,16 +255,36 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) error {
 	if raw, err := os.ReadFile(markerPath); err == nil { //nolint:gosec // AO-owned reviewer home
 		_ = json.Unmarshal(raw, &prev)
 	}
-	var next seedMarker
+	// Provenance is committed even when a later step fails, so a copy made
+	// before the failure is still recognised as inherited on retry.
+	next := seedMarker{Files: maps.Clone(prev.Files), Defaults: maps.Clone(prev.Defaults)}
+	if next.Files == nil {
+		next.Files = map[string]string{}
+	}
+	if next.Defaults == nil {
+		next.Defaults = map[string]string{}
+	}
+	defer func() {
+		out, mErr := json.Marshal(next)
+		if mErr == nil {
+			mErr = hookutil.AtomicWriteFile(markerPath, out, 0o600)
+		}
+		if err == nil {
+			err = mErr
+		}
+	}()
 	for _, name := range []string{"auth.json", "models.json"} {
 		dst := filepath.Join(dstDir, name)
 		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
 		if errors.Is(err, os.ErrNotExist) {
-			if slices.Contains(prev.Files, name) {
-				if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-					return rmErr
+			if want, ok := prev.Files[name]; ok {
+				if cur, readErr := os.ReadFile(dst); readErr == nil && contentHash(cur) == want { //nolint:gosec // AO-owned reviewer home
+					if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+						return rmErr
+					}
 				}
 			}
+			delete(next.Files, name)
 			continue
 		}
 		if err != nil {
@@ -263,18 +293,14 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) error {
 		if err := hookutil.AtomicWriteFile(dst, data, 0o600); err != nil {
 			return err
 		}
-		next.Files = append(next.Files, name)
+		next.Files[name] = contentHash(data)
 	}
 	defaults, err := syncDefaultModel(hostDir, dstDir, prev.Defaults)
 	if err != nil {
 		return err
 	}
 	next.Defaults = defaults
-	out, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	return hookutil.AtomicWriteFile(markerPath, out, 0o600)
+	return nil
 }
 
 // ensureRealDir creates path and refuses a symlink or non-directory, so a
@@ -296,8 +322,8 @@ func ensureRealDir(path string) error {
 // syncDefaultModel carries only string defaultProvider/defaultModel from the
 // host settings.json. Keys seeded earlier but no longer provided (including
 // when the host file is missing or malformed) are removed; other reviewer
-// settings are kept. It returns the keys now inherited.
-func syncDefaultModel(hostDir, dstDir string, prevSeeded []string) ([]string, error) {
+// settings are kept. It returns the keys now inherited with their values.
+func syncDefaultModel(hostDir, dstDir string, prevSeeded map[string]string) (map[string]string, error) {
 	host := map[string]any{}
 	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
 	switch {
@@ -317,7 +343,7 @@ func syncDefaultModel(hostDir, dstDir string, prevSeeded []string) ([]string, er
 	if dst == nil {
 		dst = map[string]any{}
 	}
-	var seeded []string
+	seeded := map[string]string{}
 	changed := false
 	for _, key := range defaultKeys {
 		if v, ok := host[key].(string); ok && v != "" {
@@ -325,9 +351,9 @@ func syncDefaultModel(hostDir, dstDir string, prevSeeded []string) ([]string, er
 				dst[key] = v
 				changed = true
 			}
-			seeded = append(seeded, key)
-		} else if slices.Contains(prevSeeded, key) {
-			if _, has := dst[key]; has {
+			seeded[key] = v
+		} else if want, inherited := prevSeeded[key]; inherited {
+			if cur, isStr := dst[key].(string); isStr && cur == want {
 				delete(dst, key)
 				changed = true
 			}
