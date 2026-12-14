@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,7 +186,8 @@ func ShareCredentials(dataDir string) error {
 	if err := seedKimiCredentials(targetHome); err != nil {
 		return err
 	}
-	return seedKimiProviderConfig(targetHome)
+	seedKimiProviderConfig(targetHome)
+	return nil
 }
 
 func seedKimiCredentials(targetHome string) error {
@@ -295,47 +297,49 @@ func shareKimiNativeDirectory(sourceHome, targetHome, name string) (bool, error)
 
 // seedKimiProviderConfig writes only the provider tables whose OAuth login AO
 // shares into the AO-managed Kimi config, so Kimi resolves the same credential
-// file. It is best-effort: an unreadable source config or credential leaves the
-// chat launch to report sign-in needed instead of failing to start.
-func seedKimiProviderConfig(targetHome string) error {
+// file. It is best-effort: an unreadable source config, credential, or write
+// failure leaves the chat launch to report sign-in needed instead of failing to
+// start.
+func seedKimiProviderConfig(targetHome string) {
 	sourceHome, ok := kimiCodeHome()
 	if !ok {
-		return nil
+		return
 	}
 	targetPath := filepath.Join(targetHome, "config.toml")
 	sourcePath := filepath.Join(sourceHome, "config.toml")
 	if sameKimiConfigPath(sourcePath, targetPath) {
-		return nil
+		return
 	}
 	source, err := os.ReadFile(sourcePath) //nolint:gosec // user Kimi config seeds AO's isolated home.
 	if err != nil {
-		return nil //nolint:nilerr // Nothing to seed; the user's login is still linked below.
+		return
 	}
 	providers := kimiSharedOAuthProviders(sourceHome, source)
 	if len(providers) == 0 {
-		return nil
+		return
 	}
 	kimiConfigMu.Lock()
 	defer kimiConfigMu.Unlock()
 	existing, err := os.ReadFile(targetPath) //nolint:gosec // path is the AO-managed Kimi config.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil //nolint:nilerr // Leave an unreadable config alone rather than fail the launch.
+		return
 	}
 	body, err := mergeKimiProviderConfig(string(existing), providers)
 	if err != nil || body == string(existing) {
-		return nil //nolint:nilerr // The shared login still works without the provider seed.
+		return
 	}
 	var parsed map[string]any
 	if err := toml.Unmarshal([]byte(body), &parsed); err != nil {
-		return nil //nolint:nilerr // Do not persist TOML that does not parse.
+		return
 	}
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
-		return errors.Errorf("create Kimi config dir: %w", err)
+		slog.Default().Warn("kimi: failed to create config dir for provider seed", "dir", filepath.Dir(targetPath), "err", err)
+		return
 	}
 	if err := hookutil.AtomicWriteFile(targetPath, []byte(body), 0o600); err != nil {
-		return errors.Errorf("write %s: %w", targetPath, err)
+		slog.Default().Warn("kimi: failed to write seeded provider config", "path", targetPath, "err", err)
+		return
 	}
-	return nil
 }
 
 func kimiSharedOAuthProviders(sourceHome string, data []byte) map[string]any {
