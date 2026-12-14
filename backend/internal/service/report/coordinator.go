@@ -231,10 +231,25 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 }
 
 // Exclusive runs fn with delivery paused, so nothing is claimed while fn runs. fn must not call the coordinator except Wake.
-func (c *Coordinator) Exclusive(fn func()) {
-	c.mu.Lock()
+// Waiting for a delivery in progress ends with ctx.
+func (c *Coordinator) Exclusive(ctx context.Context, fn func()) error {
+	locked := make(chan struct{})
+	go func() {
+		c.mu.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+	case <-ctx.Done():
+		go func() {
+			<-locked
+			c.mu.Unlock()
+		}()
+		return ctx.Err()
+	}
 	defer c.mu.Unlock()
 	fn()
+	return nil
 }
 
 // Wake asks the coordinator to inspect durable scheduling state.

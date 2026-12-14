@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -168,7 +169,6 @@ func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *
 	}
 }
 
-// insideStore records whether each insert ran inside the serialize hook.
 type insideStore struct {
 	fakeStore
 	inside   *bool
@@ -194,7 +194,13 @@ func TestCreateInsertsAndClassifiesInsideOneSerializedStep(t *testing.T) {
 				classifiedOutside++
 			}
 		},
-		Serialize: func(fn func()) { serialized++; inside = true; fn(); inside = false },
+		Serialize: func(_ context.Context, fn func()) error {
+			serialized++
+			inside = true
+			fn()
+			inside = false
+			return nil
+		},
 	})
 	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); err != nil {
 		t.Fatal(err)
@@ -207,7 +213,6 @@ func TestCreateInsertsAndClassifiesInsideOneSerializedStep(t *testing.T) {
 	}
 }
 
-// watchStore serves one open conditional watch and records whether it was read inside the serialize hook.
 type watchStore struct {
 	insideStore
 	reads, outsideReads int
@@ -225,11 +230,22 @@ func (s *watchStore) GetOrchestratorFollowUp(_ context.Context, id string) (doma
 func TestWatchConfirmationIsCheckedInsideTheSerializedStep(t *testing.T) {
 	inside := false
 	st := &watchStore{insideStore: insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}}
-	svc := New(Deps{Store: st, Serialize: func(fn func()) { inside = true; fn(); inside = false }})
+	svc := New(Deps{Store: st, Serialize: func(_ context.Context, fn func()) error { inside = true; fn(); inside = false; return nil }})
 	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportCheckpoint, Note: "it runs", FollowUpID: "fu_1"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.reads == 0 || st.outsideReads != 0 {
 		t.Fatalf("watch read %d times, %d outside the serialized step", st.reads, st.outsideReads)
+	}
+}
+
+func TestCreateStoresNothingWhenTheSerializedStepCannotStart(t *testing.T) {
+	st := &fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}
+	svc := New(Deps{Store: st, Serialize: func(context.Context, func()) error { return context.Canceled }})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create = %v, want context.Canceled", err)
+	}
+	if st.created.ID != "" {
+		t.Fatalf("stored %+v", st.created)
 	}
 }

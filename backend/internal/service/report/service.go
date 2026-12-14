@@ -44,7 +44,7 @@ type Service struct {
 	newID     func() string
 	onCreated func(context.Context, domain.ReportRecord)
 	artifacts ArtifactRecorder
-	serialize func(func())
+	serialize func(context.Context, func()) error
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -55,7 +55,7 @@ type Deps struct {
 	OnCreated func(context.Context, domain.ReportRecord)
 	Artifacts ArtifactRecorder
 	// Serialize runs each insert and its OnCreated together, so delivery cannot claim a report before OnCreated classifies it.
-	Serialize func(func())
+	Serialize func(context.Context, func()) error
 }
 
 // New constructs a report Service.
@@ -219,7 +219,9 @@ func (s *Service) createAndClassify(ctx context.Context, rec domain.ReportRecord
 		}
 	}
 	if s.serialize != nil {
-		s.serialize(run)
+		if waitErr := s.serialize(ctx, run); waitErr != nil {
+			return domain.ReportRecord{}, waitErr
+		}
 	} else {
 		run()
 	}

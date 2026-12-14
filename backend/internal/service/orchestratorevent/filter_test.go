@@ -17,8 +17,7 @@ import (
 type submission struct{ target, message, key string }
 
 type fakeDelivery struct {
-	sent []submission
-	// failNext fails the next Submit after recording it.
+	sent     []submission
 	failNext error
 }
 
@@ -672,7 +671,7 @@ func TestStuckAfterADisarmedHoldWakesOnceTheCooldownIsOver(t *testing.T) {
 func TestRepeatedReportStillFiresAWatchSetAfterTheFirst(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
-	f.session(domain.KindWorker) // still working, so no workers.idle wake
+	f.session(domain.KindWorker)
 	first := f.report(worker, domain.ReportDone, "ready")
 	if first.FilterDecision != domain.ReportFilterRideAlong {
 		t.Fatalf("first done = %s, want ride_along", first.FilterDecision)

@@ -326,8 +326,7 @@ func TestAnAgentThatExitsOnItsOwnIsReportedOnceAsDied(t *testing.T) {
 }
 
 type fakeTurnRecorder struct {
-	events []string
-	// m, when set, records whether each call held the lock that orders activity commits.
+	events   []string
 	m        *Manager
 	unlocked int
 }
@@ -377,7 +376,6 @@ func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
 	if got := strings.Join(turns.events, ","); got != "start:s-1,end:s-1" {
 		t.Fatalf("turn events = %q, want one start and one end", got)
 	}
-	// Under the commit lock, a concurrent end cannot be recorded before its start.
 	if turns.unlocked != 0 {
 		t.Fatalf("%d turn events were recorded outside the activity commit lock", turns.unlocked)
 	}
