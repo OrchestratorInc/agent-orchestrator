@@ -777,8 +777,6 @@ type ResolveSessionNotificationsByTypeParams struct {
 	Type       domain.NotificationType
 }
 
-// Resolving a notification also reads it: once the session got its input or
-// the PR stopped waiting there is nothing left to see, so it leaves the badge.
 func (q *Queries) ResolveSessionNotificationsByType(ctx context.Context, arg ResolveSessionNotificationsByTypeParams) ([]Notification, error) {
 	rows, err := q.db.QueryContext(ctx, resolveSessionNotificationsByType, arg.ResolvedAt, arg.SessionID, arg.Type)
 	if err != nil {
