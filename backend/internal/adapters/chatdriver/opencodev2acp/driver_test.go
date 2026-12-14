@@ -63,12 +63,15 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 	// refuses guidance worded "too late" the way an idle session does.
 	steering := os.Getenv("AO_TEST_OPENCODE_V2_STEERING") == "1"
 	var heldPrompt json.RawMessage
+	mode := "build"
 	for scanner := bufio.NewScanner(os.Stdin); scanner.Scan(); {
 		var request struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -95,6 +98,13 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 				_ = f.Close()
 			}
 		}
+		if request.Method == "session/prompt" && record != "" {
+			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = fmt.Fprintf(f, "prompt-mode:%s\n", mode)
+				_ = f.Close()
+			}
+		}
 		switch request.Method {
 		case "initialize":
 			meta := ""
@@ -108,7 +118,7 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":%s},"authMethods":[],%s"agentInfo":{"name":"OpenCode","version":%q}}}`+"\n", request.ID, sessionCaps, meta, os.Getenv("AO_TEST_OPENCODE_VERSION"))
 		case "session/prompt":
 			if !steering {
-				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", request.ID)
 				continue
 			}
 			heldPrompt = request.ID
@@ -138,6 +148,12 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
 				continue
+			}
+			mode = request.Params.ModeID
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+		case "session/set_config_option":
+			if request.Params.ConfigID == "mode" && request.Params.Value != "" {
+				mode = request.Params.Value
 			}
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		default:
@@ -351,10 +367,15 @@ func (*unresolvedPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, err
 }
 
 func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
-	if got := sessionOptions(ports.ChatTurnSettings{}); got != nil {
-		t.Fatalf("empty options = %#v", got)
+	want := []acpdriver.SessionOption{{ID: "mode", Value: "build"}}
+	if got := sessionOptions(ports.ChatTurnSettings{}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty options = %#v, want %#v", got, want)
 	}
-	want := []acpdriver.SessionOption{{ID: "model", Value: "provider/model"}, {ID: "effort", Value: "max"}}
+	want = []acpdriver.SessionOption{
+		{ID: "mode", Value: "build"},
+		{ID: "model", Value: "provider/model"},
+		{ID: "effort", Value: "max"},
+	}
 	if got := sessionOptions(ports.ChatTurnSettings{Model: "provider/model", Effort: "max"}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("options = %#v, want %#v", got, want)
 	}
@@ -364,6 +385,126 @@ func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
 	for _, model := range []string{"provider", "/model", "provider/", " provider/model"} {
 		if err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: model}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
 			t.Fatalf("model %q error = %v", model, err)
+		}
+	}
+}
+
+func TestPlanOptionMapsToSessionMode(t *testing.T) {
+	for _, test := range []struct {
+		plan bool
+		want string
+	}{{false, "build"}, {true, "plan"}} {
+		got := sessionOptions(ports.ChatTurnSettings{Plan: test.plan})
+		want := []acpdriver.SessionOption{{ID: "mode", Value: test.want}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("plan=%v options = %#v, want %#v", test.plan, got, want)
+		}
+	}
+}
+
+func TestPrepareTurnTranslatesPlanAndBuildCommands(t *testing.T) {
+	for _, test := range []struct {
+		in   string
+		out  string
+		plan bool
+	}{
+		{"/plan Check the raw sources", "Check the raw sources", true},
+		{"  /PLAN\tCheck the raw sources", "Check the raw sources", true},
+		{"/build Do it", "Do it", false},
+		{"ordinary text", "ordinary text", false},
+		{"/planning Check it", "/planning Check it", false},
+		{"/plan", "/plan", false},
+	} {
+		out, settings := prepareTurn(test.in, ports.ChatTurnSettings{})
+		if out != test.out || settings.Plan != test.plan {
+			t.Fatalf("prepareTurn(%q) = (%q, plan=%v), want (%q, plan=%v)",
+				test.in, out, settings.Plan, test.out, test.plan)
+		}
+	}
+	// Settings the caller already chose survive the rewrite.
+	_, settings := prepareTurn("/plan go", ports.ChatTurnSettings{Model: "provider/model"})
+	if settings.Model != "provider/model" || !settings.Plan {
+		t.Fatalf("rewritten settings lost the model: %#v", settings)
+	}
+}
+
+// A second consecutive /plan turn must still reach the provider in plan mode.
+// session/set_mode and the "mode" config option write the same provider state,
+// so AO must not skip the option as already-current after setting the mode
+// itself. Asserting only that a reply arrived misses this: both turns reply.
+func TestConsecutivePlanTurnsKeepTheProviderInPlanMode(t *testing.T) {
+	_, calls := writeOpenCodeACPExecutable(t, "2.4.3")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	conversation, err := New(opencodev2.New(), nil).Start(ctx, ports.ChatStartConfig{
+		SessionID: "v2-plan-mode", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+
+	for _, text := range []string{"/plan first plan", "/plan second plan", "/build build turn"} {
+		ref, err := conversation.SendTurn(ctx, ports.ChatUserMessage{
+			Text: text, ClientMessageID: text, Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatalf("SendTurn(%q): %v", text, err)
+		}
+		starter, ok := conversation.(ports.ChatDeferredTurnStarter)
+		if !ok {
+			t.Fatal("conversation does not support deferred turns")
+		}
+		if err := starter.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn(%q): %v", text, err)
+		}
+		waitForTurnCompleted(ctx, t, conversation)
+	}
+
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "prompt-mode:") {
+			got = append(got, strings.TrimPrefix(line, "prompt-mode:"))
+		}
+	}
+	want := []string{"plan", "plan", "build"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("provider mode at each prompt = %v, want %v\ncalls:\n%s", got, want, data)
+	}
+}
+
+func waitForTurnCompleted(ctx context.Context, t *testing.T, conversation ports.ChatConversation) {
+	t.Helper()
+	completed := false
+	for {
+		select {
+		case event := <-conversation.Events():
+			if event.ProviderEventID != "" {
+				if acknowledger, ok := conversation.(ports.ChatProviderEventAcknowledger); ok {
+					_ = acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID)
+				}
+			}
+			switch event.Kind {
+			case ports.ChatEventTurnCompleted:
+				if event.TurnState != domain.TurnStateCompleted {
+					t.Fatalf("turn state = %q (%v)", event.TurnState, event.Err)
+				}
+				completed = true
+			case ports.ChatEventControllerState:
+				// finishPrompt emits the completion before it clears activeTurn and
+				// then announces readiness. Sending the next turn on completion alone
+				// races that cleanup and is refused with "already has a turn in
+				// flight"; ready means the turn is actually released.
+				if completed && event.ControllerState == ports.ChatControllerReady {
+					return
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal("turn never completed")
 		}
 	}
 }
