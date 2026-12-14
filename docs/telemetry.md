@@ -977,7 +977,7 @@ AO Cloud and send none of these.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.usage_limited` | A Chat turn fails because the agent's account refused it at its usage limit | `harness`, `model`, `kind`, `mode`, `limit_kind`, `reset_known`, `reset_in_min`, `prompt_origin`, `other_agents_ready`, `other_agents_ready_ids`, `other_login_ready`, `session_telemetry_id`, `project_telemetry_id` |
-| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again, the first time only while the daemon runs | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again (see the note on repeats below) | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switch_started` | A session starts moving to another agent | `from_harness`, `to_harness`, `trigger`, `initiated_by`, `mode`, `with_message`, `kind`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switched` | The switch finished and the session runs on the new agent | The same, plus `duration_ms` |
 | `ao.sessions.agent_switch_failed` | The switch was refused or failed; the session stays on its agent | The same, plus `duration_ms` and `error_code` |
@@ -985,9 +985,10 @@ AO Cloud and send none of these.
 
 - Each refused turn is reported once while the daemon runs, and only within
   10 minutes of the refusal, so a history the agent replays later is not
-  counted again. The daemon remembers the last 4,096 refusals and
-  resolutions it reported, so a restart, or a very busy daemon past that
-  count, can report a turn's resolution a second time.
+  counted again. The daemon keeps up to 4,096 reported refusals and
+  resolutions in memory and forgets all of them when that fills or the
+  daemon restarts, so a turn's resolution can then be reported a second
+  time. A repeated refusal still needs to fall within those 10 minutes.
 - A limit is recognized only from the provider's fixed refusal sentences (the
   same rules AO uses to offer auto-resume). The refusal text is never sent.
   `limit_kind` is `session` (the rolling 5-hour or session window), `weekly`,
