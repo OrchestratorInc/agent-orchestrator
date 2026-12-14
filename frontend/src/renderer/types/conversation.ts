@@ -774,6 +774,8 @@ export interface CompactionDetail {
 	tokensAfter?: number;
 	tokensReclaimed?: number;
 	contextWindow?: number;
+	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
+	restartsFromSummary?: boolean;
 }
 
 /**

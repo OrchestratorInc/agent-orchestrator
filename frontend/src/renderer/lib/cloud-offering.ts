@@ -42,6 +42,9 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
 export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
 export const TURN_CONTINUE_FEATURE = "turn-continue";
+export const TURN_RETRY_FEATURE = "turn-retry";
+export const MESSAGE_RERUN_FEATURE = "message-rerun";
+export const CHAT_COMPACT_FEATURE = "chat-compact";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
