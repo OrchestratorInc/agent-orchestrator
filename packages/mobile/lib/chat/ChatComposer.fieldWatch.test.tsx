@@ -10,6 +10,7 @@ const { request, storage, paste, frames } = vi.hoisted(() => ({
 	// The field row's mounted view, as the animated ref reports it on the UI thread.
 	frames: { node: null as unknown, measured: 0 },
 }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
@@ -68,6 +69,7 @@ vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurn
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 import { ChatComposer } from "./ChatComposer";

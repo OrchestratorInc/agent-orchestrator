@@ -1239,7 +1239,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onCompact={commands.compact}
 				compacting={commands.compacting}
 				compactUnavailable={commands.compactUnavailable}
-				onRollback={commands.rollback}
+				// An agent that cannot discard history gets no undo control, rather
+				// than one that always fails.
+				onRollback={can(renderSnapshot, "rollback") ? commands.rollback : undefined}
 				onPreviewRollback={commands.previewRollback}
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}
