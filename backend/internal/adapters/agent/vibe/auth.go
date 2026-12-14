@@ -117,7 +117,11 @@ func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
 			return true
 		}
 	}
-	return vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE"))) {
+	case "", "keyring":
+		return vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry)
+	}
+	return false
 }
 
 func secretServiceItemExists(ctx context.Context, service, username string) bool {

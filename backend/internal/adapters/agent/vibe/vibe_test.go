@@ -173,6 +173,25 @@ func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
 	}
 }
 
+func TestVibeAuthStatusIgnoresOIDCKeyringWhenTokenStoreIsNotKeyring(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	vibeKeyringFound = func(_ context.Context, service, _ string) bool { return service == vibeOIDCKeyringService }
+	for store, want := range map[string]ports.AgentAuthStatus{
+		"file": ports.AgentAuthStatusUnknown, "memory": ports.AgentAuthStatusUnknown,
+		"keyring": ports.AgentAuthStatusAuthorized, "": ports.AgentAuthStatusAuthorized,
+	} {
+		t.Setenv("VIBE_TOKEN_STORE", store)
+		got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+		if err != nil || got != want {
+			t.Errorf("VIBE_TOKEN_STORE=%q: AuthStatus = %q, %v; want %q", store, got, err, want)
+		}
+	}
+}
+
 func TestSearchItemsReplyHasItems(t *testing.T) {
 	for out, want := range map[string]bool{
 		"aoao 1 \"/org/freedesktop/secrets/collection/login/1\" 0\n": true,
