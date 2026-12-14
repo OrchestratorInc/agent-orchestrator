@@ -223,6 +223,17 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
 	});
 
+	it("leaves settings another device shared alone when Fast was never left out", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listUserAgentModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] });
+		mocks.live = liveState({}, [me, alice], true, "user-me", { model: "sonnet", reasoningEffort: "low" }, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.listUserAgentModels).toHaveBeenCalled());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("tries a late Fast share again after it fails", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {

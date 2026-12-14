@@ -853,6 +853,7 @@ export function useCloudConversation(input: {
 	}, [models, session]);
 	const shareableRef = useRef(shareable);
 	shareableRef.current = shareable;
+	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
@@ -874,7 +875,9 @@ export function useCloudConversation(input: {
 		const pending = unshared;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		void client.setSessionChatSettings(orgId, sessionId, shareableRef.current(pending.settings)).then(() => {
+		const shared = shareableRef.current(pending.settings);
+		setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
+		void client.setSessionChatSettings(orgId, sessionId, shared).then(() => {
 			if (cancelled) return;
 			setSettingsShareError(undefined);
 			setUnshared((current) => (current === pending ? undefined : current));
@@ -900,7 +903,7 @@ export function useCloudConversation(input: {
 		if (Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
 	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
 
-	const fastModel = session && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true && settingsRead === sessionKey
+	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;
 	const fastShareKey = fastModel?.fastMode ? `${sessionKey}:${fastModel.model ?? ""}` : undefined;
 	const fastShared = useRef<string | undefined>(undefined);

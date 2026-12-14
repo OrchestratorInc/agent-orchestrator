@@ -2067,12 +2067,16 @@ export function CloudSessionChatSurface({
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
 	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
 			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
+			const leftOut = next.fastMode && !model?.supportsFast;
+			if (leftOut) setFastLeftOut(settingsKey);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
+			if (!leftOut) setFastLeftOut(undefined);
 		},
 	});
 	const updateSettings = (next: CloudTurnSettings) => {
@@ -2267,7 +2271,7 @@ export function CloudSessionChatSurface({
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
-	const fastModel = settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
+	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;

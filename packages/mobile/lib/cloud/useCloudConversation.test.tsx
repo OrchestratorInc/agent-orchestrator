@@ -749,6 +749,16 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
+	it("leaves settings another device shared alone when Fast was never left out", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(async () => ({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "haiku", reasoningEffort: "low" } })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("applies the models listed now to each attempt at sharing the owner's choice", async () => {
 		vi.useFakeTimers();
 		let answer: (value: unknown) => void = () => {};
