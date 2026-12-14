@@ -1409,11 +1409,15 @@ func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	shell := filepath.Join(t.TempDir(), "loginsh")
-	script := "#!/bin/sh\necho banner\nPATH='" + installDir + ":'\"$PATH\"\nexport PATH\n/bin/sh \"$@\"\necho trailing\n"
+	script := "#!/bin/sh\necho banner\n/bin/sh \"$@\"\necho trailing\n"
 	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
+	profile := "PATH='" + installDir + ":'\"$PATH\"\nexport PATH\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("SHELL", shell)
