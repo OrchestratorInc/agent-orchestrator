@@ -1377,7 +1377,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "cursor", "continue", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
