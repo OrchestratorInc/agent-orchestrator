@@ -220,8 +220,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 
 	// The CI and review nudges are built even while the session needs input, so
-	// a held one can later report how long it waited; holdForInput below keeps
-	// them from being sent. While the session needs input a read failure is
+	// a held one can later report how long it waited; the session flush and its
+	// guard keep them from being sent. While the session needs input a read failure is
 	// ignored, as it was when nothing was built.
 	buildErr := func() error {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)

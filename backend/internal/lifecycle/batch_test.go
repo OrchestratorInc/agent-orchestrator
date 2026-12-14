@@ -333,3 +333,98 @@ func TestConflictLineCountsAgainstTheLimit(t *testing.T) {
 		t.Fatalf("want one paste opening with the conflict line within the limit, got %d sends, %d chars", len(got), len(got[0]))
 	}
 }
+
+// The reviewer's scenario: the agent was already told about the conflict, then
+// waits on the user, then new review comments arrive. The comments are not
+// urgent, so they wait instead of landing in the waiting prompt.
+func TestDeliveredConflictDoesNotMakeLaterFeedbackUrgent(t *testing.T) {
+	gate := WithUrgentNudgeGate(func(h domain.AgentHarness) bool { return h == "claude-code" })
+	conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+
+	t.Run("terminal", func(t *testing.T) {
+		m, st, msg := newManager(gate)
+		rec := working("mer-1")
+		rec.Harness = "claude-code"
+		st.sessions["mer-1"] = rec
+		if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+			t.Fatal(err)
+		}
+		if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "merge conflicts") {
+			t.Fatalf("first send = %q, want the conflict", got)
+		}
+		rec.Activity.State = domain.ActivityWaitingInput
+		st.sessions["mer-1"] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "first"), comment("2", "second")}
+		if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+			t.Fatal(err)
+		}
+		if got := msg.sent(); len(got) != 1 {
+			t.Fatalf("comments reached a waiting agent: %q", got[1:])
+		}
+	})
+
+	t.Run("chat", func(t *testing.T) {
+		m, st, msg := newManager(gate)
+		queue := &fakeChatQueue{}
+		m.SetChatQueue(queue)
+		rec := working("mer-1")
+		rec.Mode, rec.Harness, rec.Activity.State = domain.SessionModeChat, "claude-code", domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+			t.Fatal(err)
+		}
+		if got := msg.sent(); len(got) != 1 || strings.HasPrefix(got[0], conflictFirst) {
+			t.Fatalf("a lone conflict should go without the conflict-first line: %q", got)
+		}
+		releases := queue.released()
+		rec.Activity.State = domain.ActivityWaitingInput
+		st.sessions["mer-1"] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "first")}
+		if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+			t.Fatal(err)
+		}
+		if got := queue.released(); got != releases {
+			t.Fatalf("a delivered conflict released the comment to a waiting agent (%d releases, want %d)", got, releases)
+		}
+	})
+}
+
+func TestConflictPRGoesFirstInAPaste(t *testing.T) {
+	m, st, msg := newManager()
+	m.SetBatchWindow(time.Hour)
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	for _, o := range []ports.PRObservation{
+		{Fetched: true, URL: "pr1", Number: 10},
+		{Fetched: true, URL: "pr2", Number: 11, Mergeability: domain.MergeConflicting},
+	} {
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 {
+		t.Fatalf("sends = %q", got)
+	}
+	if items := batchItems(got); len(items) != 2 || !strings.Contains(items[0], "merge conflicts") {
+		t.Fatalf("the conflict on PR #11 should open the paste: %q", items)
+	}
+}
+
+func TestChatConflictGoesThroughAHeldDraft(t *testing.T) {
+	m, st, _ := newManager()
+	queue := &fakeChatQueue{draft: true}
+	m.SetChatQueue(queue)
+	rec := working("mer-1")
+	rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
+		t.Fatal(err)
+	}
+	if queue.released() != 1 {
+		t.Fatal("a new conflict should not wait behind the user's draft")
+	}
+}

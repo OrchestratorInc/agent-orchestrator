@@ -191,14 +191,11 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		m.batch.mu.Unlock()
 		return nil
 	}
-	conflict := parkedConflict || slices.ContainsFunc(prs, func(p prBatch) bool { return slices.ContainsFunc(p.nudges, isConflict) })
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil {
-		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, conflict, chat)
+		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
-	return m.flushTerminal(ctx, rec, prs, conflict)
+	return m.flushTerminal(ctx, rec, prs)
 }
-
-func isConflict(n pendingNudge) bool { return n.urgent }
 
 // conflictsFirst orders a PR's items with its merge conflict first.
 func conflictsFirst(nudges []pendingNudge) []pendingNudge {
@@ -258,36 +255,83 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	id := rec.ID
 	parkedCtx := ports.WithParked(ctx)
 	sent := map[string]string{}
+	due := map[string]bool{}
 	for _, pr := range prs {
+		for _, n := range pr.nudges {
+			ok, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts)
+			if err != nil {
+				return err
+			}
+			due[n.key] = ok
+		}
+	}
+	others := func(key string) bool {
+		for k, ok := range due {
+			if ok && k != key {
+				return true
+			}
+		}
+		return false
+	}
+	refused := false
+	for _, pr := range conflictPRsFirst(prs, due) {
 		for _, n := range conflictsFirst(pr.nudges) {
 			prefix := ""
-			if n.urgent && (len(pr.nudges) > 1 || len(prs) > 1) {
+			if n.urgent && due[n.key] && others(n.key) {
 				prefix = conflictFirst
 			}
 			msg := m.fitText(ctx, rec, prefix, n.msg, []string{n.msg})
 			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
 				m.forget(id, prs, sent, true, conflict)
+				m.retryLater(id)
 				return err
 			}
 			if outcome == sendOnceAccounted {
 				sent[n.key] = n.sig
+				// Only a conflict that went out now may reach a waiting agent.
+				conflict = conflict || (n.urgent && due[n.key])
+			} else {
+				refused = true
 			}
 		}
 	}
 	if err := m.DeliverReviewDoneNotices(parkedCtx, id); err != nil {
 		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
 	}
-	hold := chat.HasComposerDraft(id) || (rec.Activity.State.NeedsInput() && !conflict)
+	// A conflict goes even while the user types or the agent waits on them.
+	hold := !conflict && (chat.HasComposerDraft(id) || rec.Activity.State.NeedsInput())
 	m.forget(id, prs, sent, hold, conflict)
+	if refused && !rec.Activity.State.NeedsInput() {
+		m.retryLater(id)
+	}
 	if !release || hold {
 		return nil
 	}
 	if err := chat.ReleaseQueued(ctx, id); err != nil {
 		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
+		m.retryLater(id)
 		return err
 	}
 	return nil
+}
+
+// conflictPRsFirst orders prs so a PR with a merge conflict due goes first.
+func conflictPRsFirst(prs []prBatch, due map[string]bool) []prBatch {
+	ordered := slices.Clone(prs)
+	slices.SortStableFunc(ordered, func(a, b prBatch) int {
+		has := func(p prBatch) bool {
+			return slices.ContainsFunc(p.nudges, func(n pendingNudge) bool { return n.urgent && due[n.key] })
+		}
+		switch {
+		case has(a) == has(b):
+			return 0
+		case has(a):
+			return -1
+		}
+		return 1
+	})
+	return ordered
 }
 
 // fitText moves text over attachmentstore.AgentTextLimit to a file in rec's
@@ -315,7 +359,7 @@ func (m *Manager) fitText(ctx context.Context, rec domain.SessionRecord, prefix,
 // flushTerminal sends everything due as one paste. One item goes exactly as
 // before batching; nothing due leaves only the "review done" notices, sent as
 // before.
-func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, prs []prBatch, conflict bool) error {
+func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, prs []prBatch) error {
 	id := rec.ID
 	type item struct {
 		pr prBatch
@@ -323,13 +367,19 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	var due []item
 	sent := map[string]string{}
+	dueKeys := map[string]bool{}
 	for _, pr := range prs {
-		for _, n := range conflictsFirst(pr.nudges) {
+		for _, n := range pr.nudges {
 			ok, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts)
 			if err != nil {
 				return err
 			}
-			if ok {
+			dueKeys[n.key] = ok
+		}
+	}
+	for _, pr := range conflictPRsFirst(prs, dueKeys) {
+		for _, n := range conflictsFirst(pr.nudges) {
+			if dueKeys[n.key] {
 				due = append(due, item{pr, n})
 			} else {
 				sent[n.key] = n.sig // already delivered or out of attempts
@@ -427,6 +477,9 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	} else {
 		header += " on " + due[0].pr.ident + ":"
 	}
+	// Only a conflict in this paste makes it urgent: one delivered earlier and
+	// still showing on the PR is not news to the agent.
+	conflict := slices.ContainsFunc(due, func(d item) bool { return d.n.urgent })
 	prefix := ""
 	if conflict {
 		prefix = conflictFirst
@@ -489,6 +542,17 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	m.forget(id, prs, sent, false, false)
 	return persistErr
+}
+
+// retryLater flushes id again after draftRetryDelay: a Chat item was refused
+// or its release failed, and no signal may come to retry it.
+func (m *Manager) retryLater(id domain.SessionID) {
+	m.batch.mu.Lock()
+	window := m.batch.window
+	m.batch.mu.Unlock()
+	if window > 0 {
+		m.scheduleFlush(id, draftRetryDelay)
+	}
 }
 
 // retryRefused schedules another try of a terminal batch held back by an
