@@ -1,5 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
-import { AoError } from "../../packages/shared/telemetry/ao-error";
+import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -4756,7 +4756,14 @@ async function requestDaemonJson(method: string, apiPath: string, body?: unknown
 		body: body === undefined ? undefined : JSON.stringify(body),
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (!response.ok) throw new AoError("DAEMON_REQUEST_FAILED", `The daemon answered ${response.status} to ${method} ${apiPath}.`);
+	if (!response.ok) {
+		const refused = (await response.json().catch(() => undefined)) as { code?: string; message?: string; requestId?: string } | undefined;
+		const answer = `The daemon answered ${response.status} to ${method} ${apiPath}`;
+		throw new AoError(
+			safeSentryCode(refused?.code) ?? "DAEMON_REQUEST_FAILED",
+			refused?.message ? `${answer}: ${refused.message} (request ${refused.requestId ?? "unknown"})` : `${answer}.`,
+		);
+	}
 	return response.status === 204 ? undefined : response.json();
 }
 

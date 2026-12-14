@@ -174,3 +174,17 @@ func TestShareLinksWrites(t *testing.T) {
 		t.Fatal("a record with a script URL was accepted")
 	}
 }
+
+func TestShareLinksKeepAFileTheyCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ShareLinksFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	links := NewShareLinks(dir, "https://cp.test")
+	if err := links.Set(ShareRecordKey("https://cp.test", "sess-1", "a.html"), ShareRecord{ShareID: "a", URL: "https://share.test/a"}); err == nil {
+		t.Fatal("a write went ahead without reading the records it would replace")
+	}
+	if info, err := os.Stat(filepath.Join(dir, ShareLinksFile)); err != nil || !info.IsDir() {
+		t.Fatalf("the unreadable records were replaced: %v", err)
+	}
+}

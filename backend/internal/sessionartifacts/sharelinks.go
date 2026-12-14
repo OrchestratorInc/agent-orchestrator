@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -108,7 +109,7 @@ type shareLink struct {
 
 // NewShareLinks keeps dataDir's share links; Apply serves those of one control plane.
 func NewShareLinks(dataDir, controlPlaneURL string) *ShareLinks {
-	return &ShareLinks{path: filepath.Join(dataDir, ShareLinksFile), baseURL: controlPlaneURL, writtenAt: map[string]uint64{}}
+	return &ShareLinks{path: filepath.Join(dataDir, ShareLinksFile), baseURL: controlPlaneURL, writes: uint64(time.Now().UnixMilli()), writtenAt: map[string]uint64{}}
 }
 
 // ShareRecordKey names one file's record by its control plane, session and path.
@@ -147,7 +148,7 @@ func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFi
 		return
 	}
 	l.mu.Lock()
-	l.loadLocked()
+	_ = l.loadLocked()
 	urls := l.urls[id]
 	l.mu.Unlock()
 	for i := range files {
@@ -163,7 +164,7 @@ func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFi
 func (l *ShareLinks) Records() (map[string]ShareRecord, uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	_ = l.loadLocked()
 	return maps.Clone(l.records), l.writes
 }
 
@@ -171,7 +172,7 @@ func (l *ShareLinks) Records() (map[string]ShareRecord, uint64) {
 func (l *ShareLinks) Record(key string) (ShareRecord, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	_ = l.loadLocked()
 	record, ok := l.records[key]
 	return record, ok
 }
@@ -186,7 +187,9 @@ func (l *ShareLinks) Set(key string, record ShareRecord) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	if err := l.loadLocked(); err != nil {
+		return err
+	}
 	l.written(record.ShareID)
 	l.records[key] = record
 	return l.saveLocked()
@@ -227,7 +230,9 @@ func (l *ShareLinks) Adopt(to, from string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	if err := l.loadLocked(); err != nil {
+		return err
+	}
 	record, ok := l.records[from]
 	if to == from || !ok {
 		return nil
@@ -252,7 +257,9 @@ func (l *ShareLinks) Sync(baseURL string, active []ShareLinkState, since uint64)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	if err := l.loadLocked(); err != nil {
+		return err
+	}
 	changed := false
 	for key, record := range l.records {
 		parts, ok := parseRecordKey(key)
@@ -276,7 +283,9 @@ func (l *ShareLinks) Sync(baseURL string, active []ShareLinkState, since uint64)
 func (l *ShareLinks) update(shareID string, change func(key string, record ShareRecord) (ShareRecord, bool)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.loadLocked()
+	if err := l.loadLocked(); err != nil {
+		return err
+	}
 	l.written(shareID)
 	before := len(l.records)
 	changed := false
@@ -297,27 +306,41 @@ func (l *ShareLinks) written(shareID string) {
 	l.writtenAt[shareID] = l.writes
 }
 
-func (l *ShareLinks) loadLocked() {
+func (l *ShareLinks) loadLocked() error {
 	info, err := os.Stat(l.path)
-	if err != nil {
-		l.loaded, l.size, l.modTime = false, 0, time.Time{}
-		l.setRecordsLocked(map[string]ShareRecord{})
-		return
+	if err == nil && l.loaded && info.Size() == l.size && info.ModTime().Equal(l.modTime) {
+		return nil
 	}
-	if l.loaded && info.Size() == l.size && info.ModTime().Equal(l.modTime) {
-		return
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(l.path)
 	}
-	data, err := os.ReadFile(l.path)
+	l.loaded, l.size, l.modTime = false, 0, time.Time{}
+	l.setRecordsLocked(map[string]ShareRecord{})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		l.loaded = false
-		l.setRecordsLocked(map[string]ShareRecord{})
-		return
+		return err
 	}
 	l.loaded, l.size, l.modTime = true, info.Size(), info.ModTime()
 	l.setRecordsLocked(parseShareRecords(data))
+	return nil
 }
 
 func (l *ShareLinks) saveLocked() error {
+	if err := l.writeLocked(); err != nil {
+		l.loaded = false
+		return err
+	}
+	l.setRecordsLocked(l.records)
+	if info, err := os.Stat(l.path); err == nil {
+		l.loaded, l.size, l.modTime = true, info.Size(), info.ModTime()
+	}
+	return nil
+}
+
+func (l *ShareLinks) writeLocked() error {
 	data, err := json.Marshal(l.records)
 	if err != nil {
 		return err
@@ -332,10 +355,6 @@ func (l *ShareLinks) saveLocked() error {
 	if err := os.Rename(temporary, l.path); err != nil {
 		_ = os.Remove(temporary)
 		return err
-	}
-	l.setRecordsLocked(l.records)
-	if info, err := os.Stat(l.path); err == nil {
-		l.loaded, l.size, l.modTime = true, info.Size(), info.ModTime()
 	}
 	return nil
 }

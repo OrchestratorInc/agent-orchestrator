@@ -647,6 +647,8 @@ API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-a
 `ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
+`share`, `unshare` and `shares` need `ao login` (an API key is refused) and
+Orchestrator running on this machine, which keeps the record of each link.
 `--org <id, slug or name>` picks another of your organizations; with no match
 it lists the ones you can use.
 `ao task start --host cloud` needs `--project` (a Cloud project ID from `ao
