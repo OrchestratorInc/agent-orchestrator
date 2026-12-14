@@ -194,3 +194,28 @@ func (s *safeBytes) string() string {
 	defer s.mu.Unlock()
 	return string(s.b)
 }
+
+// boundaryPTY is a fakePTY that also reports a replay boundary, like the
+// conpty Stream: events are its output and its boundary, in order.
+type boundaryPTY struct {
+	*fakePTY
+	events chan boundaryEvent
+}
+
+type boundaryEvent struct {
+	data []byte
+	end  bool
+}
+
+func newBoundaryPTY() *boundaryPTY {
+	return &boundaryPTY{fakePTY: newFakePTY(), events: make(chan boundaryEvent, 64)}
+}
+
+func (p *boundaryPTY) ReadReplayBoundary(b []byte) (int, bool, error) {
+	select {
+	case ev := <-p.events:
+		return copy(b, ev.data), ev.end, nil
+	case <-p.closed:
+		return 0, false, io.EOF
+	}
+}

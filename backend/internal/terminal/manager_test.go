@@ -1517,3 +1517,62 @@ func TestForgottenViewExitsInsteadOfReattaching(t *testing.T) {
 		t.Fatal("a fresh view's input was not recorded after the old one was forgotten")
 	}
 }
+
+// A Stream that marks the end of its replay promises it on "opened" and sends
+// "replay-end" between the replay's data and the live output's, never merged
+// into either.
+func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
+	pty := newBoundaryPTY()
+	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
+		return pty, nil
+	}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen}
+	if opened := recv(t, conn, chTerminal, msgOpened, time.Second); !opened.ReplayBoundary {
+		t.Fatal(`"opened" did not promise a replay boundary`)
+	}
+	pty.events <- boundaryEvent{data: []byte("history")}
+	pty.events <- boundaryEvent{end: true}
+	pty.events <- boundaryEvent{data: []byte("live")}
+
+	var seq []string
+	for len(seq) < 3 {
+		m := nextTerminal(t, conn)
+		switch m.Type {
+		case msgData:
+			got, _ := base64.StdEncoding.DecodeString(m.Data)
+			seq = append(seq, string(got))
+		case msgReplayEnd:
+			seq = append(seq, "|")
+		}
+	}
+	if strings.Join(seq, ",") != "history,|,live" {
+		t.Fatalf("frames = %v, want history, replay-end, live", seq)
+	}
+}
+
+// A Stream without a boundary (tmux) promises none, so the client keeps
+// waiting for its replay to go quiet.
+func TestServeOpenedWithoutABoundaryPromisesNone(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen}
+	if opened := recv(t, conn, chTerminal, msgOpened, time.Second); opened.ReplayBoundary {
+		t.Fatal(`"opened" promised a replay boundary for a Stream without one`)
+	}
+}

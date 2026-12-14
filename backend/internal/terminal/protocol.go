@@ -6,7 +6,8 @@ import "encoding/json"
 // ("ch"), mirroring the legacy Node mux server so the existing xterm client can
 // connect unchanged. One socket carries every logical stream:
 //
-//	ch "terminal" — per-pane byte stream, keyed by an opaque runtime handle id
+//	ch "terminal" — per-pane byte stream, keyed by an opaque runtime handle id;
+//	                "opened" may promise a "replay-end" marking where history ends
 //	ch "subscribe" — the client opts into the session-state channel
 //	ch "sessions"  — server-pushed session-state messages (CDC-fed)
 //	ch "shell-agents" — agents running in shell terminals; the client sends
@@ -41,12 +42,16 @@ const (
 
 // server message types.
 const (
-	msgOpened   = "opened"
-	msgExited   = "exited"
-	msgError    = "error"
-	msgSnapshot = "snapshot" // ch "sessions"
-	msgPong     = "pong"     // ch "system"
-	msgCommand  = "command"  // ch "panes"
+	msgOpened = "opened"
+	// msgReplayEnd marks where the runtime's attach replay ends in a terminal's
+	// data stream: data before it is history, data after it is live. Sent only
+	// after an "opened" that carried ReplayBoundary, once per attach.
+	msgReplayEnd = "replay-end"
+	msgExited    = "exited"
+	msgError     = "error"
+	msgSnapshot  = "snapshot" // ch "sessions"
+	msgPong      = "pong"     // ch "system"
+	msgCommand   = "command"  // ch "panes"
 	// msgResize is reused as a SERVER frame too: the daemon pushes the shared
 	// PTY's authoritative grid (Cols/Rows) to every attached client so followers
 	// render the exact grid the PTY is using instead of their own fitted size.
@@ -94,10 +99,14 @@ type serverMsg struct {
 	Data string `json:"data,omitempty"`
 	// Cols/Rows carry the authoritative PTY grid for ch "terminal" / type
 	// "resize" (server-pushed; see msgResize).
-	Cols    uint16         `json:"cols,omitempty"`
-	Rows    uint16         `json:"rows,omitempty"`
-	Error   string         `json:"error,omitempty"`
-	Session *sessionUpdate `json:"session,omitempty"`
+	Cols  uint16 `json:"cols,omitempty"`
+	Rows  uint16 `json:"rows,omitempty"`
+	Error string `json:"error,omitempty"`
+	// ReplayBoundary on an "opened" frame promises a "replay-end" frame after
+	// the attach replay, so the client need not wait for the output to go
+	// quiet to know the replay is over.
+	ReplayBoundary bool           `json:"replayBoundary,omitempty"`
+	Session        *sessionUpdate `json:"session,omitempty"`
 	// Agents is the ch "shell-agents" snapshot, already JSON-encoded.
 	Agents json.RawMessage `json:"agents,omitempty"`
 	// Command is a ch "panes" request for the window, already JSON-encoded.

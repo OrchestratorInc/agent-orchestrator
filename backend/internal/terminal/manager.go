@@ -761,7 +761,7 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 	var a *attachment
 	a = newAttachment(id, ports.RuntimeHandle{ID: id}, c.mgr.src,
 		func() {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary()})
 		},
 		func(data []byte) {
 			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgData, raw: data})
@@ -783,6 +783,17 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 		c.mgr.log)
 	a.lockInput = func() func() { return c.mgr.lockInputFence(id) }
 	a.onInputReplay = func(raw []byte) { c.mgr.recordInputAt(id, raw) }
+	// Enqueued by copyOut after the replay's data frames and before any live
+	// output's, so the queue keeps it at the seam (it never merges with data).
+	// A view closed and reopened under the same id can leave this attachment
+	// running until its queued input drains; its boundary must not end the
+	// newer view's replay, so only the registered attachment sends one.
+	a.onReplayEnd = func() {
+		if c.lookup(id) != a {
+			return
+		}
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd})
+	}
 	if err := c.mgr.track(a); err != nil {
 		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgError, Error: err.Error()})
 		return

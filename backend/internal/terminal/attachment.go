@@ -57,20 +57,27 @@ type attachment struct {
 	lockInput func() (unlock func())
 	// onInputReplay observes bytes replayed into the PTY while lockInput is held.
 	onInputReplay func([]byte)
+	// onReplayEnd fires, in order with onData, where the runtime's attach
+	// replay of earlier output ends, on Streams that report it (see
+	// replayBoundaryReader). nil ignores it.
+	onReplayEnd func()
 
 	maxReattach int
 	resetGrace  time.Duration
 
-	mu           sync.Mutex
-	pty          ports.Stream
-	cancel       context.CancelFunc
-	rows         uint16 // last size the client asked for; re-applied on every attach
-	cols         uint16
-	closed       bool
-	exited       bool
-	opened       bool
-	inputReady   bool
-	pendingInput []pendingInput
+	mu     sync.Mutex
+	pty    ports.Stream
+	cancel context.CancelFunc
+	rows   uint16 // last size the client asked for; re-applied on every attach
+	cols   uint16
+	closed bool
+	exited bool
+	opened bool
+	// replayBoundary reports whether the current Stream marks the end of its
+	// replay; read it from onOpen through reportsReplayBoundary.
+	replayBoundary bool
+	inputReady     bool
+	pendingInput   []pendingInput
 
 	// inputForgotten (guarded by mu) means ForgetTerminalInput dropped this
 	// terminal's input timestamp after its runtime was destroyed: the view
@@ -209,20 +216,48 @@ func (a *attachment) run(ctx context.Context) {
 	}
 }
 
+// replayBoundaryReader is an optional Stream capability: ReadReplayBoundary
+// reads like Read and reports, once and in order with the bytes, where the
+// runtime's attach replay of earlier output ends (conpty). A Stream without it
+// (tmux) gives no boundary and the client falls back to waiting for the
+// replay to go quiet.
+type replayBoundaryReader interface {
+	ReadReplayBoundary(p []byte) (n int, replayEnd bool, err error)
+}
+
 // copyOut pumps PTY output to the sink until the PTY closes or errors.
 func (a *attachment) copyOut(p ports.Stream) error {
 	buf := make([]byte, 32*1024)
+	boundary, hasBoundary := p.(replayBoundaryReader)
 	for {
-		n, err := p.Read(buf)
+		var n int
+		var replayEnd bool
+		var err error
+		if hasBoundary {
+			n, replayEnd, err = boundary.ReadReplayBoundary(buf)
+		} else {
+			n, err = p.Read(buf)
+		}
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
 			a.onData(chunk)
 		}
+		if replayEnd && a.onReplayEnd != nil {
+			a.onReplayEnd()
+		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// reportsReplayBoundary reports whether the current Stream marks the end of
+// its replay, so the client knows to wait for that mark.
+func (a *attachment) reportsReplayBoundary() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.replayBoundary
 }
 
 // backoff sleeps between attach attempts; false means ctx was cancelled.
@@ -314,6 +349,7 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 		return false
 	}
 	a.pty = p
+	_, a.replayBoundary = p.(replayBoundaryReader)
 	a.inputReady = false
 	rows, cols := a.rows, a.cols
 	shouldOpen := !a.opened
