@@ -25,7 +25,7 @@ import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
-import { useChatArtifactFiles, useChatSessionId } from "./chat-image-source";
+import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
@@ -2410,15 +2410,19 @@ export const ActivityRow = memo(function ActivityRow({
 	// A call already in the chat when it opened, or scrolled back into view, is
 	// drawn in place; only a call that arrives fades in.
 	const entering = useChatEntrance(`row:${activity.id}`, activity.sequence);
+	const chatCloud = useChatArtifactFiles()?.cloud;
+	const remoteHost = useChatRemoteHost();
+	const renderSource = chatCloud?.orgId && !remoteHost ? "cloud" : "daemon";
 	const toolActivity =
 		activity.activityKind === "command" ||
 		activity.activityKind === "file_change" ||
 		activity.activityKind === "mcp_tool" ||
 		activity.activityKind === "auto_review" ||
 		activity.activityKind === "ao_action";
-	// AO records pages as system rows; a page named by any other row (a cloud
-	// session's, say) is not one this daemon serves.
-	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail) : undefined;
+	// AO records pages as system rows; a page named by any other row is not
+	// one this daemon serves. A cloud session's chat frames its control plane's
+	// pages instead, and no other chat does.
+	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
