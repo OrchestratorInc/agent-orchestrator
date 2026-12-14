@@ -404,8 +404,14 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return err
 	}
 	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb); err != nil {
+		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb)
+		if err != nil {
 			return err
+		}
+		// Discussion feedback that did not reach the worker stays held, so the
+		// observer runs this again on an unchanged PR; the retry budget ends it.
+		if n.discussion && outcome == sendOnceSuppressed {
+			m.setHeldFeedback(o.URL, true)
 		}
 	}
 	// After the review-feedback nudges above, so a "review done" notice

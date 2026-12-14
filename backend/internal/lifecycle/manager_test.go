@@ -2783,10 +2783,14 @@ type discussionStore struct {
 	*fakeStore
 	details    map[string]domain.PullRequestDetails
 	detailsErr error
+	onDetails  func()
 	runs       []domain.ReviewRun
 }
 
 func (s *discussionStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
+	if s.onDetails != nil {
+		s.onDetails()
+	}
 	if s.detailsErr != nil {
 		return domain.PullRequestDetails{}, false, s.detailsErr
 	}
@@ -2931,6 +2935,31 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	}
 	if m.HasHeldFeedback("pr1") {
 		t.Fatal("feedback already sent was reported held")
+	}
+
+	// A send the guard suppresses, because the session started waiting on input
+	// after this run read it, stays held for the next run.
+	m, st, msg = setup(true)
+	st.onDetails = func() {
+		r := st.sessions["mer-1"]
+		r.Activity.State = domain.ActivityWaitingInput
+		st.sessions["mer-1"] = r
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 || !m.HasHeldFeedback("pr1") {
+		t.Fatalf("suppressed run sent %v, held = %v; want nothing sent and the feedback held", msg.msgs, m.HasHeldFeedback("pr1"))
+	}
+	st.onDetails = nil
+	rec = st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 || m.HasHeldFeedback("pr1") {
+		t.Fatalf("retry sent %d, held = %v; want both sent and nothing held", len(msg.msgs), m.HasHeldFeedback("pr1"))
 	}
 
 	// A failed conversation read still sends the rest and reports the error.
