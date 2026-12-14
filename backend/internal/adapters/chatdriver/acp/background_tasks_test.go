@@ -733,3 +733,15 @@ func TestBackgroundTasksOnlyWatchCurrentSession(t *testing.T) {
 		t.Fatalf("changes=%d", changes)
 	}
 }
+
+func TestWatchesBackgroundTasksOnlyWithAListener(t *testing.T) {
+	c := &conversation{}
+	c.backgroundWatching.Store(true)
+	if c.WatchesBackgroundTasks() {
+		t.Fatal("watching while nothing receives the changes")
+	}
+	c.SetBackgroundTasksChanged(func() {})
+	if !c.WatchesBackgroundTasks() {
+		t.Fatal("not watching with a listener")
+	}
+}

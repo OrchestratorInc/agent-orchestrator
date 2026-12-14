@@ -44,6 +44,16 @@ func (s *Service) SubscribeBackgroundTasks() (<-chan domain.SessionID, func()) {
 	}
 }
 
+// watchBackgroundTasks sends the provider's task changes for c to subscribers.
+func (s *Service) watchBackgroundTasks(c *Controller) {
+	if watcher, ok := c.conv.(ports.ChatBackgroundTaskWatcher); ok {
+		watcher.SetBackgroundTasksChanged(func() {
+			c.invalidateBackgroundTasks()
+			s.notifyBackgroundTasksChanged(c)
+		})
+	}
+}
+
 func (s *Service) notifyBackgroundTasksChanged(c *Controller) {
 	s.mu.RLock()
 	current := s.controllers[c.sessionID] == c

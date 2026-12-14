@@ -1345,12 +1345,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
-		if watcher, ok := conv.(ports.ChatBackgroundTaskWatcher); ok {
-			watcher.SetBackgroundTasksChanged(func() {
-				controller.invalidateBackgroundTasks()
-				s.notifyBackgroundTasksChanged(controller)
-			})
-		}
+		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
@@ -1592,6 +1587,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	delete(s.awakeInterrupted, owner)
 	controller.start()
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		// A live reconnect can bring back tasks that kept running.
+		s.publishBackgroundTasksChanged(cfg.SessionID)
+	}
 
 	// Drop the registry entry when the provider stream ends, so a later command
 	// reports ErrNoController instead of writing into a dead controller.

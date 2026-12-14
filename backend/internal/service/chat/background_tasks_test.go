@@ -1275,19 +1275,29 @@ func TestBackgroundTasksSubscriberThatFallsBehindIsClosed(t *testing.T) {
 	}
 }
 
-func TestBackgroundTasksStoppedControllerSendsChange(t *testing.T) {
-	h := newHarnessWithConversation(t, &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation()}})
+func TestBackgroundTasksControllerStartAndStopSendChanges(t *testing.T) {
+	conv := &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation()}}
+	h := newHarnessWithConversation(t, conv)
 	changes, unsubscribe := h.svc.SubscribeBackgroundTasks()
 	defer unsubscribe()
+	want := func(what string) {
+		t.Helper()
+		select {
+		case id := <-changes:
+			if id != testSession {
+				t.Fatal(id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no change when the controller %s", what)
+		}
+	}
 	if err := h.svc.Stop(t.Context(), testSession); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case id := <-changes:
-		if id != testSession {
-			t.Fatal(id)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no change when the controller stopped")
+	want("stopped")
+	conv.fakeConversation = newFakeConversation()
+	if _, err := h.svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: h.workspace}); err != nil {
+		t.Fatal(err)
 	}
+	want("started")
 }

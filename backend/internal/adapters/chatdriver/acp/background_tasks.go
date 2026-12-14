@@ -18,8 +18,11 @@ func (c *conversation) SetBackgroundTasksChanged(fn func()) {
 	c.mu.Unlock()
 }
 
+// WatchesBackgroundTasks is false while nothing receives the changes, so readers keep polling.
 func (c *conversation) WatchesBackgroundTasks() bool {
-	return c.backgroundWatching.Load()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.backgroundWatching.Load() && c.backgroundChanged != nil
 }
 
 func (c *conversation) handleBackgroundTasksChanged(params json.RawMessage) error {
