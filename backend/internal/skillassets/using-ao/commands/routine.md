@@ -11,6 +11,9 @@ ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ```
 
+`ao orchestrator routine add|list|remove` is the same command under its
+Orchestrator V2 name, and `--orchestrator` is an alias of `--project`.
+
 `--schedule` is a 5-field cron expression (minute hour day-of-month month
 day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`. A
 routine runs at most once every 15 minutes. The instruction is up to 1000
@@ -46,7 +49,8 @@ characters.
   the orchestrator is idle, so wakes that land together go out as one.
 - Routines show in the orchestrator's panel with their schedule, next run and
   last result.
-- While the project is paused (`ao project set-config <project> --paused true`)
+- While the project is paused (`ao orchestrator pause <id>`, or
+  `ao project set-config <project> --paused true`)
   a due routine waits, and comes once in the message sent on unpause.
 - Changes take effect without restarting the orchestrator.
 

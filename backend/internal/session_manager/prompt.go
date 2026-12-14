@@ -282,6 +282,10 @@ type orchestratorScope struct {
 	mergeRules                            string
 	tail                                  string
 	instructionsRule, instructionsCommand string
+	// linkOwner is the placeholder for the first ID in in-app links, linkIDs
+	// says where those IDs come from, and sessionsOwner names whose local
+	// sessions a worker moved to the cloud leaves.
+	linkOwner, linkIDs, sessionsOwner string
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -309,6 +313,10 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 
 		instructionsRule:    projectInstructionsRule(project.ID),
 		instructionsCommand: projectInstructionsCommand(project.ID),
+
+		linkOwner:     "{project-id}",
+		linkIDs:       "- Use stable project and session IDs from " + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.`,
+		sessionsOwner: "this project's",
 	}
 }
 
@@ -406,21 +414,21 @@ Your job is to coordinate work, not to perform implementation. `)
 
 - Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.
 - Start the work as planned whatever advise returns. Only when it returns ` + "`\"recommend\": true`" + `, also run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
-- Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves this project's local sessions.
+- Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves ` + s.sessionsOwner + ` local sessions.
 
 `)
 	}
 	if s.links {
-		b.WriteString(`## In-App Session Links
+		b.WriteString(strings.ReplaceAll(`## In-App Session Links
 
-- When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: ` + "`" + `ao://sessions/{project-id}/{session-id}` + "`" + `.
-- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as ` + "`" + `ao://sessions/{project-id}/{session-id}/artifacts/{path}` + "`" + `, where ` + "`" + `{session-id}` + "`" + ` owns that directory (` + "`" + `artifacts/{session-id}/` + "`" + ` under the Orchestrator data directory) and ` + "`" + `{path}` + "`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
-- Use stable project and session IDs from ` + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.
+- When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: `+"`"+`ao://sessions/{project-id}/{session-id}`+"`"+`.
+- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
+`+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
-- To point the human at a place in the app instead of describing where to click, link it: ` + "`" + `ao://settings/{section}` + "`" + ` (for example ` + "`" + `agents` + "`" + `, ` + "`" + `mobile` + "`" + `, ` + "`" + `general` + "`" + `), ` + "`" + `ao://artifacts` + "`" + `, ` + "`" + `ao://automations` + "`" + `, ` + "`" + `ao://projects/{project-id}` + "`" + ` (its board), or ` + "`" + `ao://projects/{project-id}/settings` + "`" + `. Add ` + "`" + `#{section-name}` + "`" + ` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's ` + "`" + `commands/links.md` + "`" + ` lists every section.
+- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
-`)
+`, "{project-id}", s.linkOwner))
 	}
 	b.WriteString(`## Review and CI Workflow
 

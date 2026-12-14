@@ -283,19 +283,17 @@ func newProjectListCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newProjectGetCommand(ctx *commandContext) *cobra.Command {
+	return newConfigGetCommand(ctx, "project", "Fetch one registered project")
+}
+
+// newConfigGetCommand builds `get <id>` for `ao project` and its Orchestrator
+// V2 alias `ao orchestrator`; noun only changes the wording.
+func newConfigGetCommand(ctx *commandContext, noun, short string) *cobra.Command {
 	var opts projectGetOptions
 	cmd := &cobra.Command{
 		Use:   "get <id>",
-		Short: "Fetch one registered project",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-				return usageError{err}
-			}
-			if strings.TrimSpace(args[0]) == "" {
-				return usageError{errors.New("usage: project id is required")}
-			}
-			return nil
-		},
+		Short: short,
+		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			var res projectGetResult
@@ -379,26 +377,41 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
+	return newConfigSetCommand(ctx, "project", "Set the per-project config",
+		"Update a project's per-project config (branch, session prefix, env, "+
+			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers). The config "+
+			"is resolved when a session spawns.\n\n"+setConfigFlagsHelp("project"))
+}
+
+func setConfigFlagsHelp(noun string) string {
+	return "Field flags change only the fields they name and keep the rest of the saved config; " +
+		"a repeatable flag replaces that whole list or map. Field flags refuse a degraded " +
+		noun + ", whose config cannot be read; use --config-json to replace its config. " +
+		"--config-json replaces the whole config with the given object, and --clear removes all config."
+}
+
+// configIDArg requires exactly one non-blank id argument.
+func configIDArg(noun string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return usageError{errors.New("usage: " + noun + " id is required")}
+		}
+		return nil
+	}
+}
+
+// newConfigSetCommand builds `set-config <id>` for `ao project` and its
+// Orchestrator V2 alias `ao orchestrator`: same flags, same daemon route.
+func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.Command {
 	var opts projectSetConfigOptions
 	cmd := &cobra.Command{
 		Use:   "set-config <id>",
-		Short: "Set the per-project config",
-		Long: "Update a project's per-project config (branch, session prefix, env, " +
-			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers). The config " +
-			"is resolved when a session spawns.\n\n" +
-			"Field flags change only the fields they name and keep the rest of the saved config; " +
-			"a repeatable flag replaces that whole list or map. Field flags refuse a degraded " +
-			"project, whose config cannot be read; use --config-json to replace its config. " +
-			"--config-json replaces the whole config with the given object, and --clear removes all config.",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-				return usageError{err}
-			}
-			if strings.TrimSpace(args[0]) == "" {
-				return usageError{errors.New("usage: project id is required")}
-			}
-			return nil
-		},
+		Short: short,
+		Long:  long,
+		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			current := func() (projectConfig, error) {
@@ -416,7 +429,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for project %s\n", res.Project.ID)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
 			return err
 		},
 	}
@@ -543,6 +556,21 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 // currentProjectConfig reads the project's saved config so set-config flags can
 // edit it in place. A degraded project reports no config, and merging into
 // nothing would wipe it, so it is refused.
+// editProjectConfig reads a project's current config, applies edit, and saves
+// the whole config back through the daemon's project config route.
+func (c *commandContext) editProjectConfig(ctx context.Context, id string, edit func(*projectConfig) error) (projectResult, error) {
+	var res projectResult
+	cfg, err := c.currentProjectConfig(ctx, id)
+	if err != nil {
+		return res, err
+	}
+	if err := edit(&cfg); err != nil {
+		return res, err
+	}
+	err = c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg}, &res)
+	return res, err
+}
+
 func (c *commandContext) currentProjectConfig(ctx context.Context, id string) (projectConfig, error) {
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
