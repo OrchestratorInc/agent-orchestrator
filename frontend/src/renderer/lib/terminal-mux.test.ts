@@ -251,8 +251,7 @@ describe("createTerminalMux client", () => {
 		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
 		mux.onReplayEnd?.("s", () => events.push("replay-end"));
 		mux.open("s", 80, 24);
-		// A second open while the first is still open is ignored by the daemon,
-		// so it keeps the first attach's number.
+		// The daemon ignores a second open of an open id, so it keeps its number.
 		mux.open("s", 80, 24);
 		mux.close("s");
 		mux.open("s", 80, 24);
@@ -263,7 +262,7 @@ describe("createTerminalMux client", () => {
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end" }));
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 2 }));
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 2 }));
-		expect(events).toEqual(["opened:false", "opened:true", "replay-end"]);
+		expect(events).toEqual(["opened:true", "replay-end"]);
 	});
 
 	it("routes a pane error frame to that pane's error listener only", () => {

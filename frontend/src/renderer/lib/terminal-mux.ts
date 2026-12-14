@@ -8,8 +8,6 @@
 //   ch "terminal" — per-pane byte stream keyed by an opaque runtime handle id
 //     client → open{id,cols,rows,attach?} | data{id,data} | resize{id,cols,rows,force?} | close{id}
 //     server → opened{id,replayBoundary?,attach?} | data{id,data} | replay-end{id,attach?} | exited{id} | error{id?,error}
-//     (replayBoundary on opened promises a replay-end between the attach
-//     replay's data and the live output's; attach echoes the open's number)
 //   ch "system"   — ping/pong liveness
 //
 // The renderer connects directly to the loopback daemon (same host/port as the
@@ -118,11 +116,7 @@ export type TerminalMux = {
 	onExit: (id: string, listener: ExitListener) => () => void;
 	/** Server ack that the pane is attached; the output replay follows it. */
 	onOpened: (id: string, listener: OpenedListener) => () => void;
-	/**
-	 * Where the attach replay ends, in order with onData: earlier data is
-	 * history, later data is live. Only after an opened with replayBoundary;
-	 * transports without it (cloud) leave this undefined.
-	 */
+	/** Where the attach replay ends, in order with onData; cloud leaves this undefined. */
 	onReplayEnd?: (id: string, listener: ReplayEndListener) => () => void;
 	/**
 	 * Server `error` frames. A frame carrying a pane id reaches that pane's
@@ -170,10 +164,7 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 	const exitListeners = new Map<string, Set<ExitListener>>();
 	const openedListeners = new Map<string, Set<OpenedListener>>();
 	const replayEndListeners = new Map<string, Set<ReplayEndListener>>();
-	// Each open is numbered, and the daemon echoes the number on that attach's
-	// opened and replay-end. After a close and reopen of the same id, frames
-	// the earlier attach sent before the close reached the daemon still
-	// arrive; a stale number keeps them from ending the new replay.
+	// The daemon echoes each open's number, so frames from a closed attach can be dropped.
 	let attachSeq = 0;
 	const currentAttach = new Map<string, number>();
 	const isCurrentAttach = (id: string, attach: number | undefined) =>
@@ -246,7 +237,8 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		} else if (frame.type === "exited") {
 			exitListeners.get(frame.id)?.forEach((listener) => listener());
 		} else if (frame.type === "opened") {
-			const info: TerminalOpenedInfo = { replayBoundary: frame.replayBoundary === true && isCurrentAttach(frame.id, frame.attach) };
+			if (frame.attach !== undefined && !isCurrentAttach(frame.id, frame.attach)) return;
+			const info: TerminalOpenedInfo = { replayBoundary: frame.replayBoundary === true && frame.attach !== undefined };
 			openedListeners.get(frame.id)?.forEach((listener) => listener(info));
 		} else if (frame.type === "replay-end") {
 			if (!isCurrentAttach(frame.id, frame.attach)) return;
@@ -274,8 +266,7 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 
 	return {
 		open: (id, cols, rows) => {
-			// The daemon ignores a second open of an id already open on this
-			// socket, so it keeps that attach's number; only a close ends it.
+			// The daemon ignores a second open of an open id, so it keeps its number.
 			let attach = currentAttach.get(id);
 			if (attach === undefined) {
 				attachSeq += 1;

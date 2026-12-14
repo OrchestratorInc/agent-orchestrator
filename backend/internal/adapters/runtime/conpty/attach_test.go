@@ -171,15 +171,18 @@ type replayBoundaryReader interface {
 	ReadReplayBoundary(p []byte) (int, bool, error)
 }
 
-// readToBoundary reads until the stream reports the end of its replay and
-// returns the bytes read before it.
 func readToBoundary(t *testing.T, s ports.Stream) string {
 	t.Helper()
 	rb, ok := s.(replayBoundaryReader)
 	if !ok {
 		t.Fatal("conpty stream does not report its replay boundary")
 	}
-	done := make(chan string, 1)
+	type result struct {
+		out string
+		end bool
+		err error
+	}
+	done := make(chan result, 1)
 	go func() {
 		var out []byte
 		buf := make([]byte, 4096)
@@ -187,22 +190,23 @@ func readToBoundary(t *testing.T, s ports.Stream) string {
 			n, end, err := rb.ReadReplayBoundary(buf)
 			out = append(out, buf[:n]...)
 			if end || err != nil {
-				done <- string(out)
+				done <- result{string(out), end, err}
 				return
 			}
 		}
 	}()
 	select {
-	case out := <-done:
-		return out
+	case r := <-done:
+		if !r.end {
+			t.Fatalf("stream ended without a replay boundary after %q: %v", r.out, r.err)
+		}
+		return r.out
 	case <-time.After(2 * time.Second):
 		t.Fatal("no replay boundary")
 		return ""
 	}
 }
 
-// TestAttachReportsTheReplayBoundary: the stream reports where the host's
-// replay ends, exactly after the snapshot, including an empty one.
 func TestAttachReportsTheReplayBoundary(t *testing.T) {
 	for _, seed := range []string{"scrollback-line\n", ""} {
 		f := startServe(t, 304)
@@ -222,9 +226,6 @@ func TestAttachReportsTheReplayBoundary(t *testing.T) {
 	}
 }
 
-// TestAttachTreatsTheStatusReplyAsTheBoundaryForOlderHosts: a host from before
-// MsgReplayEnd still answers the status request Attach sends after its
-// snapshot, which then marks the boundary.
 func TestAttachTreatsTheStatusReplyAsTheBoundaryForOlderHosts(t *testing.T) {
 	pipe := newBytePipe()
 	client, host := net.Pipe()
