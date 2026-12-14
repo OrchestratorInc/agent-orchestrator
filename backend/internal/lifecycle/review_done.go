@@ -3,13 +3,13 @@ package lifecycle
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -293,7 +293,8 @@ func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id
 // other keys. A queued Chat relay is an attempt, not delivery. Its stable id
 // lets another observation or a restart settle it without a second paste.
 // Only turns that never started retry within the attempt cap.
-func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int) (sendOnceOutcome, error) {
+func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, rec domain.SessionRecord, prURL, key, sig, msg string, maxAttempts int, fb feedbackFacts) (sendOnceOutcome, error) {
+	id := rec.ID
 	m.react.mu.Lock()
 	attempts, seen := m.react.attempts[key], m.react.seen[key]
 	m.react.mu.Unlock()
@@ -315,9 +316,17 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 	if seen == sig || (maxAttempts > 0 && attempts >= maxAttempts) {
 		return sendOnceAccounted, nil
 	}
-	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, reviewFeedbackClientID(key, sig, attempts)), id, msg)
+	clientID := reviewFeedbackClientID(key, sig, attempts)
+	handedOff := m.handOffFeedback(rec, clientID, fb)
+	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, clientID), id, msg)
 	if outcome != sessionguard.Sent {
+		m.feedbackNotSent(key, sig, clientID, outcome, fb)
 		return sendOnceSuppressed, sendErr
+	}
+	// Sent with an error means the write was attempted but Chat may not have
+	// accepted it, so it is not reported as delivered.
+	if handedOff && sendErr == nil {
+		m.feedbackDelivered(ctx, rec, key, sig, fb)
 	}
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
 	m.react.mu.Lock()
@@ -410,15 +419,25 @@ func formatReviewDoneNotice(run domain.ReviewRun) string {
 	}
 	if run.Status != domain.ReviewRunCompleted {
 		reason := strings.TrimSpace(domain.SanitizeControlChars(run.Body))
-		if reason == "" {
-			switch run.Status {
-			case domain.ReviewRunFailed:
-				reason = strings.ReplaceAll(string(run.FailureReason), "_", " ")
-			case domain.ReviewRunCancelled:
+		failureType := ""
+		switch run.Status {
+		case domain.ReviewRunFailed:
+			failureType = strings.ReplaceAll(string(run.FailureReason), "_", " ")
+		case domain.ReviewRunCancelled:
+			if reason == "" {
 				reason = string(run.CancelledBy)
-			case domain.ReviewRunSuperseded:
+			}
+		case domain.ReviewRunSuperseded:
+			if reason == "" {
 				reason = domain.ReviewRunSupersededReason
 			}
+		}
+		// Keep the failure type even when a body detail is available, so the
+		// worker always knows the reviewer never submitted (P3).
+		if failureType != "" && reason != "" && failureType != reason {
+			reason = failureType + ": " + reason
+		} else if reason == "" {
+			reason = failureType
 		}
 		if r := []rune(reason); len(r) > reviewNoticeBodyLimit {
 			reason = string(r[:reviewNoticeBodyLimit]) + "…"

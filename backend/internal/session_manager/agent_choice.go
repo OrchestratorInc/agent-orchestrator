@@ -2,9 +2,9 @@ package sessionmanager
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // roleAgentStore is the store's narrow writer for SessionMetadata.RoleAgent.
@@ -34,7 +34,7 @@ func (m *Manager) RecordAgentChoice(ctx context.Context, id domain.SessionID) er
 		return err
 	}
 	if _, err := store.SetSessionRoleAgent(ctx, id, roleOverride(rec.Kind, project.Config).Harness); err != nil {
-		return fmt.Errorf("record agent choice for %s: %w", id, err)
+		return errors.Errorf("record agent choice for %s: %w", id, err)
 	}
 	return nil
 }

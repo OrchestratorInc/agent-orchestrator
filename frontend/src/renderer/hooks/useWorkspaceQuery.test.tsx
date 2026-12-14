@@ -127,6 +127,24 @@ describe("cloud sessions shared with this person", () => {
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
 	});
 
+	it("marks the sessions shared on their own, which can be left one at a time", async () => {
+		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" }] });
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("alone")] });
+		const { result, unmount } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data).toBeDefined());
+		expect(result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBe(true);
+		unmount();
+
+		// Shared as a whole too: the session is left with its project.
+		listSharedProjectsMock.mockResolvedValue({ shared: [
+			{ grant: { role: "viewer" }, project: sharedProject },
+			{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" },
+		] });
+		const whole = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(whole.result.current.data).toBeDefined());
+		expect(whole.result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBeUndefined();
+	});
+
 	it("remembers each session it listed as shared, for this account only", async () => {
 		forgetSharedSessions();
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("listed")] });

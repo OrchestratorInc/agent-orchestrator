@@ -2,13 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -59,14 +58,14 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 	rec, err := m.store.CreateSession(ctx, rec)
 	if err != nil {
 		m.taskPreparationsMu.Unlock()
-		return "", fmt.Errorf("prepare task workspace: reserve session: %w", err)
+		return "", errors.Errorf("prepare task workspace: reserve session: %w", err)
 	}
 	branch := DefaultSpawnBranch(rec.ID, domain.KindWorker, sessionPrefix(project), project.Kind.WithDefault(), m.dataDir)
 	rec.Metadata.Branch = branch
 	if err := m.store.UpdateSession(ctx, rec); err != nil {
 		m.rollbackSpawnSeedRowAfterFailure(ctx, rec.ID)
 		m.taskPreparationsMu.Unlock()
-		return "", fmt.Errorf("prepare task workspace: reserve branch: %w", err)
+		return "", errors.Errorf("prepare task workspace: reserve branch: %w", err)
 	}
 
 	prepCtx, cancel := context.WithCancel(m.backgroundContext)
@@ -302,7 +301,7 @@ func (m *Manager) discardClaimedTaskPreparation(ctx context.Context, prep *taskP
 func (m *Manager) CleanupInterruptedTaskPreparations(ctx context.Context) error {
 	recs, err := m.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("list task preparations: %w", err)
+		return errors.Errorf("list task preparations: %w", err)
 	}
 	for _, rec := range recs {
 		if !rec.IsTaskPreparation {
@@ -368,7 +367,7 @@ func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, p
 	}
 	rootPath := paths[domain.RootWorkspaceRepoName]
 	if rootPath == "" {
-		return fmt.Errorf("prepared workspace project %q has no durable root worktree row; preserving partial worktrees", project.ID)
+		return errors.Errorf("prepared workspace project %q has no durable root worktree row; preserving partial worktrees", project.ID)
 	}
 	children, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -380,10 +379,10 @@ func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, p
 		}
 		path := paths[child.Name]
 		if path == "" {
-			return fmt.Errorf("prepared workspace project %q has no durable worktree row for child %q; preserving parent", project.ID, child.Name)
+			return errors.Errorf("prepared workspace project %q has no durable worktree row for child %q; preserving parent", project.ID, child.Name)
 		}
 		if filepath.Clean(path) != filepath.Join(rootPath, filepath.FromSlash(child.RelativePath)) {
-			return fmt.Errorf("prepared workspace project %q has an unexpected worktree path for child %q; preserving parent", project.ID, child.Name)
+			return errors.Errorf("prepared workspace project %q has an unexpected worktree path for child %q; preserving parent", project.ID, child.Name)
 		}
 	}
 	return nil

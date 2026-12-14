@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildChatSearchCommands,
+	buildArtifactCommands,
 	buildCommands,
+	PALETTE_ARTIFACT_ROWS,
 	buildFileSessionCommands,
 	bestMatch,
 	buildProjectActions,
@@ -578,7 +580,7 @@ describe("result caps", () => {
 		expect(total).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
 	});
 
-	it("keeps search hits under category headings, sessions before projects, the best match picked", () => {
+	it("keeps search hits under category headings, putting the best match's group on top", () => {
 		const workspaces: WorkspaceSummary[] = [
 			{
 				id: "alpha",
@@ -592,9 +594,9 @@ describe("result caps", () => {
 		const ids = groups.map((g) => g.id);
 		expect(ids).toContain("attention");
 		expect(ids).toContain("projects");
-		// A search lists sessions before projects; Enter still takes the best
-		// match, the exact project title.
-		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("projects"));
+		// The best match's group sits at the top so the selected row is first.
+		expect(ids[0]).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("project:alpha");
 		expect(bestMatch(groups.flatMap((g) => g.items), "alpha")?.id).toBe("project:alpha");
 		expect(groups.find((g) => g.id === "attention")?.items.some((item) => item.id === "attention:s-attn")).toBe(
 			true,
@@ -618,13 +620,24 @@ describe("result caps", () => {
 		expect(groups.find((g) => g.id === "attention")?.items.map((item) => item.id)).toContain("attention:s-attn");
 	});
 
-	it("lists general commands first, then sessions, then projects and PRs", () => {
-		// "app" is the project title and a weaker hit on General (Appearance) and the session rows.
+	it("ranks groups by best match score and breaks ties by category order", () => {
+		// "app" is the exact project title (1100), a whole-word subtitle/keyword match
+		// on attention/sessions/PRs (600), and a prefix keyword hit on General (500).
 		const ids = displayGroups(buildCommands({ workspaces: workspaces() }), "app").map((g) => g.id);
-		expect(ids[0]).toBe("global");
+		expect(ids[0]).toBe("projects");
 		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("sessions"));
-		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("projects"));
-		expect(ids.indexOf("projects")).toBeLessThan(ids.indexOf("prs"));
+		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("prs"));
+		expect(ids.indexOf("prs")).toBeLessThan(ids.indexOf("global"));
+	});
+
+	it("puts enabled matches ahead of disabled ones when ranking search groups", () => {
+		const items: CommandItem[] = [
+			{ id: "c-disabled", group: "current", title: "deploy", disabled: true },
+			{ id: "p-enabled", group: "projects", title: "deploy" },
+		];
+		const groups = displayGroups(items, "deploy");
+		expect(groups[0]?.id).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("p-enabled");
 	});
 
 	it("keeps a lower-scoring attention match visible past the ordinary-result cap", () => {
@@ -1088,5 +1101,32 @@ describe("chat search rows", () => {
 		const [row] = buildChatSearchCommands([hit("m1", "s1", "line one\n\n  line \x02two\x03")]);
 		expect(row?.snippet?.text).toBe("line one line two");
 		expect(row?.snippet?.highlights).toEqual([{ start: 14, end: 17 }]);
+	});
+});
+
+describe("buildArtifactCommands", () => {
+	const item = (name: string, extra: Partial<import("./artifacts").ArtifactRow> = {}): import("./artifact-picker").PickerArtifact => ({
+		key: `k:${name}`,
+		row: { path: `out/${name}`, name, kind: "file", updatedAt: "2026-12-01T00:00:00Z", sessionId: "s1", sessionTitle: "Pricing", ...extra },
+		groupName: "app",
+		shared: Boolean(extra.shared),
+		updatedAt: 0,
+	});
+
+	it("lists at most a few search-only rows that open the artifact", () => {
+		const rows = buildArtifactCommands(Array.from({ length: 9 }, (_, index) => item(`a${index}.md`)));
+		expect(rows).toHaveLength(PALETTE_ARTIFACT_ROWS);
+		expect(rows[0]).toMatchObject({ group: "artifacts", title: "a0.md", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
+	});
+
+	it("names a shared link by its sharer line only", () => {
+		const [row] = buildArtifactCommands([{ ...item("q4.html", { shared: { linkId: "l1", access: "restricted" }, sessionTitle: "Design team" }), groupName: "Design team" }]);
+		expect(row?.subtitle).toBe("Design team");
+	});
+
+	it("never shows artifacts in the blank palette and groups them under Artifacts while searching", () => {
+		const rows = buildArtifactCommands([item("pricing.md")]);
+		expect(filterCommands(rows, "")).toEqual([]);
+		expect(displayGroups(rows, "pricing").map((group) => group.id)).toEqual(["artifacts"]);
 	});
 });

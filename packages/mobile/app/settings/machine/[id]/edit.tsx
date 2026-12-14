@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
-import { activeHost, findHost, type Host } from "../../../../lib/hosts";
+import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
@@ -18,7 +18,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorB
 
 /** Edits a paired machine's name, icon, and the route the phone reaches it by. */
 export default function MachineEditScreen() {
-	const { id: segment } = useLocalSearchParams<{ id: string }>();
+	const { id: segment, key } = useLocalSearchParams<{ id: string; key?: string }>();
 	// A machine with no id yet is addressed by a stand-in (lib/machineRoute).
 	const id = hostIdFromMachineRoute(segment);
 	const t = useTheme();
@@ -26,11 +26,16 @@ export default function MachineEditScreen() {
 	useEffect(() => {
 		let current = true;
 		if (id === null) { setMachine(null); return; }
-		void Promise.all([findHost(id), activeHost()])
+		// Opened by its key, a machine with no id is found at the id it may have
+		// adopted since.
+		const found = id === "" && key
+			? loadHosts().then((saved) => saved.find((host) => host.id === followHostId({ id, unidentifiedKey: key }, saved)) ?? null)
+			: findHost(id);
+		void Promise.all([found, activeHost()])
 			.then(([host, selected]) => { if (current) setMachine(host ? { host, isDefault: selected?.id === host.id } : null); })
 			.catch(() => { if (current) setMachine(null); });
 		return () => { current = false; };
-	}, [id]);
+	}, [id, key]);
 
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>

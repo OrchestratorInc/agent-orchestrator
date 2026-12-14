@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,10 @@ func (f *fakeChatService) SignInMCPServer(context.Context, domain.SessionID, str
 	return chatsvc.MCPSignIn{}, nil
 }
 
+func (f *fakeChatService) SetMCPServerEnabled(context.Context, domain.SessionID, string, bool) error {
+	return nil
+}
+
 func (f *fakeChatService) FinishMCPSignIn(context.Context, domain.SessionID, string, string) error {
 	return nil
 }
@@ -209,8 +214,8 @@ func (f *fakeChatService) SwitchProviderReport(context.Context, domain.SessionID
 	return domain.ProviderSwitchResult{}, nil
 }
 
-func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
-	return domain.ConversationTurn{}, true, nil
+func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
+	return chatsvc.ProviderSwitchSendResult{Switched: true}, nil
 }
 
 func (f *fakeChatService) SessionHistory(context.Context, domain.SessionID, int, int) ([]domain.HandoffTurn, int, error) {
@@ -507,12 +512,22 @@ func TestActivateConversationBranchRouteReportsMissingBranch(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusNotFound, "CHAT_BRANCH_NOT_FOUND")
 }
 
-func TestActivateConversationBranchRouteRejectsPreviousAgentProvider(t *testing.T) {
-	svc := &fakeChatService{activateErr: chatsvc.ErrBranchProviderMismatch}
-	srv := newChatTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, http.MethodPost,
-		"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
-	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_BRANCH_PROVIDER_MISMATCH")
+func TestActivateConversationBranchRouteReportsConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{chatsvc.ErrBranchProviderMismatch, "CHAT_BRANCH_PROVIDER_MISMATCH"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrSessionOpenElsewhere), "SESSION_OPEN_ELSEWHERE"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrChatResumeFailed), "CHAT_RESUME_FAILED"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			srv := newChatTestServer(t, &fakeChatService{activateErr: tc.err})
+			body, status, _ := doRequest(t, srv, http.MethodPost,
+				"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
+			assertErrorCode(t, body, status, http.StatusConflict, tc.code)
+		})
+	}
 }
 
 // Every refusal maps to a stable code and a status the client can branch on. A 500
@@ -532,11 +547,17 @@ func TestConversationHistoryRefusalsAreTypedNeverInternalErrors(t *testing.T) {
 		{"unsupported", chatsvc.ErrRollbackUnsupported, http.StatusConflict, "CHAT_ROLLBACK_UNSUPPORTED"},
 		{"files not restorable", fmt.Errorf("%w: no snapshot", chatsvc.ErrFilesNotRestorable), http.StatusConflict, "CHAT_ROLLBACK_FILES_UNAVAILABLE"},
 		{"files changed since the preview", chatsvc.ErrFilesChanged, http.StatusConflict, "CHAT_ROLLBACK_FILES_CHANGED"},
+		{"rollback across a reordered queue", fmt.Errorf("roll back: %w", chatsvc.ErrRollbackOutOfOrder), http.StatusConflict, "CHAT_ROLLBACK_OUT_OF_ORDER"},
 		{"provider refused", fmt.Errorf("%w: no", chatsvc.ErrProviderRefused), http.StatusConflict, "CHAT_PROVIDER_REFUSED"},
 		// A steer into a lost session is a refusal too, but the client needs the
 		// resume guidance rather than "the conversation is fine".
 		{"refusal for a lost provider session", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
 			fmt.Errorf("%w: Session not found", ports.ErrChatProviderSessionLost)), http.StatusConflict, "CHAT_PROVIDER_SESSION_LOST"},
+		{"diverged rollback", fmt.Errorf("roll back: %w", ports.ErrChatRollbackDiverged), http.StatusConflict, "CHAT_ROLLBACK_DIVERGED"},
+		{"unconfirmed rollback", fmt.Errorf("roll back: %w", ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
+		// A prompt refused while a rollback is unsettled needs the way out.
+		{"refusal for an unsettled rollback", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
+			ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
 		{"no controller", chatsvc.ErrNoController, http.StatusConflict, "CHAT_CONTROLLER_NOT_READY"},
 		{"stopped before queue append", chatsvc.ErrNotProvisioning, http.StatusConflict, "CHAT_CONTROLLER_NOT_READY"},
 		{"tui session", chatsvc.ErrNotChatMode, http.StatusConflict, "SESSION_MODE_MISMATCH"},
@@ -620,5 +641,30 @@ func TestConversationHistoryRoutesStubWithoutAService(t *testing.T) {
 		body, status, headers := doRequest(t, srv, tc.method, tc.path, tc.body)
 		assertJSON(t, headers)
 		assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
+	}
+}
+
+// A pending rollback names its turn, so a client that did not start it, or a
+// reopened chat, can tell which turn to roll back again.
+func TestPendingRollbackRefusalNamesItsTurn(t *testing.T) {
+	err := &chatsvc.RollbackPendingError{
+		TurnID: "turn-7", Text: "Remember the word\n  CHERRY",
+		Err: fmt.Errorf("roll back: %w", ports.ErrChatRollbackUnconfirmed),
+	}
+	srv := newChatTestServer(t, &fakeChatService{rollback: err})
+	body, status, headers := doRequest(t, srv, "POST",
+		"/api/v1/sessions/ao-1/conversation/turns/turn-1/rollback", "")
+	assertJSON(t, headers)
+	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED")
+	var got struct {
+		Message string         `json:"message"`
+		Details map[string]any `json:"details"`
+	}
+	mustJSON(t, body, &got)
+	if got.Details["turnId"] != "turn-7" {
+		t.Fatalf("details = %v, want turnId turn-7; body=%s", got.Details, body)
+	}
+	if !strings.Contains(got.Message, "“Remember the word CHERRY”") {
+		t.Fatalf("message = %q, want it to name the turn", got.Message)
 	}
 }

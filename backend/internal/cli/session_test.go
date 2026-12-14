@@ -117,6 +117,7 @@ func sessionJSON(id, project, kind, status string, terminated bool) string {
 	b, _ := json.Marshal(map[string]any{
 		"id":           id,
 		"projectId":    project,
+		"url":          "https://orchestrator.inc/open/session/" + project + "/" + id + "?host=h_1",
 		"kind":         kind,
 		"harness":      "codex",
 		"model":        "gpt-6.1-sol",
@@ -263,7 +264,8 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 	if len(got.Data) != 1 {
 		t.Fatalf("len(data) = %d, want 1; data=%#v", len(got.Data), got.Data)
 	}
-	if got.Data[0].ID != "demo-1" || got.Data[0].ProjectID != "demo" || got.Data[0].Role != "worker" {
+	if got.Data[0].ID != "demo-1" || got.Data[0].ProjectID != "demo" || got.Data[0].Role != "worker" ||
+		got.Data[0].URL != "https://orchestrator.inc/open/session/demo/demo-1?host=h_1" {
 		t.Fatalf("unexpected JSON entry: %#v", got.Data[0])
 	}
 	// `session get --json` already carries the display name; `ls --json` must too so scripts can tell sessions apart.

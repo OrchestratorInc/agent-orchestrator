@@ -1,9 +1,10 @@
 package primeagent
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,7 +90,7 @@ func primeDaemonSocket(primeDir string) string {
 func activeSessionForTranscript(output []byte, nativeID string) (string, bool, error) {
 	var response primeListResponse
 	if err := json.Unmarshal(output, &response); err != nil {
-		return "", false, fmt.Errorf("decode session list: %w", err)
+		return "", false, errors.Errorf("decode session list: %w", err)
 	}
 	var matches []string
 	for _, session := range response.Sessions {
@@ -101,7 +102,7 @@ func activeSessionForTranscript(output []byte, nativeID string) (string, bool, e
 		return "", false, nil
 	}
 	if len(matches) != 1 {
-		return "", false, fmt.Errorf("multiple live Prime sessions match transcript %q", nativeID)
+		return "", false, errors.Errorf("multiple live Prime sessions match transcript %q", nativeID)
 	}
 	return matches[0], true, nil
 }
@@ -162,7 +163,7 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.Sessi
 func (p *Plugin) stopTranscriptOwner(ctx context.Context, dataDir string, privateSocket bool, nativeID string) (bool, error) {
 	output, err := p.executePrimeCommandOn(ctx, dataDir, privateSocket, "list", "--json")
 	if err != nil {
-		return false, fmt.Errorf("prime-agent: list live sessions: %w: %s", err, boundedPrimeOutput(output))
+		return false, errors.Errorf("prime-agent: list live sessions: %w: %s", err, boundedPrimeOutput(output))
 	}
 	activeID, ok, err := activeSessionForTranscript(output, nativeID)
 	if err != nil || !ok {
@@ -170,7 +171,7 @@ func (p *Plugin) stopTranscriptOwner(ctx context.Context, dataDir string, privat
 	}
 	output, err = p.executePrimeCommandOn(ctx, dataDir, privateSocket, "stop", activeID, "--json")
 	if err != nil {
-		return true, fmt.Errorf("prime-agent: stop active session %q: %w: %s", activeID, err, boundedPrimeOutput(output))
+		return true, errors.Errorf("prime-agent: stop active session %q: %w: %s", activeID, err, boundedPrimeOutput(output))
 	}
 	return true, nil
 }

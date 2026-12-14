@@ -3,13 +3,13 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -34,9 +34,12 @@ const autoSpawnFailureSpacing = 10 * time.Second
 
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
-// starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
-// never paused.
+// starts from the desktop, CLI or mobile, an automation's Run now
+// (ManualStart), and agents running `ao spawn`, are never paused.
 func automaticSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
 	return cfg.AutomationRunID != nil || cfg.CreatedBy == domain.SessionCreatedByAutomation
 }
 

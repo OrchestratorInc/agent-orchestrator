@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -245,7 +246,7 @@ func (s *Service) coldSwitchProvider(
 		// the session; the target must not start behind it, or the next send
 		// would try to wake a chat that already has a live agent.
 		if err := s.clearHibernation(operationCtx, id); err != nil {
-			return fmt.Errorf("clear hibernation before provider switch: %w", err)
+			return errors.Errorf("clear hibernation before provider switch: %w", err)
 		}
 		// The context reading is the outgoing model's; the target reports its own.
 		if err := s.store.RecordUsage(operationCtx, conversation.ID, domain.ConversationUsage{}); err != nil {
@@ -253,7 +254,7 @@ func (s *Service) coldSwitchProvider(
 		}
 		target, err := s.startLocked(operationCtx, targetCfg)
 		if err != nil {
-			return fmt.Errorf("start target provider: %w", err)
+			return errors.Errorf("start target provider: %w", err)
 		}
 		result.FailedApprovals = request.Force && pending
 		s.log.Info("provider switch timing", "session", id, "mode", "chat-cold",
@@ -279,6 +280,11 @@ func (s *Service) coldSwitchProvider(
 // new agent. The switch of a live chat reads the same hold through its source
 // controller; here there is none. Without a hold, queued messages are work the
 // stopped controller left, and the start settles them as before.
+//
+// Queued messages are still there only when the daemon died with the chat
+// behind the hold. An agent that exited while the daemon ran had its queue
+// failed when its controller stopped (SettleStoppedControllerTurns), so there
+// is nothing left to keep.
 func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
 	holds, ok := s.store.(queueHoldStore)
 	if !ok {
@@ -286,14 +292,21 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 	}
 	running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID)
 	if err != nil {
-		return false, fmt.Errorf("read running chat turns before provider switch: %w", err)
+		return false, errors.Errorf("read running chat turns before provider switch: %w", err)
 	}
 	if len(running) > 0 {
 		return false, nil
 	}
 	held, err := holds.ConversationQueueHeld(ctx, conversationID, s.now())
 	if err != nil {
-		return false, fmt.Errorf("check queue hold before provider switch: %w", err)
+		return false, errors.Errorf("check queue hold before provider switch: %w", err)
+	}
+	if !held {
+		// A failed latest turn holds the queue too, with no stored hold when an
+		// automation wrote its prompt (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, errors.Errorf("check failed turn before provider switch: %w", err)
+		}
 	}
 	return held, nil
 }

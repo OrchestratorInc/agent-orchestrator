@@ -4,9 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -35,7 +36,7 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return "", fmt.Errorf("read conversation before resuming on another agent: %w", err)
+		return "", errors.Errorf("read conversation before resuming on another agent: %w", err)
 	}
 	// The latest settled turn: queued messages wait behind the failure, and a
 	// rolled back or cancelled turn is not part of the chat any more.
@@ -55,7 +56,7 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 		return "", gone("the request to resume is no longer available; send a new instruction")
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the request to resume: %w", err)
+		return "", errors.Errorf("read the request to resume: %w", err)
 	}
 	if !prompt.ActiveLineage {
 		return "", gone("the request to resume is on a branch the chat has left; send a new instruction")
@@ -102,7 +103,7 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		return refuse("the request to resume is no longer available; send a new instruction", err)
 	}
 	if err != nil {
-		return msg, fmt.Errorf("read the saved request to resume: %w", err)
+		return msg, errors.Errorf("read the saved request to resume: %w", err)
 	}
 	// Reconstruct even on a duplicate to preserve the original client payload
 	// hash. No capability probe is necessary for a message already accepted.

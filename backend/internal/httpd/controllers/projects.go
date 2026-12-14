@@ -39,6 +39,7 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Put("/projects/{id}/config", c.setConfig)
 	r.Patch("/projects/{id}/permissions", c.setPermissions)
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
+	r.Patch("/projects/{id}/instructions", c.setInstructions)
 	r.Delete("/projects/{id}", c.remove)
 }
 
@@ -327,6 +328,24 @@ func (c *ProjectsController) forgetPermissions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	p, err := c.Mgr.ForgetPermissions(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) setInstructions(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/instructions")
+		return
+	}
+	var in projectsvc.SetInstructionsInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.SetInstructions(r.Context(), projectID(r), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

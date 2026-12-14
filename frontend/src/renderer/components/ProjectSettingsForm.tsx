@@ -6,6 +6,7 @@ import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui"
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { useRemoteProjectQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useOtherIntakeHosts } from "../hooks/useOtherIntakeHosts";
 import { useSettings } from "../hooks/useSettings";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { apiClient } from "../lib/api-client";
@@ -16,6 +17,7 @@ import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
+import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
 import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
 import { applyOrchestratorSelection } from "../lib/apply-orchestrator-selection";
@@ -137,6 +139,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const { settings } = useSettings(hostId);
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
+	const developerMode = useUiStore((state) => state.developerMode);
+	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
@@ -166,6 +170,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
+		intakeLabel: intake.label ?? "",
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -242,6 +247,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 							enabled: values.intakeEnabled,
 							repo: values.intakeRepo,
 							assignee: values.intakeAssignee,
+							label: values.intakeLabel,
 						},
 						config.trackerIntake,
 					),
@@ -294,7 +300,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		details={[{ label: t("settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
-		reviewerWarning={reviewerTrustWarning} save={save} saveUnchanged onSaveState={onSaveState}
+		reviewerWarning={reviewerTrustWarning} intakeWarning={otherIntake.length ? t("settings.project.intakeElsewhere", { computers: otherIntake.join(", ") }) : undefined} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>

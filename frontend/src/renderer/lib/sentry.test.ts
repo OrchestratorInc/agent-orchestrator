@@ -133,6 +133,13 @@ it("sends the failing route and status as tags, since main only keeps short oper
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("route");
 });
 
+it("tags an API error with the daemon request id's suffix so Sentry can link it to the daemon's event", () => {
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "my-laptop.local/AbCdEf1234-000042");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ request_id: "AbCdEf1234-000042" });
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "../etc/passwd");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("request_id");
+});
+
 it("labels an uncaught window error or rejection with a closed-list class, and nothing else", () => {
 	captureExceptionToSentry(new TypeError("Cannot read properties of undefined (reading 'x')"), { category: "renderer_exception", code: "WINDOW_ERROR" });
 	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ error_class: "null_property" });
@@ -171,4 +178,28 @@ it("forwards a cause code and drops overlong text at the IPC boundary", () => {
 		message: "",
 		tags: expect.objectContaining({ error_code: "WORKSPACE_NO_READY_REPOS", code: "WINDOW_ERROR" }),
 	}));
+});
+
+it("forwards every app frame and bounds cyclic and deep causes", () => {
+ const error = new Error("private");
+ error.stack = "Error\n" + Array.from({length: 20}, (_, i) => ` at app://renderer/assets/app-abcdefgh.js:${i+1}:1`).join("\n");
+ const cause = new TypeError("private cause");
+ Object.assign(error, { cause });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.frames).toHaveLength(20);
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(1);
+ Object.assign(cause, { cause: error });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes.length).toBeLessThanOrEqual(5);
+ let deep = new Error("root");
+ for (let i = 0; i < 10; i++) deep = Object.assign(new Error("outer"), { cause: deep });
+ captureExceptionToSentry(deep, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(5);
+});
+
+it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %s", (reason) => {
+ const error = reason === "no_error_object" ? "private" : new Error("private");
+ if (error instanceof Error) error.stack = reason === "no_stack" ? "" : "Error\n at chrome-extension://private/x.js:1:1";
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
 });

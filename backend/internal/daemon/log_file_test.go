@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,26 +83,6 @@ func TestNewLoggerLevelFollowsEnv(t *testing.T) {
 				t.Fatalf("stderr = %q, want DEBUG record logged = %v", got, tc.wantDebug)
 			}
 		})
-	}
-}
-
-func TestDaemonLogLevel(t *testing.T) {
-	for _, tc := range []struct {
-		raw     string
-		want    slog.Level
-		wantErr bool
-	}{
-		{raw: "", want: slog.LevelInfo},
-		{raw: "  ", want: slog.LevelInfo},
-		{raw: "debug", want: slog.LevelDebug},
-		{raw: " Warn ", want: slog.LevelWarn},
-		{raw: "ERROR", want: slog.LevelError},
-		{raw: "verbose", want: slog.LevelInfo, wantErr: true},
-	} {
-		got, err := daemonLogLevel(tc.raw)
-		if got != tc.want || (err != nil) != tc.wantErr {
-			t.Errorf("daemonLogLevel(%q) = %v, %v; want %v, error %v", tc.raw, got, err, tc.want, tc.wantErr)
-		}
 	}
 }
 

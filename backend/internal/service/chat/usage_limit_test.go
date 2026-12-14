@@ -381,7 +381,7 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := sqlite.Open(project.Path)
+	reopened, err := sqlite.OpenPreMigrated(project.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

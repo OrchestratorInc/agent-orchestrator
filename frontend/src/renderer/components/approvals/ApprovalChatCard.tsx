@@ -89,11 +89,11 @@ export function ApprovalChatCard({
 					/>
 				) : request.kind === "credential-use" ? (
 					<span className="grid size-10 shrink-0 place-items-center rounded-md border border-border/70 bg-background/45" aria-hidden="true">
-						<KeyRound className="size-icon-md text-muted-foreground" />
+						<KeyRound className="size-icon-sm text-muted-foreground" />
 					</span>
 				) : null}
 				<div className="min-w-0 flex-1">
-					<p className="break-words text-sm leading-[1.4] text-foreground/90" data-testid="approval-action">
+					<p className="break-words text-sm leading-[1.4] text-foreground" data-testid="approval-action">
 						{request.action}
 					</p>
 					<p className="mt-0.5 truncate text-xs text-muted-foreground" title={request.reason || request.url}>

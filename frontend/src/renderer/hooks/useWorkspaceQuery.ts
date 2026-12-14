@@ -1,5 +1,5 @@
 import { markApiError } from "../lib/reported-errors";
-import { type QueryClient, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
 import type { TraySessionEntry } from "../../shared/tray";
@@ -13,6 +13,7 @@ import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls,
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { rememberSharedSessions } from "../lib/shared-session-memory";
+import { cloudSessionWebLink } from "../lib/session-links";
 import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
@@ -100,9 +101,39 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
 	};
 }
 
+/**
+ * A session's bot link, for both session mappers: `botHome` on a bot's own
+ * home session (kind `bot`), `botId` on a session a bot started, and
+ * `botWorker` on a session whose parent is a bot's home (in `botHomeIds`, the
+ * kind-`bot` sessions of the same list). Deleting a bot clears its sessions'
+ * `botId`, but a worker keeps its parent, so `botWorker` still marks it.
+ * Sessions without a bot get none of these keys.
+ */
+export function botSessionFields(
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId" | "ownerName">,
+	botHomeIds?: ReadonlySet<string>,
+): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId" | "ownerName"> {
+	const parent = {
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+	};
+	if (session.kind === "bot") return { ...parent, botHome: true };
+	return {
+		...parent,
+		...(session.botId ? { botId: session.botId } : {}),
+		...(session.parentSessionId && botHomeIds?.has(session.parentSessionId) ? { botWorker: true } : {}),
+	};
+}
+
+/** The ids of the bots' home sessions in a session list. */
+export function botHomeSessionIds(sessions: readonly Pick<components["schemas"]["ControllersSessionView"], "id" | "kind">[]): Set<string> {
+	return new Set(sessions.filter((session) => session.kind === "bot").map((session) => session.id));
+}
+
 export function toWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	project: Pick<WorkspaceSummary, "id" | "name">,
+	botHomeIds?: ReadonlySet<string>,
 ): WorkspaceSession {
 	const statusReadiness = session.statusReadiness ?? "ready";
 	const status = statusReadiness === "ready" ? toSessionStatus(session.status, session.isTerminated) : "unknown";
@@ -115,6 +146,7 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,
@@ -134,6 +166,7 @@ export function toWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
+		...botSessionFields(session, botHomeIds),
 		mode: session.mode === "chat" ? "chat" : "tui",
 		branch: session.branch || undefined,
 		status,
@@ -158,7 +191,7 @@ export function toWorkspaceSession(
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
 		chatProviderPreserved: session.chatProviderPreserved,
 		needsResume: session.needsResume,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -167,6 +200,7 @@ export function toWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -218,6 +252,7 @@ function toLocalWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	workspaceId: string,
 	workspaceName: string,
+	botHomeIds?: ReadonlySet<string>,
 ): WorkspaceSession {
 	const status = toSessionStatus(session.status, session.isTerminated);
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
@@ -227,6 +262,7 @@ function toLocalWorkspaceSession(
 	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
 	return {
 		id: session.id,
+		url: session.url,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId,
@@ -246,6 +282,7 @@ function toLocalWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
+		...botSessionFields(session, botHomeIds),
 		// Carried through verbatim: the session surface must render from
 		// the mode this session was created with, not from the current default.
 		mode: session.mode === "chat" ? "chat" : "tui",
@@ -270,7 +307,7 @@ function toLocalWorkspaceSession(
 		workspaceCleanup: session.workspaceCleanup,
 		needsResume: session.needsResume,
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
@@ -279,6 +316,7 @@ function toLocalWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -331,6 +369,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 
 	const sessions = sessionsData?.sessions ?? [];
+	const botHomes = botHomeSessionIds(sessions);
 	const standaloneName = standaloneWorkspaceName();
 	const projects = (projectsData?.projects ?? []).map((project) => {
 		const kind = toProjectKind(project.kind);
@@ -339,12 +378,15 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			name: project.name,
 			kind,
 			path: project.path,
+			repoKey: project.repoKey || undefined,
+			intakeMovePending: project.intakeMovePending,
+			repo: project.repo || undefined,
 			folderMissing: project.folderMissing,
 			autoSpawnPauses: project.autoSpawnPauses,
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 			sessions: sessions
 				.filter((session) => session.projectId === project.id)
-				.map((session) => toWorkspaceSession(session, project)),
+				.map((session) => toWorkspaceSession(session, project, botHomes)),
 		};
 	});
 	const standalone: WorkspaceSummary = {
@@ -354,7 +396,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		path: "Not attached to a project",
 		sessions: sessions
 			.filter((session) => !session.projectId)
-			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName)),
+			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName, botHomes)),
 	};
 	// A project the user just removed stays gone while the daemon tears it down.
 	const workspaces = applyOptimisticProjectRemovals(
@@ -386,16 +428,22 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	const sessions = await Promise.all((data?.sessions ?? []).map(async (session) => ({
+	const listed = data?.sessions ?? [];
+	const raw = listed.flatMap((session) =>
+		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
+	);
+	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	let next = 0;
+	const sessions = listed.map((session) => ({
 		...session,
-		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
+		artifactFiles: (session.artifactFiles ?? []).map((artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			rawUrl: artifact.rawUrl ? proxied[next++] : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
-		}))),
-	})));
+		})),
+	}));
 	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
 }
 
@@ -404,22 +452,26 @@ function toRemoteWorkspaces(
 	remoteProjects: Awaited<ReturnType<typeof fetchRemoteProjects>>,
 	sessions: Awaited<ReturnType<typeof fetchRemoteSessions>>,
 ): WorkspaceSummary[] {
+	const botHomes = botHomeSessionIds(sessions);
 	const projects: WorkspaceSummary[] = remoteProjects.map((project) => ({
 		hostId,
 		id: project.id,
 		name: project.name,
 		kind: toProjectKind(project.kind),
 		path: project.path,
+		repoKey: project.repoKey || undefined,
+		intakeMovePending: project.intakeMovePending,
+		repo: project.repo || undefined,
 		folderMissing: project.folderMissing,
 		autoSpawnPauses: project.autoSpawnPauses,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 		sessions: sessions.filter((session) => session.projectId === project.id).map((session) => ({
-			...toWorkspaceSession(session, project),
+			...toWorkspaceSession(session, project, botHomes),
 			hostId,
 		})),
 	}));
 	const standalone = sessions.filter((session) => !session.projectId).map((session) => ({
-		...toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: standaloneWorkspaceName() }),
+		...toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: standaloneWorkspaceName() }, botHomes),
 		hostId,
 	}));
 	if (standalone.length > 0) projects.push({
@@ -448,9 +500,118 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 // and timers started at different mount times do not dedupe. With ~18
 // subscribers that meant several /projects + /sessions fetches per tick.
 // useWorkspacePolling() is the single owner of the interval.
+/**
+ * Structural sharing for workspace snapshots that also preserves identity
+ * across sub-minute heartbeat timestamp ticks (`updatedAt` / `lastActivityAt`)
+ * on already-working worker sessions when every other field and session order
+ * are unchanged. Without this, working agents ticking activity timestamps every
+ * second force ShellLayout, Sidebar, SessionView, and every subscriber to
+ * re-render even though nothing user-visible changed.
+ */
+/** Whether two session activities match on every field except `lastActivityAt`. */
+export function sameActivityIgnoringClock(
+	prev: WorkspaceSession["activity"],
+	next: WorkspaceSession["activity"],
+): boolean {
+	if (prev === next) return true;
+	if (!prev || !next) return false;
+	const prevKeys = Object.keys(prev) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	const nextKeys = Object.keys(next) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "lastActivityAt") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+// Sessions with a pending Stop request need fresh `activity.lastActivityAt`
+// updates immediately (even within the same `updatedAt` minute) so the Stop
+// control re-enables as soon as new activity arrives after a stop attempt.
+const stopRequestedSessions = new Set<string>();
+
+export function noteSessionStopRequested(sessionId: string): void {
+	stopRequestedSessions.add(sessionId);
+}
+
+function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceSession): boolean {
+	if (prev === next) return true;
+	if (prev.id !== next.id || prev.kind !== "worker" || next.kind !== "worker") return false;
+	if (prev.status !== "working" || next.status !== "working") {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
+	if (stopRequestedSessions.has(next.id) && prev.activity?.lastActivityAt !== next.activity?.lastActivityAt) {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
+	const prevMin = Math.floor((Date.parse(prev.updatedAt) || 0) / 60_000);
+	const nextMin = Math.floor((Date.parse(next.updatedAt) || 0) / 60_000);
+	if (prevMin !== nextMin) return false;
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSession)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSession)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "updatedAt") continue;
+		if (key === "activity") {
+			if (!sameActivityIgnoringClock(prev.activity, next.activity)) return false;
+			continue;
+		}
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
+	return typeof value === "object" && value !== null && Array.isArray((value as WorkspaceSummary).sessions);
+}
+
+function sameWorkspaceShell(prev: WorkspaceSummary, next: WorkspaceSummary): boolean {
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSummary)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSummary)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "sessions") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function keepStableWorkspaces(oldData: unknown, newData: unknown): unknown {
+	const shared = replaceEqualDeep(oldData, newData);
+	if (!Array.isArray(oldData) || !Array.isArray(shared) || oldData.length !== shared.length) {
+		return shared;
+	}
+	let anyWorkspaceChanged = false;
+	const nextWorkspaces = shared.map((nextWs: unknown, wi: number) => {
+		const prevWs = oldData[wi];
+		if (prevWs === nextWs) return nextWs;
+		if (!isWorkspaceSummary(prevWs) || !isWorkspaceSummary(nextWs)) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
+		if (!sameWorkspaceShell(prevWs, nextWs) || prevWs.sessions.length !== nextWs.sessions.length) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
+		let anySessionChanged = false;
+		const nextSessions = nextWs.sessions.map((nextSess, si) => {
+			const prevSess = prevWs.sessions[si];
+			if (prevSess && sameWorkingSessionWithinMinute(prevSess, nextSess)) return prevSess;
+			anySessionChanged = true;
+			return nextSess;
+		});
+		if (!anySessionChanged) return prevWs;
+		anyWorkspaceChanged = true;
+		return { ...nextWs, sessions: nextSessions };
+	});
+	return anyWorkspaceChanged ? nextWorkspaces : oldData;
+}
+
 export const workspaceQueryOptions = {
 	queryKey: workspaceQueryKey,
 	queryFn: fetchWorkspaces,
+	structuralSharing: keepStableWorkspaces,
 	// Retrying before the daemon is up only parks the query in a 1s backoff.
 	// Fetches started meanwhile (the ready-time invalidation, the shell's startup
 	// fetch) join that backoff instead of running, which held the first
@@ -533,6 +694,7 @@ export function toCloudWorkspaceSession(
 ): WorkspaceSession {
 	return {
 		id: session.id,
+		url: cloudSessionWebLink(session.projectId, session.id, orgId),
 		// The terminal pane only mounts for a session that has a terminal handle.
 		// A cloud session's PTY is addressed by the session id over its ticketed
 		// CP WebSocket, so the session id is its handle.
@@ -562,6 +724,7 @@ export function toCloudWorkspaceSession(
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -587,8 +750,10 @@ export function toCloudWorkspaceSession(
 			observedState: session.observedState,
 			runtimeState: session.runtimeState,
 			runtimeError: session.runtimeError,
+			...(session.pausedReason ? { pausedReason: session.pausedReason } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
+			...(session.compute ? { compute: session.compute } : {}),
 			...(session.movedAway ? { movedAway: true as const } : {}),
 			...(session.workerEpoch ? { workerEpoch: session.workerEpoch } : {}),
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),
@@ -789,12 +954,13 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
-			subscribed: options.subscribed,
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(orgId ?? "", session.id, { signal })).artifacts),
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 		combine: queryResultsData,
 	});
 	// A session keeps its last good list while a new version loads or after a
@@ -813,7 +979,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		// renameVersion is read outside React by applyOptimisticCloudSessionTitles.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [list.data, fileData, renameVersion]);
-	return { ...list, data };
+	return withQueryFields(list, { data });
 }
 
 /** Who shared a project and its sessions, how, and through which team. */
@@ -940,7 +1106,10 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					sessions: workspace.sessions.map((session) => {
 						if (!session.cloud) return session;
 						const via = sharedSessionVia(share, session.id);
-						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}) } };
+						// Leave session is for a session shared on its own; one the whole
+						// project's share reaches is left with the project.
+						const onItsOwn = !share.wholeProject && share.sessions?.[session.id] !== undefined;
+						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}), ...(onItsOwn ? { sharedOnItsOwn: true } : {}) } };
 					}),
 					shared: share,
 				};
@@ -965,21 +1134,25 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteProjectsQueryKey(hostId),
 			queryFn: () => fetchRemoteProjects(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	const sessions = useQueries({
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteSessionsQueryKey(hostId),
 			queryFn: () => fetchRemoteSessions(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	// Pins removed here that the host has not confirmed yet (it may be offline).
 	const unpins = useRemoteUnpinStore((state) => state.unpins);
@@ -1016,11 +1189,14 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	const loadedProjectHostIds = useStableArray(live((index) => projects[index]?.data !== undefined));
 	const loadedSessionHostIds = useStableArray(live((index) => sessions[index]?.data !== undefined));
 	const failedHostIds = useStableArray(live((index) => Boolean(projects[index]?.isError || sessions[index]?.isError)));
+	// Connected hosts whose first read is still on its way.
+	const pendingHostIds = useStableArray(live((index) => Boolean(projects[index]?.isLoading || sessions[index]?.isLoading)));
 	return {
 		data,
 		loadedProjectHostIds,
 		loadedSessionHostIds,
 		failedHostIds,
+		pendingHostIds,
 		refetch: () => Promise.all([...projects, ...sessions].map((query) => query.refetch())),
 	};
 }

@@ -1,0 +1,59 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+)
+
+type recordingBotSessions struct {
+	sent       []string
+	restoreErr error
+	restored   []domain.SessionID
+}
+
+func (r *recordingBotSessions) Spawn(context.Context, ports.SpawnConfig) (domain.Session, int, int, error) {
+	return domain.Session{}, 0, 0, nil
+}
+
+func (r *recordingBotSessions) Send(_ context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error {
+	if attachment != nil {
+		return errors.New("unexpected attachment")
+	}
+	r.sent = append(r.sent, string(id)+":"+message)
+	return nil
+}
+
+func (r *recordingBotSessions) Kill(context.Context, domain.SessionID) (bool, error) {
+	return true, nil
+}
+
+func (r *recordingBotSessions) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
+	r.restored = append(r.restored, id)
+	return sessionsvc.RestoreOutcome{}, r.restoreErr
+}
+
+func TestBotSessionsRestoreReportsOnlyTheError(t *testing.T) {
+	failure := errors.New("restore failed")
+	sessions := &recordingBotSessions{restoreErr: failure}
+	if err := (botSessions{svc: sessions}).Restore(t.Context(), "home"); !errors.Is(err, failure) {
+		t.Fatalf("Restore error = %v, want %v", err, failure)
+	}
+	sessions.restoreErr = nil
+	if err := (botSessions{svc: sessions}).Restore(t.Context(), "home"); err != nil {
+		t.Fatalf("Restore error = %v, want nil", err)
+	}
+	if len(sessions.restored) != 2 {
+		t.Fatalf("restored = %v, want two calls", sessions.restored)
+	}
+}
+
+func TestWireBotsNeedsBotFolders(t *testing.T) {
+	if _, err := wireBots(nil, &recordingBotSessions{}, struct{}{}, nil); err == nil {
+		t.Fatal("wireBots accepted a session manager without bot folder support")
+	}
+}

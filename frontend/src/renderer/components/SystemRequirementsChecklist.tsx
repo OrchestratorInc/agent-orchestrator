@@ -45,7 +45,7 @@ export function SystemRequirementsChecklist({
 	return (
 		<div
 			aria-live="polite"
-			className="ao-startup-checklist mt-4 flex w-full max-w-content-max flex-col gap-2 text-left"
+			className="mt-4 flex w-full max-w-content-max flex-col gap-2 text-left"
 			role="status"
 		>
 			{requirements.map((requirement, index) => (
@@ -74,10 +74,10 @@ export function SystemRequirementsChecklist({
 
 function RequirementGlyph({ requirement }: { requirement: SystemRequirement }) {
 	if (requirement.satisfied) {
-		return <CheckCircle2 className="mt-0.5 size-icon-base shrink-0 text-success" aria-hidden="true" />;
+		return <CheckCircle2 className="mt-0.5 size-icon-md shrink-0 text-success" aria-hidden="true" />;
 	}
 	if (requirement.required) {
-		return <XCircle className="mt-0.5 size-icon-base shrink-0 text-destructive" aria-hidden="true" />;
+		return <XCircle className="mt-0.5 size-icon-md shrink-0 text-destructive" aria-hidden="true" />;
 	}
-	return <TriangleAlert className="mt-0.5 size-icon-base shrink-0 text-warning" aria-hidden="true" />;
+	return <TriangleAlert className="mt-0.5 size-icon-md shrink-0 text-warning" aria-hidden="true" />;
 }

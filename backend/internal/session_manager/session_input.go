@@ -2,13 +2,13 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -96,7 +96,7 @@ func (m *Manager) ValidateSessionMessageInput(ctx context.Context, rec domain.Se
 		return nil
 	}
 	if !m.enableSerializedInput(rec.ID) {
-		return ports.ErrTerminalMessageNotReady
+		return errors.WithStack(ports.ErrTerminalMessageNotReady)
 	}
 	reader, available := m.runtime.(ports.StyledTerminalOutputReader)
 	if !available {

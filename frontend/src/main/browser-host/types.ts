@@ -34,6 +34,7 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
@@ -202,7 +203,8 @@ export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
 
 // Input actions the approval binding (tab, document, element) is checked for.
 // type is bound because a typed line break presses Enter in the field.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type"]);
+// drag is bound to its drop target, which decides what the drag does.
+export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
 
 export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
 
@@ -411,6 +413,8 @@ export type BrowserViewHost = {
   // as the tab's toolbar Reload does. False for any other contents, which the
   // caller reloads itself.
   reloadAgentTab: (contents: Pick<WebContents, "id">) => boolean;
+  /** Marks a person's own load of this panel tab (the app menu's Reload) for usage counts. */
+  markPersonLoad: (contents: Pick<WebContents, "id">) => void;
   /** Toggle Chromium DevTools for the last focused AO browser panel. */
   toggleDevToolsForLastFocused: () => Promise<BrowserDevToolsState | null>;
   // Drop the remembered panel; call when the shell gains focus for a real reason so a stale panel stops absorbing menu actions.
@@ -513,6 +517,8 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
+  /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
+  navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
   annotationSessions: Map<

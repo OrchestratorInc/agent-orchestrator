@@ -66,10 +66,10 @@ import { ImageViewer } from "../ImageViewer";
 import { attachmentName, attachmentTileSize, editableMessageText, isImageAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
 import { isDrawnImageFile, MessageFileGoneError, MessageFileSourceContext } from "./messageFiles";
 import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEditor";
-import { JumpToLatest } from "./JumpToLatest";
 import { useFlagValue, type Flag } from "./flag";
+import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -122,6 +122,7 @@ import {
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
 	newestLiveGroupIndex,
+	nextPageSeams,
 	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
@@ -132,6 +133,7 @@ import {
 	summarizeActivities,
 	type ActivityNode,
 	type ConversationGroup,
+	type PageSeams,
 } from "./timelineModel";
 import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
@@ -184,6 +186,13 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 	return stable;
 }
 
+/** The item ids older pages joined above (see nextPageSeams), for this list's life. */
+function usePageSeams(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const seams = useRef<PageSeams>({ seams: new Set() });
+	seams.current = nextPageSeams(seams.current, items);
+	return seams.current.seams;
+}
+
 /** The conversation's rows; its user rows share one width (see `MenuRowWidthScope`). */
 export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typeof Timeline>) {
 	return <KeyboardMotionScope><MenuRowWidthScope><Timeline {...props} /></MenuRowWidthScope></KeyboardMotionScope>;
@@ -192,6 +201,7 @@ export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typ
 function Timeline({
 	snapshot,
 	loadingOlder,
+	olderError,
 	onLoadOlder,
 	approvalPending,
 	inputPending,
@@ -210,15 +220,19 @@ function Timeline({
 	underHeader = 0,
 	topInset = 0,
 	bottomInset = 0,
+	insetsPending = false,
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
+	composerDeficit,
 	jumpHidden,
 	sendAnchor,
 	liveReplies,
+	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
+	olderError?: string;
 	onLoadOlder(): void;
 	approvalPending: boolean;
 	inputPending: boolean;
@@ -260,6 +274,12 @@ function Timeline({
 	/** What floats over the list's end (the composer), so the newest message clears it. */
 	bottomInset?: number;
 	/**
+	 * `bottomInset` is not measured yet. An opening conversation stays hidden
+	 * until it is: shown before, it was padded for no composer and then slid up
+	 * by the composer's height as that came in.
+	 */
+	insetsPending?: boolean;
+	/**
 	 * Set when the composer floats over the list: the list makes room for the
 	 * keyboard itself, less this much (see `listKeyboardOffset`).
 	 */
@@ -270,8 +290,18 @@ function Timeline({
 	 * (ChatSessionScreen's KeyboardGestureArea), so the two platforms match.
 	 */
 	dragDismissesKeyboard?: boolean;
-	/** How much the floating composer has grown past one line; the conversation rises by it. */
+	/**
+	 * How much the floating composer has grown past one line. The conversation
+	 * rises by it, as scroll room below its end (the chat scroll view's
+	 * `extraContentPadding`), so its start can still be scrolled to.
+	 */
 	composerGrowth?: SharedValue<number>;
+	/**
+	 * How much shorter the composer is drawn than `bottomInset` allows for
+	 * (the pill closed, without its controls row). The jump to the newest
+	 * message drops by it, to sit just above the pill as drawn.
+	 */
+	composerDeficit?: SharedValue<number>;
 	/** Hides the jump to the newest message (while the composer is open); a flag, so only the jump re-renders. */
 	jumpHidden?: Flag;
 	/**
@@ -281,7 +311,10 @@ function Timeline({
 	sendAnchor?: SendAnchor;
 	/** Streaming replies' newer text than `snapshot` has (see useConversation's `liveReplies`). */
 	liveReplies?: LiveReplies;
+	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
+	emptyHeading?: string;
 }) {
+	const olderFailed = olderError !== undefined;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const olderFeedback = usePressFeedback("button");
@@ -302,8 +335,8 @@ function Timeline({
 	// (`opened` and `glides`, set below).
 	const [follow] = useState(() => {
 		const native = createNativeFollow(ChatScroll, () => findNodeHandle(listRef.current?.getNativeScrollRef() as Parameters<typeof findNodeHandle>[0] ?? null), () => state.onTaken());
-		const sync = () => native.sync(state.opened && state.followsTail.current && !state.dragging.current, state.glides);
-		const state = { native, sync, onTaken: () => {}, opened: false, glides: true, followsTail: watchedRef(true, () => sync()), dragging: watchedRef(false, () => sync()) };
+		const sync = () => native.sync(state.opened && state.followsTail.current && !state.dragging.current, state.glides && state.settled);
+		const state = { native, sync, onTaken: () => {}, opened: false, settled: false, glides: true, followsTail: watchedRef(true, () => sync()), dragging: watchedRef(false, () => sync()) };
 		return state;
 	});
 	useEffect(() => () => follow.native.release(), [follow]);
@@ -318,7 +351,18 @@ function Timeline({
 	// The list's own height and its content's, for `scrollToLatest`.
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);
-	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
+	// Where the list was last scrolled to, for `revealField` when it cannot read
+	// the field's place in the content, and for loading earlier history.
+	const scrollOffset = useRef(0);
+	// The content height the last scroll event reported, and the heights from
+	// before the oldest page last landed (see `beforeOlderRowsMounted`).
+	const scrollHeight = useRef(0);
+	const olderLanding = useRef<OlderLanding | undefined>(undefined);
+	// The room the list has made below its content: for the keyboard (see
+	// `keyboardOffset`) and the lines typed into the composer (`composerGrowth`).
+	// Where the list's end is, so what decides whether it is at the tail.
+	const scrollInset = useRef(0);
+	// Its keyboard's part alone: whether the keyboard is open, and the room a sent message gets under it.
 	const keyboardInset = useRef(0);
 	// A follow to the end from JS while the keyboard scrolls the list jumped it;
 	// it waits for the keyboard to stop.
@@ -346,20 +390,26 @@ function Timeline({
 			followRef={followRef}
 			keyboardLiftBehavior="always"
 			offset={keyboardOffset}
-			onContentInsetChange={(insets) => { keyboardInset.current = insets.bottom; }}
+			extraContentPadding={composerGrowth}
+			onContentInsetChange={(insets) => {
+				scrollInset.current = insets.bottom;
+				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
+			}}
 		/>
-	), [followRef, keyboardOffset]);
-	// The conversation rises with lines typed (see `composerGrowth`). On Android
-	// it is also held to the composer through the keyboard's stretch behind the
-	// navigation bar, where the composer has already come to rest (ChatComposer's
-	// `dockRise`).
+	), [composerGrowth, followRef, keyboardOffset]);
+	// On Android the conversation is held to the composer through the keyboard's
+	// stretch behind the navigation bar, where the composer has already come to
+	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
+	// `composerGrowth`); only a list without the chat's scroll view, which has
+	// no room to give, is lifted by them instead. Lifted, the conversation's
+	// start went under the header, past where any scroll reached.
 	const keyboard = useReanimatedKeyboardAnimation();
 	const keyboardRest = keyboardOffset === undefined ? 0 : keyboardOffset - KEYBOARD_END_GAP_TUCK;
 	// A conversation shorter than the list is lifted only as far as it can
 	// scroll, not on the straight line, so it is not held either.
 	const fillsList = useSharedValue(false);
 	const growthLift = useAnimatedStyle(() => {
-		const growth = composerGrowth ? composerGrowth.value : 0;
+		const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;
 		let hold = 0;
 		if (Platform.OS === "android" && keyboardOffset !== undefined && fillsList.value) {
 			const height = -keyboard.height.value;
@@ -387,16 +437,110 @@ function Timeline({
 	// slid down to the newest message, so it stays hidden until its size holds
 	// still and is shown already at the end.
 	const [opened, setOpened] = useState(false);
+	// Shown, the list can still be measuring: rows drawn in its next batch
+	// moved the end in the frames after it appeared, and following there with a
+	// glide read as the conversation scrolling as it opened. Until its size has
+	// held still once more, the follow goes straight to the end (`glides`).
+	// Not state: a render as it settled ran the list's next batch, and the end
+	// those rows moved was glided to.
+	const settleFollow = () => {
+		follow.settled = true;
+		follow.sync();
+	};
 	const openingSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	// A busy JS thread can run the wait out before the list has scrolled to its
+	// end: shown then, the conversation jumped there in the frames after it
+	// appeared. One still short of its end waits again. Our own scroll there
+	// counts as arrived: Android often reports no event for it, and waiting on
+	// one held the opening hidden to its cap. No scroll of ours yet is not arrived.
+	const reveal = () => {
+		const end = endOffset();
+		if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && (scrolledToEnd.current === undefined || Math.abs(end - scrolledToEnd.current) > 1)) {
+			openingSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);
+			return;
+		}
+		setOpened(true);
+	};
 	const settleOpening = () => {
-		if (opened) return;
+		if (follow.settled) return;
 		clearTimeout(openingSettle.current);
-		openingSettle.current = setTimeout(() => setOpened(true), OPENING_SETTLE_MS);
+		if (opened) {
+			openingSettle.current = setTimeout(settleFollow, OPENING_SETTLE_MS);
+			return;
+		}
+		// Measured, the inset pads the list, and the size change that makes
+		// starts the wait again: a wait started when the inset came in could end
+		// before a busy frame had laid the padding out.
+		if (insetsPending) return;
+		openingSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);
 	};
 	useEffect(() => {
 		const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);
 		return () => { clearTimeout(cap); clearTimeout(openingSettle.current); };
 	}, []);
+	// Settling starts at the reveal, and lasts no longer than the opening could.
+	useEffect(() => {
+		if (!opened) return;
+		clearTimeout(openingSettle.current);
+		openingSettle.current = setTimeout(settleFollow, OPENING_SETTLE_MS);
+		const cap = setTimeout(settleFollow, OPENING_REVEAL_CAP_MS);
+		return () => clearTimeout(cap);
+	}, [opened]);
+	// Earlier history loads by itself as the person scrolls up to it (within a
+	// screen of the top), and when what is loaded does not fill the list. Not
+	// while the list opens: it starts at the top before scrolling to the end.
+	// Once per page: a load that brought nothing leaves the same oldest
+	// message, and asking again on every scroll event would hammer the
+	// machine; the person's next drag tries again. One that failed waits for a
+	// tap on the header row: offline, every drag would fail again.
+	const olderAskedAt = useRef<number | undefined>(undefined);
+	const loadOlderNear = (offset: number) => {
+		if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderFailed || olderAskedAt.current === snapshot.oldestSequence) return;
+		const fills = contentHeight.current >= viewportHeight.current;
+		if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;
+		olderAskedAt.current = snapshot.oldestSequence;
+		onLoadOlder();
+	};
+	const latestLoadOlderNear = useRef(loadOlderNear);
+	latestLoadOlderNear.current = loadOlderNear;
+	// Set as the page's rows commit, before any event sent after them is read.
+	useLayoutEffect(() => {
+		olderLanding.current = { heights: [scrollHeight.current, contentHeight.current], offset: scrollOffset.current, at: Date.now() };
+	}, [snapshot.oldestSequence]);
+	// Whether a scroll event may ask for earlier history: not one sent before
+	// the page that just landed mounted.
+	const lastScroll = useRef<{ height: number; offset: number } | undefined>(undefined);
+	const readsLandedRows = ({ contentOffset, contentSize }: NativeScrollEvent) => {
+		scrollHeight.current = contentSize.height;
+		lastScroll.current = { height: contentSize.height, offset: contentOffset.y };
+		if (beforeOlderRowsMounted(olderLanding.current, { height: contentSize.height, offset: contentOffset.y }, viewportHeight.current, Date.now())) return false;
+		olderLanding.current = undefined;
+		return true;
+	};
+	// A drag that let go at the top while a page was landing is held like any
+	// event from then, and no event may follow it (the list at rest). Once the
+	// stale window ends it is asked again, from where the last event (the
+	// release, or momentum after it: a fling down carried the list screens
+	// away) now is, unless a newer drag has started: that one asks from its
+	// own release.
+	const heldRelease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(heldRelease.current), []);
+	const loadOlderAfterLanding = () => {
+		const landing = olderLanding.current;
+		if (!landing) return;
+		clearTimeout(heldRelease.current);
+		heldRelease.current = setTimeout(() => {
+			const last = lastScroll.current;
+			if (!dragging.current && last) latestLoadOlderNear.current(releaseAfterLanding(last, contentHeight.current));
+		}, Math.max(0, landing.at + OLDER_LANDING_STALE_MS - Date.now()));
+	};
+	// A short page that does not fill the list has nothing to scroll; it loads
+	// once opened and as each page lands. A list that fills waits for a scroll:
+	// right after a page lands the offset read here is from before the list
+	// held its place, and still near the top it would load the next page too.
+	useEffect(() => {
+		if (contentHeight.current < viewportHeight.current) latestLoadOlderNear.current(scrollOffset.current);
+	}, [opened, loadingOlder, snapshot.hasMoreBefore, snapshot.oldestSequence]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleWorked = useCallback((key: string) => {
@@ -427,7 +571,9 @@ function Timeline({
 	const latestSignature = useMemo(() => [...latestKeys].sort().join("\n"), [latestKeys]);
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
-	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items), [items, snapshot.turns]);
+	// Where older pages joined, so their rows go in above the ones being read.
+	const seams = usePageSeams(items);
+	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, seams), [items, seams, snapshot.turns]);
 	// An empty conversation draws no list: native code lets go of the one it
 	// had, and a list drawn again is handed over on its first layout.
 	const listShown = plan.kind !== "empty";
@@ -512,14 +658,14 @@ function Timeline({
 	usePreventRemove(editing, cancelEdit);
 	const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);
 	const jumpViewPosition = 0.18;
-	// Where the native scrollToEnd lands: its content inset is the keyboard's room.
+	// Where the native scrollToEnd lands: past its content inset, the keyboard's and the typed lines' room.
 	const endOffset = () => {
-		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
 		return Platform.OS === "ios" && underHeader > 0 ? Math.max(overflow, -underHeader) : Math.max(overflow, 0);
 	};
-	// A glide needs the chat's own scroll view, a list that has opened and measured, and motion.
-	const glides = () => keyboardOffset !== undefined && opened && !reduceMotion && viewportHeight.current > 0;
-	// The native follow starts once the list has opened, and glides when this one would: not under Reduce Motion or without the chat's scroll view.
+	// A glide needs the chat's own scroll view, a list that has opened and settled, and motion.
+	const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;
+	// The native follow starts once the list has opened, and glides when this one would: once settled, not under Reduce Motion or without the chat's scroll view.
 	useEffect(() => {
 		follow.opened = opened;
 		follow.glides = keyboardOffset !== undefined && !reduceMotion;
@@ -536,6 +682,8 @@ function Timeline({
 	// scrolls to its true end here instead, which is never above the header,
 	// and nothing scrolls until the list has measured itself (the content can
 	// report its size first; `onLayout` then makes the scroll).
+	// Where our last scroll to the end was sent, which may report no event (`reveal`).
+	const scrolledToEnd = useRef<number | undefined>(undefined);
 	const scrollToLatest = (requestedAnimated: boolean, native = false) => {
 		const animated = requestedAnimated && !reduceMotion;
 		if (animated && !native && glides()) {
@@ -546,7 +694,7 @@ function Timeline({
 		const scroll = listRef.current?.getNativeScrollRef() as { scrollToEnd?(options: { animated: boolean }): void } | null | undefined;
 		const clampsUnderHeader = Platform.OS === "ios" && underHeader > 0;
 		if (clampsUnderHeader && !viewportHeight.current) return;
-		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
 		// `scrollToOffset` passes a negative offset through; FlatList's own
 		// scrollToEnd, the fallback below, clamps it to 0. The native scrollTo
 		// then clamps to the list's own content inset, which leaves out the one
@@ -557,6 +705,7 @@ function Timeline({
 		// A scroll of ours may report no event (iOS throttles them): the next glide starts here.
 		// A native animated one reports where it ended (`settle`).
 		if (viewportHeight.current && !native) glide.place(endOffset());
+		scrolledToEnd.current = endOffset();
 	};
 	// A send's move to its message is one native animated scroll. The send
 	// closes the keyboard, which moves the list on its own, and iOS drops some of
@@ -736,9 +885,6 @@ function Timeline({
 	// Stable for the life of the list, so a memoized turn is not re-rendered by a new handler.
 	const rowHandlers = useStableFunctionProps({ onDecide, onResolveInput, onRollback, onFork, startEdit, cancelEdit, submitEdit, revealEdit, toggleWorked });
 
-	// Where the list was last scrolled to, for `revealField` when it cannot read
-	// the field's place in the content.
-	const scrollOffset = useRef(0);
 	// A request-form field that takes focus comes into view above the keyboard
 	// and the composer: the list does not scroll a focused child into view (see
 	// `scrollsChildToFocus`). It is measured once the keyboard is up, and only a
@@ -809,7 +955,7 @@ function Timeline({
 		return (
 			<View style={styles.timelineWrap}>
 				<View style={[styles.emptySurface, { paddingTop: underHeader + topInset }]}>
-					<EmptyConversation controller={snapshot.controller.state} />
+					<EmptyConversation controller={snapshot.controller.state} heading={emptyHeading} />
 				</View>
 			</View>
 		);
@@ -818,6 +964,13 @@ function Timeline({
 	const initialScrollIndex = Math.min(openedAt.current, groups.length - 1);
 	const settle = (event: NativeSyntheticEvent<NativeScrollEvent>, released = false) => {
 		scrollOffset.current = event.nativeEvent.contentOffset.y;
+		// A drag at the very top scrolls nothing on Android, so no scroll event
+		// retries a page that failed; letting go there does.
+		const reads = readsLandedRows(event.nativeEvent);
+		if (released) {
+			if (reads) loadOlderNear(scrollOffset.current);
+			else loadOlderAfterLanding();
+		}
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.
@@ -828,12 +981,12 @@ function Timeline({
 			// Our send scroll ended here. Output it held back goes now, even if
 			// the list is within a thumb of the end.
 			const owed = endSendScroll();
-			if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);
+			if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);
 			return;
 		}
 		const offset = event.nativeEvent.contentOffset.y;
 		glide.place(offset);
-		const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+		const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
 		// Only once whether to follow is final: the native follow is handed the
 		// list on this write, and an earlier one passed it a stale answer.
@@ -851,16 +1004,27 @@ function Timeline({
 	const olderControl = snapshot.hasMoreBefore ? (
 		<Pressable
 			accessibilityRole="button"
+			accessibilityLabel={olderFailed && !loadingOlder ? `Couldn't load earlier messages. ${olderError} Retry` : undefined}
 			accessibilityState={{ disabled: loadingOlder, busy: loadingOlder }}
 			disabled={loadingOlder}
 			onPress={() => void onLoadOlder()}
 			android_ripple={olderFeedback.android_ripple}
 			style={({ pressed }) => [styles.older, pressed && olderFeedback.pressed]}
 		>
-			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name="history" size={iconSize.sm} color={t.textTertiary} />}
-			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : "Load earlier messages"}</Text>
+			<View style={styles.olderLine}>
+				{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name={olderFailed ? "refresh" : "history"} size={iconSize.sm} color={t.textTertiary} />}
+				<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : olderFailed ? "Couldn't load earlier messages" : "Load earlier messages"}</Text>
+				{olderFailed && !loadingOlder ? <Text style={styles.attachmentRetry}>Tap to retry</Text> : null}
+			</View>
+			{olderFailed && !loadingOlder ? <Text style={styles.olderReason}>{olderError}</Text> : null}
 		</Pressable>
-	) : null;
+	) : (
+		// The header row stays once the oldest message has loaded. Gone in the
+		// same update as the last page's rows, it shifted the row the list
+		// holds the reader by, and Android's list lost it: the screen showed
+		// blank, then the first message instead of what was being read.
+		<View />
+	);
 
 	return (
 		<WorkerSessionsProvider>
@@ -900,7 +1064,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
-							onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
@@ -914,10 +1078,11 @@ function Timeline({
 								scrollOffset.current = event.nativeEvent.contentOffset.y;
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
-								const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
+								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
 							}}
 							scrollEventThrottle={100}
 							onLayout={(event) => {
@@ -989,7 +1154,7 @@ function Timeline({
 						</View> : null}
 						{/* Floating above whatever sits over the list's end, so it never moves
 						    the composer or the conversation; it fades rather than pops. */}
-						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} onPress={jumpToLatest} /> : null}
+						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}
 						{renderScrollComponent ? <Animated.View pointerEvents="none" style={[glideStyles.commit, glide.commitStyle]} /> : null}
 					</Animated.View>
 				</LiveRepliesContext.Provider>
@@ -1126,10 +1291,23 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	</View>;
 });
 
-/** The jump back to the newest message, stepping aside while `hidden` is set. */
-function JumpOverlay({ hidden, bottom, onPress }: { hidden?: Flag; bottom: number; onPress(): void }) {
+/**
+ * The jump back to the newest message, stepping aside while `hidden` is set.
+ * It shows only while the composer is closed, so it drops by `drop` from the
+ * open composer's height that `bottom` holds, following the pill as it closes.
+ * The drop moves the overlay's own edge, not a transform: Android passes a tap
+ * only to a view inside its parent's bounds, and a button shifted past them
+ * stopped answering.
+ *
+ * It fades as one picture (`needsOffscreenAlphaCompositing`). Android's views
+ * otherwise apply the fade to each thing they draw, and the Compose button's
+ * shadow and icon layer faded apart from it: an empty box lingered over the
+ * conversation as it scrolled to the end.
+ */
+function JumpOverlay({ hidden, bottom, drop, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; onPress(): void }) {
 	const composerOpen = useFlagValue(hidden);
-	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { bottom }]}>
+	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0)) }), [bottom, drop]);
+	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
 		<JumpToLatest onPress={onPress} />
 	</Animated.View>;
 }
@@ -1202,6 +1380,8 @@ const TimelineItem = memo(function TimelineItem({
 				<>
 				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
 				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
+					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
+					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
 					<MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
@@ -2027,9 +2207,9 @@ function ErrorActivity({ activity }: { activity: ConversationActivity }) {
 	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={iconSize.sm} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
 }
 
-function EmptyConversation({ controller }: { controller: string }) {
+function EmptyConversation({ controller, heading }: { controller: string; heading?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text accessibilityRole="header" style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : "Start with a task"}</Text></View>;
+	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text accessibilityRole="header" style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : heading ?? "Start with a task"}</Text></View>;
 }
 
 function LabelValue({ label, value }: { label: string; value: string }) { const styles = useThemedStyles(makeStyles); return <View style={styles.labelValue}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>; }
@@ -2104,12 +2284,15 @@ const makeStyles = (t: Theme) => {
 		list: { flex: 1, backgroundColor: t.bgBase },
 		opening: { opacity: 0 },
 		content: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xxxl },
-		older: { alignSelf: "center", minHeight: touchTarget, flexDirection: "row", gap: space.xs, alignItems: "center", paddingHorizontal: space.md, marginBottom: space.xs },
+		older: { alignSelf: "center", minHeight: touchTarget, justifyContent: "center", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, marginBottom: space.xs },
+		olderLine: { flexDirection: "row", gap: space.xs, alignItems: "center" },
+		olderReason: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "center" },
 		olderText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
 		// A turn's gaps: a reply's foot to the next prompt is the one break between
 		// turns, and a prompt sits close over its own reply. Each was a full 16pt,
 		// which with the copy button's row left a screen-height of air per exchange.
 		userRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
+		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },

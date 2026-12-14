@@ -10,6 +10,23 @@ import (
 	"strings"
 )
 
+// resolveSessionPRRef resolves a PR reference for a session's claim. A
+// session with no project, a bot's worker, has no project repo to resolve a
+// number against here: the daemon resolves it against the session's own repos.
+func (c *commandContext) resolveSessionPRRef(ctx context.Context, ref, projectID string) (string, error) {
+	if strings.TrimSpace(projectID) == "" {
+		if isNumericPRRef(strings.TrimSpace(ref)) {
+			return strings.TrimPrefix(strings.TrimSpace(ref), "#"), nil
+		}
+		return c.resolvePRRef(ctx, ref, projectDetails{})
+	}
+	project, err := c.fetchProjectDetails(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	return c.resolvePRRef(ctx, ref, project)
+}
+
 func (c *commandContext) resolvePRRef(ctx context.Context, ref string, project projectDetails) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {

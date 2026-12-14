@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -167,7 +167,7 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	// bind-and-release window short.
 	metricsPort, err := freeLoopbackPort()
 	if err != nil {
-		return notStarted(fmt.Errorf("reserve metrics port: %w", err))
+		return notStarted(errors.Errorf("reserve metrics port: %w", err))
 	}
 
 	// Its own context, so a connector nobody can reach any more can be stopped
@@ -185,12 +185,12 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	// cloudflared logs to stderr; the hostname is only available there.
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return notStarted(fmt.Errorf("stderr pipe: %w", err))
+		return notStarted(errors.Errorf("stderr pipe: %w", err))
 	}
 	cmd.Stdout = io.Discard
 
 	if err := cmd.Start(); err != nil {
-		return notStarted(fmt.Errorf("start cloudflared: %w", err))
+		return notStarted(errors.Errorf("start cloudflared: %w", err))
 	}
 	t.Runtime.Started()
 	started := time.Now()
@@ -265,7 +265,7 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	// The ERR lines are logged at DEBUG, so the exit carries the last one: a
 	// bad token or an unreachable edge otherwise reads as "exit status 1".
 	if waitErr != nil && lastErr != "" {
-		waitErr = fmt.Errorf("%w: %s", waitErr, lastErr)
+		waitErr = errors.Errorf("%w: %s", waitErr, lastErr)
 	}
 	t.next = next.Load()
 	if t.next != nil && t.next.Repaired {
@@ -655,7 +655,7 @@ func freeLoopbackPort() (int, error) {
 	defer func() { _ = l.Close() }()
 	addr, ok := l.Addr().(*net.TCPAddr)
 	if !ok {
-		return 0, fmt.Errorf("unexpected listener address %T", l.Addr())
+		return 0, errors.Errorf("unexpected listener address %T", l.Addr())
 	}
 	return addr.Port, nil
 }

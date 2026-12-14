@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -59,6 +60,9 @@ type Manager interface {
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
+	// SetInstructions atomically updates standing worker and/or orchestrator
+	// instructions without modifying any other stored project config field.
+	SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error)
 
 	// SetConfig replaces a project's per-project config, returning the updated
 	// read-model.
@@ -184,12 +188,22 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			SessionPrefix:     resolveSessionPrefix(row),
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
+			Repo:              domain.CloneURL(row.RepoOriginURL),
+			RepoKey:           summaryRepoKey(row),
+			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 		})
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
 		}
 	}
 	return out, nil
+}
+
+func summaryRepoKey(row domain.ProjectRecord) string {
+	if row.Kind.WithDefault() != domain.ProjectKindSingleRepo || row.RepoOriginURL == "" {
+		return ""
+	}
+	return domain.TransferRepoKey(row.RepoOriginURL)
 }
 
 // Get returns one active project by id.
@@ -213,7 +227,7 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
-	p.CanonicalRepo, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.OwnerAvatarURL
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
@@ -298,7 +312,13 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
 	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
 
-	name := string(id)
+	// Show the folder as the user named it ("Q3 plan (v2)", "日本語"), not the
+	// slug its id is made from; runs of whitespace (a tab, trailing spaces)
+	// become one space. A name with nothing left falls back to the id.
+	name := folderDisplayName(path)
+	if name == "" {
+		name = string(id)
+	}
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 		if utf8.RuneCountInString(name) > maxDisplayNameLen {
@@ -1062,6 +1082,22 @@ func projectConfigPtr(projectConfig domain.ProjectConfig) *domain.ProjectConfig 
 	return &cfg
 }
 
+// folderDisplayName is the last element of path with each run of whitespace
+// (including control characters) made one space, as a project's default name.
+func folderDisplayName(path string) string {
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	base = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, base)
+	return strings.Join(strings.Fields(base), " ")
+}
+
 func projectDisplayName(row domain.ProjectRecord) string {
 	if strings.TrimSpace(row.DisplayName) != "" {
 		return row.DisplayName
@@ -1070,7 +1106,11 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// Keep a path that names an existing entry as given, since a folder's name
+	// may start or end with whitespace; trim only one that does not.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}
@@ -1216,7 +1256,8 @@ func isGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeGitReportedPath(path, strings.TrimSpace(string(out)))
+	// Trim only git's one "\n": a folder name may end in whitespace.
+	top := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
 	return samePath(top, comparablePath(path))
 }
 
@@ -1356,11 +1397,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.
@@ -1380,4 +1417,58 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	return m.projectFromRow(ctx, row), nil
+}
+
+// SetInstructions atomically updates a project's standing worker and/or
+// orchestrator instructions inside a single store write transaction.
+func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.AgentRules == nil && in.OrchestratorRules == nil {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	}
+	normalize := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		if strings.TrimSpace(*v) == "" {
+			empty := ""
+			return &empty
+		}
+		s := *v
+		return &s
+	}
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	return m.projectFromRow(ctx, row), nil
+}
+
+// TrackerIntake returns a project's issue intake settings.
+func (m *Service) TrackerIntake(ctx context.Context, id domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	got, err := m.Get(ctx, id)
+	if err != nil || got.Project.Config == nil {
+		return domain.TrackerIntakeConfig{}, err
+	}
+	return got.Project.Config.TrackerIntake, nil
+}
+
+// SetTrackerIntake replaces a project's issue intake settings and keeps its other settings.
+func (m *Service) SetTrackerIntake(ctx context.Context, id domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	got, err := m.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	var cfg domain.ProjectConfig
+	if got.Project.Config != nil {
+		cfg = *got.Project.Config
+	}
+	cfg.TrackerIntake = intake
+	_, err = m.UpdateSettings(ctx, id, UpdateSettingsInput{DisplayName: got.Project.Name, Config: cfg})
+	return err
 }

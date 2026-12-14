@@ -17,6 +17,8 @@ import type {
 } from "../../shared/browser-annotations";
 import type { BrowserProfileViewState } from "../../shared/browser-profiles";
 import { aoBridge } from "../lib/bridge";
+import { appI18n } from "../i18n";
+import { hostLoopbackUrl } from "../lib/loopback";
 import { isMacPlatform } from "../lib/platform";
 import { subscribeBrowserOverlaySync } from "../lib/browser-overlay-sync";
 import { INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START } from "../lib/inspector-width";
@@ -99,6 +101,8 @@ export type BrowserViewModel = {
 	navState: BrowserNavState;
 	slotRef: (node: HTMLDivElement | null) => void;
 	navigate: (url: string) => Promise<void>;
+	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
+	navigateFromAddress?: (url: string) => Promise<void>;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -1233,6 +1237,27 @@ export function useBrowserView({
 		[hasNativeBrowser, withView],
 	);
 
+	// A Cloud session's localhost is its sandbox's, not this computer's. An
+	// address typed for it loads in the agent's browser tab, which drives the
+	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
+	const cloudSession = Boolean(cloudAgentBrowser);
+	const navigateFromAddress = useCallback(
+		async (url: string) => {
+			if (!cloudSession || !hasNativeBrowser || !hostLoopbackUrl(url)) return navigate(url);
+			const id = viewIdRef.current;
+			const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
+			if (tabs?.find((tab) => tab.active)?.remote) return navigate(url);
+			const agentTab = tabs?.find((tab) => tab.remote);
+			if (agentTab) {
+				await selectTab(agentTab.id);
+				return navigate(url);
+			}
+			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
+			return navigate(url);
+		},
+		[cloudSession, hasNativeBrowser, navigate, selectTab, showTabNotice],
+	);
+
 	// A preview never lands in an agent tab: it goes to the person's preview
 	// tab (one on its origin or another preview's), else to a new tab.
 	const showPreview = useCallback(
@@ -1428,6 +1453,7 @@ export function useBrowserView({
 			navState: modelNavState,
 			slotRef,
 			navigate,
+			navigateFromAddress,
 			goBack,
 			goForward,
 			reload,
@@ -1461,7 +1487,7 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, goBack, goForward, reload, stop, modelFindState,
+			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, goBack, goForward, reload, stop, modelFindState,
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,
