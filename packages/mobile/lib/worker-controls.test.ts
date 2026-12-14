@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	workerBoardTitle,
 	ALL_WORKER_ENVIRONMENTS,
 	ALL_WORKER_PROJECTS,
 	filterWorkersByEnvironmentAndProject,
@@ -139,5 +140,13 @@ describe("showsEnvironmentFilter", () => {
 		expect(showsEnvironmentFilter([])).toBe(false);
 		expect(showsEnvironmentFilter([{ id: "h1", name: "Studio" }])).toBe(false);
 		expect(showsEnvironmentFilter([{ id: "h1", name: "Studio" }, { id: "h2", name: "Laptop" }])).toBe(true);
+	});
+});
+
+describe("workerBoardTitle", () => {
+	it("names the chosen project, and nothing for every project", () => {
+		expect(workerBoardTitle([{ id: "all", label: "All projects" }, { id: "mac:ao", label: "AO" }], "all")).toBeUndefined();
+		expect(workerBoardTitle([{ id: "all", label: "All projects" }, { id: "mac:ao", label: "AO" }], "mac:ao")).toBe("AO");
+		expect(workerBoardTitle([{ id: "all", label: "All projects" }], "gone")).toBeUndefined();
 	});
 });

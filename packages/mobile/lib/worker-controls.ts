@@ -105,3 +105,9 @@ export function sortWorkerEnvironments<T extends WorkerEnvironment>(environments
 export function showsEnvironmentFilter(environments: readonly WorkerEnvironment[]): boolean {
 	return environments.length > 1;
 }
+
+/** The project the board is narrowed to, by its label; none for every project, or one no longer listed. */
+export function workerBoardTitle(options: readonly { id: string; label: string }[], projectId: string): string | undefined {
+	if (projectId === ALL_WORKER_PROJECTS) return undefined;
+	return options.find((option) => option.id === projectId)?.label;
+}
