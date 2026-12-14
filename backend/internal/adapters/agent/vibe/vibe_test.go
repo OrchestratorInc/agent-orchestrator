@@ -202,6 +202,13 @@ func TestVibeTokenStoreReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
 	if got := vibeTokenStore(envFile); got != "file" {
 		t.Fatalf("env file value = %q, want file", got)
 	}
+	for raw, want := range map[string]string{
+		"keyring # desktop": "keyring", "'memory' # x": "memory", `"file"`: "file", "file\t# x": "file",
+	} {
+		if got := dotenvValue(raw); got != want {
+			t.Errorf("dotenvValue(%q) = %q, want %q", raw, got, want)
+		}
+	}
 	t.Setenv("VIBE_TOKEN_STORE", "keyring")
 	if got := vibeTokenStore(envFile); got != "keyring" {
 		t.Fatalf("process value = %q, want keyring", got)

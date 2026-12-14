@@ -137,10 +137,26 @@ func vibeTokenStore(envFile string) string {
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if ok && strings.TrimSpace(key) == "VIBE_TOKEN_STORE" {
-			return strings.Trim(strings.TrimSpace(value), `"'`)
+			return dotenvValue(value)
 		}
 	}
 	return ""
+}
+
+func dotenvValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && (raw[0] == '"' || raw[0] == '\'') {
+		if end := strings.IndexByte(raw[1:], raw[0]); end >= 0 {
+			return raw[1 : 1+end]
+		}
+	}
+	if i := strings.Index(raw, " #"); i >= 0 {
+		raw = raw[:i]
+	}
+	if i := strings.Index(raw, "\t#"); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(raw)
 }
 
 func secretServiceItemExists(ctx context.Context, service, username string) bool {
