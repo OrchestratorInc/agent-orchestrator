@@ -18,7 +18,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { useExperiment } from "../lib/experiments";
+import { useExperiment } from "../lib/experiments/store";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
@@ -626,7 +626,7 @@ function SpawnPage() {
 		: undefined), [ultracode, ultracodeOffered]);
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
-	const modelPickerOn = useExperiment("modelPicker");
+	const modelPickerOn = useExperiment("model-picker");
 	const harnessTakesCustom = modelCatalog?.agentId === harness && (modelCatalog.selectionMode === "text" || modelCatalog.allowCustom);
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,

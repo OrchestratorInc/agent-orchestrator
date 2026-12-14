@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AUTOMATIC_MODEL, type AgentSwitchTarget } from "../agentSwitch";
 import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
-import { useExperiment } from "../experiments";
+import { useExperiment } from "../experiments/store";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
 import { MENU_MODEL_LIMIT, menuModels } from "../spawnModel";
 import type { CloudClient } from "./client";
@@ -22,7 +22,7 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 }): AgentSwitchMenu | undefined {
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
 	const [allModels, setAllModels] = useState<Record<string, SpawnAgentModels>>({});
-	const pickerOn = useExperiment("modelPicker");
+	const pickerOn = useExperiment("model-picker");
 	const ids = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	useEffect(() => {
 		if (!orgId || !ids) return;

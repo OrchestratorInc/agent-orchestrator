@@ -20,7 +20,7 @@ import { logoKey } from "./harnessLogo";
 import { hasMenuIcon } from "./harnessMenuIcons";
 import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
-import { useExperiment } from "./experiments";
+import { useExperiment } from "./experiments/store";
 import { haptics } from "./haptics";
 import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
 import { ModelWheelHost } from "./model-wheel";
@@ -83,7 +83,7 @@ export function SpawnComposerControls({
 	const { scheme } = useThemeState();
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const modelPickerOn = useExperiment("modelPicker");
+	const modelPickerOn = useExperiment("model-picker");
 	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);

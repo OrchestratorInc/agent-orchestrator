@@ -19,7 +19,6 @@ import { classifyConnectionFailure } from "../../lib/connectionError";
 import { describeDesktopStatus } from "../../lib/desktopStatus";
 import { discordFeatureRequestURL } from "../../lib/discord";
 import { isEmulatedHost, setEmulatedMachines, useEmulatedMachines } from "../../lib/emulatedMachines";
-import { setExperiment, useExperiment } from "../../lib/experiments";
 import { takeEnvironmentNotice } from "../../lib/environmentNotice";
 import { environmentStatus } from "../../lib/environmentView";
 import { useExperimentsState } from "../../lib/experiments/store";
@@ -80,7 +79,6 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 export default function SettingsScreen() {
 	const notificationsRow = useNotificationsRow();
 	const emulatingMachines = useEmulatedMachines();
-	const modelPicker = useExperiment("modelPicker");
 	const t = useTheme();
 	const router = useRouter();
 	const { config, configured, selectedHostName, reach, connection, error, errorStatus, activeEndpoints, linkHealth, hostStates, reloadConfig } = useApp();
@@ -331,19 +329,6 @@ export default function SettingsScreen() {
 				<SettingsSection title="Support" footer={`Orchestrator ${formatVersionLine(buildInfo())}`}>
 					<ReportProblemRow toast={toast.show} />
 					<FeatureRequestRow />
-				</SettingsSection>
-
-				<SettingsSection title="Experimental" footer="Features still being tried out. They may change or go away.">
-					<SettingsToggleRow
-						icon="modelPicker"
-						label="Model picker"
-						value={modelPicker}
-						onValueChange={(next) => {
-							haptics.select();
-							setExperiment("modelPicker", next);
-						}}
-						testID="settings-experiment-model-picker"
-					/>
 				</SettingsSection>
 
 				{/* Last, and never in a release build. */}

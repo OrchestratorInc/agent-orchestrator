@@ -29,7 +29,6 @@ export const settingsIcons = {
 	update: symbols.update,
 	report: { ios: "ladybug", android: "bug_report" },
 	emulateMachines: symbols.devices,
-	modelPicker: { ios: "slider.horizontal.3", android: "tune" },
 	device: symbols.phone,
 	feature: { ios: "lightbulb", android: "lightbulb" },
 	experimental: { ios: "testtube.2", android: "science" },

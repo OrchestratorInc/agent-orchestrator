@@ -46,7 +46,7 @@ import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
-import { useExperiment } from "../experiments";
+import { useExperiment } from "../experiments/store";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
@@ -921,7 +921,7 @@ function Composer({
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
-	const modelPickerOn = useExperiment("modelPicker");
+	const modelPickerOn = useExperiment("model-picker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
 	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);

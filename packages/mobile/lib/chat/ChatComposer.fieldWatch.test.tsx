@@ -10,6 +10,7 @@ const { request, storage, paste, frames } = vi.hoisted(() => ({
 	// The field row's mounted view, as the animated ref reports it on the UI thread.
 	frames: { node: null as unknown, measured: 0 },
 }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },

@@ -28,7 +28,7 @@ vi.mock("./effort-slider", async () => {
 });
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 // The chat's own pickers, tested on their own; here, what New task hands them.
-vi.mock("./experiments", () => ({ useExperiment: (name: string) => name === "modelPicker" && fixtures.modelPicker }));
+vi.mock("./experiments/store", () => ({ useExperiment: (id: string) => id === "model-picker" && fixtures.modelPicker }));
 vi.mock("./model-wheel", async () => {
 	const React = await import("react");
 	return { ModelWheelHost: (props: object) => React.createElement("ModelWheelHost", props) };

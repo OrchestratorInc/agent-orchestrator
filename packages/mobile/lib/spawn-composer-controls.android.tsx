@@ -16,7 +16,7 @@ import { StyleSheet, View } from "react-native";
 import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
 import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
-import { useExperiment } from "./experiments";
+import { useExperiment } from "./experiments/store";
 import { haptics } from "./haptics";
 import { ModelWheelHost } from "./model-wheel";
 import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
@@ -92,7 +92,7 @@ export function SpawnComposerControls({
 	const close = () => { setOpenMenu(null); setOpenAgent(null); setOlderOpen(null); };
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const modelPickerOn = useExperiment("modelPicker");
+	const modelPickerOn = useExperiment("model-picker");
 	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);

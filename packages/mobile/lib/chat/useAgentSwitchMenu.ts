@@ -3,7 +3,7 @@ import { rankAgents } from "../agentPicker";
 import { AUTOMATIC_MODEL, agentSwitchTargets, type AgentFastModels, type AgentSwitchTarget } from "../agentSwitch";
 import { getAgentModels, getAgents, getSettings } from "../api";
 import type { ServerConfig } from "../config";
-import { useExperiment } from "../experiments";
+import { useExperiment } from "../experiments/store";
 import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
@@ -43,7 +43,7 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	const [readAllModels] = useState(() => createReadMemo<SpawnAgentModels>());
 	// Which of an agent's models have a Fast mode, kept and recalled with its list.
 	const [readFast] = useState(() => createReadMemo<AgentFastModels>());
-	const pickerOn = useExperiment("modelPicker");
+	const pickerOn = useExperiment("model-picker");
 
 	useEffect(() => {
 		if (!enabled || !current) { setAgents(undefined); return; }
