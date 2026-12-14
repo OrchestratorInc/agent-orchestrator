@@ -3409,7 +3409,7 @@ func (m *Manager) rollbackSpawnSeedRow(ctx context.Context, id domain.SessionID)
 		m.cleanupAttachments(ctx, id)
 		return
 	}
-	m.markSpawnFailedTerminated(ctx, id)
+	m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
 }
 
 // rollbackSpawn deletes a session row when it is still in seed state — used
