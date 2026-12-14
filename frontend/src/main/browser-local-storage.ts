@@ -270,6 +270,48 @@ export function readLevelDB(files: LevelDBFile[]): LevelDBRead {
 	return { entries: live, unreadable };
 }
 
+// The files of a LevelDB's live version, from its MANIFEST: a table that a
+// compaction replaced may still be on disk, and read with the rest it would
+// bring back a value deleted since. null when the MANIFEST cannot be read
+// whole; then every table is read, as before.
+export function liveLevelDBFiles(manifest: Buffer): { tables: Set<number>; minLog: number } | null {
+	const log = readLogRecords(manifest);
+	if (log.corrupt || log.records.length === 0) return null;
+	const tables = new Set<number>();
+	let logNumber = 0;
+	let prevLogNumber = 0;
+	try {
+		for (const edit of log.records) {
+			let pos = 0;
+			const varint = (): number => {
+				const [value, next] = readVarint(edit, pos);
+				pos = next;
+				return value;
+			};
+			const bytes = (): void => {
+				const length = varint();
+				if (pos + length > edit.length) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB manifest is truncated.");
+				pos += length;
+			};
+			while (pos < edit.length) {
+				switch (varint()) {
+					case 1: bytes(); break;
+					case 2: logNumber = varint(); break;
+					case 3: case 4: varint(); break;
+					case 5: varint(); bytes(); break;
+					case 6: varint(); tables.delete(varint()); break;
+					case 7: varint(); tables.add(varint()); varint(); bytes(); bytes(); break;
+					case 9: prevLogNumber = varint(); break;
+					default: return null;
+				}
+			}
+		}
+	} catch {
+		return null;
+	}
+	return { tables, minLog: prevLogNumber > 0 ? Math.min(logNumber, prevLogNumber) : logNumber };
+}
+
 function chromiumString(bytes: Buffer): string | null {
 	if (bytes.length === 0) return null;
 	if (bytes[0] === 1) return bytes.subarray(1).toString("latin1");

@@ -48,6 +48,7 @@ import {
 	finishOrigins,
 	firefoxStorageOrigin,
 	firefoxStorageValue,
+	liveLevelDBFiles,
 	readLevelDB,
 	webOrigin,
 	type CookiePartitionKey,
@@ -1369,6 +1370,25 @@ async function readLocalStorage(
 	}
 }
 
+async function readLiveLevelDBFiles(directory: string, names: string[], root: string): Promise<ReturnType<typeof liveLevelDBFiles>> {
+	if (!names.includes("CURRENT")) return null;
+	try {
+		const current = (await readRegularFile(await preflightContainedFile(path.join(directory, "CURRENT"), root, 4096, new SourceBudget()), 4096)).toString("utf8").trim();
+		if (!/^MANIFEST-\d+$/.test(current) || !names.includes(current)) return null;
+		const manifest = await preflightContainedFile(path.join(directory, current), root, LOCAL_STORAGE_MAX_BYTES, new SourceBudget());
+		return liveLevelDBFiles(await readRegularFile(manifest, LOCAL_STORAGE_MAX_BYTES));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+		return null;
+	}
+}
+
+function isLiveLevelDBFile(name: string, live: ReturnType<typeof liveLevelDBFiles>): boolean {
+	if (!live) return true;
+	const number = Number(name.slice(0, name.indexOf(".")));
+	return name.endsWith(".log") ? number >= live.minLog : live.tables.has(number);
+}
+
 async function readChromiumLocalStorage(profile: InternalSourceProfile): Promise<{ origins: LocalStorageOrigin[]; oversized: number; skipped: number }> {
 	const directory = path.join(profile.root, "Local Storage", "leveldb");
 	for (let attempt = 0; ; attempt += 1) {
@@ -1382,7 +1402,8 @@ async function readChromiumLocalStorage(profile: InternalSourceProfile): Promise
 		try {
 			const files: LevelDBFile[] = [];
 			let total = 0;
-			for (const name of names.filter((candidate) => /^\d+\.(log|ldb|sst)$/.test(candidate)).sort()) {
+			const live = await readLiveLevelDBFiles(directory, names, profile.root);
+			for (const name of names.filter((candidate) => /^\d+\.(log|ldb|sst)$/.test(candidate) && isLiveLevelDBFile(candidate, live)).sort()) {
 				const canonical = await preflightContainedFile(path.join(directory, name), profile.root, LOCAL_STORAGE_MAX_BYTES, new SourceBudget());
 				const bytes = await readRegularFile(canonical, LOCAL_STORAGE_MAX_BYTES - total);
 				total += bytes.length;

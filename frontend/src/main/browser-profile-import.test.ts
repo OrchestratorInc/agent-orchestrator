@@ -16,10 +16,50 @@ import {
 	readMacChromiumPassword,
 } from "./browser-profile-import";
 import { BrowserProfileStore } from "./browser-profile-store";
-import { chromiumLocalStorage, readLevelDB } from "./browser-local-storage";
+import { chromiumLocalStorage, liveLevelDBFiles, readLevelDB } from "./browser-local-storage";
 import { BROWSER_PROFILE_MAX_COUNT } from "../shared/browser-profiles";
 
 const temporaryDirectories: string[] = [];
+
+// A MANIFEST as Chromium's LevelDB writes a new one (comparator, log 0, next
+// file 2, last sequence 0), and VersionEdit records appended in its log format.
+const CHROMIUM_MANIFEST = "lXy5xSIAAQEabGV2ZWxkYi5CeXRld2lzZUNvbXBhcmF0b3ICAAMCBAA=";
+const CRC32C = Array.from({ length: 256 }, (_, n) => {
+	let c = n;
+	for (let k = 0; k < 8; k += 1) c = c & 1 ? 0x82f63b78 ^ (c >>> 1) : c >>> 1;
+	return c >>> 0;
+});
+function logRecord(payload: Buffer): Buffer {
+	let crc = 0xffffffff;
+	for (const byte of Buffer.concat([Buffer.from([1]), payload])) crc = CRC32C[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+	crc = (crc ^ 0xffffffff) >>> 0;
+	const masked = ((((crc >>> 15) | (crc << 17)) >>> 0) + 0xa282ead8) >>> 0;
+	const header = Buffer.alloc(7);
+	header.writeUInt32LE(masked, 0);
+	header.writeUInt16LE(payload.length, 4);
+	header[6] = 1;
+	return Buffer.concat([header, payload]);
+}
+const key = (text: string) => Buffer.concat([Buffer.from([text.length + 8]), Buffer.from(text), Buffer.alloc(8)]);
+// logNumber 9; tables 5 and 7 added at level 0, then 5 deleted by a compaction.
+const manifestEdits = logRecord(Buffer.concat([
+	Buffer.from([2, 9]),
+	Buffer.from([7, 0, 5, 100]), key("a"), key("m"),
+	Buffer.from([7, 0, 7, 100]), key("a"), key("z"),
+	Buffer.from([6, 0, 5]),
+]));
+
+describe("Chromium LevelDB live files", () => {
+	it("reads the tables and logs of the MANIFEST's live version, and nothing when it cannot read it whole", () => {
+		const fresh = Buffer.from(CHROMIUM_MANIFEST, "base64");
+		expect(liveLevelDBFiles(fresh)).toEqual({ tables: new Set(), minLog: 0 });
+		expect(liveLevelDBFiles(Buffer.concat([fresh, manifestEdits]))).toEqual({ tables: new Set([7]), minLog: 9 });
+		const damaged = Buffer.concat([fresh, manifestEdits]);
+		damaged[damaged.length - 1]! ^= 0xff;
+		expect(liveLevelDBFiles(damaged)).toBeNull();
+		expect(liveLevelDBFiles(Buffer.alloc(0))).toBeNull();
+	});
+});
 
 describe("Chromium localStorage logs", () => {
 	it("keeps the records before a damaged one and reports the read as incomplete", () => {
@@ -50,6 +90,16 @@ describe("Linux Chromium cookies", () => {
 		expect(decryptLinuxChromiumCookie(encrypt("v11", "from-keyring", Buffer.from("keyring")), keys, host)).toBe("keyring");
 		expect(decryptLinuxChromiumCookie(encrypt("v11", "", Buffer.from("empty")), keys, host)).toBe("empty");
 		expect(decryptLinuxChromiumCookie(encrypt("v11", "other", Buffer.from("nope")), keys, host)).toBeNull();
+	});
+
+	it("uses Chromium's own Linux v10 key, checked against its known value", () => {
+		// PBKDF2-SHA1("peanuts", "saltysalt", 1 iteration, 16 bytes), as Chromium's os_crypt derives it.
+		const chromiumV10Key = Buffer.from("fd621fe5a2b402539dfa147ca9272778", "hex");
+		expect(linuxChromiumKey("peanuts").equals(chromiumV10Key)).toBe(true);
+		const host = ".example.com";
+		const cipher = createCipheriv("aes-128-cbc", chromiumV10Key, Buffer.alloc(16, 0x20));
+		const encrypted = Buffer.concat([Buffer.from("v10"), cipher.update(Buffer.concat([createHash("sha256").update(host).digest(), Buffer.from("known")])), cipher.final()]);
+		expect(decryptLinuxChromiumCookie(encrypted, { v10: linuxChromiumKey("peanuts"), v11: [] }, host)).toBe("known");
 	});
 
 	it("keeps an encrypted cookie whose value is empty and skips one that does not decrypt", async () => {
@@ -794,6 +844,39 @@ describe("BrowserProfileImportService", () => {
 		cancelled.abort();
 		await expect(service.readSignins(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+	});
+
+	it("reads Cloud site data only from the tables and logs the LevelDB MANIFEST lists", async () => {
+		const root = await fixtureRoot();
+		const { localAppData, profileRoot } = await createChromeFixture(root);
+		const leveldb = path.join(profileRoot, "Local Storage", "leveldb");
+		await mkdir(leveldb, { recursive: true });
+		await writeFile(path.join(leveldb, "000003.log"), Buffer.from(CHROMIUM_LOCAL_STORAGE_LOG, "base64"));
+		await writeFile(path.join(leveldb, "000002.ldb"), Buffer.from("a table a compaction replaced"));
+		await writeFile(path.join(leveldb, "CURRENT"), "MANIFEST-000004\n");
+		await writeFile(path.join(leveldb, "MANIFEST-000004"), Buffer.concat([Buffer.from(CHROMIUM_MANIFEST, "base64"), logRecord(Buffer.from([2, 3]))]));
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { LOCALAPPDATA: localAppData },
+			fromPartition: () => ({ cookies: { set: vi.fn() }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources[0]!;
+
+		const { storage, warnings } = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+		expect(storage.map((origin) => origin.origin)).toEqual(["http://app.example"]);
+		expect(warnings.map((warning) => warning.code)).not.toContain("local-storage-skipped");
+
+		await writeFile(path.join(leveldb, "CURRENT"), "MANIFEST-000009\n");
+		const listedGone = await service.readSignins(source.id, [source.profiles[0]!.id], new AbortController().signal);
+		expect(listedGone.warnings).toContainEqual({ code: "local-storage-skipped", count: 1 });
 	});
 
 	it.each(["no cookie database", "an empty cookie database", "only plain cookies"] as const)("reads Cloud site data from a macOS Chrome profile with %s without asking for the Safe Storage key", async (cookieState) => {
