@@ -669,7 +669,7 @@ describe("AgentModelCombobox", () => {
 		expect(onEffortChange).toHaveBeenCalledWith("medium");
 	});
 
-	it("waits for the catalog before guessing efforts for an unlisted model", () => {
+	it("waits for the catalog before guessing efforts for an unlisted model, while keeping a saved effort visible", async () => {
 		const onEffortChange = vi.fn();
 		const view = renderCombobox(
 			[],
@@ -677,10 +677,22 @@ describe("AgentModelCombobox", () => {
 				value: "custom-model",
 				effortPlacement: "chip",
 				catalogLoaded: false,
-				tuning: { effort: "high", onEffortChange, roleLabel: "Worker" },
+				tuning: { effort: "", onEffortChange, roleLabel: "Worker" },
 			},
 		);
 		expect(screen.queryByRole("button", { name: "Worker Effort" })).not.toBeInTheDocument();
+		view.rerender(
+			<AgentModelCombobox
+				aria-label="Worker model"
+				value="custom-model"
+				models={[]}
+				effortPlacement="chip"
+				catalogLoaded={false}
+				tuning={{ effort: "high", onEffortChange, roleLabel: "Worker" }}
+				onChange={vi.fn()}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
 		view.rerender(
 			<AgentModelCombobox
 				aria-label="Worker model"
@@ -692,7 +704,21 @@ describe("AgentModelCombobox", () => {
 				onChange={vi.fn()}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Worker Effort" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
+	});
+
+	it("does not guess efforts when no model is chosen", () => {
+		renderCombobox(
+			[],
+			{
+				value: "",
+				effortPlacement: "chip",
+				catalogLoaded: true,
+				tuning: { effort: "", onEffortChange: vi.fn(), roleLabel: "Worker" },
+			},
+		);
+		expect(screen.queryByRole("button", { name: "Worker Effort" })).not.toBeInTheDocument();
 	});
 
 	it("keeps display-only pinned models out of effort capability checks", async () => {

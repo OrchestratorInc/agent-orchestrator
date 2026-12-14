@@ -145,15 +145,22 @@ describe("ModelTuningControls", () => {
 		expect(change).toHaveBeenCalledWith("");
 	});
 
-	it("waits for the catalog before resetting or guessing an unlisted model", () => {
+	it("waits for the catalog before guessing efforts, while keeping a saved effort visible", () => {
 		const change = vi.fn();
 		const validity = vi.fn();
-		const view = render(<ModelTuningControls models={undefined} model="capable" effort="high" onEffortChange={change} onValidityChange={validity} variant="composer" />);
+		const view = render(<ModelTuningControls models={undefined} model="capable" effort="" onEffortChange={change} onValidityChange={validity} variant="composer" />);
 		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+		view.rerender(<ModelTuningControls models={undefined} model="capable" effort="high" onEffortChange={change} onValidityChange={validity} variant="composer" />);
+		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(change).not.toHaveBeenCalled();
 		expect(validity).toHaveBeenLastCalledWith(true);
 		view.rerender(<ModelTuningControls models={models} model="custom" effort="high" onEffortChange={change} onValidityChange={validity} variant="composer" />);
 		expect(screen.getByRole("button", { name: "Effort" })).toBeInTheDocument();
+	});
+
+	it("does not guess unverified efforts when no model is chosen", () => {
+		render(<ModelTuningControls models={[]} model="" effort="" onEffortChange={vi.fn()} variant="composer" />);
+		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
 	});
 
 	it("falls back to unverified effort choices for an unlisted custom model with lenient validation", async () => {
