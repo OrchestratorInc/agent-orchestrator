@@ -150,8 +150,9 @@ export function composerTokenSplitter(tokens: readonly ComposerSentToken[]): (te
 	if (byWire.size === 0) return (text) => [{ text }];
 	// Longest first, so a wire that extends another wins.
 	const alternatives = [...byWire.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+	// The path check follows the whole CJK run, so `a.ts。。bak` cannot backtrack into a match.
 	const pattern = new RegExp(
-		`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[${CLOSERS}]+(?:$|\\s)|[${CLOSERS}]*[${CJK_CLOSERS}]+(?![\\w./\\\\-]))`,
+		`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[${CLOSERS}]+(?:$|\\s)|[${CLOSERS}]*[${CJK_CLOSERS}]+(?![\\w./\\\\${CJK_CLOSERS}-]))`,
 		"g",
 	);
 	return (text) => (text ? splitAt(text, pattern, byWire) : [{ text }]);

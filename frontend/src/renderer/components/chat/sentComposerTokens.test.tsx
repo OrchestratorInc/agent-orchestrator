@@ -69,6 +69,7 @@ describe("sent composer tokens", () => {
 		for (const text of [
 			"src/example.ts。",
 			"看 src/example.ts。然后继续",
+			"看 src/example.ts。。然后",
 			"/review？",
 			"/review？请看 src/example.ts，谢谢",
 			"Explain src/example.ts…",
@@ -95,7 +96,7 @@ describe("sent composer tokens", () => {
 			{ kind: "file", value: "notes/why", display: "why", wire: "notes/why" },
 			{ kind: "skill", value: "review", display: "/review", wire: "/review" },
 		]);
-		for (const text of ["src/example.ts。bak", "src/example.ts’s tests", "/reviewer？"]) {
+		for (const text of ["src/example.ts。bak", "src/example.ts。。bak", "src/example.ts’s tests", "/reviewer？"]) {
 			const { container, unmount } = render(<SentText sessionId="session-cjk-longer" text={text} />);
 			expect(container.querySelector("[data-message-token]"), text).toBeNull();
 			unmount();
