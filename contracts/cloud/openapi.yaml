@@ -15012,7 +15012,9 @@ components:
             HOST_REFUSED, naming the rule, unless the session was started by
             its creator (not by an automation, a bot or a service key) in a
             project shared with no one else, the machine's cloudSessions is on,
-            and the machine has exactly one project for the repository; 503
+            every service key that has messaged the session can itself start
+            sessions on the machine, and the machine has exactly one project
+            for the repository; 503
             HOST_OFFLINE when the machine is offline. The created session is
             the machine's: it carries id, displayName, status, kind, harness,
             projectId and branch.
