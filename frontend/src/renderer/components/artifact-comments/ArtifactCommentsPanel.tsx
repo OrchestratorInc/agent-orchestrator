@@ -23,6 +23,7 @@ import { useArtifactCommentAuthorLabel } from "./author-label";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { SendThreadToAgentDialog, type ArtifactCommentsSendTarget } from "./SendThreadToAgentDialog";
 import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
+import { Pressable } from "../ui/pressable";
 
 export type Viewer = { userId: string; isOwner: boolean };
 
@@ -350,7 +351,7 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 	const latest = visibleComments(thread).at(-1) ?? first;
 	const replies = repliesOf(thread);
 	return (
-		<button
+		<Pressable
 			aria-expanded={false}
 			className="group flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md bg-interactive-hover px-2 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-interactive-active hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
 			data-thread-id={thread.id}
@@ -374,7 +375,7 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 			{replies > 0 && <span className="sr-only">{t("artifactComments.replies", { count: replies })}</span>}
 			<span className="shrink-0 text-caption tabular-nums">{formatTimeTerse(latest.createdAt)}</span>
 			<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 opacity-60 group-hover:opacity-100" />
-		</button>
+		</Pressable>
 	);
 }
 
@@ -631,7 +632,7 @@ export function ArtifactCommentsPanel({
 					) : null}
 					{!anchor && resolvedThreads.length > 0 ? (
 						<div className="flex flex-col gap-1.5">
-							<button
+							<Pressable
 								aria-expanded={showResolved}
 								className="-mx-1 flex items-center justify-between rounded-md px-1 py-0.5 text-left text-caption text-muted-foreground outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
 								onClick={() => setShowResolved((current) => !current)}
@@ -639,7 +640,7 @@ export function ArtifactCommentsPanel({
 							>
 								{t("artifactComments.resolvedSection", { n: resolvedThreads.length })}
 								{showResolved ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronRight aria-hidden="true" className="size-icon-sm" />}
-							</button>
+							</Pressable>
 							{showResolved ? resolvedThreads.map((thread) => thread.id === chosen?.id
 								? <div className="py-1" key={thread.id}>{threadView(thread)}</div>
 								: <ThreadLine key={thread.id} onExpand={() => setOpenThreadId(thread.id)} thread={thread} viewer={viewer} />) : null}
@@ -657,14 +658,14 @@ export function ArtifactCommentsPanel({
 			</div>
 			{!anchor && onAddComment ? (
 				<div className="shrink-0 border-t border-border p-2.5">
-					<button
+					<Pressable
 						className="flex min-h-7 w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-left text-sm text-muted-foreground outline-none hover:border-border-strong hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
 						data-testid="artifact-comments-add"
 						onClick={onAddComment}
 						type="button"
 					>
 						<Plus aria-hidden="true" className="size-icon-sm shrink-0" />{t("artifactComments.newPlaceholder")}
-					</button>
+					</Pressable>
 				</div>
 			) : null}
 		</aside>
@@ -734,7 +735,7 @@ export function ArtifactCommentsReadOnlyList({ className, comments, groups, onCl
 					{open.map(section)}
 					{resolvedCount > 0 ? (
 						<div className={cn("flex flex-col gap-3", open.length > 0 && "border-t border-border pt-2.5")}>
-							<button
+							<Pressable
 								aria-expanded={showResolved}
 								className="-mx-1 flex items-center justify-between rounded-md px-1 py-0.5 text-left text-caption text-muted-foreground outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
 								onClick={() => setShowResolved((current) => !current)}
@@ -742,7 +743,7 @@ export function ArtifactCommentsReadOnlyList({ className, comments, groups, onCl
 							>
 								{t("artifactComments.resolvedSection", { n: resolvedCount })}
 								{showResolved ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronRight aria-hidden="true" className="size-icon-sm" />}
-							</button>
+							</Pressable>
 							{showResolved ? groups.resolved.map(section) : null}
 						</div>
 					) : null}

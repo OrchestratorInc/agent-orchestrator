@@ -394,6 +394,16 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText("#7054").closest("[data-chat-message-role]")).toHaveAttribute("data-chat-message-role", "assistant");
 	});
 
+	it("opens a subagent's report in an ordinary chat", async () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."),
+			reply("t1", 2, "Fixed both."),
+		], vi.fn(), [], "worker");
+
+		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
+		expect(screen.getByTestId("worker-update")).toHaveTextContent("Two bugs");
+	});
+
 	it("keeps an answer that asks the user something as the full reply", () => {
 		renderOrchestrator([
 			report("t1", 1, "[needs_input] [iOS pages](ao://sessions/proj/proj-286)\nTunnel or loopback?"),

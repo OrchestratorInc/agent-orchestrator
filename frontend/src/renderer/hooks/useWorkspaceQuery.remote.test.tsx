@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-const { localGet, remoteConnect, remotePreviewUrl } = vi.hoisted(() => ({ localGet: vi.fn(), remoteConnect: vi.fn(), remotePreviewUrl: vi.fn() }));
+const { localGet, remoteConnect, remotePreviewUrls } = vi.hoisted(() => ({ localGet: vi.fn(), remoteConnect: vi.fn(), remotePreviewUrls: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: localGet }, hasTrustedApiBaseUrl: () => true, reportingFetch: (input: Request) => fetch(input) }));
-vi.mock("../lib/bridge", () => ({ aoBridge: { remotes: { connect: remoteConnect, previewUrl: remotePreviewUrl, disconnect: vi.fn() } } }));
+vi.mock("../lib/bridge", () => ({ aoBridge: { remotes: { connect: remoteConnect, previewUrls: remotePreviewUrls, disconnect: vi.fn() } } }));
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ ready: false, baseUrl: "", client: {} }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, ready: false }) }));
@@ -167,9 +167,10 @@ it("keeps a host's registered projects visible when its sessions request fails",
 
 it("maps remote artifact raw reads through the host proxy", async () => {
 	await prepareTwoHosts();
+	remotePreviewUrls.mockReset();
 	const rawUrl = "http://ao-preview-artifact.onuxg43jn5xc2mi.localhost:3001/docs/report.md?raw=true";
 	const mapped = "http://ao-preview-token.localhost:4000/docs/report.md?raw=true";
-	remotePreviewUrl.mockResolvedValue(mapped);
+	remotePreviewUrls.mockResolvedValue([mapped]);
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = input instanceof Request ? input.url : String(input);
 		return Response.json(url.endsWith("/projects")
@@ -178,12 +179,35 @@ it("maps remote artifact raw reads through the host proxy", async () => {
 	}));
 	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
 	await waitFor(() => expect(result.current.data[0]?.sessions[0]?.artifactFiles?.[0]?.rawUrl).toBe(mapped));
-	expect(remotePreviewUrl).toHaveBeenCalledWith("box-a", "session-1", rawUrl);
+	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
+	expect(remotePreviewUrls).toHaveBeenCalledWith("box-a", [{ sessionId: "session-1", sourceUrl: rawUrl }]);
+});
+
+it("maps every artifact of every remote session in one call, in list order", async () => {
+	await prepareTwoHosts();
+	remotePreviewUrls.mockReset();
+	const raw = (name: string) => `http://ao-preview-artifact.x.localhost:3001/${name}?raw=true`;
+	remotePreviewUrls.mockImplementation(async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sessionId, sourceUrl }) => `proxied:${sessionId}:${sourceUrl}`));
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+		const url = input instanceof Request ? input.url : String(input);
+		return Response.json(url.endsWith("/projects")
+			? { projects: [{ id: "project-1", name: "Remote", path: "/remote" }] }
+			: { sessions: [
+				{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [], artifactFiles: [{ path: "a.md", name: "a.md", kind: "markdown", size: 1, rawUrl: raw("a.md") }, { path: "b.md", name: "b.md", kind: "markdown", size: 1 }] },
+				{ id: "session-2", projectId: "project-1", harness: "codex", status: "working", prs: [], artifactFiles: [{ path: "c.md", name: "c.md", kind: "markdown", size: 1, rawUrl: raw("c.md") }] },
+			] });
+	}));
+	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	await waitFor(() => expect(result.current.data[0]?.sessions).toHaveLength(2));
+	const [first, second] = result.current.data[0]!.sessions;
+	expect(first.artifactFiles?.map((file) => file.rawUrl)).toEqual([`proxied:session-1:${raw("a.md")}`, undefined]);
+	expect(second.artifactFiles?.map((file) => file.rawUrl)).toEqual([`proxied:session-2:${raw("c.md")}`]);
+	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
 });
 
 it("never keeps a remote daemon's inline artifact origin, which here would name this computer", async () => {
 	await prepareTwoHosts();
-	remotePreviewUrl.mockResolvedValue("http://ao-preview-token.localhost:4000/q3/report.html?raw=true");
+	remotePreviewUrls.mockResolvedValue(["http://ao-preview-token.localhost:4000/q3/report.html?raw=true"]);
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = input instanceof Request ? input.url : String(input);
 		return Response.json(url.endsWith("/projects")

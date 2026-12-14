@@ -11,6 +11,10 @@ import { HarnessAccountTab } from "./HarnessAccountTab";
 
 afterEach(cleanup);
 
+vi.mock("../AgentAccountsSection", () => ({
+	AgentAccountsPanel: ({ cliLoginPanel }: { cliLoginPanel?: React.ReactNode }) => <div data-testid="accounts-panel">{cliLoginPanel}</div>,
+}));
+
 function details(freshness: "fresh" | "stale" = "fresh") {
 	return describeHarness({
 		agentId: "goose", t: appI18n.t.bind(appI18n) as TFunction, language: "en",
@@ -53,8 +57,8 @@ describe("HarnessAccountTab sign-in row", () => {
 });
 
 describe("HarnessAccountTab diagnostics", () => {
-	function withDiagnostics() {
-		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed" } as unknown as InstallJob;
+	function withDiagnostics(output?: string) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed", output } as unknown as InstallJob;
 		return { ...details(), hasDiagnostics: true, job };
 	}
 
@@ -70,5 +74,34 @@ describe("HarnessAccountTab diagnostics", () => {
 		expect(button).toHaveAccessibleName("Copied");
 		expect(button?.querySelector(".icon-check")).not.toBeNull();
 		expect(button?.querySelector(".icon-copy")).toBeNull();
+	});
+
+	it("shows captured output as plain text and copies the raw capture", () => {
+		const raw = "\x1b[1m\x1b[32mgoose 1.2.3\x1b[0m\nfetching 10%\rfetching 100%";
+		const onCopyDiagnostics = vi.fn();
+		const view = renderTab({ details: withDiagnostics(raw), diagnosticsExpanded: true, onCopyDiagnostics });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")?.textContent).toBe("goose 1.2.3\nfetching 100%");
+		(view.container.querySelector("[data-harness-copy-diagnostics]") as HTMLButtonElement).click();
+		expect(onCopyDiagnostics).toHaveBeenCalledWith(expect.objectContaining({ output: raw }));
+	});
+
+	it("omits the output block when the capture is only control sequences and a newline", () => {
+		const view = renderTab({ details: withDiagnostics("\x1b[?25l\x1b[0m\n"), diagnosticsExpanded: true });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")).toBeNull();
+	});
+});
+
+describe("HarnessAccountTab with accounts", () => {
+	it("hands the CLI's sign-in to the accounts list, with no Account card of its own", () => {
+		const claude = describeHarness({
+			agentId: "claude-code", t: appI18n.t.bind(appI18n) as TFunction, language: "en",
+			readinessAgent: agentReadiness("claude-code", "Claude Code", { authentication: "authorized" }),
+			authPlan: { available: true, action: "login" } as AgentAuthPlan,
+			installed: true, pending: false, readinessPending: false, readinessFailed: false,
+			authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+		});
+		renderTab({ details: claude, loginPanel: <button type="button">Save and verify</button> });
+		expect(screen.getByTestId("accounts-panel")).toContainElement(screen.getByRole("button", { name: "Save and verify" }));
+		expect(screen.queryByRole("heading", { name: "Account" })).toBeNull();
 	});
 });
