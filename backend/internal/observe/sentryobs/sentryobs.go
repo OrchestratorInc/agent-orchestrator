@@ -807,6 +807,20 @@ func capture(level sentry.Level, err error, tags map[string]string, fingerprint 
 					event.Exception[len(event.Exception)-1].Stacktrace = siteStacktrace(site, tags["operation"])
 				}
 			}
+			// An API error mapped from another failure keeps that failure for
+			// reports only; it goes in as the deepest cause.
+			var mapped interface{ ReportOrigin() error }
+			if errors.As(err, &mapped) {
+				if origin := mapped.ReportOrigin(); origin != nil {
+					originEvent := sentry.NewEvent()
+					originEvent.SetException(origin, 10)
+					// Never the reporting goroutine's stack for a stackless origin.
+					if len(originEvent.Exception) > 0 && sentry.ExtractStacktrace(origin) == nil {
+						originEvent.Exception[len(originEvent.Exception)-1].Stacktrace = nil
+					}
+					event.Exception = append(originEvent.Exception, event.Exception...)
+				}
+			}
 		}
 		hub.CaptureEvent(event)
 	})

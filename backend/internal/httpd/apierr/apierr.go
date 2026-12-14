@@ -48,6 +48,29 @@ type Error struct {
 
 	// pcs is the stack of the code that built the error, for crash reports.
 	pcs []uintptr
+	// origin is the failure this error was mapped from, for crash reports
+	// only. Unwrap does not return it (see WithOrigin).
+	origin error
+}
+
+// WithOrigin returns a copy of e that keeps the failure it was mapped from for
+// crash reports. Unwrap, errors.Is and errors.As do not see it, so matching,
+// error types and report grouping stay those of the API error.
+func (e *Error) WithOrigin(origin error) *Error {
+	if e == nil {
+		return nil
+	}
+	c := *e
+	c.origin = origin
+	return &c
+}
+
+// ReportOrigin returns the failure kept by WithOrigin, or nil.
+func (e *Error) ReportOrigin() error {
+	if e == nil {
+		return nil
+	}
+	return e.origin
 }
 
 // StackTrace returns where the error was built, in the form internal/errors
