@@ -359,7 +359,7 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, "Published proof/index.html: https://share.example/v/cloud", "1 files the page uses went with it.", "gone.png (missing)")
+	wantOutput(t, out, "Published proof/index.html: https://share.example/v/cloud", "Files the page uses that went with it: 1.", "gone.png (missing)")
 	shared := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/artifacts/share")
 	if len(shared) != 1 || shared[0].body["sha256"] != hexSum(page) {
 		t.Fatalf("share = %v", shared)

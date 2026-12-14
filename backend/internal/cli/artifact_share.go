@@ -352,7 +352,7 @@ func writeShareSummary(out io.Writer, r shareResult) error {
 		return err
 	}
 	if r.PageFiles != nil {
-		fmt.Fprintf(out, "%d files the page uses went with it.\n", r.PageFiles.Included)
+		fmt.Fprintf(out, "Files the page uses that went with it: %d.\n", r.PageFiles.Included)
 		if len(r.PageFiles.LeftOut) > 0 {
 			fmt.Fprintf(out, "Left out: %s.\n", strings.Join(r.PageFiles.LeftOut, ", "))
 		}
