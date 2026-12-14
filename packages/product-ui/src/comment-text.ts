@@ -41,8 +41,23 @@ export function commentTextLines(body: string): string[] {
 		.filter(Boolean);
 }
 
-const codeFence = /^\s*(?:```|~~~)/;
+const fenceOpening = /^ {0,3}(`{3,}|~{3,})/;
+const fenceClosing = /^ {0,3}(`{3,}|~{3,})\s*$/;
 const footnoteDefinition = /^ {0,3}\[\^([^\]\s]+)\]:/;
+
+/** Which lines are code: a fence closes only on its own character, at least as long, with nothing after it. */
+function fencedLines(lines: string[]): boolean[] {
+	let open = "";
+	return lines.map((line) => {
+		if (!open) {
+			open = fenceOpening.exec(line)?.[1] ?? "";
+			return Boolean(open);
+		}
+		const close = fenceClosing.exec(line)?.[1];
+		if (close && close[0] === open[0] && close.length >= open.length) open = "";
+		return true;
+	});
+}
 
 /**
  * A footnote the comment defines is not part of its words: its "[^1]" marks and
@@ -50,25 +65,19 @@ const footnoteDefinition = /^ {0,3}\[\^([^\]\s]+)\]:/;
  */
 function withoutDefinedFootnotes(body: string): string {
 	const lines = body.split("\n");
+	const code = fencedLines(lines);
 	const defined = new Set<string>();
-	let inFence = false;
-	for (const line of lines) {
-		if (codeFence.test(line)) inFence = !inFence;
-		else if (!inFence) {
-			const label = footnoteDefinition.exec(line)?.[1];
-			if (label) defined.add(label.toLowerCase());
-		}
-	}
+	lines.forEach((line, index) => {
+		const label = code[index] ? undefined : footnoteDefinition.exec(line)?.[1];
+		if (label) defined.add(label.toLowerCase());
+	});
 	if (!defined.size) return body;
-	inFence = false;
 	let inDefinition = false;
-	return lines.flatMap((line) => {
-		if (codeFence.test(line)) {
-			inFence = !inFence;
+	return lines.flatMap((line, index) => {
+		if (code[index]) {
 			inDefinition = false;
 			return [line];
 		}
-		if (inFence) return [line];
 		if (footnoteDefinition.test(line)) {
 			inDefinition = true;
 			return [];
