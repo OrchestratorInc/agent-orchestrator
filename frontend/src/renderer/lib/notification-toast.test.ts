@@ -37,6 +37,13 @@ describe("notification toasts", () => {
 		expect(open).toHaveBeenCalledOnce();
 	});
 
+	it("reads the notification when its toast is closed by hand", () => {
+		const read = vi.fn();
+		showNotificationToast({ id: "n4", type: "needs_input", title: "Needs input" }, undefined, read);
+		useUiStore.getState().globalToasts[0]?.onDismiss?.();
+		expect(read).toHaveBeenCalledOnce();
+	});
+
 	it("only announces a notification with nowhere to open", () => {
 		showNotificationToast({ id: "n3", type: "agent_completed", title: "Done" }, undefined);
 		expect(useUiStore.getState().globalToasts[0]?.onOpen).toBeUndefined();

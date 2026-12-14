@@ -46,10 +46,13 @@ import {
 	getCachedUnreadCount,
 	isNotificationsCacheFromClear,
 	keepLatestNotificationsPage,
+	markAllCachedNotificationsRead,
+	markAllNotificationsRead,
 	type NotificationDTO,
 	type NotificationsCache,
 	type NotificationsPage,
 	recentNotificationsQueryKey,
+	reconcileNotifications,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
@@ -70,7 +73,7 @@ import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
-import { sessionProvider, showNotificationToast } from "../lib/notification-toast";
+import { isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
@@ -295,12 +298,21 @@ export function NotificationRuntime() {
 	};
 	const openFromToastRef = useRef(openFromToast);
 	openFromToastRef.current = openFromToast;
+	// Closing a notification's toast with × or a swipe reads it: the person saw it and let it go.
+	const readLocalFromToast = useCallback((id: string) => {
+		void markAllNotificationsRead([id])
+			.then((updatedCount) => {
+				markAllCachedNotificationsRead(queryClient, [id], updatedCount);
+				return reconcileNotifications(queryClient);
+			})
+			.catch(() => undefined);
+	}, [queryClient]);
 	// A notification also shows as a toast as it arrives, unless it is the on-screen agent asking for input (the OS rule, `watched`).
 	const onArrived = useCallback((notification: NotificationDTO, watched: boolean) => {
 		if (watched) return;
 		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
-		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification));
-	}, [queryClient]);
+		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification), () => readLocalFromToast(notification.id));
+	}, [queryClient, readLocalFromToast]);
 	useEffect(
 		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, onArrived).connect(),
 		[getVisibleAgentSessionId, onArrived, queryClient],
@@ -353,7 +365,8 @@ export function NotificationRuntime() {
 					watched,
 				});
 				const remoteHostId = host.hostId;
-				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label }, () => openFromToastRef.current(notification, remoteHostId));
+				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label }, () => openFromToastRef.current(notification, remoteHostId),
+					() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 			}
 			for (const id of currentIds) {
 				previousIds.delete(id);
@@ -406,6 +419,38 @@ export function NotificationRuntime() {
 			} : undefined);
 		}
 	}, [cloudItems, cloudScope]);
+
+	// A toast follows its notification: once it is read some other way (its
+	// session opened, the bell opened, the daemon resolved it, another window
+	// read it) or cleared, the card leaves the deck. A row the unread lists
+	// showed as unread and no longer list has been read or cleared too.
+	const toasts = useUiStore((state) => state.globalToasts);
+	const toastsSeenUnread = useRef(new Set<string>());
+	useEffect(() => {
+		const unreadByKey = new Map<string, boolean>();
+		for (const row of getCachedNotifications(unreadQuery.data)) unreadByKey.set(notificationToastKey(row.id), row.status === "unread");
+		for (const host of remoteUnread.hosts) {
+			for (const row of host.data?.notifications ?? []) {
+				unreadByKey.set(notificationToastKey(`${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, row.id)}`), row.status === "unread");
+			}
+		}
+		for (const row of cloudItems) unreadByKey.set(notificationToastKey(`${CLOUD_NOTIFICATION_PREFIX}${row.id}`), row.status === "unread");
+		const seen = toastsSeenUnread.current;
+		const live = new Set<string>();
+		for (const toast of toasts) {
+			const key = toast.dedupeKey;
+			if (!isNotificationToastKey(key)) continue;
+			live.add(key);
+			const unread = unreadByKey.get(key);
+			if (unread === true) {
+				seen.add(key);
+			} else if (unread === false || seen.has(key)) {
+				seen.delete(key);
+				useUiStore.getState().dismissGlobalToast(toast.nonce);
+			}
+		}
+		for (const key of seen) if (!live.has(key)) seen.delete(key);
+	}, [cloudItems, remoteUnread.hosts, toasts, unreadQuery.data]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {

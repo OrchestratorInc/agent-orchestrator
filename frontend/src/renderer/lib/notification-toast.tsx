@@ -19,20 +19,36 @@ export type IncomingNotification = {
 /** How long a notification stays up; pointing at the deck pauses it. */
 const NOTIFICATION_TOAST_MS = 8_000;
 
+/** The toast key of a notification, by the id its inbox gives it (remote and Cloud ids carry their prefix). */
+export function notificationToastKey(id: string): string {
+	return `notification:${id}`;
+}
+
+export function isNotificationToastKey(key: string | undefined): key is string {
+	return key?.startsWith("notification:") === true;
+}
+
 /**
  * Shows a notification from the bell as a toast the moment it arrives: the
  * daemon's title and body, the session's agent with the sidebar's mark for
  * what happened; pressing the card opens it (without `open` the card only
- * announces). The bell keeps it; the toast only announces it.
+ * announces). The bell keeps it; the toast only announces it. Closing the card
+ * with × or a swipe runs `read`: the person saw it and let it go.
  */
-export function showNotificationToast(notification: IncomingNotification, open: (() => void) | undefined, durationMs = NOTIFICATION_TOAST_MS) {
+export function showNotificationToast(
+	notification: IncomingNotification,
+	open: (() => void) | undefined,
+	read?: () => void,
+	durationMs = NOTIFICATION_TOAST_MS,
+) {
 	const title = notification.hostLabel ? `${notification.hostLabel}: ${notification.title}` : notification.title;
 	useUiStore.getState().showGlobalToast(title, notification.body || undefined, {
-		dedupeKey: `notification:${notification.id}`,
+		dedupeKey: notificationToastKey(notification.id),
 		durationMs,
 		tone: notificationTone(notification.type),
 		art: { kind: "tile", marker: notificationMarker(notification.type), provider: notification.provider },
 		onOpen: open,
+		onDismiss: read,
 	});
 }
 
