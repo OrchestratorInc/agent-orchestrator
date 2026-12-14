@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
@@ -76,6 +77,7 @@ import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
+import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
@@ -87,6 +89,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
 type SessionView = "chat" | "agent";
@@ -469,6 +472,27 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
+	const promoteQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await steerQueued(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [steerQueued]);
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await deleteQueued(turnId);
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
 		// A picked agent takes the next message, so it starts the switch as a send does.
 		if (pendingSwitch) return send(text);
@@ -928,9 +952,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
+								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
 								approvalPending={deciding}
 								inputPending={false}
@@ -950,6 +976,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</CloudChatScope>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>
@@ -1015,8 +1042,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId}
-					// Cloud can't steer with or delete a queued message, so the
-					// queue beside the composer offers neither.
+					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
 					onInterrupt={turnLifecycle?.runningTurnId && !readOnly ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}

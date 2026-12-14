@@ -12,6 +12,7 @@ import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_ST
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
+import { ForkSessionContext } from "../SessionForkControls";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -25,6 +26,7 @@ import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { sessionArtifactPath } from "../../lib/session-links";
+import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
@@ -44,7 +46,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
+import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
@@ -1428,9 +1430,24 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			// A page the agent rendered (ao render, html_render) is the one
+			// exception: the control plane records it, and it is framed only when
+			// it names a render of this session, which the control plane serves.
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
-				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (activities.has(key)) continue;
+				const render = session.cloud?.orgId ? readCloudRenderRef(detail as ConversationActivity["detail"], session.cloud.orgId, session.id) : undefined;
+				if (render) {
+					const activity: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title,
+						detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, activity);
+					items.push(activity);
+					continue;
+				}
+				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary,
@@ -1740,6 +1757,9 @@ function isTransportTimeout(error: unknown): boolean {
 function isWorkerOperationFailed(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "WORKER_OPERATION_FAILED";
 }
+// The list changes when the agent restarts (terminalGeneration is in the key)
+// or the worker refreshes the owner's skills, every five minutes.
+const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -2010,6 +2030,23 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch };
 		},
 	});
+	const skillsQuery = useQuery({
+		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
+		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true),
+		staleTime: CLOUD_SKILLS_POLL_MS,
+		refetchInterval: CLOUD_SKILLS_POLL_MS,
+		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
+			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < 3),
+		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
+			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
+			: modelsRetryDelay(failures, error),
+		queryFn: async ({ signal }) =>
+			(await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatSkills(cloud!.orgId, session.id, { signal }))).skills,
+	});
+	const skills = useMemo<ChatSkill[]>(
+		() => (skillsQuery.data ?? []).map((skill) => ({ ...skill, displayName: skill.displayName || skill.name })),
+		[skillsQuery.data],
+	);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
 	const eventsQuery = useQuery({
 		queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id],
@@ -3060,6 +3097,7 @@ export function CloudSessionChatSurface({
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
 		{accountSwitch.dialog}
+		<ForkSessionContext.Provider value={session}>
 		<ChatWorkspace
 			snapshot={snapshot}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
@@ -3080,6 +3118,9 @@ export function CloudSessionChatSurface({
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
+			skills={skills}
+			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
+			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (!("value" in choice)) return;
@@ -3305,6 +3346,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>
 		</MentionTintContext.Provider>

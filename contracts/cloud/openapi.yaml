@@ -26,6 +26,7 @@ tags:
   - name: Workspace
   - name: Artifacts
   - name: Providers
+  - name: Skills
   - name: Worker Lifecycle
   - name: Worker Execution
   - name: Worker Orchestration
@@ -124,6 +125,218 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skills:
+    get:
+      operationId: listPersonalSkills
+      tags: [Skills]
+      description: >-
+        The caller's personal skill library: the skills their Cloud sessions
+        get, whether the library is on, how many skills a session receives
+        whole, and the storage used against the caller's limit. Each skill
+        is the caller's own. A session gets its creator's skills (a child
+        session an orchestrator started gets the orchestrator session's
+        creator's) only while they are on, and only in the creator's
+        personal organization or in an organization listed in orgIds.
+      responses:
+        "200":
+          description: The caller's skill library.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkillLibrary"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skills/{folder}:
+    parameters:
+      - $ref: "#/components/parameters/SkillFolder"
+    put:
+      operationId: putPersonalSkill
+      tags: [Skills]
+      description: >-
+        Adds or replaces one personal skill: its folder as a gzipped tar of
+        regular files with SKILL.md (frontmatter name and description) at its
+        root, no links, no .git, and paths inside the folder.
+        X-AO-Skill-SHA256 is the skill's content hash (each file's path,
+        contents and owner execute bit, as the public skillbridge package
+        computes it); a body whose hash differs is refused and not kept.
+        Uploading a skill whose hash is unchanged changes nothing. source says
+        where the skill comes from: laptop for a skill the desktop app syncs
+        from the user's skill folders, with device naming the computer; cloud
+        for one added in Cloud. An upload never replaces a skill from the
+        other source, nor a laptop skill another computer uploaded
+        (skill_source_conflict); delete that one first.
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/PersonalSkillSource"
+        - $ref: "#/components/parameters/SkillDevice"
+        - name: X-AO-Skill-SHA256
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The skill as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkill"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            skill_source_conflict. The folder holds a skill from the other
+            source, or a laptop skill another computer uploaded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: >-
+            skill_too_large: the skill is over its own limit.
+            skill_library_full: storing it would take the caller's skills
+            over their limit (details.limitBytes, details.usedBytes) or over
+            maxSkills skills (details.maxSkills).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: >-
+            invalid_skill: the body is not one skill folder as described
+            (details.reason). checksum_mismatch: its content hash is not
+            X-AO-Skill-SHA256.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deletePersonalSkill
+      tags: [Skills]
+      description: >-
+        Removes one personal skill. With source, only a skill from that
+        source is removed, and with device too only a laptop skill that
+        computer uploaded: the desktop app's sync passes both, so a skill
+        added in Cloud or by another computer stays (skill_source_conflict).
+        Without source any skill in the folder is removed, as the app's
+        list of Cloud skills does. Sessions drop the skill at their next
+        refresh.
+      parameters:
+        - name: source
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/PersonalSkillSource"
+        - $ref: "#/components/parameters/SkillDevice"
+      responses:
+        "204":
+          description: The skill is removed, or there was none.
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            skill_source_conflict. The skill comes from the other source or
+            another computer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skill-settings:
+    put:
+      operationId: putPersonalSkillSettings
+      tags: [Skills]
+      description: >-
+        Turns the caller's personal skills in Cloud sessions on or off, sets
+        the organizations besides their personal one whose sessions get them
+        (orgIds, replaced whole; each must be one the caller belongs to), and
+        how many of their most used skills a session receives whole; the
+        rest are placeholders the agent fetches when it needs one. Sessions
+        follow at their next refresh. Turning skills off keeps the stored
+        skills; delete them to remove them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutPersonalSkillSettingsInput"
+      responses:
+        "200":
+          description: The caller's skill library after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkillLibrary"
+        "400":
+          description: >-
+            invalid_request. preloadCount is out of range, or orgIds names an
+            organization the caller does not belong to.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/skill-usage:
+    post:
+      operationId: recordPersonalSkillUsage
+      tags: [Skills]
+      description: >-
+        Adds uses of the caller's personal skills seen outside Cloud, such as
+        by the desktop app, to their counts. Uses decide which skills a
+        session receives whole. Folders that are not in the library are
+        ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSkillUsageInput"
+      responses:
+        "204":
+          description: The uses are counted.
         "401":
           description: unauthorized. The caller is not signed in.
           content:
@@ -3241,6 +3454,118 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionForkOptions
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Whether the session can be forked now, and from which of its finished
+        turns (turnIds), with the reason when it cannot; the session it was
+        forked from; the forks made from it; and, for a fork, its original's
+        pull requests. Offered when offering.features lists session-fork.
+      responses:
+        "200":
+          description: The session's fork options.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionForkOptions"
+        "404":
+          description: not_found. No such session, or one the caller cannot see.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: forkSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Start a new session from this one at one of its finished turns, the
+        latest when turnId is omitted. Only the person who started the session
+        may fork it (FORK_NOT_ALLOWED otherwise), so a fork never runs on
+        another person's agent account. The fork runs in the same project, on
+        the same compute, with the same agent, model, mode and interface, and
+        on the agent account the session is bound to (the caller's default
+        when it has none or that account was removed; FORK_AGENT_ACCOUNT_UNUSABLE
+        while it is signed out), and is named "Fork of <title>" ("Fork N of <title>" after the first, and a
+        fork of a fork counts against the first original). It starts with the
+        conversation up to that turn and the session's branch, commits and
+        uncommitted files; its own branch is new. The agent resumes its own
+        copy of the conversation when it can (the latest turn of a Claude Code
+        or Codex session) and is given it as text otherwise (textHandoff).
+        The fork's chat holds that turn and the one before it at once; the
+        older messages follow within moments, and a page read before they do
+        (listSessionChatEvents with before) waits for them. An older turn can
+        be forked only when every later turn finished without changing files,
+        and only for an agent whose turns report the files they change (Cloud
+        keeps the session's latest files only); a later turn that failed or
+        was stopped makes no earlier turn forkable. The session's latest files and
+        conversation are saved first; FORK_SOURCE_SAVING while they cannot
+        be yet. 409 with a FORK_* code when the session
+        cannot be forked; getSessionForkOptions says why first. Reusing the
+        Idempotency-Key returns the fork the first request made. Offered when
+        offering.features lists session-fork.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForkSessionInput"
+      responses:
+        "201":
+          description: The fork was created; its sandbox is being provisioned.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [session, textHandoff]
+                properties:
+                  session:
+                    $ref: "#/components/schemas/Session"
+                  textHandoff:
+                    type: boolean
+                    description: >-
+                      The fork's agent is given the conversation as text
+                      instead of resuming its own copy.
+        "402":
+          description: >-
+            CREDITS_REQUIRED, as for createSession: the fork would run on the
+            organization's own compute, or past the plan's usage limit on
+            credits, and its usage credits cannot cover it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: not_found. No such session, or one the caller cannot see.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            The session cannot be forked now; code is one of
+            SessionForkRefusal's and message says why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -3865,6 +4190,74 @@ paths:
       responses:
         "204":
           description: The file was deleted.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/RenderId"
+    get:
+      operationId: getSessionRender
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Serves one HTML page the session's agent showed in its chat (ao render,
+        or its html_render tool), to anyone who may read the session. The page
+        is AO's theme and bootstrap ahead of the agent's own markup, as the
+        desktop daemon serves a local session's render, under the same
+        Content-Security-Policy sandbox without allow-same-origin (scripts run
+        on an opaque origin; no popups, top navigation or workers). The
+        page's thread row is a chat.activity event whose activity has kind
+        system, id render:<renderId> and detail {event: "render", render: {id,
+        title, height, path}}, path naming this route. A frame cannot send a
+        bearer header: frame the URL createSessionRenderAccess returns
+        instead.
+      parameters:
+        - $ref: "#/components/parameters/RenderSource"
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The page, or with source=1 the HTML as the agent wrote it, as text/plain.
+          content:
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: The page has not changed since the given ETag.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/RenderId"
+    post:
+      operationId: createSessionRenderAccess
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Returns a short-lived URL path that serves this one render without a
+        bearer header, for a sandboxed frame or WebView (getSessionRenderPage).
+        It names only this page, so a page that reads its own URL learns
+        nothing it could not already read. It lasts ten minutes and stops
+        working when the caller loses read access to the session; request a
+        new one before expiresAt. 404 render_not_found when the session has no
+        such render.
+      responses:
+        "200":
+          description: The page's access path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionRenderAccess"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access:
@@ -5080,6 +5473,30 @@ paths:
                 $ref: "#/components/schemas/ChatModelsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listChatSkills
+      tags: [Sessions]
+      description: >-
+        The skills and commands this session's agent can run as `/name`, for
+        the composer's `/` menu: what the running agent lists, less the
+        built-ins AO's own controls own, then the sandbox's skills it does not
+        list (the repository's, AO's bundled ones, and the session owner's
+        personal skills, which only the owner is shown; for Claude Code a
+        personal skill comes before a repository one of the same name, as
+        Claude Code orders them). Answered by the session's worker.
+      responses:
+        "200":
+          description: The session's skills and commands.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSkillsResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -5840,6 +6257,51 @@ paths:
       responses:
         "101":
           description: WebSocket protocol upgrade accepted.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/render-pages/{token}:
+    get:
+      operationId: getSessionRenderPage
+      tags: [Sessions]
+      summary: Read one chat render through its access path.
+      security: []
+      description: >-
+        Serves the render a createSessionRenderAccess token names, exactly as
+        getSessionRender does, with the same Content-Security-Policy sandbox
+        without allow-same-origin, X-Content-Type-Options nosniff and
+        Referrer-Policy no-referrer. A frame that loads an expired or invalid
+        token gets a short sandboxed HTML page saying so, with status 401;
+        anything else gets 401 render_access_invalid.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/RenderSource"
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The page, or with source=1 the HTML as the agent wrote it, as text/plain.
+          content:
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: The page has not changed since the given ETag.
+        "401":
+          description: The access token is invalid or expired (render_access_invalid).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/artifact-files/{token}/{path}:
@@ -7126,6 +7588,187 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerArtifactRegistrationResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/renders:
+    post:
+      operationId: publishWorkerRender
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Shows an HTML page in the worker's own session's chat thread, in the
+        turn the agent is running, above its reply: what ao render and the
+        html_render tool of `ao mcp` call in a Cloud sandbox. The page is
+        stored as sent (the CLI has already inlined the agent's local images)
+        and served by getSessionRender. The control plane appends a
+        chat.activity event for the running turn whose activity is
+        {id: "render:<renderId>", kind: "system", status: "completed",
+        summary: title, detail: {event: "render", render: {id, title, height,
+        path}}}, the row shape the desktop daemon records for a local render,
+        so clients draw both alike. 409 render_no_active_turn when no turn of
+        the session is running on this worker; 400 render_invalid for an
+        empty page, a missing title or an out-of-range height; 413
+        render_too_large past 25 MiB. Requires `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerRenderInput"
+      responses:
+        "201":
+          description: The page is in the thread.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerRenderResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skills:
+    get:
+      operationId: getWorkerSkills
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        The personal skills of the worker's own session's creator (for a
+        child session, the orchestrator session's creator), with which to
+        install whole (preload) and which as placeholders. Anyone who may
+        write in the session uses them. Empty when the creator has none, has
+        them turned off, or the session's organization is neither the
+        creator's personal one nor one they listed in orgIds; the worker then
+        removes any it installed. Requires `worker:connect`.
+      responses:
+        "200":
+          description: The session's skills.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerSkillIndex"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putWorkerSkill
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Saves a skill the agent made in the session (`ao skills save`) to its
+        creator's library as added in Cloud, under the folder its SKILL.md
+        lives in. It adds a skill, or replaces one this same session saved;
+        a folder holding a laptop skill or a skill saved elsewhere is
+        skill_source_conflict, so code in a sandbox cannot replace the
+        owner's skills. Refused where the session does not get the
+        creator's skills. The body and other errors are those of
+        putPersonalSkill. Requires `worker:connect`.
+      parameters:
+        - name: folder
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+        - name: X-AO-Skill-SHA256
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The skill as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSkill"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skill-bundles/{hash}:
+    get:
+      operationId: getWorkerSkillBundle
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        One of the session's skills as its gzipped tar, by content hash, for
+        a skill installed whole or fetched on demand. A hash that is not one
+        of the session creator's skills is 404. The body never changes for a
+        hash, so a worker may cache it. Requires `worker:connect`.
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The skill bundle.
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/skill-usage:
+    post:
+      operationId: recordWorkerSkillUsage
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Adds uses of the session creator's skills seen in the session, such as
+        a fetch on demand or a skill the user named. A session counts as at
+        most one use of each skill, whatever count it sends. Requires
+        `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSkillUsageInput"
+      responses:
+        "204":
+          description: The uses are counted.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -8519,6 +9162,24 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    SkillFolder:
+      name: folder
+      in: path
+      required: true
+      description: The skill's folder name, one path segment.
+      schema:
+        type: string
+        maxLength: 128
+    SkillDevice:
+      name: device
+      in: query
+      required: false
+      description: >-
+        The computer a laptop skill comes from: an id the desktop app keeps,
+        32 lowercase hex characters. Required with source=laptop on upload.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{32}$"
     ComputeConnectionId:
       name: connectionId
       in: path
@@ -8629,6 +9290,22 @@ components:
       schema:
         type: string
         format: uuid
+    RenderId:
+      name: renderId
+      in: path
+      required: true
+      description: A chat render's id, from its thread row (render.id).
+      schema:
+        type: string
+        format: uuid
+    RenderSource:
+      name: source
+      in: query
+      required: false
+      description: 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap.
+      schema:
+        type: string
+        enum: ["1"]
     WorkspaceRepository:
       name: repository
       in: query
@@ -9995,6 +10672,162 @@ components:
             than the requested period whose content has not been deleted yet:
             the sessions the period makes due for deletion. A dry run deletes
             nothing.
+    PersonalSkillSource:
+      type: string
+      enum: [laptop, cloud]
+      description: >-
+        Where a personal skill comes from: laptop, synced by the desktop app
+        from the user's skill folders; cloud, added in Cloud or saved from a
+        session. Neither replaces a skill of the other source.
+    PersonalSkill:
+      type: object
+      additionalProperties: false
+      required: [folder, name, description, source, device, hash, bytes, files, uses, lastUsedAt, updatedAt]
+      properties:
+        folder:
+          type: string
+          description: The skill's folder name, which agents install it under.
+        name:
+          type: string
+          description: The name in its SKILL.md frontmatter.
+        description:
+          type: string
+        source:
+          $ref: "#/components/schemas/PersonalSkillSource"
+        device:
+          type: [string, "null"]
+          description: The computer that uploaded a laptop skill.
+        hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The skill's content hash.
+        bytes:
+          type: integer
+          format: int64
+          description: Unpacked size.
+        files:
+          type: integer
+        uses:
+          type: integer
+          format: int64
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PersonalSkillLibrary:
+      type: object
+      additionalProperties: false
+      required: [enabled, orgIds, preloadCount, usedBytes, limitBytes, maxSkills, skills]
+      properties:
+        enabled:
+          type: boolean
+          description: >-
+            Whether the caller's Cloud sessions get these skills: those in
+            their personal organization and in orgIds.
+        orgIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Organizations besides the caller's personal one whose sessions
+            the caller creates also get these skills. Their members who may
+            write in such a session can use them.
+        preloadCount:
+          type: integer
+          description: >-
+            How many skills, most used and then most recently used first, a
+            session receives whole; the rest are placeholders.
+        usedBytes:
+          type: integer
+          format: int64
+          description: Stored size of the caller's skills, packed.
+        limitBytes:
+          type: integer
+          format: int64
+          description: The most the caller's skills may take, packed.
+        maxSkills:
+          type: integer
+          description: The most skills the caller may store.
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonalSkill"
+    PutPersonalSkillSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        orgIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+        preloadCount:
+          type: integer
+          minimum: 0
+          maximum: 100
+    PersonalSkillUsageInput:
+      type: object
+      additionalProperties: false
+      required: [uses]
+      properties:
+        uses:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [folder, count, lastUsedAt]
+            properties:
+              folder:
+                type: string
+                maxLength: 128
+              harness:
+                type: string
+                maxLength: 64
+              count:
+                type: integer
+                minimum: 1
+                maximum: 10000
+              lastUsedAt:
+                type: string
+                format: date-time
+    WorkerSkill:
+      type: object
+      additionalProperties: false
+      required: [folder, name, description, hash, bytes, preload]
+      properties:
+        folder:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        bytes:
+          type: integer
+          format: int64
+        preload:
+          type: boolean
+          description: >-
+            Install the skill whole. Otherwise install a placeholder with its
+            name and description that tells the agent how to fetch it.
+    WorkerSkillIndex:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkerSkill"
     CloudHarnessVersions:
       type: object
       additionalProperties: false
@@ -10269,7 +11102,9 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. Empty when none apply.
+            credits. session-fork when sessions can be forked
+            (getSessionForkOptions, forkSession); without it a client offers
+            no Fork. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -14234,6 +15069,35 @@ components:
             session keeps its own selection. The account's provider did not
             list it, so it is not kept as the account's.
           type: boolean
+    ChatSkill:
+      type: object
+      additionalProperties: false
+      required: [name, displayName]
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+        description:
+          type: string
+        inputHint:
+          description: Short provider-authored placeholder for the command's arguments.
+          type: string
+        source:
+          description: >-
+            Where the entry comes from. agent: the running agent listed it.
+            repo: the repository's skill. ao: a skill AO installs. user: the
+            session owner's personal skill.
+          type: string
+    ChatSkillsResponse:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatSkill"
     ChatModelsResponse:
       type: object
       additionalProperties: false
@@ -15720,6 +16584,117 @@ components:
         updatedAt:
           type: string
           format: date-time
+    ForkSessionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        turnId:
+          type: string
+          format: uuid
+          description: >-
+            The finished turn the fork starts after, one of
+            SessionForkOptions.turnIds. Omitted forks the latest finished turn.
+    SessionForkRefusal:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      description: Why a session cannot be forked; message is worded for people.
+      properties:
+        code:
+          type: string
+          description: >-
+            FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY,
+            FORK_SOURCE_SAVING, FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED,
+            FORK_TURN_FILES_MISSING, FORK_OLDER_TURN_UNSUPPORTED,
+            FORK_WORKSPACE_PROJECT, FORK_NOT_GIT, FORK_NOT_ALLOWED or
+            FORK_AGENT_ACCOUNT_UNUSABLE. A client shows message and treats an unknown
+            code the same way.
+        message:
+          type: string
+    SessionForkOrigin:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, turnId, sourceExists, textHandoff]
+      description: The session a fork was made from.
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: The original's name when the fork was made.
+        turnId:
+          type: string
+          description: The original's turn the fork started after.
+        sourceExists:
+          type: boolean
+          description: False once the original was deleted.
+        textHandoff:
+          type: boolean
+          description: The fork's agent was given the conversation as text.
+    SessionForkSummary:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, exists]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        exists:
+          type: boolean
+          description: False once the fork was deleted.
+    SessionForkSourcePR:
+      type: object
+      additionalProperties: false
+      required: [url, number, merged, closed]
+      properties:
+        url:
+          type: string
+        number:
+          type: integer
+        merged:
+          type: boolean
+        closed:
+          type: boolean
+    SessionForkOptions:
+      type: object
+      additionalProperties: false
+      required: [allowed, anyTurn, turnIds, forks, sourcePRs]
+      properties:
+        allowed:
+          type: boolean
+          description: The latest finished turn can be forked now.
+        refusal:
+          $ref: "#/components/schemas/SessionForkRefusal"
+        suggestedName:
+          type: string
+          description: The name the next fork gets.
+        anyTurn:
+          type: boolean
+          description: Turns before the latest finished one can be forked too (turnIds lists them).
+        turnIds:
+          type: array
+          description: >-
+            The finished turns a fork can start after, newest first; empty
+            when the session cannot be forked. The latest finished turn is
+            listed only when no later turn failed or was stopped, and an older
+            one only when every later turn finished without changing files.
+          items:
+            type: string
+        forkedFrom:
+          $ref: "#/components/schemas/SessionForkOrigin"
+        forks:
+          type: array
+          description: The forks made from this session, oldest first.
+          items:
+            $ref: "#/components/schemas/SessionForkSummary"
+        sourcePRs:
+          type: array
+          description: For a fork, its original's pull requests, which belong to the original.
+          items:
+            $ref: "#/components/schemas/SessionForkSourcePR"
     RequestedOutput:
       type: string
       enum: [artifact]
@@ -15914,6 +16889,50 @@ components:
         expiresAt:
           type: string
           format: date-time
+    SessionRenderAccess:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          description: >-
+            Path on this control plane that serves the one render, for example
+            /api/cloud/v1/render-pages/<token>.
+        expiresAt:
+          type: string
+          format: date-time
+    WorkerRenderInput:
+      type: object
+      additionalProperties: false
+      required: [html, title]
+      properties:
+        html:
+          type: string
+          minLength: 1
+          description: The page's full HTML, local images already inlined; at most 25 MiB.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        height:
+          type: integer
+          minimum: 80
+          maximum: 2000
+          description: First-paint frame height in CSS pixels; 400 when omitted. The frame then fits the page.
+    WorkerRenderResult:
+      type: object
+      additionalProperties: false
+      required: [renderId, activityId, path]
+      properties:
+        renderId:
+          type: string
+        activityId:
+          type: string
+          description: The id of the thread row's activity, render:<renderId>.
+        path:
+          type: string
+          description: The page's getSessionRender path.
     ArtifactShare:
       type: object
       additionalProperties: false

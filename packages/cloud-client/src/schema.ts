@@ -38,6 +38,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's personal skill library: the skills their Cloud sessions get, whether the library is on, how many skills a session receives whole, and the storage used against the caller's limit. Each skill is the caller's own. A session gets its creator's skills (a child session an orchestrator started gets the orchestrator session's creator's) only while they are on, and only in the creator's personal organization or in an organization listed in orgIds. */
+        get: operations["listPersonalSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skills/{folder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Adds or replaces one personal skill: its folder as a gzipped tar of regular files with SKILL.md (frontmatter name and description) at its root, no links, no .git, and paths inside the folder. X-AO-Skill-SHA256 is the skill's content hash (each file's path, contents and owner execute bit, as the public skillbridge package computes it); a body whose hash differs is refused and not kept. Uploading a skill whose hash is unchanged changes nothing. source says where the skill comes from: laptop for a skill the desktop app syncs from the user's skill folders, with device naming the computer; cloud for one added in Cloud. An upload never replaces a skill from the other source, nor a laptop skill another computer uploaded (skill_source_conflict); delete that one first. */
+        put: operations["putPersonalSkill"];
+        post?: never;
+        /** @description Removes one personal skill. With source, only a skill from that source is removed, and with device too only a laptop skill that computer uploaded: the desktop app's sync passes both, so a skill added in Cloud or by another computer stays (skill_source_conflict). Without source any skill in the folder is removed, as the app's list of Cloud skills does. Sessions drop the skill at their next refresh. */
+        delete: operations["deletePersonalSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns the caller's personal skills in Cloud sessions on or off, sets the organizations besides their personal one whose sessions get them (orgIds, replaced whole; each must be one the caller belongs to), and how many of their most used skills a session receives whole; the rest are placeholders the agent fetches when it needs one. Sessions follow at their next refresh. Turning skills off keeps the stored skills; delete them to remove them. */
+        put: operations["putPersonalSkillSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the caller's personal skills seen outside Cloud, such as by the desktop app, to their counts. Uses decide which skills a session receives whole. Folders that are not in the library are ignored. */
+        post: operations["recordPersonalSkillUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -1517,6 +1589,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the session can be forked now, and from which of its finished turns (turnIds), with the reason when it cannot; the session it was forked from; the forks made from it; and, for a fork, its original's pull requests. Offered when offering.features lists session-fork. */
+        get: operations["getSessionForkOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a new session from this one at one of its finished turns, the latest when turnId is omitted. Only the person who started the session may fork it (FORK_NOT_ALLOWED otherwise), so a fork never runs on another person's agent account. The fork runs in the same project, on the same compute, with the same agent, model, mode and interface, and on the agent account the session is bound to (the caller's default when it has none or that account was removed; FORK_AGENT_ACCOUNT_UNUSABLE while it is signed out), and is named "Fork of <title>" ("Fork N of <title>" after the first, and a fork of a fork counts against the first original). It starts with the conversation up to that turn and the session's branch, commits and uncommitted files; its own branch is new. The agent resumes its own copy of the conversation when it can (the latest turn of a Claude Code or Codex session) and is given it as text otherwise (textHandoff). The fork's chat holds that turn and the one before it at once; the older messages follow within moments, and a page read before they do (listSessionChatEvents with before) waits for them. An older turn can be forked only when every later turn finished without changing files, and only for an agent whose turns report the files they change (Cloud keeps the session's latest files only); a later turn that failed or was stopped makes no earlier turn forkable. The session's latest files and conversation are saved first; FORK_SOURCE_SAVING while they cannot be yet. 409 with a FORK_* code when the session cannot be forked; getSessionForkOptions says why first. Reusing the Idempotency-Key returns the fork the first request made. Offered when offering.features lists session-fork. */
+        post: operations["forkSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin": {
         parameters: {
             query?: never;
@@ -1795,6 +1907,50 @@ export interface paths {
         post?: never;
         /** @description Deletes one of the session's artifact files: its row, its stored object version, and, through a request to a connected worker, the file on the worker's disk (a worker that is not connected removes it when it next starts). An invalid path answers 400 invalid_path. Only the person who started the session (Session.createdByUserId) deletes a file; anyone else gets 403 artifact_not_owner, as for saveSessionArtifact. Present only when the deployment reports offering.artifacts; otherwise 404. */
         delete: operations["deleteSessionArtifact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        /** @description Serves one HTML page the session's agent showed in its chat (ao render, or its html_render tool), to anyone who may read the session. The page is AO's theme and bootstrap ahead of the agent's own markup, as the desktop daemon serves a local session's render, under the same Content-Security-Policy sandbox without allow-same-origin (scripts run on an opaque origin; no popups, top navigation or workers). The page's thread row is a chat.activity event whose activity has kind system, id render:<renderId> and detail {event: "render", render: {id, title, height, path}}, path naming this route. A frame cannot send a bearer header: frame the URL createSessionRenderAccess returns instead. */
+        get: operations["getSessionRender"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns a short-lived URL path that serves this one render without a bearer header, for a sandboxed frame or WebView (getSessionRenderPage). It names only this page, so a page that reads its own URL learns nothing it could not already read. It lasts ten minutes and stops working when the caller loses read access to the session; request a new one before expiresAt. 404 render_not_found when the session has no such render. */
+        post: operations["createSessionRenderAccess"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2441,6 +2597,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills, which only the owner is shown; for Claude Code a personal skill comes before a repository one of the same name, as Claude Code orders them). Answered by the session's worker. */
+        get: operations["listChatSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel": {
         parameters: {
             query?: never;
@@ -2883,6 +3059,26 @@ export interface paths {
          *
          */
         get: operations["connectTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/render-pages/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one chat render through its access path.
+         * @description Serves the render a createSessionRenderAccess token names, exactly as getSessionRender does, with the same Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff and Referrer-Policy no-referrer. A frame that loads an expired or invalid token gets a short sandboxed HTML page saying so, with status 401; anything else gets 401 render_access_invalid.
+         */
+        get: operations["getSessionRenderPage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3583,6 +3779,111 @@ export interface paths {
          *     updatedAt. Requires `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Shows an HTML page in the worker's own session's chat thread, in the
+         *     turn the agent is running, above its reply: what ao render and the
+         *     html_render tool of `ao mcp` call in a Cloud sandbox. The page is
+         *     stored as sent (the CLI has already inlined the agent's local images)
+         *     and served by getSessionRender. The control plane appends a
+         *     chat.activity event for the running turn whose activity is
+         *     {id: "render:<renderId>", kind: "system", status: "completed",
+         *     summary: title, detail: {event: "render", render: {id, title, height,
+         *     path}}}, the row shape the desktop daemon records for a local render,
+         *     so clients draw both alike. 409 render_no_active_turn when no turn of
+         *     the session is running on this worker; 400 render_invalid for an
+         *     empty page, a missing title or an out-of-range height; 413
+         *     render_too_large past 25 MiB. Requires `worker:connect`.
+         *      */
+        post: operations["publishWorkerRender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The personal skills of the worker's own session's creator (for a
+         *     child session, the orchestrator session's creator), with which to
+         *     install whole (preload) and which as placeholders. Anyone who may
+         *     write in the session uses them. Empty when the creator has none, has
+         *     them turned off, or the session's organization is neither the
+         *     creator's personal one nor one they listed in orgIds; the worker then
+         *     removes any it installed. Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkills"];
+        /** @description Saves a skill the agent made in the session (`ao skills save`) to its
+         *     creator's library as added in Cloud, under the folder its SKILL.md
+         *     lives in. It adds a skill, or replaces one this same session saved;
+         *     a folder holding a laptop skill or a skill saved elsewhere is
+         *     skill_source_conflict, so code in a sandbox cannot replace the
+         *     owner's skills. Refused where the session does not get the
+         *     creator's skills. The body and other errors are those of
+         *     putPersonalSkill. Requires `worker:connect`.
+         *      */
+        put: operations["putWorkerSkill"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-bundles/{hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One of the session's skills as its gzipped tar, by content hash, for
+         *     a skill installed whole or fetched on demand. A hash that is not one
+         *     of the session creator's skills is 404. The body never changes for a
+         *     hash, so a worker may cache it. Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkillBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the session creator's skills seen in the session, such as
+         *     a fetch on demand or a skill the user named. A session counts as at
+         *     most one use of each skill, whatever count it sends. Requires
+         *     `worker:connect`.
+         *      */
+        post: operations["recordWorkerSkillUsage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4917,6 +5218,83 @@ export interface components {
             /** @description The caller's sessions, across all organizations, created longer ago than the requested period whose content has not been deleted yet: the sessions the period makes due for deletion. A dry run deletes nothing. */
             sessionsToDelete: number;
         };
+        /**
+         * @description Where a personal skill comes from: laptop, synced by the desktop app from the user's skill folders; cloud, added in Cloud or saved from a session. Neither replaces a skill of the other source.
+         * @enum {string}
+         */
+        PersonalSkillSource: "laptop" | "cloud";
+        PersonalSkill: {
+            /** @description The skill's folder name, which agents install it under. */
+            folder: string;
+            /** @description The name in its SKILL.md frontmatter. */
+            name: string;
+            description: string;
+            source: components["schemas"]["PersonalSkillSource"];
+            /** @description The computer that uploaded a laptop skill. */
+            device: string | null;
+            /** @description The skill's content hash. */
+            hash: string;
+            /**
+             * Format: int64
+             * @description Unpacked size.
+             */
+            bytes: number;
+            files: number;
+            /** Format: int64 */
+            uses: number;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        PersonalSkillLibrary: {
+            /** @description Whether the caller's Cloud sessions get these skills: those in their personal organization and in orgIds. */
+            enabled: boolean;
+            /** @description Organizations besides the caller's personal one whose sessions the caller creates also get these skills. Their members who may write in such a session can use them. */
+            orgIds: string[];
+            /** @description How many skills, most used and then most recently used first, a session receives whole; the rest are placeholders. */
+            preloadCount: number;
+            /**
+             * Format: int64
+             * @description Stored size of the caller's skills, packed.
+             */
+            usedBytes: number;
+            /**
+             * Format: int64
+             * @description The most the caller's skills may take, packed.
+             */
+            limitBytes: number;
+            /** @description The most skills the caller may store. */
+            maxSkills: number;
+            skills: components["schemas"]["PersonalSkill"][];
+        };
+        PutPersonalSkillSettingsInput: {
+            enabled?: boolean;
+            orgIds?: string[];
+            preloadCount?: number;
+        };
+        PersonalSkillUsageInput: {
+            uses: {
+                folder: string;
+                harness?: string;
+                count: number;
+                /** Format: date-time */
+                lastUsedAt: string;
+            }[];
+        };
+        WorkerSkill: {
+            folder: string;
+            name: string;
+            description: string;
+            hash: string;
+            /** Format: int64 */
+            bytes: number;
+            /** @description Install the skill whole. Otherwise install a placeholder with its name and description that tells the agent how to fetch it. */
+            preload: boolean;
+        };
+        WorkerSkillIndex: {
+            skills: components["schemas"]["WorkerSkill"][];
+        };
         CloudHarnessVersions: {
             /** @description The caller administers the organization, so may change the versions. */
             editable: boolean;
@@ -5018,7 +5396,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6834,6 +7212,18 @@ export interface components {
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
         };
+        ChatSkill: {
+            name: string;
+            displayName: string;
+            description?: string;
+            /** @description Short provider-authored placeholder for the command's arguments. */
+            inputHint?: string;
+            /** @description Where the entry comes from. agent: the running agent listed it. repo: the repository's skill. ao: a skill AO installs. user: the session owner's personal skill. */
+            source?: string;
+        };
+        ChatSkillsResponse: {
+            skills: components["schemas"]["ChatSkill"][];
+        };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
             /**
@@ -7567,6 +7957,61 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        ForkSessionInput: {
+            /**
+             * Format: uuid
+             * @description The finished turn the fork starts after, one of SessionForkOptions.turnIds. Omitted forks the latest finished turn.
+             */
+            turnId?: string;
+        };
+        /** @description Why a session cannot be forked; message is worded for people. */
+        SessionForkRefusal: {
+            /** @description FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY, FORK_SOURCE_SAVING, FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED, FORK_TURN_FILES_MISSING, FORK_OLDER_TURN_UNSUPPORTED, FORK_WORKSPACE_PROJECT, FORK_NOT_GIT, FORK_NOT_ALLOWED or FORK_AGENT_ACCOUNT_UNUSABLE. A client shows message and treats an unknown code the same way. */
+            code: string;
+            message: string;
+        };
+        /** @description The session a fork was made from. */
+        SessionForkOrigin: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description The original's name when the fork was made. */
+            title: string;
+            /** @description The original's turn the fork started after. */
+            turnId: string;
+            /** @description False once the original was deleted. */
+            sourceExists: boolean;
+            /** @description The fork's agent was given the conversation as text. */
+            textHandoff: boolean;
+        };
+        SessionForkSummary: {
+            /** Format: uuid */
+            sessionId: string;
+            title: string;
+            /** @description False once the fork was deleted. */
+            exists: boolean;
+        };
+        SessionForkSourcePR: {
+            url: string;
+            number: number;
+            merged: boolean;
+            closed: boolean;
+        };
+        SessionForkOptions: {
+            /** @description The latest finished turn can be forked now. */
+            allowed: boolean;
+            refusal?: components["schemas"]["SessionForkRefusal"];
+            /** @description The name the next fork gets. */
+            suggestedName?: string;
+            /** @description Turns before the latest finished one can be forked too (turnIds lists them). */
+            anyTurn: boolean;
+            /** @description The finished turns a fork can start after, newest first; empty when the session cannot be forked. The latest finished turn is listed only when no later turn failed or was stopped, and an older one only when every later turn finished without changing files. */
+            turnIds: string[];
+            forkedFrom?: components["schemas"]["SessionForkOrigin"];
+            /** @description The forks made from this session, oldest first. */
+            forks: components["schemas"]["SessionForkSummary"][];
+            /** @description For a fork, its original's pull requests, which belong to the original. */
+            sourcePRs: components["schemas"]["SessionForkSourcePR"][];
+        };
         /**
          * @description The deliverable a session was created for. artifact asks the agent for a file in its artifact directory instead of a pull request.
          * @enum {string}
@@ -7672,6 +8117,26 @@ export interface components {
             filesPrefix: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        SessionRenderAccess: {
+            /** @description Path on this control plane that serves the one render, for example /api/cloud/v1/render-pages/<token>. */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        WorkerRenderInput: {
+            /** @description The page's full HTML, local images already inlined; at most 25 MiB. */
+            html: string;
+            title: string;
+            /** @description First-paint frame height in CSS pixels; 400 when omitted. The frame then fits the page. */
+            height?: number;
+        };
+        WorkerRenderResult: {
+            renderId: string;
+            /** @description The id of the thread row's activity, render:<renderId>. */
+            activityId: string;
+            /** @description The page's getSessionRender path. */
+            path: string;
         };
         ArtifactShare: {
             /** Format: uuid */
@@ -9766,6 +10231,10 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The skill's folder name, one path segment. */
+        SkillFolder: string;
+        /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+        SkillDevice: string;
         /** @description The compute connection's ID. */
         ComputeConnectionId: string;
         /** @description The link's public ID, the slug of an ArtifactShare. */
@@ -9787,6 +10256,10 @@ export interface components {
         OrgId: string;
         ProjectId: string;
         SessionId: string;
+        /** @description A chat render's id, from its thread row (render.id). */
+        RenderId: string;
+        /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+        RenderSource: "1";
         /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
         WorkspaceRepository: string;
         TurnId: string;
@@ -9899,6 +10372,225 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPersonalSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's skill library. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkill: {
+        parameters: {
+            query: {
+                source: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. The folder holds a skill from the other source, or a laptop skill another computer uploaded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_too_large: the skill is over its own limit. skill_library_full: storing it would take the caller's skills over their limit (details.limitBytes, details.usedBytes) or over maxSkills skills (details.maxSkills). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description invalid_skill: the body is not one skill folder as described (details.reason). checksum_mismatch: its content hash is not X-AO-Skill-SHA256. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePersonalSkill: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
+            };
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill is removed, or there was none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. The skill comes from the other source or another computer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkillSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPersonalSkillSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's skill library after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description invalid_request. preloadCount is out of range, or orgIds names an organization the caller does not belong to. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordPersonalSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description unauthorized. The caller is not signed in. */
             401: {
@@ -13012,6 +13704,103 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionForkOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's fork options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionForkOptions"];
+                };
+            };
+            /** @description not_found. No such session, or one the caller cannot see. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    forkSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkSessionInput"];
+            };
+        };
+        responses: {
+            /** @description The fork was created; its sandbox is being provisioned. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session: components["schemas"]["Session"];
+                        /** @description The fork's agent is given the conversation as text instead of resuming its own copy. */
+                        textHandoff: boolean;
+                    };
+                };
+            };
+            /** @description CREDITS_REQUIRED, as for createSession: the fork would run on the organization's own compute, or past the plan's usage limit on credits, and its usage credits cannot cover it. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description not_found. No such session, or one the caller cannot see. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The session cannot be forked now; code is one of SessionForkRefusal's and message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     pinSession: {
         parameters: {
             query?: never;
@@ -13614,6 +14403,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionRender: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionRenderAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page's access path. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRenderAccess"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -14693,6 +15547,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listChatSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills and commands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSkillsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     cancelTurn: {
         parameters: {
             query?: never;
@@ -15432,6 +16310,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionRenderPage: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access token is invalid or expired (render_access_invalid). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -16717,6 +17640,142 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkerArtifactRegistrationResult"];
                 };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    publishWorkerRender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerRenderInput"];
+            };
+        };
+        responses: {
+            /** @description The page is in the thread. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerRenderResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerSkillIndex"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putWorkerSkill: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerSkillBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    recordWorkerSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];

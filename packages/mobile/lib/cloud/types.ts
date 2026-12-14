@@ -398,6 +398,8 @@ export type CloudSessionShareFile = { path: string; artifactPath: string; sha256
 
 /** A signed prefix the session's artifact files load from with no header, for ten minutes. */
 export type CloudArtifactAccess = { filesPrefix: string; expiresAt: string };
+/** POST /orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access: the path that serves one chat render. */
+export type CloudRenderAccess = { url: string; expiresAt: string };
 
 /** A file's kept version, as lib/artifactVersions.ts reads it. */
 export type CloudArtifactVersionSummary = { version: number; createdAt: string; size: number; source?: string; harness?: string; restoredFrom?: number };

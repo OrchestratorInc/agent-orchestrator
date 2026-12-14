@@ -9,6 +9,7 @@ import type {
 	CloudArtifactAccess,
 	CloudArtifactShareAccess,
 	CloudArtifactShareCompletedPart,
+	CloudRenderAccess,
 	CloudArtifactShareList,
 	CloudArtifactSharePresignedPart,
 	CloudArtifactSharePublishResult,
@@ -20,6 +21,7 @@ import type {
 	CloudAttachment,
 	CloudBillingSummary,
 	CloudChatEventsPage,
+	CloudClientEvent,
 	CloudInterfaceTransition,
 	CloudInterfaceTransitionStatus,
 	CloudChatModels,
@@ -541,6 +543,12 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/cancel`, { idempotencyKey: options.newKey() }),
 		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey(), composerEpoch?: number) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text, ...(composerEpoch !== undefined ? { composerEpoch } : {}) }, idempotencyKey }),
+		/** Offering queued-steer. The answer is the steer request; chat.turn_steered or chat.turn_steer_failed follows. */
+		steerQueuedMessage: (orgId: string, sessionId: string, turnId: string, composerEpoch?: number, idempotencyKey = options.newKey()) =>
+			json<{ event: CloudClientEvent }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer-queued`, { body: composerEpoch !== undefined ? { composerEpoch } : {}, idempotencyKey }),
+		/** Offering queued-delete. `pending`: the agent is taking it as a steer, and its answer decides. */
+		deleteQueuedMessage: (orgId: string, sessionId: string, turnId: string) =>
+			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
 		/** Agent browser actions waiting for a person's approval (#8601). */
@@ -637,6 +645,9 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The signed prefix the session's artifact files load from, with no header. */
 		createArtifactAccess: (orgId: string, sessionId: string) =>
 			json<CloudArtifactAccess>("POST", `${session(orgId, sessionId)}/artifacts/access`),
+		/** A short-lived path that serves one of the session's chat renders, with no header. */
+		createRenderAccess: (orgId: string, sessionId: string, renderId: string) =>
+			json<CloudRenderAccess>("POST", `${session(orgId, sessionId)}/renders/${encodeURIComponent(renderId)}/access`),
 		/** Deletes one artifact file; the session's creator only. */
 		deleteSessionArtifact: (orgId: string, sessionId: string, path: string) =>
 			send("DELETE", `${session(orgId, sessionId)}/artifacts`, { query: { path } }).then(() => undefined),
