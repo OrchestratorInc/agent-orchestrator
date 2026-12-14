@@ -10,7 +10,6 @@ const VIEWER = "https://ao-preview-abc.localhost:4567/v/cdp?embed=1";
 
 function fakeWindow() {
 	let closed: (() => void) | undefined;
-	let failed: (() => void) | undefined;
 	const window = {
 		destroyed: false,
 		loaded: [] as string[],
@@ -21,10 +20,8 @@ function fakeWindow() {
 		}),
 		focus: vi.fn(),
 		on: (_event: "closed", listener: () => void) => void (closed = listener),
-		fail: () => failed?.(),
 		webContents: {
 			loadURL: vi.fn(async (url: string) => void window.loaded.push(url)),
-			once: (_event: "did-fail-load", listener: () => void) => void (failed = listener),
 			setWindowOpenHandler: vi.fn(),
 			on: vi.fn(),
 		},
@@ -47,11 +44,10 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 }
 
 describe("agent DevTools window", () => {
-	it("points the built-in front end at the page's socket on the tab's origin", () => {
+	it("points the remote browser's front end at the page's socket on the tab's origin", () => {
 		expect(agentDevToolsUrls(VIEWER, PAGE)).toEqual({
 			key: `ao-preview-abc.localhost:4567/devtools/page/${PAGE}`,
-			bundled: `devtools://devtools/bundled/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
-			remote: `https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
+			frontEnd: `https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
 		});
 		expect(agentDevToolsUrls(VIEWER, undefined)).toBeNull();
 		expect(agentDevToolsUrls(VIEWER, "../browser")).toBeNull();
@@ -63,7 +59,9 @@ describe("agent DevTools window", () => {
 		expect(devtools.handles(VIEWER)).toBe(true);
 		expect(devtools.toggle(VIEWER, PAGE, "Shop")).toBe(true);
 		expect(windows).toHaveLength(1);
-		expect(windows[0]?.loaded[0]).toMatch(/^devtools:\/\/devtools\/bundled\/inspector\.html\?wss=/);
+		expect(windows[0]?.loaded).toEqual([
+			`https://ao-preview-abc.localhost:4567/devtools/inspector.html?wss=${encodeURIComponent(`ao-preview-abc.localhost:4567/devtools/page/${PAGE}`)}`,
+		]);
 		expect(devtools.open(VIEWER, PAGE)).toBe(true);
 		expect(windows).toHaveLength(1);
 		expect(windows[0]?.focus).toHaveBeenCalled();
@@ -102,13 +100,6 @@ describe("agent DevTools window", () => {
 		windows[0]?.close();
 		expect(devtools.open(VIEWER, PAGE)).toBe(false);
 		expect(windows).toHaveLength(1);
-	});
-
-	it("falls back to the remote browser's front end when the built-in one does not load", () => {
-		const { devtools, windows } = setup();
-		devtools.open(VIEWER, PAGE);
-		windows[0]?.fail();
-		expect(windows[0]?.loaded[1]).toMatch(/^https:\/\/ao-preview-abc\.localhost:4567\/devtools\/inspector\.html\?wss=/);
 	});
 
 	it("leaves tabs that are not cloud agent viewers to the panel's DevTools", () => {

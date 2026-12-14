@@ -6,10 +6,11 @@ export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
 
 // DevTools for a cloud agent tab's remote page, in a window of its own: the
 // tab shows the agent browser's stream, so the panel's own DevTools would
-// inspect the viewer, not the page. Electron's built-in front end connects to
-// that page's DevTools socket, which the cloud agent proxy serves on the tab's
-// own preview origin. If the built-in front end does not load, the one the
-// remote browser serves (same origin) is used.
+// inspect the viewer, not the page. The window loads the DevTools front end the
+// remote browser serves, through the cloud agent proxy on the tab's own
+// preview origin, and it connects to that page's DevTools socket on the same
+// origin. Electron's built-in front end cannot: its content security policy
+// only lets it open ws://127.0.0.1 sockets.
 
 type WindowLike = {
 	isDestroyed(): boolean;
@@ -18,7 +19,6 @@ type WindowLike = {
 	on(event: "closed", listener: () => void): unknown;
 	webContents: {
 		loadURL(url: string): Promise<void>;
-		once(event: "did-fail-load", listener: (...args: unknown[]) => void): unknown;
 		setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
 		on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown;
 	};
@@ -48,7 +48,7 @@ export type AgentDevTools = {
 };
 
 /** The socket address (host:port/path) and front-end URLs for one page, or null. */
-export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): { key: string; bundled: string; remote: string } | null {
+export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): { key: string; frontEnd: string } | null {
 	if (!page) return null;
 	let viewer: URL;
 	try {
@@ -61,8 +61,7 @@ export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): 
 	const socket = `${viewer.hostname}:${viewer.port}/${tail}`;
 	return {
 		key: socket,
-		bundled: `devtools://devtools/bundled/inspector.html?wss=${encodeURIComponent(socket)}`,
-		remote: `${viewer.origin}/devtools/inspector.html?wss=${encodeURIComponent(socket)}`,
+		frontEnd: `${viewer.origin}/devtools/inspector.html?wss=${encodeURIComponent(socket)}`,
 	};
 }
 
@@ -108,12 +107,9 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		// It stays on its front end: links it shows open nowhere.
 		window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 		window.webContents.on("will-navigate", (event, url) => {
-			if (url !== urls.bundled && url !== urls.remote) event.preventDefault();
+			if (url !== urls.frontEnd) event.preventDefault();
 		});
-		window.webContents.once("did-fail-load", () => {
-			if (!window.isDestroyed()) void window.webContents.loadURL(urls.remote).catch(() => undefined);
-		});
-		void window.webContents.loadURL(urls.bundled).catch(() => undefined);
+		void window.webContents.loadURL(urls.frontEnd).catch(() => undefined);
 		return true;
 	};
 
