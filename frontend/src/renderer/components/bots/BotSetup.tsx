@@ -478,9 +478,9 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	const projects = useMemo(
 		() => workspaces
 			.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path)
-			.filter((workspace) => !workspace.rootManaged && !(bot.orchestrator && workspace.id === bot.id))
+			.filter((workspace) => !workspace.rootManaged && workspace.id !== bot.id)
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
-		[workspaces, bot.orchestrator, bot.id],
+		[workspaces, bot.id],
 	);
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.

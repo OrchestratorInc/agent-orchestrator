@@ -139,7 +139,7 @@ describe("BotSetup", () => {
 			{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] },
 			{ id: "self", name: "Self", path: "/src/self", kind: "local", sessions: [] },
 		];
-		render(<Harness withBot={{ ...bot, id: "self", orchestrator: true } as Bot} />);
+		render(<Harness withBot={{ ...bot, id: "self" }} />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
 		expect(choices).toContain("Bapi");
 		expect(choices.some((choice) => choice?.includes("Self"))).toBe(false);
