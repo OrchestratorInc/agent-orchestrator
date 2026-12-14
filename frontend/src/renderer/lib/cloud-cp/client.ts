@@ -1845,7 +1845,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		teamMemberImpact: (orgId, teamId, memberId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal: o?.signal }),
 		reinviteTeamMember: (orgId, teamId, memberId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/reinvite`, { signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/reinvite`, { signal: o?.signal, resourceForbidden: true }),
 		listMyTeams: (o) => requestJson("GET", "/teams", { signal: o?.signal }),
 		getMyTeam: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}`, { signal: o?.signal }),
 		leaveTeam: (teamId, o) => requestVoid("POST", `/teams/${seg(teamId)}/leave`, { signal: o?.signal }),
