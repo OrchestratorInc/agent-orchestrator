@@ -2066,7 +2066,12 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!draftSessionId || !draftScope) return;
 		return subscribeChatComposerDesktopAnnotation(draftSessionId, (annotation) => {
 			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
-			const current = textRef.current.replace(/\s+$/, "");
+			const browse = historyBrowse.current;
+			if (browse) {
+				historyBrowse.current = null;
+			}
+			const baseText = browse ? browse.draft : textRef.current;
+			const current = baseText.replace(/\s+$/, "");
 			const next = current ? `${current}\n\n${annotation.text}\n\n` : `${annotation.text}\n\n`;
 			textRef.current = next;
 			editor.current?.setText(next, "end");
