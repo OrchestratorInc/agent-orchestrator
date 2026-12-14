@@ -127,12 +127,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
 	}
 
-	if input.FollowUpID != "" {
-		if err := s.checkFollowUp(ctx, session, input.FollowUpID); err != nil {
-			return domain.ReportRecord{}, err
-		}
-	}
-
 	now := s.now().UTC()
 	var availableAt time.Time
 	var settlementDeadline time.Time
@@ -155,7 +149,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
 	}
-	created, err := s.createAndClassify(ctx, rec)
+	// Checked in the same serialized step that fires the watch, so only one confirmation succeeds.
+	var check func() error
+	if input.FollowUpID != "" {
+		check = func() error { return s.checkFollowUp(ctx, session, input.FollowUpID) }
+	}
+	created, err := s.createAndClassify(ctx, rec, check)
 	if err != nil {
 		return created, err
 	}
@@ -203,12 +202,17 @@ func (s *Service) FileForSubagent(ctx context.Context, subagent domain.SessionRe
 		rec.SettlementDeadline = now.Add(domain.ReportSettlementWindow)
 		rec.AvailableAt = rec.SettlementDeadline
 	}
-	_, err = s.createAndClassify(ctx, rec)
+	_, err = s.createAndClassify(ctx, rec, nil)
 	return err
 }
 
-func (s *Service) createAndClassify(ctx context.Context, rec domain.ReportRecord) (created domain.ReportRecord, err error) {
+func (s *Service) createAndClassify(ctx context.Context, rec domain.ReportRecord, check func() error) (created domain.ReportRecord, err error) {
 	run := func() {
+		if check != nil {
+			if err = check(); err != nil {
+				return
+			}
+		}
 		created, err = s.store.CreateReport(ctx, rec)
 		if err == nil && s.onCreated != nil {
 			s.onCreated(ctx, created)
