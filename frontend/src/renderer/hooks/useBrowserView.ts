@@ -1306,7 +1306,11 @@ export function useBrowserView({
 					if (!tabs || tabs.some((tab) => tab.remote)) return watch();
 					const url = await agentBrowserUrl(true).catch(() => "");
 					if (cancelled || viewIdRef.current !== viewId) return;
-					if (url) setTabsState(await window.ao!.browser.openTab({ viewId, url }));
+					if (url) {
+						const state = await window.ao!.browser.openTab({ viewId, url });
+						if (cancelled || viewIdRef.current !== viewId) return;
+						setTabsState(state);
+					}
 					watch();
 				})().catch(() => watch());
 			}, 15_000);

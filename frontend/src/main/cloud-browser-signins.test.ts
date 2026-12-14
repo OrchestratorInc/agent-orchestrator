@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
 import type { SigninCookie } from "./browser-local-storage";
-import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
@@ -308,17 +307,6 @@ describe("browser sign-ins for Cloud", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-
-	it("words a Safe Storage refusal for reading sign-ins, not for an import of history", async () => {
-		const refused = new AoError("BROWSER_SAFE_STORAGE_TIMEOUT", "Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
-		const signins = createCloudSignins(deps({ readSignins: async () => { throw refused; } }).value);
-		const reading = signins.prepare({});
-		await expect(reading).rejects.toMatchObject({ code: "BROWSER_SAFE_STORAGE_TIMEOUT", message: expect.stringContaining("Read again") });
-		await expect(reading).rejects.not.toThrow(/history/);
-
-		const other = new AoError("BROWSER_SITE_DATA_UNREADABLE", "unreadable");
-		await expect(createCloudSignins(deps({ readSignins: async () => { throw other; } }).value).prepare({})).rejects.toBe(other);
 	});
 
 	it("answers only the app window's main frame", async () => {

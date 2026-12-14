@@ -1402,7 +1402,12 @@ async function readChromiumLocalStorage(profile: InternalSourceProfile): Promise
 		try {
 			const files: LevelDBFile[] = [];
 			let total = 0;
-			const live = await readLiveLevelDBFiles(directory, names, profile.root);
+			let live = await readLiveLevelDBFiles(directory, names, profile.root);
+			const tables = new Set(names.filter((candidate) => /^\d+\.(ldb|sst)$/.test(candidate)).map((candidate) => Number(candidate.slice(0, candidate.indexOf(".")))));
+			if (live && [...live.tables].some((table) => !tables.has(table))) {
+				if (attempt < 2) continue;
+				live = null;
+			}
 			for (const name of names.filter((candidate) => /^\d+\.(log|ldb|sst)$/.test(candidate) && isLiveLevelDBFile(candidate, live)).sort()) {
 				const canonical = await preflightContainedFile(path.join(directory, name), profile.root, LOCAL_STORAGE_MAX_BYTES, new SourceBudget());
 				const bytes = await readRegularFile(canonical, LOCAL_STORAGE_MAX_BYTES - total);

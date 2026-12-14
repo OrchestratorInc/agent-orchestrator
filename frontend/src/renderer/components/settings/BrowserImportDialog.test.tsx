@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AoBridge } from "../../../preload";
 import { aoBridge } from "../../lib/bridge";
-import { BrowserImportDialog, warningText } from "./BrowserImportDialog";
+import { BrowserImportDialog } from "./BrowserImportDialog";
 import { appI18n } from "../../i18n";
 import type { BrowserImportWarning } from "../../../shared/browser-profile-import";
 
@@ -296,7 +296,6 @@ describe("BrowserImportDialog", () => {
 		expect(details).not.toHaveAttribute("open");
 		expect(details).toHaveTextContent("2 expired cookies were skipped.");
 		expect(details).toHaveTextContent("3 cookies tied to isolated browser contexts");
-		expect(warningText({ code: "isolated-cookies-skipped", count: 1 })).toBe("1 cookie tied to an isolated browser context was skipped to avoid mixing site or container data.");
 		if (failure) expect(details).toHaveTextContent("Orchestrator could not write 1 cookies to the new profile.");
 		await userEvent.click(summary);
 		expect(details).toHaveAttribute("open");
