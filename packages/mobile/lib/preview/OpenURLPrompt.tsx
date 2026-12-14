@@ -28,10 +28,15 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue: pageAddress = "" }: Om
 	const defaultValue = useRef(pageAddress).current;
 	const typed = useRef(defaultValue);
 	const input = useRef<TextInput>(null);
-	// `selectTextOnFocus` is skipped when the focus comes from `autoFocus` (found
-	// on the Simulator: the caret sat at the end and typing appended), so the
-	// address is selected once it has focus, unless the person already edited it.
+	// The address is selected once, when the prompt opens and the field first
+	// takes focus, so typing replaces it. Never again: after an edit, leaving the
+	// field and tapping it again must keep the edit (selectTextOnFocus selected
+	// it all, and the next key wiped it). `autoFocus` skips selectTextOnFocus
+	// anyway (found on the Simulator: the caret sat at the end).
+	const selected = useRef(false);
 	const selectAddress = () => {
+		if (selected.current) return;
+		selected.current = true;
 		if (typed.current !== defaultValue || !defaultValue) return;
 		setTimeout(() => input.current?.setSelection(0, defaultValue.length), 0);
 	};
@@ -55,7 +60,6 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue: pageAddress = "" }: Om
 						accessibilityLabel={copy.label}
 						autoFocus
 						defaultValue={defaultValue}
-						selectTextOnFocus
 						placeholder={copy.placeholder}
 						placeholderTextColor={t.textTertiary}
 						keyboardType="url"
