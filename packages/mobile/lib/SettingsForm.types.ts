@@ -31,6 +31,7 @@ export const settingsIcons = {
 	emulateMachines: symbols.devices,
 	device: symbols.phone,
 	feature: { ios: "lightbulb", android: "lightbulb" },
+	experimental: { ios: "testtube.2", android: "science" },
 	// Orchestrator Cloud's page and its coding agents' pages.
 	organization: { ios: "building.2", android: "group" },
 	// Open a shared session, by the mark shared projects carry.

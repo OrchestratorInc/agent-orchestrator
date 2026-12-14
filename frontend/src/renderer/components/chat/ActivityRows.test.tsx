@@ -336,7 +336,7 @@ describe("step rows and their threads", () => {
 		const subChevron = subButton.querySelector("svg.icon-chevron-right");
 		expect(subButton.querySelector(".activity-row-icon")).not.toBeNull();
 		expect(subButton.querySelector(".activity-summary-label")).not.toBeNull();
-		expect(subChevron?.getAttribute("class")).toContain("text-muted-foreground/40");
+		expect(subChevron?.getAttribute("class")).toContain("text-passive");
 		expect(subChevron?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
 		run.unmount();
 

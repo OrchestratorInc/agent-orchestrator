@@ -1,3 +1,4 @@
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS, CLOUD_SIGN_IN_LINK_RESULTS as SHARED_CLOUD_SIGN_IN_LINK_RESULTS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
@@ -35,6 +36,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
+import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -52,6 +54,8 @@ const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
 // without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
 const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
 const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
+const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
+export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -298,12 +302,13 @@ export type DailyActiveHeartbeatOptions = {
  * nothing about someone who had switched channels but not yet updated. The
  * setting is the truth; the version is a consequence of it.
  */
-export type ReleaseChannel = "stable" | "nightly" | "feature" | "unknown";
+export type ReleaseChannel = "stable" | "nightly" | "rc" | "feature" | "unknown";
 
 export function releaseChannelFrom(settings: { channel?: unknown; feature?: unknown } | null | undefined): ReleaseChannel {
 	if (!settings) return "unknown";
 	if (settings.feature != null) return "feature";
 	if (settings.channel === "nightly") return "nightly";
+	if (settings.channel === "rc") return "rc";
 	if (settings.channel === "latest") return "stable";
 	return "unknown";
 }
@@ -748,10 +753,38 @@ async function sendFirstOpen(): Promise<void> {
 			.catch(() => "unknown" as const);
 		if (claim === "claimed") {
 			posthog.capture("ao.app.first_opened", withTelemetryContext({}));
+			void sendWebDownloadMatch();
 			return;
 		}
 		if (claim !== "unknown") return;
 	}
+}
+
+const WEB_DOWNLOAD_MATCHED_EVENT = "ao.app.web_download_matched";
+
+// Right after the first open: main asks orchestrator.inc whether this network
+// just downloaded this build from the website, and on a hit this sends the
+// website visitor id, so the install can be joined to that visit. A rough
+// match by network and build; see docs/telemetry.md.
+async function sendWebDownloadMatch(): Promise<void> {
+	if (analyticsOptedOut || isDeniedEvent(WEB_DOWNLOAD_MATCHED_EVENT)) return;
+	const generation = optOutGeneration;
+	const match = await Promise.resolve()
+		.then(() => aoBridge.telemetry.claimWebDownload())
+		.catch(() => null);
+	// An opt-out while the request was out, even one undone since, discards it.
+	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
+	// Ask main for the stored choice too: an opt-out saved while the request was
+	// out may not have reached this renderer yet.
+	const optedOut = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getAnalyticsOptOut())
+		.catch(() => true);
+	if (optedOut || analyticsOptedOut || generation !== optOutGeneration) return;
+	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
+		website_distinct_id: match.websiteDistinctId,
+		minutes_since_download: match.minutesSinceDownload,
+		match_method: "network_build_6h",
+	}));
 }
 
 // The signed-in cloud org, tagged on every event and exception once /me has
@@ -1120,6 +1153,13 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			// Signing in again as the account already signed in; absent on events sent before it was counted.
 			if (typeof properties?.same_account === "boolean") safe.same_account = properties.same_account;
 			break;
+		case "ao.renderer.cloud_sign_in_failed":
+			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			safe.source = enumValue(properties?.source, CLOUD_SIGN_IN_LINK_SOURCES, "browser");
+			break;
+		case "ao.renderer.cloud_sign_in_link_submitted":
+			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
+			break;
 		case "ao.renderer.cloud_web_visitor_link_requested":
 			// The website's own pseudonymous PostHog id, never anything typed.
 			if (isWebDistinctId(properties?.website_distinct_id)) safe.website_distinct_id = properties.website_distinct_id;
@@ -1234,8 +1274,16 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 	return safe;
 }
 
+const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(SHARED_CLOUD_SIGN_IN_LINK_RESULTS);
+const CLOUD_SIGN_IN_LINK_SOURCES = new Set<string>(["browser", "paste"]);
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
+	"ao.renderer.cloud_sign_in_started",
+	"ao.renderer.cloud_sign_in_failed",
+	"ao.renderer.cloud_sign_in_link_prompt_shown",
+	"ao.renderer.cloud_sign_in_link_submitted",
 	"ao.renderer.cloud_web_visitor_link_requested",
 	"ao.renderer.cloud_offering_resolved",
 	"ao.renderer.cloud_project_created",
@@ -1371,6 +1419,7 @@ export async function sanitizeRendererProperties(
 			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
 				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
 			}
+			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1392,6 +1441,12 @@ export async function sanitizeRendererProperties(
 				safe.opens_orchestrator = properties.opens_orchestrator;
 			}
 			const source = oneOf(properties?.source, PROJECT_CLICK_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.sessions.archive_on_merge_changed": {
+			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
+			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
 			if (source) safe.source = source;
 			break;
 		}
@@ -1970,6 +2025,7 @@ export async function initTelemetry(): Promise<boolean> {
 							await sanitizeRendererProperties("ao.app.active", {
 								channel: "renderer",
 								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								archive_on_merge: archiveOnMergeSnapshot(),
 								...(await heartbeatSessionStates()),
 							}),
 						),

@@ -5,6 +5,7 @@ import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "./types"
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
+	tap: vi.fn(),
 	back: new Set<() => boolean>(),
 }));
 vi.mock("@expo/ui/jetpack-compose", async () => {
@@ -29,8 +30,9 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return { fillMaxWidth: record("fillMaxWidth"), height: record("height"), padding: record("padding"), semantics: record("semantics"), testID: record("testID"), weight: record("weight"), width: record("width") };
 });
-vi.mock("../composeMenu.android", async () => {
+vi.mock("../composeMenu.android", async (importOriginal) => {
 	const React = await import("react");
+	const { useMenuTriggers } = await importOriginal<typeof import("../composeMenu.android")>();
 	const h = React.createElement;
 	// The shared row and capsule, drawn by their contract: composeMenu's own
 	// test covers how they lay out.
@@ -48,6 +50,7 @@ vi.mock("../composeMenu.android", async () => {
 		HarnessMark: (props: object) => React.createElement("HarnessMark", props),
 		MenuRow: (props: object) => React.createElement("MenuRow", props),
 		PermissionMenuRow: (props: object) => React.createElement("PermissionMenuRow", props),
+		useMenuTriggers,
 		useCloseMenuOnBack: (open: boolean, close: () => void) => {
 			React.useEffect(() => {
 				if (!open) return;
@@ -62,11 +65,12 @@ vi.mock("react-native", () => ({
 	Platform: { OS: "android" },
 	StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
 }));
+vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("../effort-gauge", () => ({ EffortGaugeButton: "EffortGaugeButton" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
-vi.mock("../haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("../haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
 	useThemeState: () => ({ scheme: "dark" }),
@@ -123,7 +127,7 @@ const modes: PermissionChoice[] = [
 
 type OtherAgents = NonNullable<Parameters<typeof ChatTurnSettingsControl>[0]["otherAgents"]>;
 
-function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
+function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch; toggles?: { fast?: boolean; ultracode?: boolean } } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
 	const handlers = {
 		onSettings: vi.fn(() => Promise.resolve()),
 		onOption: vi.fn(() => Promise.resolve([] as ChatConfigOption[])),
@@ -177,6 +181,15 @@ describe("Android chat controls row", () => {
 		expect(gauge()).toBeUndefined();
 		render({ effort: { choices: [], slider: createEffortSliderSwitch() } });
 		expect(gauge()).toBeUndefined();
+	});
+
+	// Claude Haiku takes no effort, but its Ultracode (or a Fast mode) is on the slider.
+	it("draws the speedometer with no levels while the slider carries a switch, and opens it", () => {
+		const slider = createEffortSliderSwitch();
+		render({ effort: { choices: [], slider, toggles: { ultracode: false } } });
+		act(() => gauge().props.onPress());
+		expect(slider.isOpen()).toBe(true);
+		expect(gauge().props.open).toBe(true);
 	});
 
 	// The permission mode opens its picker over the composer, as the effort's
@@ -317,6 +330,27 @@ describe("Android chat controls row", () => {
 		open("chat-model");
 		act(() => { for (const handler of [...fixtures.back]) handler(); });
 		expect(menu("chat-model").props.expanded).toBe(false);
+	});
+
+	// The capsule tapped again flickered its menu, closed by the popup as the
+	// finger landed and opened by the capsule's click as it lifted.
+	it("closes the model menu on a second tap of the capsule", () => {
+		render();
+		fixtures.tap.mockClear();
+		open("chat-model");
+		expect(menu("chat-model").props.expanded).toBe(true);
+		expect(fixtures.tap).toHaveBeenCalledOnce();
+		act(() => {
+			menu("chat-model").props.onDismissRequest();
+			trigger("chat-model").props.onClick();
+		});
+		expect(menu("chat-model").props.expanded).toBe(false);
+		open("chat-model");
+		expect(menu("chat-model").props.expanded).toBe(true);
+		// Pressed without a touch, as TalkBack does, it closes too.
+		open("chat-model");
+		expect(menu("chat-model").props.expanded).toBe(false);
+		expect(fixtures.tap).toHaveBeenCalledTimes(2);
 	});
 
 	it("disables every control while the conversation cannot take a change", () => {

@@ -379,8 +379,8 @@ function DiffView({
 const HunkBand = memo(function HunkBand({ row }: { row: DiffRow }) {
 	return (
 		<div className="flex select-none items-baseline gap-2 bg-surface-faint px-2.5 py-0.75 text-passive">
-			<span className="shrink-0 text-passive/70">{row.text}</span>
-			{row.section ? <span className="min-w-0 truncate text-passive/90">{row.section}</span> : null}
+			<span className="shrink-0 text-passive">{row.text}</span>
+			{row.section ? <span className="min-w-0 truncate text-passive">{row.section}</span> : null}
 		</div>
 	);
 });
@@ -416,7 +416,7 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 					t={t}
 					target={lineAnnotationTarget(path, previousPath, row, index)}
 				/>
-				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 					{row.newNo ?? row.oldNo ?? ""}
 				</span>
 				<span
@@ -609,7 +609,7 @@ function SplitSide({
 					target={target}
 				/>
 			) : null}
-			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 				{lineNo ?? ""}
 			</span>
 			<span className="min-w-0 whitespace-pre-wrap break-all px-1.5">{renderDiffRuns(runs, row.kind === "add")}</span>
@@ -696,7 +696,7 @@ export function LineFeedbackButtonControl({
 			type="button"
 			variant="primary"
 		>
-			<Plus className="size-4" aria-hidden="true" />
+			<Plus className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 }
@@ -949,6 +949,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 				"grid place-items-center text-center text-xs text-muted-foreground",
 				compact ? "min-h-16 p-3" : "min-h-[180px] p-6",
 			)}
+			data-telemetry-zone="files.message"
 		>
 			<div className="flex max-w-sm flex-col items-center gap-3">
 				<p>{children}</p>

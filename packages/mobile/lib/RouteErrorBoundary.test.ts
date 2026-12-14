@@ -41,6 +41,7 @@ const screenRoutes = [
 	"device/[id].tsx",
 	"settings/theme.tsx",
 	"settings/notifications.tsx",
+	"settings/experimental.tsx",
 	"notifications/index.tsx",
 	"onboarding.tsx",
 	"pair.tsx",
@@ -69,6 +70,7 @@ const sheetRoutes = [
 	"sheets/model.tsx",
 	"sheets/review-actions.tsx",
 	"files/[sessionId]/review.tsx",
+	"share.tsx",
 ];
 
 // The navigators alone: they render no screen of their own, and a fallback there

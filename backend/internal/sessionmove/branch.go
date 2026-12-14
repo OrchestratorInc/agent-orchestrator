@@ -2,10 +2,10 @@ package sessionmove
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Refusals from ImportBranch.
@@ -32,7 +32,7 @@ func ImportBranch(ctx context.Context, repo, branch, tip string) error {
 		return err
 	}
 	if _, err := runGit(ctx, repo, nil, nil, "cat-file", "-e", tip+"^{commit}"); err != nil {
-		return fmt.Errorf("%w: %s", ErrMissingCommit, tip)
+		return errors.Errorf("%w: %s", ErrMissingCommit, tip)
 	}
 	return PlaceBranch(ctx, repo, branch, tip)
 }
@@ -50,7 +50,7 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 	}
 	ref := "refs/heads/" + branch
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
-		return fmt.Errorf("branch %q: %w", branch, err)
+		return errors.Errorf("branch %q: %w", branch, err)
 	}
 	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -58,7 +58,7 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 	}
 	for _, line := range strings.Split(list, "\n") {
 		if line == "branch "+ref {
-			return fmt.Errorf("%w: %s", ErrBranchCheckedOut, branch)
+			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
 		}
 	}
 	local, ok := resolveRef(ctx, repo, ref)
@@ -76,7 +76,7 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 		return err
 	}
 	if ahead != "0" {
-		return fmt.Errorf("%w: %s", ErrLocalAhead, branch)
+		return errors.Errorf("%w: %s", ErrLocalAhead, branch)
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
 	ref := "refs/heads/" + branch
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
-		return fmt.Errorf("branch %q: %w", branch, err)
+		return errors.Errorf("branch %q: %w", branch, err)
 	}
 	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -101,7 +101,7 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
 	}
 	for _, line := range strings.Split(list, "\n") {
 		if line == "branch "+ref {
-			return fmt.Errorf("%w: %s", ErrBranchCheckedOut, branch)
+			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
 		}
 	}
 	cur, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", ref)
@@ -115,7 +115,7 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
 	if _, err := runGit(ctx, repo, nil, nil, "merge-base", "--is-ancestor", cur, tip); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return fmt.Errorf("%w: %s", ErrDiverged, branch)
+			return errors.Errorf("%w: %s", ErrDiverged, branch)
 		}
 		return err
 	}

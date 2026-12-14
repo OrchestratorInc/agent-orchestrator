@@ -9,6 +9,8 @@ export const SURFACES = [
 	"project",
 	"compose",
 	"spawn",
+	// The Share to sheet a system share opens.
+	"share_to",
 	"prs",
 	"notifications",
 	// The session route, before its screen knows whether it is a chat or a terminal.
@@ -52,6 +54,7 @@ export const SURFACES = [
 	"settings",
 	"settings_theme",
 	"settings_notifications",
+	"settings_experimental",
 	"settings_machine",
 	"settings_cloud",
 	// A link to a route the app does not have, or expo-router's sitemap.
@@ -68,6 +71,7 @@ const ROUTES: Record<string, Surface> = {
 	compose: "compose",
 	"project/[id]": "project",
 	spawn: "spawn",
+	share: "share_to",
 	prs: "prs",
 	notifications: "notifications",
 	"session/[id]": "session",
@@ -110,6 +114,7 @@ const ROUTES: Record<string, Surface> = {
 	settings: "settings",
 	"settings/theme": "settings_theme",
 	"settings/notifications": "settings_notifications",
+	"settings/experimental": "settings_experimental",
 	"settings/machine/[id]": "settings_machine",
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/cloud": "settings_cloud",
