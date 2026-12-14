@@ -14,7 +14,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope := projectOrchestratorScope(project)
 	scope.heading = "## Your Role: Orchestrator"
 	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below."
-	scope.keepMoving = "Keep your objective moving"
+	scope.keepMoving = "Keep the work moving toward your objective"
 	scope.mergeRules = "your rules"
 	scope.tail = orchestratorV2ContextSection(project)
 	scope.instructionsRule = orchestratorV2InstructionsRule(project.ID)
