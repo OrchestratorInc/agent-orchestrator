@@ -33,11 +33,14 @@ function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 		names.add(folded);
 		let value = match[2];
 		if (value.startsWith('"') || value.startsWith("'")) {
-			while (!value.includes(value[0], 1) && index + 1 < lines.length) value += `\n${lines[++index]}`;
-			const quoted = /^(['"])([\s\S]*)\1(?:[ \t]*#.*)?\s*$/.exec(value);
+			const doubleQuoted = value.startsWith('"');
+			const body = doubleQuoted ? String.raw`"((?:\\[\s\S]|[^"\\])*)"` : "'([^']*)'";
+			const closed = new RegExp(`^${body}`);
+			while (!closed.test(value) && index + 1 < lines.length) value += `\n${lines[++index]}`;
+			const quoted = new RegExp(String.raw`^${body}[ \t]*(?:#.*)?\s*$`).exec(value);
 			if (!quoted) return { rows: [], invalidLine };
-			value = quoted[2];
-			if (quoted[1] === '"') value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
+			value = quoted[1];
+			if (doubleQuoted) value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
 		} else {
 			value = value.replace(/\s+#.*$/, "").trimEnd();
 		}
