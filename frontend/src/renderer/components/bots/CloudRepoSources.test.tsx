@@ -70,11 +70,13 @@ describe("useCloudRepoSources", () => {
 		expect(screen.queryByText("GitHub didn't finish connecting.")).toBeNull();
 	});
 
-	it("cancels a connection still waiting on GitHub when the review is left", async () => {
+	it("holds the upload while GitHub is connecting, and cancels the connection when the review is left", async () => {
 		createGitHubRepository.mockRejectedValue(new CloudCpError("The AO GitHub App on acme cannot create repositories.", { status: 422, code: "github_installation_ineligible" }));
-		connecting = true;
 		await uploadFolder();
 		await screen.findByRole("alert");
+		connecting = true;
+		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
 		expect(cancelConnect).toHaveBeenCalled();
 	});

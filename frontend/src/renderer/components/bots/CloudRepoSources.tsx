@@ -257,7 +257,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
+					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
 						{t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>
