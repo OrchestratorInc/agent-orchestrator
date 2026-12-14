@@ -49,7 +49,7 @@ export async function saveAccountRemoteHost(baseUrl: string, host: Omit<AccountR
 }
 
 export async function setAccountHostCloudSessions(baseUrl: string, hostId: string, on: boolean): Promise<void> {
-	await request(baseUrl, "PUT", `/${encodeURIComponent(hostId)}/cloud-sessions`, { on });
+	await request(baseUrl, "PUT", `/${encodeURIComponent(hostId)}/cloud-sessions`, { on }, null);
 }
 
 export async function deleteAccountRemoteHost(baseUrl: string, hostId: string): Promise<void> {
