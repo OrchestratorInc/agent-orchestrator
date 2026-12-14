@@ -215,6 +215,7 @@ func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 		{"color only in a script", `<p>Plain</p><script>draw({color: palette.primary, background: "x"})</script>`, false},
 		{"background on a compound body selector", `<style>body.dark{background:#111}p{color:#eee}</style><body class="dark"><p>x</p>`, false},
 		{"background on a compound root selector", `<style>html[data-mode=night],:root:not(.x){background:#111}p{color:#eee}</style>`, false},
+		{"theme variable, declared only in another case", `<style>:root{--FOREGROUND:#555}p{color:var(--foreground)}h1{color:#79b0dc}</style>`, false},
 		{"styled with the theme", `<style>h1{color:#79b0dc}p{color:var(--muted-foreground)}</style>`, false},
 		{"visualize tokens", `<style>h1{color:#79b0dc}p{color:var(--viz-muted)}</style>`, false},
 		{"color that fixes nothing", `<style>a{color:inherit}b{color:var(--mine)}i{border-color:#111;background-color:#eee}</style>`, false},

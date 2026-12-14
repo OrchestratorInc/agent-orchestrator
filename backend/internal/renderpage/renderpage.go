@@ -91,14 +91,15 @@ func writtenForWhiteCanvas(page string) bool {
 	// Collected once: a page can use a variable many thousands of times.
 	var declared map[string]bool
 	for _, match := range pageVariableUse.FindAllStringSubmatch(page, -1) {
-		name := strings.ToLower(match[1])
+		// Custom property names are case-sensitive: --FOREGROUND is not --foreground.
+		name := match[1]
 		if !themeVariables[name] {
 			continue
 		}
 		if declared == nil {
 			declared = map[string]bool{}
 			for _, declaration := range pageVariableDeclaration.FindAllStringSubmatch(page, -1) {
-				declared[strings.ToLower(declaration[1])] = true
+				declared[declaration[1]] = true
 			}
 		}
 		if !declared[name] {

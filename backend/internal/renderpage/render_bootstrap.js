@@ -213,13 +213,14 @@
   // Any color the browser accepts, as its mirrored value.
   function mirrorToken(token) {
     if (recolorSkip.test(token)) return null;
-    recolorProbe.style.color = "";
-    recolorProbe.style.color = token;
+    // Important, so a page rule such as span{color:transparent!important} cannot win.
+    recolorProbe.style.removeProperty("color");
+    recolorProbe.style.setProperty("color", token, "important");
     return recolorProbe.style.color ? mirrorColor(getComputedStyle(recolorProbe).color) : null;
   }
   // Every color stop of a gradient, in whatever form it is written. A url or
   // a string is kept whole, so a file named after a color is not renamed.
-  var gradientToken = /url\([^)]*\)|"[^"]*"|'[^']*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
+  var gradientToken = /url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^)\\]|\\.)*)\s*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
   function mirrorGradient(value) {
     return value.replace(gradientToken, function (token) {
       if (/^(?:url\(|["'])/i.test(token)) return token;
