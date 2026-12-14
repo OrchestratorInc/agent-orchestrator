@@ -31,6 +31,8 @@ export type SpawnAgentModels = {
 	total: number;
 	/** The model the catalog marks as its default, when it names one. */
 	defaultLabel?: string;
+	defaultId?: string;
+	allowCustom?: boolean;
 };
 
 export type SpawnComposerVoice = {

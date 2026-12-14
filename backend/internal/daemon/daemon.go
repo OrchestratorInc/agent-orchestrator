@@ -195,7 +195,7 @@ func daemonShutdownContext() (ctx context.Context, cancelWorkers, stopSignals co
 
 // Run starts the daemon and blocks until it exits. SIGINT/SIGTERM drive
 // graceful shutdown through the HTTP server and background workers.
-func Run(buildVersion string) (retErr error) {
+func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr error) {
 	// ao.daemon.ready's steps start here, so config loading and data
 	// directory preparation count toward the prepare step.
 	steps := newStartupSteps(time.Now(), time.Now)
@@ -1622,6 +1622,7 @@ func Run(buildVersion string) (retErr error) {
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		ConversationSearch: store,
+		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,

@@ -1114,7 +1114,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 
 // Values the cloud funnel events may carry. Anything outside a vocabulary is
 // reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
+const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "boat", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
 const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
@@ -1810,15 +1810,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. before_send adds the clicked control's existing
-		// data-telemetry-id as control_id; there is no second label system.
-		autocapture: {
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		},
+		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,
-		rageclick: true,
+		rageclick: false,
 		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
