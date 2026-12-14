@@ -6519,6 +6519,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read whether a Chat session's task, its workers and their reports are done */
+        get: operations["getTaskStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/transfer": {
         parameters: {
             query?: never;
@@ -7013,6 +7030,23 @@ export interface paths {
         patch: operations["updateAccountHandoff"];
         trace?: never;
     };
+    "/api/v1/settings/archive-on-merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose whether worker sessions are archived once all their pull requests merge */
+        patch: operations["updateArchiveOnMerge"];
+        trace?: never;
+    };
     "/api/v1/settings/bots-experience": {
         parameters: {
             query?: never;
@@ -7080,6 +7114,40 @@ export interface paths {
         head?: never;
         /** Choose Claude in Chrome for Claude Code: follow Claude's setting, on, or off */
         patch: operations["updateClaudeInChrome"];
+        trace?: never;
+    };
+    "/api/v1/settings/cloud-skills/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the user's own skills on this computer as AO Cloud would store them, and this computer's id */
+        get: operations["listLocalSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/cloud-skills/local/{folder}/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving out files that look like secrets */
+        get: operations["getLocalSkillBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/settings/commit-attribution": {
@@ -11337,6 +11405,8 @@ export interface components {
             keys: components["schemas"]["ProviderKey"][];
         };
         ListReportsResponse: {
+            /** @description True when this daemon records deliveredTurnId on the reports it delivers. */
+            recordsDeliveredTurn: boolean;
             reports: components["schemas"]["ReportResponse"][];
         };
         ListReviewsResponse: {
@@ -11408,6 +11478,23 @@ export interface components {
         };
         LoadPRDetailsRequest: {
             prUrl: string;
+        };
+        LocalSkillResponse: {
+            /** Format: int64 */
+            bytes: number;
+            description: string;
+            files: number;
+            folder: string;
+            /** @description SHA-256 over the skill's files, as AO Cloud stores it. */
+            hash: string;
+            name: string;
+        };
+        LocalSkillsResponse: {
+            /** @description This computer's id for the skills it uploads. */
+            device: string;
+            skills: components["schemas"]["LocalSkillResponse"][];
+            /** @description Skill folders that exist but could not be read; keep their Cloud copies. */
+            unreadable: components["schemas"]["UnreadableLocalSkill"][];
         };
         MarkAllNotificationsReadRequest: {
             /** @description Acknowledge exactly these notifications. Omit to acknowledge every unread notification; paginating clients should send the ids they actually rendered so later pages stay unread. */
@@ -12220,6 +12307,10 @@ export interface components {
         ReportResponse: {
             /** Format: date-time */
             createdAt: string;
+            /** @description The orchestrator chat turn the report was delivered into. Empty while undelivered, for a terminal orchestrator, and for reports delivered before the daemon recorded it. */
+            deliveredTurnId?: string;
+            /** @enum {string} */
+            deliveryState?: "pending" | "claimed" | "acknowledged" | "failed" | "abandoned";
             id: string;
             message?: string;
             note?: string;
@@ -13149,6 +13240,8 @@ export interface components {
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
+            /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
+            archiveOnMerge: boolean;
             /** @description The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off. */
             botsExperience: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
@@ -13638,6 +13731,22 @@ export interface components {
             /** @description Individual checks in stable order for the selected probe. */
             requirements: components["schemas"]["SystemRequirement"][];
         };
+        TaskStatusResponse: {
+            fix: string;
+            harness?: string;
+            phase?: string;
+            reason: string;
+            /** @description The orchestrator's final reply, when done. */
+            reply?: string;
+            /** @description The session and the workers the task started. */
+            sessionIds: string[];
+            /** @enum {string} */
+            status: "starting" | "queued" | "running" | "needs_input" | "failed" | "done";
+            /** @description session:turn; pass it to ao task wait. */
+            taskId: string;
+            turnId?: string;
+            url?: string;
+        };
         TelemetryIdentityResponse: {
             cloudUserId?: string;
             daemonVersion?: string;
@@ -13719,6 +13828,10 @@ export interface components {
         UnavailableChatAgentsResponse: {
             agents: components["schemas"]["UnavailableChatAgent"][];
         };
+        UnreadableLocalSkill: {
+            folder: string;
+            reason: string;
+        };
         UnregisterPushDeviceResponse: {
             deleted: boolean;
             token: string;
@@ -13730,6 +13843,9 @@ export interface components {
             /** @enum {null|string} */
             color?: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | null;
             name?: null | string;
+        };
+        UpdateArchiveOnMergeRequest: {
+            enabled: null | boolean;
         };
         UpdateArtifactFileRequest: {
             /** @description The file's new UTF-8 text content. */
@@ -28078,6 +28194,8 @@ export interface operations {
             query: {
                 /** @description Stable project identifier. */
                 projectId: string;
+                /** @description Only reports filed by these sessions. Repeat the parameter for several sessions. */
+                sessionId?: string[];
             };
             header?: never;
             path?: never;
@@ -29023,6 +29141,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ListSessionsResponse"];
                 };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Bad Request */
             400: {
@@ -39578,6 +39703,68 @@ export interface operations {
             };
         };
     };
+    getTaskStatus: {
+        parameters: {
+            query?: {
+                /** @description A turn id, first (a worker's task), or latest (default): the newest turn that is not a worker report delivery. */
+                turn?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskStatusResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionTransferState: {
         parameters: {
             query?: never;
@@ -41353,6 +41540,57 @@ export interface operations {
             };
         };
     };
+    updateArchiveOnMerge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateArchiveOnMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateBotsExperience: {
         parameters: {
             query?: never;
@@ -41568,6 +41806,103 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listLocalSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalSkillsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getLocalSkillBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill's folder name. */
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
