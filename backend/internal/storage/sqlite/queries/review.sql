@@ -211,6 +211,9 @@ WHERE review_run.worker_notice = 'pending' AND review_run.worker_notice_attempts
 -- name: MarkReviewRunNoticeSent :execrows
 UPDATE review_run SET worker_notice = 'sent' WHERE id = ? AND worker_notice = 'pending';
 
+-- name: ClearReviewRunNotice :execrows
+UPDATE review_run SET worker_notice = '' WHERE id = ? AND worker_notice = 'pending';
+
 -- name: RecordReviewRunNoticeFailure :execrows
 -- A failed delivery keeps the notice pending and records why, for the retry
 -- backoff and for diagnosis.

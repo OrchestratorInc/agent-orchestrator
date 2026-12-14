@@ -30,6 +30,18 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 	return result.RowsAffected()
 }
 
+const bumpProjectIdentityRevision = `-- name: BumpProjectIdentityRevision :execrows
+UPDATE projects SET identity_revision = identity_revision + 1 WHERE id = ?
+`
+
+func (q *Queries) BumpProjectIdentityRevision(ctx context.Context, id domain.ProjectID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, bumpProjectIdentityRevision, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countProjectsIncludingArchived = `-- name: CountProjectsIncludingArchived :one
 SELECT COUNT(*) FROM projects
 `
@@ -42,7 +54,7 @@ func (q *Queries) CountProjectsIncludingArchived(ctx context.Context) (int64, er
 }
 
 const findProjectByPath = `-- name: FindProjectByPath :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE path = ? AND archived_at IS NULL
 `
 
@@ -58,12 +70,15 @@ func (q *Queries) FindProjectByPath(ctx context.Context, path string) (Project, 
 		&i.ArchivedAt,
 		&i.Config,
 		&i.Kind,
+		&i.RootManaged,
+		&i.OrchestratorID,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE id = ?
 `
 
@@ -79,12 +94,15 @@ func (q *Queries) GetProject(ctx context.Context, id domain.ProjectID) (Project,
 		&i.ArchivedAt,
 		&i.Config,
 		&i.Kind,
+		&i.RootManaged,
+		&i.OrchestratorID,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
 
 const listArchivedProjects = `-- name: ListArchivedProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE archived_at IS NOT NULL ORDER BY id
 `
 
@@ -108,6 +126,9 @@ func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
 			&i.ArchivedAt,
 			&i.Config,
 			&i.Kind,
+			&i.RootManaged,
+			&i.OrchestratorID,
+			&i.IdentityRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -123,7 +144,7 @@ func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE archived_at IS NULL ORDER BY id
 `
 
@@ -145,6 +166,9 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 			&i.ArchivedAt,
 			&i.Config,
 			&i.Kind,
+			&i.RootManaged,
+			&i.OrchestratorID,
+			&i.IdentityRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -176,6 +200,60 @@ func (q *Queries) PinProjectSessionPermissions(ctx context.Context, arg PinProje
 	return err
 }
 
+const setProjectConfig = `-- name: SetProjectConfig :execrows
+UPDATE projects SET config = ? WHERE id = ? AND archived_at IS NULL
+`
+
+type SetProjectConfigParams struct {
+	Config sql.NullString
+	ID     domain.ProjectID
+}
+
+func (q *Queries) SetProjectConfig(ctx context.Context, arg SetProjectConfigParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectConfig, arg.Config, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setProjectOrchestratorIDIfUnset = `-- name: SetProjectOrchestratorIDIfUnset :execrows
+UPDATE projects SET orchestrator_id = ?1
+WHERE id = ?2 AND orchestrator_id = ''
+`
+
+type SetProjectOrchestratorIDIfUnsetParams struct {
+	OrchestratorID string
+	ID             domain.ProjectID
+}
+
+func (q *Queries) SetProjectOrchestratorIDIfUnset(ctx context.Context, arg SetProjectOrchestratorIDIfUnsetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectOrchestratorIDIfUnset, arg.OrchestratorID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setProjectOwnedRoot = `-- name: SetProjectOwnedRoot :execrows
+UPDATE projects SET path = ?1, kind = ?2, root_managed = 1
+WHERE id = ?3 AND archived_at IS NULL
+`
+
+type SetProjectOwnedRootParams struct {
+	Path string
+	Kind string
+	ID   domain.ProjectID
+}
+
+func (q *Queries) SetProjectOwnedRoot(ctx context.Context, arg SetProjectOwnedRootParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectOwnedRoot, arg.Path, arg.Kind, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateProjectSettings = `-- name: UpdateProjectSettings :execrows
 UPDATE projects
 SET display_name = ?, config = ?
@@ -197,8 +275,8 @@ func (q *Queries) UpdateProjectSettings(ctx context.Context, arg UpdateProjectSe
 }
 
 const upsertImportedProject = `-- name: UpsertImportedProject :exec
-INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
     path = excluded.path,
     repo_origin_url = excluded.repo_origin_url,
@@ -206,7 +284,10 @@ ON CONFLICT (id) DO UPDATE SET
     registered_at = excluded.registered_at,
     archived_at = excluded.archived_at,
     config = excluded.config,
-    kind = excluded.kind
+    kind = excluded.kind,
+    root_managed = CASE WHEN projects.path = excluded.path
+        THEN MAX(projects.root_managed, excluded.root_managed)
+        ELSE excluded.root_managed END
 `
 
 type UpsertImportedProjectParams struct {
@@ -218,6 +299,7 @@ type UpsertImportedProjectParams struct {
 	ArchivedAt    sql.NullTime
 	Config        sql.NullString
 	Kind          string
+	RootManaged   int64
 }
 
 func (q *Queries) UpsertImportedProject(ctx context.Context, arg UpsertImportedProjectParams) error {
@@ -230,20 +312,24 @@ func (q *Queries) UpsertImportedProject(ctx context.Context, arg UpsertImportedP
 		arg.ArchivedAt,
 		arg.Config,
 		arg.Kind,
+		arg.RootManaged,
 	)
 	return err
 }
 
 const upsertProject = `-- name: UpsertProject :exec
-INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
     path = excluded.path,
     repo_origin_url = excluded.repo_origin_url,
     display_name = excluded.display_name,
     archived_at = excluded.archived_at,
     config = excluded.config,
-    kind = excluded.kind
+    kind = excluded.kind,
+    root_managed = CASE WHEN projects.path = excluded.path
+        THEN MAX(projects.root_managed, excluded.root_managed)
+        ELSE excluded.root_managed END
 `
 
 type UpsertProjectParams struct {
@@ -255,6 +341,7 @@ type UpsertProjectParams struct {
 	ArchivedAt    sql.NullTime
 	Config        sql.NullString
 	Kind          string
+	RootManaged   int64
 }
 
 func (q *Queries) UpsertProject(ctx context.Context, arg UpsertProjectParams) error {
@@ -267,6 +354,7 @@ func (q *Queries) UpsertProject(ctx context.Context, arg UpsertProjectParams) er
 		arg.ArchivedAt,
 		arg.Config,
 		arg.Kind,
+		arg.RootManaged,
 	)
 	return err
 }

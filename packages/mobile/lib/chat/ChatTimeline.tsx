@@ -18,10 +18,11 @@ import {
 	type NativeScrollEvent,
 	type NativeSyntheticEvent,
 	type ScrollViewProps,
+	type ViewInstance,
 } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
 import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
@@ -898,8 +899,8 @@ function Timeline({
 	// cancelled, so it never scrolls back to that field once another took focus.
 	const [fieldReveals] = useState(() => createFieldReveals(Keyboard, FIELD_REVEAL_WAIT_MS));
 	useEffect(() => fieldReveals.cancel, [fieldReveals]);
-	const revealField = useCallback((field: View | null, input?: View | null) => {
-		const scroll = listRef.current?.getNativeScrollRef() as (View & { getInnerViewRef?(): View | null }) | null | undefined;
+	const revealField = useCallback((field: ViewInstance | null, input?: ViewInstance | null) => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
 		if (!field || !scroll?.measureInWindow) {
 			fieldReveals.cancel();
 			return;
@@ -1118,8 +1119,8 @@ function Timeline({
 								listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });
 								setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }), 120);
 							}}
-							ListHeaderComponent={olderControl}
-							ListFooterComponent={standaloneStartup}
+							ListHeaderComponent={olderControl ?? undefined}
+							ListFooterComponent={standaloneStartup ?? undefined}
 							renderItem={({ item: group }) => <ConversationTurnGroup
 								group={group}
 								sessionId={snapshot.sessionId}

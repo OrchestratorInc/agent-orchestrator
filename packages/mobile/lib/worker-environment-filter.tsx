@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { FreshnessDot } from "./FreshnessDot";
 import { haptics } from "./haptics";
@@ -27,7 +27,7 @@ const CHIP_HIT_SLOP = { top: (touchTarget - CHIP_HEIGHT) / 2, bottom: (touchTarg
 export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, onSelectEnvironment }: WorkerEnvironmentFilterProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const scrollRef = useRef<ScrollView>(null);
+	const scrollRef = useRef<ScrollViewInstance>(null);
 	const chips = useRef(new Map<string, { x: number; width: number }>());
 	const offset = useRef(0);
 	const viewport = useRef(0);

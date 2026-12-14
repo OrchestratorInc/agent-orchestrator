@@ -500,7 +500,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -666,7 +666,7 @@ func (c *Controller) SteerOrSend(
 	if err := c.sendBlocked(ctx); err != nil {
 		return SteerOrSendResult{}, err
 	}
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	batch, batchErr := c.claimSteerBatch(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if batchErr != nil {
