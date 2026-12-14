@@ -3139,9 +3139,9 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 
 			{command && showCommand ? (
 				<div data-command-line="" className="group/cmdline flex min-w-0 items-center">
-					{/* One line, cut at its end: the copy button takes the whole command, so the
-					    line never has to show all of it. */}
-					<pre data-no-swipe-nav="" className="m-0 min-w-0 truncate font-mono text-xs leading-normal text-muted-foreground">
+					{/* One line, cut at its end: the title shows the whole command on hover and
+					    the copy button takes all of it, so the line never has to show all of it. */}
+					<pre data-no-swipe-nav="" title={command} className="m-0 min-w-0 truncate font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
