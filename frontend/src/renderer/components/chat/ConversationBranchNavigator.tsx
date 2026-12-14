@@ -34,7 +34,7 @@ export function ConversationBranchNavigator({
 					}}
 					aria-label={t("chat.branch.previous")}
 				>
-					<ChevronLeft aria-hidden="true" className="size-3.5" />
+					<ChevronLeft aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</span>
 		) : null}
@@ -57,7 +57,7 @@ export function ConversationBranchNavigator({
 					}}
 					aria-label={t("chat.branch.next")}
 				>
-					<ChevronRight aria-hidden="true" className="size-3.5" />
+					<ChevronRight aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</span>
 		) : null}

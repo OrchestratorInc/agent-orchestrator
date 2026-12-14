@@ -29,7 +29,12 @@ vi.mock("react-native", () => ({
 	Text: "Text",
 	View: "View",
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+vi.mock("react-native-keyboard-controller", () => ({
+	KeyboardAvoidingView: "KeyboardAvoidingView",
+	KeyboardControllerNative: { viewPositionInWindow: vi.fn() },
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }) }));
 vi.mock("@expo/ui", () => ({ Host: "Host" }));
 vi.mock("@expo/ui/swift-ui", async () => (await import("./nativeFormTestDoubles")).swiftUIDouble());
@@ -367,8 +372,8 @@ describe("ManualConnectSheet on Android", () => {
 		const connect = renderer!.root.findByType("RNButton" as never);
 		expect(connect.props.title).toBe("Connect");
 		expect(connect.props.disabled).toBe(true);
-		const page = renderer!.root.findByType("KeyboardAvoidingView" as never);
-		expect(page.props.behavior).toBe("padding");
+		// The page keeps the focused field above the keyboard (a fresh module here, so by name).
+		expect(renderer!.root.findAll((node) => typeof node.type === "function" && node.type.name === "FormKeyboardScrollView")).toHaveLength(1);
 		const scroll = renderer!.root.findByType("ScrollView" as never);
 		expect(scroll.findAll((node) => node === connect)).toHaveLength(1);
 		// The last field clears the gesture bar when scrolled to the end.

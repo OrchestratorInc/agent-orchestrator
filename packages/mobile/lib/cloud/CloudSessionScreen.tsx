@@ -19,8 +19,7 @@ import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
 import { ConversationTitle } from "../chat/ConversationTitle";
-import { KeyboardFollower } from "../chat/KeyboardFollower";
-import { KeyboardMotionScope } from "../chat/keyboardMotion";
+import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
@@ -77,7 +76,8 @@ import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
-import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./sessionMenu";
+import { queuedMessageActions } from "./queuedMessages";
+import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
@@ -88,6 +88,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
 type SessionView = "chat" | "agent";
@@ -210,18 +211,25 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const composerFieldGrowth = useSharedValue(0);
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
+	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
+	const [composerPadded, setComposerPadded] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
 	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, _drawn, measured) => {
 		setComposerHeight(padding);
-		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
-		if (measured) composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with, now or later.
+		if (!measured) return;
+		setComposerPadded(true);
+		composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const known = composerOpens.laidOut(height, composerIsCard.current);
-		if (known !== undefined) setComposerHeight(known);
+		if (known !== undefined) {
+			setComposerHeight(known);
+			setComposerPadded(true);
+		}
 		settleComposer(event);
 	}, [composerOpens, settleComposer]);
 
@@ -463,6 +471,27 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
+	const promoteQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await steerQueued(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [steerQueued]);
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await deleteQueued(turnId);
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
 		// A picked agent takes the next message, so it starts the switch as a send does.
 		if (pendingSwitch) return send(text);
@@ -557,6 +586,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// A shared session lists its artifact count only where its organization has artifacts.
 	const artifactsOffered = isShared ? Boolean(session?.artifactCount) : Boolean((org?.offering ?? cloud.me?.offering)?.artifacts);
 	const artifactCount = session?.artifactCount;
+	// Share session, as the desktop offers it: only the session's own
+	// organization shares it, once Cloud offers sharing there, and not an
+	// orchestrator (whose sharing is its project's) nor an automation run
+	// (shared only to watch): both still share from the desktop.
+	const canShare = Boolean(session && orgId && !isShared && !terminated && org?.id === orgId &&
+		org.offering?.features.includes(SHARE_FEATURE) && session.kind !== "orchestrator" && !session.automationRunId);
 	const menuGroups = useMemo(() => hasSession ? cloudSessionMenuGroups({
 		terminated,
 		pinned,
@@ -566,7 +601,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		projectName: project?.displayName,
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
-	}) : undefined, [artifactCount, artifactsOffered, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
+		canShare,
+	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {
@@ -595,6 +631,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
 		shell: () => router.push({ pathname: "/cloud/terminal", params: { sessionId, kind: "workspace" } }),
 		browser: () => router.push({ pathname: "/cloud/browser", params: { sessionId } }),
+		share: () => {
+			if (!orgId || !session) return;
+			router.push({ pathname: "/cloud/share-session", params: { sessionId, orgId, projectId: session.projectId, title } });
+		},
 		agent_terminal: () => setView("agent"),
 		project: () => {
 			if (!project) return;
@@ -897,10 +937,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
-		<KeyboardMotionScope>
-		<View style={styles.screen}>
-			{/* Not padded for the keyboard: the timeline makes its own room, as a local chat's does. */}
-			<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
+		// Not padded for the keyboard: the timeline makes its own room, and the
+		// composer floats and rides the keys, as a local chat's do (FloatingComposerLayout).
+		<FloatingComposerLayout
+			keyboard={chatKeyboard}
+			style={styles.screen}
+			onComposerLayout={measureComposer}
+			content={<>
 				{headerItems}
 				{CLEAR_HEADER ? null : banners}
 				<View style={styles.conversation}>
@@ -911,6 +954,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
+								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
 								approvalPending={deciding}
 								inputPending={false}
@@ -924,7 +968,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
-								insetsPending={composerHeight === 0}
+								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								composerDeficit={composerDeficit}
@@ -943,9 +987,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 						</View>
 					) : null}
 				</View>
-			</View>
-			{/* The composer floats over the conversation and rides the keyboard, as a local chat's does. */}
-			<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>
+			</>}
+			composer={
 				<ChatComposer
 					key={session.id}
 					onExpandedChange={composerOpen.set}
@@ -953,6 +996,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// Keys the unsent draft and attachments, as a machine's does, so a
 					// cloud chat keeps what was typed across leaving it.
 					machine={CLOUD_HOST_ID}
+					// Desktop offers Ultracode on a machine's own chats only.
+					cloud
 					config={null}
 					snapshot={shownSnapshot ?? snapshot}
 					// The starting session's brief, else the message the worker takes
@@ -994,8 +1039,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId}
-					// Cloud can't steer with or delete a queued message, so the
-					// queue beside the composer offers neither.
+					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
 					onInterrupt={turnLifecycle?.runningTurnId && !readOnly ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
@@ -1016,10 +1061,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, CLOUD_HOST_ID))}
 					pullRequestListRequest={pullRequestList.request}
 				/>
-			</KeyboardFollower>
-			{switchCard}
-		</View>
-		</KeyboardMotionScope>
+			}
+			overlay={switchCard}
+		/>
 	);
 }
 
@@ -1040,7 +1084,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, justifyContent: "center", backgroundColor: t.bgBase },
 	conversation: { flex: 1 },
-	floatingComposer: { position: "absolute", left: 0, right: 0, bottom: 0 },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.

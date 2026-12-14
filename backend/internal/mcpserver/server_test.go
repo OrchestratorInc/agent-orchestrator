@@ -139,6 +139,7 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
 	if len(all) != 3+len(catalog)+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
@@ -307,7 +308,7 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 		want string
 	}{
 		{"daemon 4xx", mcpCall("html_render", map[string]any{"html": "<p>x</p>"}),
-			"invalid render: a title is required (RENDER_INVALID) [request q1]"},
+			"invalid render: a title is required (RENDER_INVALID)"},
 		{"missing image", mcpCall("html_render", map[string]any{"html": `<img src="` + gone + `">`, "title": "x"}),
 			"Cannot inline these local images: " + gone + ". Check their paths, permissions, and image formats."},
 		{"html over the cap", mcpCall("html_preview", map[string]any{"html": strings.Repeat("a", maxMCPHTMLChars+1)}),
@@ -348,6 +349,24 @@ func TestMCPMalformedFrameEndsTheSession(t *testing.T) {
 		in := strings.NewReader(mcpInitialize + "\n" + frame + "\n")
 		if err := Serve(context.Background(), in, io.Discard, NewDaemonClient(), "test"); err == nil {
 			t.Errorf("Serve(%s) = nil, want an error", frame)
+		}
+	}
+}
+
+func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_COMPUTER_USE", "")
+	for _, capability := range []string{"", "test-capability"} {
+		t.Setenv("AO_BROWSER_CAPABILITY", capability)
+		tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+		if slices.ContainsFunc(tools, func(tool mcpListedTool) bool { return tool.Name == "browser" }) != (capability != "") {
+			t.Fatalf("browser visibility with capability = %t", capability != "")
+		}
+	}
+	for _, action := range []string{"--help", "chrome", "target", "batch"} {
+		reply := runMCP(t, mcpCall("browser", map[string]any{"action": action}))[0]
+		if !reply.Result.IsError {
+			t.Fatalf("accepted non-page action %q", action)
 		}
 	}
 }

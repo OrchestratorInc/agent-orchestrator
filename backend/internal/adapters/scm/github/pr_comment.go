@@ -1,9 +1,10 @@
 package github
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,13 +20,13 @@ var _ ports.SCMCommenter = (*Provider)(nil)
 // cases, matching the ids the observer stores.
 func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequest) (ports.SCMCommentResult, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: comment provider is not configured")
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: comment provider is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: invalid pull request reference")
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: invalid pull request reference")
 	}
 	if strings.TrimSpace(request.Body) == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: comment body is required")
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: comment body is required")
 	}
 	if threadID := strings.TrimSpace(request.ThreadID); threadID != "" {
 		return p.replyToReviewThread(ctx, threadID, request.Body)
@@ -54,14 +55,14 @@ func (p *Provider) postConversationComment(ctx context.Context, ref ports.SCMPRR
 		} `json:"user"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: decode comment response: %w", err)
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: decode comment response: %w", err)
 	}
 	id := strings.TrimSpace(result.NodeID)
 	if id == "" && result.ID > 0 {
 		id = strconv.FormatInt(result.ID, 10)
 	}
 	if id == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: comment response missing id")
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: comment response missing id")
 	}
 	return ports.SCMCommentResult{
 		ID:        id,
@@ -86,7 +87,7 @@ func (p *Provider) replyToReviewThread(ctx context.Context, threadID, body strin
 	comment, _ := mutation["comment"].(map[string]any)
 	id := strings.TrimSpace(str(comment["id"]))
 	if id == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("github scm: review thread reply returned no comment")
+		return ports.SCMCommentResult{}, errors.Errorf("github scm: review thread reply returned no comment")
 	}
 	author, _ := comment["author"].(map[string]any)
 	return ports.SCMCommentResult{

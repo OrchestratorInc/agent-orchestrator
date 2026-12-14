@@ -47,6 +47,7 @@ const cuaToolsBody = `{"tools":[
 
 func TestMCPOffersComputerUseToolsWhenTheSessionHasIt(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	tools := cuaToolsBody
 	cuaDaemon(t, &tools, nil)
 	listed := withoutCatalog(runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools)
@@ -77,6 +78,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
+			t.Setenv("AO_SESSION_ID", "aa-47")
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
 			if len(withoutCatalog(replies[0].Result.Tools)) != 3 {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)

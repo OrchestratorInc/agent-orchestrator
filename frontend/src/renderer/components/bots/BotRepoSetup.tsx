@@ -168,12 +168,12 @@ function runRows(path: string, plan: BotRepoPlan, progress: Partial<Record<StepI
 }
 
 function StepIcon({ state, look }: { state: StepState; look?: string }) {
-	const className = "size-3.5 shrink-0";
+	const className = "size-icon-sm shrink-0";
 	if (state === "running" && look) return <BotMascot color={look} size="xs" />;
 	if (state === "done") return <Check aria-hidden="true" className={cn(className, "text-success")} />;
 	if (state === "running") return <LoaderCircle aria-hidden="true" className={cn(className, "animate-spin text-muted-foreground motion-reduce:animate-none")} />;
 	if (state === "failed") return <X aria-hidden="true" className={cn(className, "text-error")} />;
-	return <Circle aria-hidden="true" className={cn(className, "text-muted-foreground/60")} />;
+	return <Circle aria-hidden="true" className={cn(className, "text-passive")} />;
 }
 
 /**
@@ -417,7 +417,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				) : shown ? (
 					<>
 						<p className="flex items-center gap-2.5 text-sm text-foreground">
-							<FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+							<FileText aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 							{!shown.newCommit
 								? t("bots.repoSetup.pushAsIs")
 								: shown.includedFiles === 0
@@ -426,7 +426,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 						</p>
 						{leftOut.length ? (
 							<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-								<EyeOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+								<EyeOff aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 								<span className="text-sm text-muted-foreground">{t("bots.repoSetup.leftOut")}</span>
 								<ul className="flex flex-wrap gap-1.5">
 									{leftOut.slice(0, LEFT_OUT_SHOWN).map((group) => (
@@ -438,7 +438,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 											)}
 											title={group.secret ? t("bots.repoSetup.secret") : undefined}
 										>
-											{group.secret ? <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-status-needs-you" /> : null}
+											{group.secret ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-status-needs-you" /> : null}
 											{group.dir ? `${group.name}/` : group.name}
 											{group.secret ? <span className="font-sans text-muted-foreground">{t("bots.repoSetup.secret")}</span> : null}
 										</li>

@@ -18,3 +18,15 @@ describe("Settings > Compute", () => {
 		expect(settingsSurface("compute")).toBe("settings_compute");
 	});
 });
+
+describe("Settings > Upgrade", () => {
+	const hasUpgrade = (overrides: Partial<Parameters<typeof visibleGlobalSettings>[0]>) =>
+		visibleGlobalSettings({ ...context, ...overrides }).some((item) => item.id === "billing");
+
+	it("shows signed out and for a self-serve org, and never with Cloud off", () => {
+		expect(hasUpgrade({ signedOut: true })).toBe(true);
+		expect(hasUpgrade({ selfServeBilling: true })).toBe(true);
+		expect(hasUpgrade({})).toBe(false);
+		expect(hasUpgrade({ cloudEnabled: false, signedOut: true })).toBe(false);
+	});
+});

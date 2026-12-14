@@ -166,6 +166,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
+	switchTo?: string;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -401,6 +403,8 @@ export interface CommandDetail {
 	textTruncated?: boolean;
 	command?: string;
 	rawCommand?: string;
+	/** Full web-search query stored by Codex (the activity summary caps it at 120 chars). */
+	query?: string;
 	cwd?: string;
 	output?: string;
 	/**
@@ -458,6 +462,7 @@ export interface CommandDetail {
 	 * child's, never its report or a sign it is working again.
 	 */
 	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -594,6 +599,9 @@ export interface MediaRef {
 	bytes: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
 	path: string;
+	/** A photo's size in pixels, when the daemon could read it; holds its box while it loads. */
+	width?: number;
+	height?: number;
 }
 
 /** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
@@ -617,6 +625,8 @@ export interface AOActionDetail {
 	displayName?: string;
 	previousDisplayName?: string;
 	harness?: string;
+	/** The spawned session is a subagent of this chat. */
+	subagent?: boolean;
 	previousHarness?: string;
 	href?: string;
 	prNumber?: number;
@@ -1173,6 +1183,42 @@ export function activeTurn(
 		(controllerStopped ? undefined : snapshot.turns.find((turn) => turn.state === "running")) ??
 		snapshot.turns.find((turn) => turn.state === "queued")
 	);
+}
+
+/** A request asked between turns is answerable only while the agent's process is. */
+export function providerLive(snapshot: ConversationSnapshot): boolean {
+	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
+}
+
+/**
+ * The newest pending approval or question the live turn is waiting on.
+ *
+ * A request with no turn id belongs to the session rather than a turn, so a
+ * turn-scoped one always wins; between equals the later sequence is the live one.
+ * It still shows when no turn is running, as long as the agent's process is
+ * alive: an agent woken by its own background work (a CI watch, a timer) asks
+ * between AO turns. Once the process is gone the request cannot be answered, and
+ * it stays pending only until the next start closes it.
+ */
+export function latestPendingInteraction(
+	items: ConversationItem[],
+	activityKind: "approval" | "user_input",
+	turn: ConversationTurn | undefined,
+	live: boolean,
+): ConversationActivity | undefined {
+	return items.reduce<ConversationActivity | undefined>((latest, item) => {
+		if (
+			item.kind !== "activity" ||
+			item.activityKind !== activityKind ||
+			item.status !== "pending" ||
+			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
+		) {
+			return latest;
+		}
+		if (latest?.turnId && !item.turnId) return latest;
+		if (item.turnId && !latest?.turnId) return item;
+		return !latest || item.sequence > latest.sequence ? item : latest;
+	}, undefined);
 }
 
 /**

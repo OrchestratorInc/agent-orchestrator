@@ -99,15 +99,20 @@ export default function FleetScreen() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
 		[environmentsKey, freshness],
 	);
-	// Experiment: every project's orchestrator as a row of squares, scoped to the
-	// machine chip. Rows follow the Projects page's order (needs attention first).
+	// Experiment: every project's orchestrator as a row of squares, scoped like
+	// the board: to the machine chip, and to the project the filter picked.
+	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const orchestratorRows = useMemo(
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
 			.flatMap((section) => section.data)
-			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId),
-		[cloud, hostStates, workerEnvironmentId],
+			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
+			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId),
+		[cloud, hostStates, workerEnvironmentId, workerProjectId],
 	);
+	// One square is a strip only when a project was picked: unfiltered, a lone
+	// project's orchestrator is the Projects page's.
+	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
 		[allProjects, workerEnvironmentId],
@@ -224,11 +229,14 @@ export default function FleetScreen() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry actions that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
+	//
+	// Both belong to the board they started on: a pull or Retry on a machine
+	// that is not answering must not keep spinning on the next chip.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(async () => {
 		if (selectedHost) await refreshHost(selectedHost.hostId);
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
-	});
+	}, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
@@ -292,7 +300,7 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	const stripShown = !unpaired && orchestratorRows.length >= 2;
+	const stripShown = !unpaired && orchestratorRows.length >= (projectPicked ? 1 : 2);
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
@@ -355,8 +363,9 @@ export default function FleetScreen() {
 				<OrchestratorStrip
 					rows={orchestratorRows}
 					busyProjects={busyProjects}
-					selectedProjectKey={workerProjectId === ALL_WORKER_PROJECTS ? undefined : workerProjectId}
-					scope={workerEnvironmentId}
+					selectedProjectKey={projectPicked ? workerProjectId : undefined}
+					minRows={projectPicked ? 1 : 2}
+					scope={`${workerEnvironmentId}\n${workerProjectId}`}
 					onOpen={openOrchestrator}
 				/>
 			</View>

@@ -241,7 +241,7 @@ export function AsidePaneView({
 				<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground" data-comment-pane-title="" title={sessionTitle}>{sessionTitle}</span>
 				{onResolve ? (
 					<Button className="h-6 gap-1 px-2 text-xs" onClick={onResolve} size="sm" type="button" variant="quiet" data-comment-resolve="">
-						<CircleCheck aria-hidden="true" className="size-3.5" />
+						<CircleCheck aria-hidden="true" className="size-icon-sm" />
 						{t("comment.resolve")}
 					</Button>
 				) : null}
@@ -254,7 +254,7 @@ export function AsidePaneView({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button aria-label={t("comment.more")} size="icon-sm" type="button" variant="quiet">
-								<MoreHorizontal aria-hidden="true" className="size-icon-base" />
+								<MoreHorizontal aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
@@ -278,7 +278,7 @@ export function AsidePaneView({
 							<>
 								<div className="flex flex-col gap-1" data-comment-resolved="">
 									<p className="flex items-start gap-1.5 text-caption text-muted-foreground">
-										<CircleCheck aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+										<CircleCheck aria-hidden="true" className="mt-px size-icon-sm shrink-0" />
 										<span>
 											{resolved.sent
 												? t("comment.sentResolved", { name: resolved.byName, time: resolved.at ? formatTimeCompact(resolved.at) : "" })
@@ -354,11 +354,11 @@ function CommentAnchorBlock({ anchor }: { anchor: CommentAnchorView }) {
 		<div className="flex flex-col gap-1 rounded-r-lg border-l-2 border-(--color-comment-quote-edge) bg-raised/60 px-2.5 py-2" data-comment-anchor-block="">
 			{anchor.gone ? <span className="text-caption text-muted-foreground">{t("comment.gone")}</span> : null}
 			{anchor.quote ? (
-				<p className="text-control leading-body text-foreground/90">“{anchor.quote}”</p>
+				<p className="text-control leading-body text-foreground">“{anchor.quote}”</p>
 			) : (
 				<>
 					{anchor.label ? <span className="text-caption text-muted-foreground">{anchor.label}</span> : null}
-					{anchor.excerpt ? <p className="line-clamp-2 text-control leading-body text-foreground/90">{anchor.excerpt}</p> : null}
+					{anchor.excerpt ? <p className="line-clamp-2 text-control leading-body text-foreground">{anchor.excerpt}</p> : null}
 				</>
 			)}
 			{anchor.onJump && !anchor.gone ? (
@@ -634,7 +634,7 @@ function AsideReplyBox({
 					ref={editor}
 				/>
 				{canSendToAgent && !disabled && !firstComment ? (
-					<label className="flex w-fit cursor-pointer items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground/85" htmlFor={checkboxId} data-comment-send-to-agent="">
+					<label className="flex w-fit items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground" htmlFor={checkboxId} data-comment-send-to-agent="">
 						<Checkbox
 							checked={sendToAgent}
 							id={checkboxId}
@@ -745,9 +745,9 @@ export function CommentThreadListView({
 						onClick={() => onOpen(thread.asideId)}
 					>
 						{thread.quote ? (
-							<span className="line-clamp-2 border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground/90">“{thread.quote}”</span>
+							<span className="line-clamp-2 border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground">“{thread.quote}”</span>
 						) : (
-							<span className="text-control text-foreground/90">{t("comment.wholeMessage")}</span>
+							<span className="text-control text-foreground">{t("comment.wholeMessage")}</span>
 						)}
 						<span className="flex items-center gap-1.5 text-caption text-muted-foreground">
 							{thread.startedBy ? <span className="truncate">{thread.startedBy}</span> : null}

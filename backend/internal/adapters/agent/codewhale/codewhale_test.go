@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -97,4 +98,9 @@ func TestManifestAndConfig(t *testing.T) {
 	if err != nil || len(spec.Fields) != 1 || spec.Fields[0].Key != "model" {
 		t.Fatalf("config spec = %+v, err=%v", spec, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/codewhale")
 }

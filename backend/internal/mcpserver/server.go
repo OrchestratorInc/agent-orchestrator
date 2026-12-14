@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -71,9 +71,14 @@ func newServer(daemon Daemon, version string) *server {
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
-	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
-	s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
+		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+		if strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")) != "" {
+			mcp.AddTool(s.mcp, browserTool, callBrowser)
+		}
+	}
 	s.addCatalogTools()
 	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
@@ -109,7 +114,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
@@ -147,11 +152,11 @@ func readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
 	var args mcpToolArgs
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return args, "", fmt.Errorf("invalid arguments: %w", err)
+			return args, "", errors.Errorf("invalid arguments: %w", err)
 		}
 	}
 	if utf8.RuneCountInString(args.HTML) > maxMCPHTMLChars || len(args.HTML) > MaxRenderFileBytes {
-		return args, "", fmt.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
+		return args, "", errors.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
 	}
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
@@ -212,7 +217,7 @@ func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) 
 	}
 	screenshot, err := base64.StdEncoding.DecodeString(resp.Screenshot.Data)
 	if err != nil {
-		return mcpToolError(fmt.Errorf("decode screenshot: %w", err)), nil
+		return mcpToolError(errors.Errorf("decode screenshot: %w", err)), nil
 	}
 	note := ""
 	if resp.Network == "none" {
