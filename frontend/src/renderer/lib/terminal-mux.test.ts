@@ -225,6 +225,22 @@ describe("createTerminalMux client", () => {
 		expect(opened).toBe(true);
 	});
 
+	it("passes the replay-boundary promise with the open ack and delivers replay-end in order", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const events: string[] = [];
+		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
+		mux.onData("s", (bytes) => events.push(new TextDecoder().decode(bytes)));
+		mux.onReplayEnd?.("s", () => events.push("replay-end"));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("history")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end" }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("live")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened" }));
+		expect(events).toEqual(["opened:true", "history", "replay-end", "live", "opened:false"]);
+	});
+
 	it("routes a pane error frame to that pane's error listener only", () => {
 		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
 		const socket = FakeSocket.instances.at(-1)!;
