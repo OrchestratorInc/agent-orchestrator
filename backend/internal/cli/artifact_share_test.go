@@ -266,7 +266,7 @@ func TestArtifactShareFromALocalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, "Updated proof/index.html: https://share.example/v/abc", "It opens for you and dev@acme.co, team:Design.")
+	wantOutput(t, out, "Changed who proof/index.html opens for: https://share.example/v/abc", "It opens for you and dev@acme.co, team:Design.")
 	if finalize := f.find(http.MethodPost, "/me/artifact-shares/finalize"); len(finalize) != 2 || len(daemon.find(http.MethodPost, "sessions/w1/artifact-snapshots")) != 2 {
 		t.Fatalf("changing who a link opens for published the file again: %d finalizes", len(finalize))
 	}

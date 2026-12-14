@@ -120,9 +120,7 @@ type View struct {
 	Fingerprint string
 	Files       []FileView
 	Skipped     []sharepage.Skip
-	// PageVersions maps each file an HTML page uses, by the path the page
-	// names it by, to its version as the desktop's share record keeps it:
-	// "<resolved path>\n<fingerprint>", or "" for one missing.
+	// PageVersions maps each file the page uses to its version, "" for one missing.
 	PageVersions map[string]string
 	SentBytes    int64
 	TotalBytes   int64

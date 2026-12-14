@@ -135,8 +135,7 @@ export class FileShareLinkRecords implements ShareLinkRecordStore {
 	}
 }
 
-// Writes only the fields it knows: a record from an older version loses any
-// other field the next time it is written.
+// Writes only the fields it knows.
 function encodeRecord({ shareId, fingerprint, url, access, pageFiles }: ShareLinkRecord): string | ShareLinkRecord {
 	const hasPageFiles = pageFiles !== undefined && Object.keys(pageFiles).length > 0;
 	if (!fingerprint && !url && !access && !hasPageFiles) return shareId;

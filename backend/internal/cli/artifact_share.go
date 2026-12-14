@@ -286,6 +286,8 @@ type shareResult struct {
 	Replaced  bool             `json:"replaced"`
 	Invited   []string         `json:"invited"`
 	PageFiles *sharedPageFiles `json:"pageFiles,omitempty"`
+
+	changedOnly bool
 }
 
 type sharedPageFiles struct {
@@ -325,7 +327,7 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 		if c.dryRun {
 			return c.checkAccess(ctx, http.MethodPost, "/api/v1/share-links/access", map[string]string{"shareId": link.ID, "access": cmp.Or(opts.access, link.access())}, nil)
 		}
-		result = shareResult{Session: scope.session, Path: file, URL: link.url(), ShareID: link.ID, Access: link.access(), Replaced: true}
+		result = shareResult{Session: scope.session, Path: file, URL: link.url(), ShareID: link.ID, Access: link.access(), changedOnly: true}
 	case scope.cloud:
 		result, err = c.shareCloudArtifact(ctx, scope, file, link.ID, opts.access)
 	default:
@@ -375,11 +377,14 @@ func writeShareSummary(out io.Writer, r shareResult) error {
 			opens += " and " + strings.Join(r.Invited, ", ")
 		}
 	}
-	verb := "Published"
-	if r.Replaced {
-		verb = "Updated"
+	verb := "Published " + r.Path
+	switch {
+	case r.changedOnly:
+		verb = "Changed who " + r.Path + " opens for"
+	case r.Replaced:
+		verb = "Updated " + r.Path
 	}
-	if _, err := fmt.Fprintf(out, "%s %s: %s\nIt opens for %s.\n", verb, r.Path, r.URL, opens); err != nil {
+	if _, err := fmt.Fprintf(out, "%s: %s\nIt opens for %s.\n", verb, r.URL, opens); err != nil {
 		return err
 	}
 	if r.PageFiles != nil {

@@ -9,14 +9,7 @@ import (
 	"testing"
 )
 
-// A share link is published with the person's own Orchestrator sign-in:
-// from the desktop app, the phone, or `ao artifact share`, which runs with
-// the `ao login` of the machine and acts only on its own session's
-// artifacts. The daemon may copy and send an artifact's bytes to presigned
-// storage URLs (package artifactsnapshot), but never starts, presigns or
-// finalizes a link itself, and no daemon route or MCP tool calls the share
-// API. This test fails if backend code other than the CLI's share commands
-// names it.
+// Only the CLI's share commands may call the share API; the daemon never publishes a link itself.
 func TestNoBackendPathPublishesShareLinks(t *testing.T) {
 	_, here, _, ok := runtime.Caller(0)
 	if !ok {
