@@ -20,7 +20,7 @@ vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "Keyboard
 vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
-vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
+vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => null }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
 vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
