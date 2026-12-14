@@ -159,19 +159,15 @@ func (c *SessionsController) recordSnapshotShare(w http.ResponseWriter, r *http.
 		return
 	}
 	key := sessionartifacts.ShareRecordKey(in.BaseURL, session, view.Path)
+	byPath := key
 	if in.ArtifactID != "" {
-		byPath := key
 		key = sessionartifacts.ArtifactRecordKey(in.BaseURL, session, in.ArtifactID)
-		if err := c.ShareLinks.Adopt(key, byPath); err != nil {
-			writeShareLinkError(w, r, err)
-			return
-		}
 	}
 	record := sessionartifacts.ShareRecord{ShareID: in.ShareID, Fingerprint: view.Fingerprint, URL: in.URL, Access: in.Access}
 	if in.PageFiles && sharepage.IsPage(view.Name) {
 		record.PageFiles = view.PageVersions
 	}
-	if err := c.ShareLinks.Set(key, record); err != nil {
+	if err := c.ShareLinks.Replace(key, byPath, record); err != nil {
 		writeShareLinkError(w, r, err)
 		return
 	}

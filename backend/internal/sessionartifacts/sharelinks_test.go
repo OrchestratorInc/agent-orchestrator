@@ -201,3 +201,30 @@ func recordAt(t *testing.T, links *ShareLinks, key string) (ShareRecord, bool) {
 	record, ok := records[key]
 	return record, ok
 }
+
+func TestShareLinksReplaceMovesARecordOnlyWhenTheNewOneIsValid(t *testing.T) {
+	links := NewShareLinks(t.TempDir(), "https://cp.test")
+	byPath := ShareRecordKey("https://cp.test", "sess-1", "a.html")
+	byID := ArtifactRecordKey("https://cp.test", "sess-1", "art-1")
+	if err := links.Set(byPath, ShareRecord{ShareID: "a", URL: "https://share.test/a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Replace(byID, byPath, ShareRecord{ShareID: "a", URL: "javascript:alert(1)"}); err == nil {
+		t.Fatal("a record with a script URL was accepted")
+	}
+	if _, ok := recordAt(t, links, byID); ok {
+		t.Fatal("a refused record still moved the old one")
+	}
+	if record, ok := recordAt(t, links, byPath); !ok || record.URL != "https://share.test/a" {
+		t.Fatalf("the old record changed: %+v %v", record, ok)
+	}
+	if err := links.Replace(byID, byPath, ShareRecord{ShareID: "a", URL: "https://share.test/a2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := recordAt(t, links, byPath); ok {
+		t.Fatal("the path record was kept beside the ID record")
+	}
+	if record, _ := recordAt(t, links, byID); record.URL != "https://share.test/a2" {
+		t.Fatalf("record by ID %+v", record)
+	}
+}

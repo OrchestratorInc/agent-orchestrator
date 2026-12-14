@@ -172,6 +172,11 @@ func (l *ShareLinks) Records() (map[string]ShareRecord, uint64, error) {
 
 // Set records that the file at key was published to record's link.
 func (l *ShareLinks) Set(key string, record ShareRecord) error {
+	return l.Replace(key, "", record)
+}
+
+// Replace is Set that also drops the record at from, in the same write.
+func (l *ShareLinks) Replace(key, from string, record ShareRecord) error {
 	if _, ok := parseRecordKey(key); !ok {
 		return errors.Errorf("%w: not a share record key", ErrInvalidShareRecord)
 	}
@@ -184,6 +189,9 @@ func (l *ShareLinks) Set(key string, record ShareRecord) error {
 		return err
 	}
 	l.written(record.ShareID)
+	if from != key {
+		delete(l.records, from)
+	}
 	l.records[key] = record
 	return l.saveLocked()
 }
