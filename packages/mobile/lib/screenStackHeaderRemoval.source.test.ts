@@ -45,10 +45,9 @@ describe("Android header of a screen inside a leaving screen", () => {
 });
 
 describe("Android tab bar before a tab is selected", () => {
-	// An unpaired launch crashed here with "No selected tab present".
-	it("skips the posted styling and keeps it due", () => {
+	it("skips the posted styling on an unpaired launch and keeps it due", () => {
 		const update = body("private fun updateBottomNavigationViewAppearanceIfNeeded()", tabsContainer);
-		const guard = update.indexOf("if (getFragmentForScreenKey(navState.selectedScreenKey) == null) return");
+		const guard = update.search(/^\s*if \(getFragmentForScreenKey\(navState\.selectedScreenKey\) == null\) return$/m);
 		expect(guard).toBeGreaterThan(0);
 		expect(guard).toBeLessThan(update.indexOf("isNavigationMenuAppearanceInvalidated = false"));
 	});
