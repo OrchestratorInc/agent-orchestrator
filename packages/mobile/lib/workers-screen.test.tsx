@@ -8,6 +8,7 @@ const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
 		platform: "ios",
+		back: new Set<() => boolean>(),
 		headerHeight: 155,
 		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
@@ -54,6 +55,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures
 vi.mock("react-native", () => ({
 	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
 	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
+	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 // The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
@@ -352,6 +354,22 @@ describe("Workers filter menu", () => {
 		act(() => searchBar()[0].props[platform === "ios" ? "onCancelButtonPress" : "onClose"]());
 		expect(searchBar()).toHaveLength(1);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+	});
+
+	it.each([["the menu", "menu"], ["the bar's own icon", "icon"]] as const)("closes the Android search opened from %s on Back", (_label, from) => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		const cancelSearch = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus: vi.fn(), cancelSearch } : null }); });
+		expect(fixtures.back.size).toBe(0);
+		act(() => from === "menu" ? searchAction().props.onPress() : searchBar()[0].props.onOpen());
+		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "fix" } }));
+		let handled = false;
+		act(() => { handled = [...fixtures.back].some((handler) => handler()); });
+		expect(handled).toBe(true);
+		expect(cancelSearch).toHaveBeenCalledTimes(1);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		expect(fixtures.back.size).toBe(0);
 	});
 
 	it("ends the search when the board is unpaired", () => {
