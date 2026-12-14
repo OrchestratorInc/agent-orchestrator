@@ -92,6 +92,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const [step, setStep] = useState<FolderStep>();
 	const [error, setError] = useState<{ message: string; detail?: string }>();
 	const [installationNeeded, setInstallationNeeded] = useState(false);
+	const [connectedHere, setConnectedHere] = useState(false);
 
 	const finish = async (url: string) => {
 		await onRepo(url);
@@ -128,6 +129,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const openFolder = async () => {
 		const path = await aoBridge.app.chooseDirectory({ title: t("projectBots.cloudRepos.chooseFolder") });
 		if (!path) return;
+		setConnectedHere(false);
 		try {
 			await resolve(path);
 		} catch (err) {
@@ -139,6 +141,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
 		setError(undefined);
 		setInstallationNeeded(false);
+		setConnectedHere(false);
 		if (!cloudOrgId) return;
 		if (info.refusal) {
 			setError(folderPushErrorText(t, info.refusal, path));
@@ -233,8 +236,11 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
 				{error && installationNeeded ? (
 					<>
-						<CloudGitHubConnectCard connection={github} disabled={false} />
-						<CloudGitHubConnectionStatus connection={github} />
+						<CloudGitHubConnectCard
+							connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
+							disabled={false}
+						/>
+						{connectedHere ? <CloudGitHubConnectionStatus connection={github} /> : null}
 					</>
 				) : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
@@ -243,6 +249,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						variant="secondary"
 						onClick={() => {
 							if (github.busy) github.cancelConnect();
+							setConnectedHere(false);
 							setError(undefined);
 							setStep(undefined);
 						}}
