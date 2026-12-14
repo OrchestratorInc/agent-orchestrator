@@ -12309,6 +12309,13 @@ components:
       type: object
       additionalProperties: false
       required: [sites, cookies]
+      not:
+        description: Neither cookies nor storage has an entry.
+        properties:
+          cookies:
+            maxItems: 0
+          storage:
+            maxItems: 0
       properties:
         sites:
           type: integer
@@ -12322,7 +12329,7 @@ components:
             $ref: "#/components/schemas/BrowserSigninCookie"
         storage:
           type: array
-          description: Sites' localStorage, by origin; at most 16 MiB in all. Cookies and storage together must not be empty.
+          description: Sites' localStorage, by origin; at most 16 MiB in all. At least one of cookies and storage must have an entry.
           maxItems: 1000
           items:
             $ref: "#/components/schemas/BrowserSigninOrigin"

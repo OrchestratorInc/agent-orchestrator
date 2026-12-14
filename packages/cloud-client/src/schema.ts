@@ -5946,7 +5946,7 @@ export interface components {
             sites: number;
             /** @description May be empty when storage is sent. */
             cookies: components["schemas"]["BrowserSigninCookie"][];
-            /** @description Sites' localStorage, by origin; at most 16 MiB in all. Cookies and storage together must not be empty. */
+            /** @description Sites' localStorage, by origin; at most 16 MiB in all. At least one of cookies and storage must have an entry. */
             storage?: components["schemas"]["BrowserSigninOrigin"][];
         };
         ProjectEnvironment: {
