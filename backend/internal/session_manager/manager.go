@@ -6487,7 +6487,7 @@ func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.Session
 		return err
 	}
 	if !handled {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	return nil
 }
