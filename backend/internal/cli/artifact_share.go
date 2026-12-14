@@ -20,14 +20,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
 
 const (
 	sharePresignBatch = 8
 	sharePollEvery    = 400 * time.Millisecond
-	cloudPageMaxBytes = artifactsnapshot.MaxScannedPage
+	cloudPageMaxBytes = sharepage.MaxScannedPage
 )
 
 type shareOptions struct {
@@ -448,7 +448,7 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 			_ = c.cloudCall(context.WithoutCancel(ctx), http.MethodPost, "/me/artifact-shares/uploads/abort", map[string]string{"uploadToken": upload.UploadToken}, "", nil)
 		}
 	}()
-	page := artifactsnapshot.IsPage(snap.Name)
+	page := sharepage.IsPage(snap.Name)
 	var leftOut []string
 	for _, skip := range snap.Skipped {
 		leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
@@ -652,7 +652,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 	if access != "" {
 		body["access"] = access
 	}
-	page := artifactsnapshot.IsPage(file) && target.Size <= cloudPageMaxBytes
+	page := sharepage.IsPage(file) && target.Size <= cloudPageMaxBytes
 	var leftOut []string
 	versions := map[string]string{}
 	if page {
@@ -661,7 +661,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			return shareResult{}, err
 		}
 		files := []map[string]string{}
-		found, skipped := artifactsnapshot.PageFiles(file, html)
+		found, skipped := sharepage.Files(file, html)
 		for _, skip := range skipped {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
@@ -671,7 +671,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			case !ok:
 				versions[used.Relative] = ""
 				leftOut = append(leftOut, used.Served+" (missing)")
-			case !artifactsnapshot.InPageFolder(file, used.Relative) || len(files) >= artifactsnapshot.MaxPageFiles:
+			case !sharepage.InFolder(file, used.Relative) || len(files) >= sharepage.MaxFiles:
 				leftOut = append(leftOut, used.Served+" (limit)")
 			default:
 				versions[used.Relative] = artifact.SHA256

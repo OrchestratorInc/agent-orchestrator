@@ -5,11 +5,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
 
 const (
@@ -164,7 +164,7 @@ func (c *SessionsController) recordSnapshotShare(w http.ResponseWriter, r *http.
 		}
 	}
 	record := sessionartifacts.ShareRecord{ShareID: in.ShareID, Fingerprint: view.Fingerprint, URL: in.URL, Access: in.Access}
-	if in.PageFiles && artifactsnapshot.IsPage(view.Name) {
+	if in.PageFiles && sharepage.IsPage(view.Name) {
 		record.PageFiles = view.PageVersions
 	}
 	if err := c.ShareLinks.Set(key, record); err != nil {

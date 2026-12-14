@@ -1,4 +1,14 @@
-package artifactsnapshot
+// Package sharepage finds the files a published HTML page uses: the images
+// and other files it refers to by relative path, which its link serves beside
+// it at the path the browser asks for. Ported from the desktop's
+// cloud-share-page-files.ts, so a page published from the desktop, a phone,
+// the ao CLI or an Orchestrator Cloud session serves the same files.
+//
+// Only files inside the page's own folder are included: one the page reaches
+// with "..", or by an absolute path, would be asked for at another path than
+// the one it has here. Video is never included: the share domain does not
+// serve it. Scripts are not read, nor URLs a script builds.
+package sharepage
 
 import (
 	"html"
@@ -8,28 +18,23 @@ import (
 	"strings"
 )
 
-// The files a published HTML page uses: the images and other files it refers
-// to by relative path, which its link serves beside it at the path the
-// browser asks for. Ported from the desktop's cloud-share-page-files.ts so a
-// page published from a phone (prepared here) serves the same files as one
-// published from the desktop.
-//
-// Only files inside the page's own folder are included: one the page reaches
-// with "..", or by an absolute path, would be asked for at another path than
-// the one it has here. Video is never included: the share domain does not
-// serve it. Scripts are not read, nor URLs a script builds.
-
-// MaxPageFiles is the most files a link serves beside its page (the control
+// MaxFiles is the most files a link serves beside its page (the control
 // plane's limit).
-const MaxPageFiles = 200
+const MaxFiles = 200
 
-// MaxPageLookups bounds how many references a page's lookup resolves, found
+// MaxLookups bounds how many references a page's lookup resolves, found
 // or not, so a page naming thousands of missing images stops early.
-const MaxPageLookups = 1000
+const MaxLookups = 1000
 
 // MaxScannedPage is the largest page whose files are looked for; a larger
 // page is published alone.
 const MaxScannedPage = 32 << 20
+
+// Skip is a file a page uses that is left out, as the page writes it, and why.
+type Skip struct {
+	Reference string
+	Reason    string
+}
 
 // Why a file the page uses is not included.
 const (
@@ -209,18 +214,20 @@ func validServedPath(served string) bool {
 	return true
 }
 
-// pageLookup is one file the page uses that may be included: served is
-// where its link serves it, relative where it is in the session's artifacts.
-type pageLookup struct {
-	reference string
-	served    string
-	relative  string
+// File is one file a page uses that may go with it: Reference as the page
+// writes it, Served where its link serves it, Relative its path in the
+// session's artifacts.
+type File struct {
+	Reference string
+	Served    string
+	Relative  string
 }
 
-// planPageFiles lists, in the page's order, the files to look up and what is
-// skipped without a lookup. pageRelative is the page's path in the session's
-// artifacts once its symlinks are followed.
-func planPageFiles(pageRelative, page string) (lookups []pageLookup, skipped []Skip) {
+// Files lists, in the page's order, the files the page at pageRelative uses
+// that may go with it, and what it uses that cannot. pageRelative is the
+// page's path in the session's artifacts once its symlinks are followed. Each
+// file must still be found, and found inside the page's folder (InFolder).
+func Files(pageRelative, page string) (files []File, skipped []Skip) {
 	folder := path.Dir(pageRelative)
 	seen := map[string]bool{}
 	for _, ref := range pageReferences(page) {
@@ -257,36 +264,13 @@ func planPageFiles(pageRelative, page string) (lookups []pageLookup, skipped []S
 		if relative == pageRelative {
 			continue
 		}
-		lookups = append(lookups, pageLookup{reference: ref.url, served: served, relative: relative})
-	}
-	return lookups, skipped
-}
-
-// inFolder reports whether relative is inside the page's folder.
-func inFolder(folder, relative string) bool {
-	return folder == "." || strings.HasPrefix(relative, folder+"/")
-}
-
-// PageFile is one file an HTML page uses that may go with it: Served is
-// where its link serves it, Relative its path in the session's artifacts.
-type PageFile struct {
-	Served   string
-	Relative string
-}
-
-// PageFiles lists, in the page's order, the files the page at pageRelative
-// uses that may go with it, and what it uses that cannot. Each must still be
-// found inside the page's folder (InPageFolder).
-func PageFiles(pageRelative, page string) ([]PageFile, []Skip) {
-	lookups, skipped := planPageFiles(pageRelative, page)
-	files := make([]PageFile, len(lookups))
-	for i, lookup := range lookups {
-		files[i] = PageFile{Served: lookup.served, Relative: lookup.relative}
+		files = append(files, File{Reference: ref.url, Served: served, Relative: relative})
 	}
 	return files, skipped
 }
 
-// InPageFolder reports whether relative is inside the folder of the page at pageRelative.
-func InPageFolder(pageRelative, relative string) bool {
-	return inFolder(path.Dir(pageRelative), relative)
+// InFolder reports whether relative is inside the folder of the page at pageRelative.
+func InFolder(pageRelative, relative string) bool {
+	folder := path.Dir(pageRelative)
+	return folder == "." || strings.HasPrefix(relative, folder+"/")
 }
