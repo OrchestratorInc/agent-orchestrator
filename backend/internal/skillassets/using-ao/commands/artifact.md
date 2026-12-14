@@ -114,7 +114,8 @@ ao artifact share proof/index.html
   is shared with.
 
 The links belong to the person signed in with `ao login` on this machine, and
-show in the desktop app's Share menu and in `ao session get`. Without `ao login`
+show in the desktop app's Share menu and in `ao session get` (not with `--host
+cloud`; there, list them with `ao artifact shares <session> --host cloud`). Without `ao login`
 these commands fail; then ask the user to publish with the desktop app's Share
 button. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
 only on the links of this session's own artifacts. `--host NAME` shares another
