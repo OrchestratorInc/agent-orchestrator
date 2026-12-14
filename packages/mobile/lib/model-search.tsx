@@ -1,6 +1,6 @@
 import Star from "lucide-react-native/icons/star";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -80,7 +80,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	// On Android the page is a dialog window of its own: autoFocus gives its
 	// field the caret before that window has the focus, so the keys stay down.
 	// Once the page is showing, the field asks for them again.
-	const field = useRef<TextInput>(null);
+	const field = useRef<TextInputInstance>(null);
 	const onShow = Platform.OS === "android" ? () => showKeys(field.current) : undefined;
 
 	return (
@@ -171,7 +171,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 								</Pressable>
 							))}
 						</View>
-					) : null}
+					) : undefined}
 				/>
 			</View>
 		</Modal>

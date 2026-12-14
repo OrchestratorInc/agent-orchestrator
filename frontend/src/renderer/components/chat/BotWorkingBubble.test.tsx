@@ -1,0 +1,38 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
+
+describe("workingPhrase", () => {
+	it("names the kind of work, never the step", () => {
+		expect(workingPhrase(undefined, undefined)).toBeUndefined();
+		expect(workingPhrase(undefined, "Thinking")).toBe("thinking");
+		expect(workingPhrase({ kind: "reasoning" }, "Thinking")).toBe("thinking");
+		expect(workingPhrase({ kind: "command", icon: "read" }, "Reading a.ts")).toBe("reading");
+		expect(workingPhrase({ kind: "command", icon: "search" }, "x")).toBe("searching");
+		expect(workingPhrase({ kind: "file_change" }, "x")).toBe("editing");
+		expect(workingPhrase({ kind: "command", icon: "test" }, "x")).toBe("checking");
+		expect(workingPhrase({ kind: "command", icon: "install" }, "x")).toBe("installing");
+		expect(workingPhrase({ kind: "command", icon: "commit" }, "x")).toBe("saving");
+		expect(workingPhrase({ kind: "command", icon: "pr", verb: "Opening a pull request" }, "x")).toBe("openingPr");
+		expect(workingPhrase({ kind: "command", icon: "pr", verb: "Reading PR" }, "x")).toBe("working");
+		expect(workingPhrase({ kind: "mcp_tool", icon: "web" }, "x")).toBe("web");
+		expect(workingPhrase({ kind: "command", icon: "wait" }, "x")).toBe("waiting");
+		expect(workingPhrase({ kind: "command", icon: "run" }, "x")).toBe("working");
+	});
+});
+
+describe("BotWorkingBubble", () => {
+	it("says the phrase in a bubble beside the face", () => {
+		render(<BotWorkingBubble face={<i data-testid="face" />} phrase="reading" />);
+		expect(screen.getByRole("status")).toHaveTextContent("Reading the code");
+		expect(screen.getByTestId("face")).toBeInTheDocument();
+	});
+
+	it("shows dots, with a name for screen readers, when there is nothing to say", () => {
+		render(<BotWorkingBubble face={null} />);
+		const bubble = screen.getByRole("status");
+		expect(bubble).toHaveAttribute("data-working", "quiet");
+		expect(bubble).toHaveAccessibleName("Working on it");
+		expect(bubble).toHaveTextContent("");
+	});
+});

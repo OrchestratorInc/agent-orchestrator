@@ -208,8 +208,9 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
+const { settingsState } = vi.hoisted(() => ({ settingsState: { orchestratorMode: "v1" as "v1" | "v2" } }));
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: settingsState.orchestratorMode }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -793,6 +794,32 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(items[1]).toHaveTextContent("Project One");
 		await user.click(screen.getByTestId("add-orchestrator-new-project"));
 		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+	});
+
+	it("lists every orchestrator at once in Orchestrator V2, and its + makes a new orchestrator, not a project", async () => {
+		const user = userEvent.setup();
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		const nova: WorkspaceSummary = { ...workspace, identity };
+		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ workspaces: [nova, other, adhoc] });
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			// Nothing to add first: both orchestrators are listed, with no starter row.
+			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
+			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeInTheDocument();
+			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
+			// Every orchestrator is listed, so a row has no "Remove from list".
+			expect(section.querySelector("[data-orchestrator-menu]")).toBeNull();
+
+			const before = useUiStore.getState().createProjectNonce;
+			await user.click(within(section).getByRole("button", { name: "New orchestrator" }));
+			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
+			expect(within(section).queryByText("New project")).toBeNull();
+			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
 	});
 
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {

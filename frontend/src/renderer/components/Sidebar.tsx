@@ -181,6 +181,9 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
+import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorDialog";
+import { useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -1003,10 +1006,13 @@ export const Sidebar = memo(function Sidebar({
 	// gets its own Sessions section above the project list rather than a
 	// project row appended to the end of it. The person's own Cloud standalone
 	// agents join it there; each keeps its project, which routes it.
+	// In Orchestrator V2 the same list shows each project as its orchestrator.
+	const orchestratorMode = useOrchestratorMode();
 	const projectWorkspaces = useMemo(() => {
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
 		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
 	}, [orderedWorkspaces]);
+	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
 		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
@@ -1428,7 +1434,7 @@ export const Sidebar = memo(function Sidebar({
 						    state so it keeps owning the ⌘N create flow. */}
 						<div className="sidebar-expanded-chrome flex shrink-0 pb-0.5 group-data-[collapsible=icon]:hidden">
 							<SectionDisclosure
-								label={t("shell.projects")}
+								label={orchestratorMode === "v2" ? t("shell.orchestrators") : t("shell.projects")}
 								open={projectsOpen}
 								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
 								trailing={
@@ -1447,7 +1453,7 @@ export const Sidebar = memo(function Sidebar({
 						</div>
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
-								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
+								<p className="text-sm text-foreground">{orchestratorMode === "v2" ? t("shell.couldNotLoadOrchestrators") : t("shell.couldNotLoadProjects")}</p>
 								<p className="mt-1 text-caption text-passive">{workspaceError}</p>
 							</div>
 						) : null}
@@ -1478,7 +1484,7 @@ export const Sidebar = memo(function Sidebar({
 										))}
 										<RemoteHostsSection
 											hosts={remoteHosts}
-											workspaces={remoteWorkspaces}
+											workspaces={listedRemoteWorkspaces}
 											failedHostIds={remoteFailedHostIds}
 											renderProject={renderRemoteProject}
 											onRetry={onRetryRemoteHosts}
@@ -1498,8 +1504,8 @@ export const Sidebar = memo(function Sidebar({
 										expanded={showAllProjects}
 										label={
 											showAllProjects
-												? t("shell.showLessProjects")
-												: t("shell.showMoreProjects", { count: hiddenProjectCount })
+												? t(orchestratorMode === "v2" ? "shell.showFewerOrchestrators" : "shell.showLessProjects")
+												: t(orchestratorMode === "v2" ? "shell.showMoreOrchestrators" : "shell.showMoreProjects", { count: hiddenProjectCount })
 										}
 											onClick={toggleShowAllProjects}
 									/>
@@ -1760,7 +1766,11 @@ const ProjectItem = memo(function ProjectItem({
 	onProjectDrop,
 }: ProjectItemProps) {
 	const { t } = useTranslation();
-	const nameWithHost = hostLabel ? `${workspace.name} · ${hostLabel}` : workspace.name;
+	// In Orchestrator V2 a local or self-hosted project shows as its
+	// orchestrator: the bot's face and name, and the row opens its chat.
+	const v2Bot = useProjectOrchestratorBot(workspace);
+	const displayName = v2Bot?.name ?? workspace.name;
+	const nameWithHost = hostLabel ? `${displayName} · ${hostLabel}` : displayName;
 	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
 	// A Cloud standalone agent (here, one shared with the person) is one
 	// session: it has no board, orchestrator or project settings to offer.
@@ -1769,7 +1779,7 @@ const ProjectItem = memo(function ProjectItem({
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId;
-	const orchestratorActive =
+	const orchestratorSessionActive =
 		activeProjectMatches &&
 		workspace.sessions.some(
 			(session) => session.id === selection.activeSessionId && session.kind === "orchestrator",
@@ -1780,6 +1790,9 @@ const ProjectItem = memo(function ProjectItem({
 	const [moveTo, setMoveTo] = useState<MoveTarget>();
 	const moveProject = useMoveProject();
 	const [isSpawning, setIsSpawning] = useState(false);
+	const botViewActive = useProjectBotViewActive(workspace, Boolean(v2Bot));
+	const openBotView = useOpenProjectBotView(workspace);
+	const orchestratorActive = orchestratorSessionActive || botViewActive;
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const canMoveProject = developerMode || workspace.intakeMovePending;
@@ -1921,6 +1934,10 @@ const ProjectItem = memo(function ProjectItem({
 		selection.goSession(workspace.id, sessionId);
 	};
 	const openOrchestrator = async () => {
+		if (v2Bot) {
+			openBotView();
+			return;
+		}
 		if (isSpawning || isProjectProvisioning || isProjectRestarting) return;
 		if (onOpenOrchestrator) {
 			onOpenOrchestrator();
@@ -1990,8 +2007,8 @@ const ProjectItem = memo(function ProjectItem({
 		}
 	};
 
-	const clickOpensOrchestrator =
-		openOrchestratorOnProjectClick && !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
+	const clickOpensOrchestrator = Boolean(v2Bot) ||
+		(openOrchestratorOnProjectClick && !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator)));
 	const collapsedReply = !expanded && (projectActivity === "working" || projectActivity === "unread") ? projectActivity : null;
 	const rowOrchestratorReply = clickOpensOrchestrator ? orchestratorReply : null;
 	const folderReply = collapsedReply === "unread" || rowOrchestratorReply === "unread"
@@ -2165,7 +2182,7 @@ const ProjectItem = memo(function ProjectItem({
 						kind: "item" as const,
 						id: "settings",
 						icon: <Settings aria-hidden="true" />,
-						label: t("shell.projectSettings"),
+						label: v2Bot ? t("shell.orchestratorSettings") : t("shell.projectSettings"),
 						onSelect: () => selection.goSettings(workspace.id, workspace.cloudOrgId),
 						accelerator: "s",
 					},
@@ -2175,7 +2192,7 @@ const ProjectItem = memo(function ProjectItem({
 						id: "remove",
 						icon: <Trash2 aria-hidden="true" />,
 						// A Cloud project is deleted for good; a local one only leaves the sidebar.
-						label: isCloudProject ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle"),
+						label: isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle"),
 						destructive: true,
 						onSelect: removeProject,
 					}]),
@@ -2302,7 +2319,9 @@ const ProjectItem = memo(function ProjectItem({
 										>
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
-											) : <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
+											) : v2Bot
+												? <BotMascot color={v2Bot.color} baton={false} size="xs" className="size-icon-sm" />
+												: <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 											{!(!expanded && projectActivity === "input") && folderReply ? (
 												<ReplyBadge
 													data-project-marker={collapsedReply ?? undefined}
@@ -2330,7 +2349,9 @@ const ProjectItem = memo(function ProjectItem({
 										aria-hidden="true"
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
-										<ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />
+										{v2Bot
+											? <BotMascot color={v2Bot.color} baton={false} size="sm" />
+											: <ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
 												className="absolute right-0.5 top-0.5 size-2 rounded-full bg-status-in-review ring-2 ring-sidebar"
@@ -2342,7 +2363,7 @@ const ProjectItem = memo(function ProjectItem({
 										className="sidebar-expanded-chrome relative z-[1] min-w-0 flex-1 translate-y-px truncate group-data-[collapsible=icon]:hidden"
 										data-project-label=""
 									>
-										{workspace.name}
+										{v2Bot ? v2Bot.name : workspace.name}
 									</span>
 									{workspace.shared ? <SharedProjectMark share={workspace.shared} /> : null}
 									{/* The host badge shrinks and truncates in narrow sidebars so it never
@@ -2509,7 +2530,7 @@ const ProjectItem = memo(function ProjectItem({
 														size="icon-xs"
 														variant="quiet"
 														data-telemetry-id="sidebar.project_menu"
-														aria-label={t("shell.projectActions", {
+														aria-label={t(v2Bot ? "shell.orchestratorActions" : "shell.projectActions", {
 																	name: nameWithHost,
 														})}
 														className={HOVER_ACTION_CLASS}
@@ -2580,7 +2601,7 @@ const ProjectItem = memo(function ProjectItem({
 					<ConfirmDialog
 						open={confirmOpen}
 						onOpenChange={setConfirmOpen}
-						title={isCloudProject ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
+						title={isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle")}
 						description={
 							<>
 								<p className="text-sm font-medium text-foreground">
@@ -2592,7 +2613,7 @@ const ProjectItem = memo(function ProjectItem({
 								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
 								{openPullRequestCount > 0 ? (
 									<p className="mt-2 text-xs font-medium text-error">
-										{t("shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
+										{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
 									</p>
 								) : null}
 							</>
@@ -4499,6 +4520,9 @@ function CreateProjectButton({
 	onOpenExistingProject: (path: string) => void | Promise<void>;
 }) {
 	const { t } = useTranslation();
+	// In Orchestrator V2 the "+" and ⌘N make a new orchestrator instead.
+	const orchestratorMode = useOrchestratorMode();
+	const newOrchestrator = useNewOrchestratorEntry(orchestratorMode === "v2");
 	// Single CreateProjectFlow owner for the sidebar: the header "+" stays mounted
 	// (CSS-hidden when collapsed) so it can own
 	// openSignal for ⌘N on every shell route. The collapsed rail button below
@@ -4528,7 +4552,9 @@ function CreateProjectButton({
 	);
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
+		<>
 		<CreateProjectFlow
+			key={orchestratorMode}
 			droppedPath={folderDropRequest}
 			onDroppedPathHandled={consumeFolderDropRequest}
 			existingProjectPaths={existingProjectPaths}
@@ -4554,7 +4580,7 @@ function CreateProjectButton({
 			onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID, hostId)}
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
 			onOpenExistingProject={onOpenExistingProject}
-			openSignal={createProjectNonce}
+			openSignal={orchestratorMode === "v2" ? undefined : createProjectNonce}
 			// The two requests share one nonce sequence, so the newer one wins.
 			sourceSignal={(cloneSignal?.nonce ?? 0) > (cloudSourceSignal?.nonce ?? 0) ? cloneSignal : cloudSourceSignal}
 		>
@@ -4567,20 +4593,22 @@ function CreateProjectButton({
 								variant="quiet"
 								data-telemetry-id="sidebar.new_project"
 								data-ao-target="add-project"
-								aria-label={t("shell.newProject")}
+								aria-label={orchestratorMode === "v2" ? t("projectBots.create.title") : t("shell.newProject")}
 								className={ROW_ACTION_BUTTON_CLASS}
 								disabled={disabled}
-								onClick={choosePath}
+								onClick={orchestratorMode === "v2" ? newOrchestrator.open : choosePath}
 								type="button"
 							>
 									<Plus aria-hidden="true" />
 							</Button>
 						</span>
 					</TooltipTrigger>
-					<TooltipContent>{label}</TooltipContent>
+					<TooltipContent>{orchestratorMode === "v2" ? t("projectBots.create.title") : label}</TooltipContent>
 				</Tooltip>
 			)}
 		</CreateProjectFlow>
+		{newOrchestrator.dialog}
+		</>
 	);
 }
 

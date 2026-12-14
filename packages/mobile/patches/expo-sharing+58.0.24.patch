@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
-index ec43c24..4e50728 100644
+index 252d3b9..9c59eb8 100644
 --- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
 +++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
 @@ -26,7 +26,21 @@ class ResolvingShareIntentDataParser {
@@ -26,10 +26,10 @@ index ec43c24..4e50728 100644
          val uri = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)
          listOfNotNull(uri?.let { resolveUri(context, it, type) })
 diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
-index 8dd50e8..0e3d0bc 100644
+index 3381c5f..70e0ab6 100644
 --- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
 +++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
-@@ -18,16 +18,17 @@ internal class SimpleShareIntentDataParser {
+@@ -18,10 +18,10 @@ internal class SimpleShareIntentDataParser {
  
      private fun handleSendAction(context: Context, intent: Intent, type: String): List<SharePayload> {
        return if (type == "text/plain") {
@@ -43,7 +43,9 @@ index 8dd50e8..0e3d0bc 100644
 +          val isUrl = android.util.Patterns.WEB_URL.matcher(text).matches()
            SharePayload().apply {
              value = text
-             shareType = if (isUrl) ShareType.Url else ShareType.Text
+             shareType = if (isUrl) {
+@@ -31,7 +31,8 @@ internal class SimpleShareIntentDataParser {
+             }
              mimeType = "text/plain"
            }
 -        )
