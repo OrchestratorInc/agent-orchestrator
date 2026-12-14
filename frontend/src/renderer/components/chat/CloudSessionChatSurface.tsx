@@ -8,7 +8,7 @@ import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
+import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -63,6 +63,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -126,6 +127,8 @@ type EventPayload = {
 	stoppedBy?: unknown;
 	/** chat.user_message: the files the message carries. */
 	attachments?: unknown;
+	/** chat.user_message: a Continue after a Stop. */
+	continuation?: unknown;
 	/** chat.user_message and chat.turn_steered: the people and teams it named, with their names then. */
 	mentions?: unknown;
 	/** chat.user_message and chat.turn_steered: the aside a message that named people started. */
@@ -1175,6 +1178,7 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+const TURN_OUTCOME_EVENTS = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
 const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
 const CHAT_COMPACTED_EVENT = "chat.compacted";
 
@@ -1187,6 +1191,7 @@ export interface CloudChatBranchView {
 
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false, branches, editable = false }: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
+	const turnEnds = new Map<string, number>();
 	const assistant = new Map<string, ConversationMessage>();
 	const approvals = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
@@ -1280,6 +1285,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// An edited thread send (an older app could edit one) is its new text,
 				// not the thread its card showed.
 				delete edited.fromAside;
+				delete edited.continuation;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -1287,6 +1293,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		const turnID = eventTurnID(event);
+		// A turn ends at its own outcome; a late event naming it (a steer that failed after it) does not move that.
+		if (turnID && (TURN_OUTCOME_EVENTS.has(event.type) || !turnEnds.has(turnID))) turnEnds.set(turnID, event.sequence);
 		if (turnID && !turns.has(turnID)) {
 			// A turn starts with its prompt. One whose first event here is any
 			// other began before the loaded events (a page starts inside the
@@ -1611,6 +1619,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
 				// The control plane edits and runs again a person's own typed text.
 				...(editable && !automation && !content && fromAsideItem(payload).fromAside === undefined && payload.authorUserId === viewerUserId ? { editAvailable: true } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
@@ -1741,6 +1750,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
+	// By each turn's last event, not first: a partial page can load a later turn's queued prompt before an earlier turn's end.
+	const continueTurn = orderedTurns.some((turn) => turn.state === "queued" || turn.state === "running") ? undefined : orderedTurns
+		.filter((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt !== undefined))
+		.reduce<ConversationTurn | undefined>((latest, turn) => !latest || (turnEnds.get(turn.id) ?? 0) >= (turnEnds.get(latest.id) ?? 0) ? turn : latest, undefined);
 	// A cloud Claude worker also sends its quota refusal, or the API error that
 	// failed the turn, as the turn's reply. A local turn has no reply there, only
 	// the outcome carrying the sentence, so the echo is dropped and the two read
@@ -1757,6 +1770,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		hasMoreBefore: partial, settings: {},
 		// A Cloud edit starts the agent afresh from a record of the turns before it.
 		capabilities: [...(activeTurn && steerableTurns.has(activeTurn.id) ? ["steer"] : []), ...(editable ? ["prompt_replay", "embedded_context"] : [])],
+		continueTurnId: continueTurn?.state === "interrupted" ? continueTurn.id : "",
 		...(usage ? { usage } : {}),
 		...(compactedAt ? { compactedAt } : {}),
 		...(branches && branches.activeBranchId !== "main" ? { activeBranchId: branches.activeBranchId } : {}),
@@ -2316,7 +2330,7 @@ export function CloudSessionChatSurface({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
 			// message to a session no longer shown goes without them, and its worker
@@ -2347,6 +2361,7 @@ export function CloudSessionChatSurface({
 				// The agent reads the text, where each chip is written as @Name; the
 				// people and teams it names travel beside it.
 				...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
+				...(continuation ? { continuation } : {}),
 			};
 			const message = cloudMessageBody(text, display);
 			// A session whose work is moving takes no messages; the user is told
@@ -2432,7 +2447,7 @@ export function CloudSessionChatSurface({
 	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
 	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside),
+		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside && !message.continuation),
 		[ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the
@@ -2762,6 +2777,17 @@ export function CloudSessionChatSurface({
 	// when it does not. Without queued-steer the queue offers no Steer: a
 	// control plane that cannot record it would leave the message queued.
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
+	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
+	// One id per stopped turn until the control plane answers, so a click after an unanswered Continue cannot send it twice.
+	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number }>(undefined);
+	// A continuation in history, even one deleted since (a single read can hold both), settles a Continue whose answer was lost.
+	const latestContinuation = useMemo(() => (eventsQuery.data ?? []).findLast((event) =>
+		event.type === "chat.user_message" && eventPayload(event).continuation === true)?.sequence ?? 0, [eventsQuery.data]);
+	useEffect(() => {
+		const intent = continueIntent.current;
+		if (!intent) return;
+		if (latestContinuation > intent.sequence || (!snapshot.continueTurnId && snapshot.latestSequence > intent.sequence)) continueIntent.current = undefined;
+	}, [latestContinuation, snapshot.continueTurnId, snapshot.latestSequence]);
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
@@ -3300,6 +3326,23 @@ export function CloudSessionChatSurface({
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
 			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
+			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
+			onContinueTurn={continueOffered && !pendingSwitch ? () => {
+				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
+				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: snapshot.latestSequence };
+				const intent = continueIntent.current;
+				return send.mutateAsync({
+					sessionId: session.id,
+					orgId: cloud?.orgId,
+					text: CONTINUE_STOPPED_TURN_PROMPT,
+					continuation: true,
+					clientMessageId: intent.clientMessageId,
+				}).then((sent) => {
+					// Accepted: a later Continue of the same Stop (after this one is deleted from the queue) is a new message.
+					if (continueIntent.current === intent) continueIntent.current = undefined;
+					return sent;
+				});
+			} : undefined}
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });
