@@ -4005,6 +4005,74 @@ paths:
           description: The file was deleted.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/RenderId"
+    get:
+      operationId: getSessionRender
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Serves one HTML page the session's agent showed in its chat (ao render,
+        or its html_render tool), to anyone who may read the session. The page
+        is AO's theme and bootstrap ahead of the agent's own markup, as the
+        desktop daemon serves a local session's render, under the same
+        Content-Security-Policy sandbox without allow-same-origin (scripts run
+        on an opaque origin; no popups, top navigation or workers). The
+        page's thread row is a chat.activity event whose activity has kind
+        system, id render:<renderId> and detail {event: "render", render: {id,
+        title, height, path}}, path naming this route. A frame cannot send a
+        bearer header: frame the URL createSessionRenderAccess returns
+        instead.
+      parameters:
+        - $ref: "#/components/parameters/RenderSource"
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The page, or with source=1 the HTML as the agent wrote it, as text/plain.
+          content:
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: The page has not changed since the given ETag.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/RenderId"
+    post:
+      operationId: createSessionRenderAccess
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Returns a short-lived URL path that serves this one render without a
+        bearer header, for a sandboxed frame or WebView (getSessionRenderPage).
+        It names only this page, so a page that reads its own URL learns
+        nothing it could not already read. It lasts ten minutes and stops
+        working when the caller loses read access to the session; request a
+        new one before expiresAt. 404 render_not_found when the session has no
+        such render.
+      responses:
+        "200":
+          description: The page's access path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionRenderAccess"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6006,6 +6074,51 @@ paths:
           description: WebSocket protocol upgrade accepted.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/render-pages/{token}:
+    get:
+      operationId: getSessionRenderPage
+      tags: [Sessions]
+      summary: Read one chat render through its access path.
+      security: []
+      description: >-
+        Serves the render a createSessionRenderAccess token names, exactly as
+        getSessionRender does, with the same Content-Security-Policy sandbox
+        without allow-same-origin, X-Content-Type-Options nosniff and
+        Referrer-Policy no-referrer. A frame that loads an expired or invalid
+        token gets a short sandboxed HTML page saying so, with status 401;
+        anything else gets 401 render_access_invalid.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/RenderSource"
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The page, or with source=1 the HTML as the agent wrote it, as text/plain.
+          content:
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        "304":
+          description: The page has not changed since the given ETag.
+        "401":
+          description: The access token is invalid or expired (render_access_invalid).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/artifact-files/{token}/{path}:
     get:
       operationId: getSessionArtifactFile
@@ -7290,6 +7403,45 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerArtifactRegistrationResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/renders:
+    post:
+      operationId: publishWorkerRender
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Shows an HTML page in the worker's own session's chat thread, in the
+        turn the agent is running, above its reply: what ao render and the
+        html_render tool of `ao mcp` call in a Cloud sandbox. The page is
+        stored as sent (the CLI has already inlined the agent's local images)
+        and served by getSessionRender. The control plane appends a
+        chat.activity event for the running turn whose activity is
+        {id: "render:<renderId>", kind: "system", status: "completed",
+        summary: title, detail: {event: "render", render: {id, title, height,
+        path}}}, the row shape the desktop daemon records for a local render,
+        so clients draw both alike. 409 render_no_active_turn when no turn of
+        the session is running on this worker; 400 render_invalid for an
+        empty page, a missing title or an out-of-range height; 413
+        render_too_large past 25 MiB. Requires `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerRenderInput"
+      responses:
+        "201":
+          description: The page is in the thread.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerRenderResult"
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -8953,6 +9105,22 @@ components:
       schema:
         type: string
         format: uuid
+    RenderId:
+      name: renderId
+      in: path
+      required: true
+      description: A chat render's id, from its thread row (render.id).
+      schema:
+        type: string
+        format: uuid
+    RenderSource:
+      name: source
+      in: query
+      required: false
+      description: 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap.
+      schema:
+        type: string
+        enum: ["1"]
     WorkspaceRepository:
       name: repository
       in: query
@@ -10657,9 +10825,12 @@ components:
         providers:
           type: array
           description: >-
-            Sandbox providers the organization may use: coder and freestyle
-            when the deployment offers them, and any other offered provider
-            the capability gate allows. Freestyle sessions are billed; Coder
+            Sandbox providers the organization may use: coder and the Cloud
+            VM when the deployment offers them, and any other offered
+            provider the capability gate allows. The Cloud VM is listed once,
+            as the provider new sessions run on: boat, or freestyle on a
+            deployment that has not moved to boat; sessions created earlier
+            may still report freestyle. Cloud VM sessions are billed; Coder
             sessions are billed unless the organization holds the coder
             capability.
           items:
@@ -10670,9 +10841,9 @@ components:
             Provider a session gets when none is chosen. With more than one
             provider, the organization's own choice (PUT
             /orgs/{orgId}/sandbox-provider) comes first. Then coder for an
-            organization with the coder capability, freestyle for everyone
-            else, then the deployment default when offered, then the first
-            provider, then empty (no cloud sessions). A new project records
+            organization with the coder capability, the Cloud VM (boat, or
+            freestyle) for everyone else, then the deployment default when
+            offered, then the first provider, then empty (no cloud sessions). A new project records
             this provider, so changing it later moves no existing project.
         defaultComputeConnectionId:
           type: [string, "null"]
@@ -10714,7 +10885,7 @@ components:
             API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
-            and freestyle, and the organization may run Coder as its own
+            and the Cloud VM, and the organization may run Coder as its own
             (customCoder), session.branch and session.transcriptImport for
             sessions moving here from another machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
@@ -11843,7 +12014,7 @@ components:
         time limit (30 minutes unless the step sets timeoutMinutes, 1 to
         120); a failing step keeps the agent from starting until the session
         is reopened. Cleanup commands run in order before the session's
-        workspace is deleted (Coder, Freestyle and Docker), best effort, each
+        workspace is deleted (Coder, boat, Freestyle and Docker), best effort, each
         within its time limit (10 minutes unless the step sets
         timeoutMinutes) and the whole run within the sum of them (at least 10
         minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND,
@@ -12200,9 +12371,10 @@ components:
       enum: [freestyle, coder]
       description: >-
         Where the orchestrator of a project whose sessions run on Coder runs.
-        freestyle, the default and the same as absent, runs it on an instant
-        VM; coder runs it on the organization's Coder exactly as the project's
-        workers run (the project's template and the organization's own Coder
+        freestyle, the default and the same as absent, runs it on the Cloud
+        VM (an instant VM on boat, or on Freestyle on a deployment that has
+        not moved to boat); coder runs it on the organization's Coder exactly
+        as the project's workers run (the project's template and the organization's own Coder
         deployment and workspace rules). The project's workers run on Coder
         either way. Setting coder needs a project whose sessions run on Coder
         and an organization whose offering lists orchestrator-on-coder;
@@ -16338,6 +16510,50 @@ components:
         expiresAt:
           type: string
           format: date-time
+    SessionRenderAccess:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          description: >-
+            Path on this control plane that serves the one render, for example
+            /api/cloud/v1/render-pages/<token>.
+        expiresAt:
+          type: string
+          format: date-time
+    WorkerRenderInput:
+      type: object
+      additionalProperties: false
+      required: [html, title]
+      properties:
+        html:
+          type: string
+          minLength: 1
+          description: The page's full HTML, local images already inlined; at most 25 MiB.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        height:
+          type: integer
+          minimum: 80
+          maximum: 2000
+          description: First-paint frame height in CSS pixels; 400 when omitted. The frame then fits the page.
+    WorkerRenderResult:
+      type: object
+      additionalProperties: false
+      required: [renderId, activityId, path]
+      properties:
+        renderId:
+          type: string
+        activityId:
+          type: string
+          description: The id of the thread row's activity, render:<renderId>.
+        path:
+          type: string
+          description: The page's getSessionRender path.
     ArtifactShare:
       type: object
       additionalProperties: false
