@@ -138,6 +138,8 @@ type ReportRecord struct {
 	// SessionDisplayName is resolved at delivery time for presentation. It is
 	// intentionally not persisted with the durable report row.
 	SessionDisplayName string
+	// SessionHidden marks, at delivery time, a report from a hidden routine worker. Not persisted.
+	SessionHidden      bool
 	State              ReportState
 	Note               string
 	Message            string

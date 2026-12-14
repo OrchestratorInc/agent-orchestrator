@@ -440,7 +440,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			rec, ok, err = store.GetSession(ctx, id)
 		}
 		return id, rec.DisplayName
-	}})
+	}, Hidden: routineWorkerSession(store)})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -1066,6 +1066,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagentsDone := subagents.Start(ctx)
 	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
 	followUpSvc.OnCreated(healthLoop.Poke)
+	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()

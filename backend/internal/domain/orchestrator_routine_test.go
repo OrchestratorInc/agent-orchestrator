@@ -71,6 +71,7 @@ func TestValidateRoutines(t *testing.T) {
 		"no instruction":  {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *"}},
 		"too often":       {{ID: "rt_a", Name: "x", Schedule: "*/10 * * * *", Instruction: "x"}},
 		"multi-line name": {{ID: "rt_a", Name: "a\nb", Schedule: "0 9 * * *", Instruction: "x"}},
+		"bad runAs":       {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", RunAs: "bot"}},
 	} {
 		if err := (ProjectConfig{Routines: routines}).Validate(); err == nil {
 			t.Fatalf("%s: accepted", name)

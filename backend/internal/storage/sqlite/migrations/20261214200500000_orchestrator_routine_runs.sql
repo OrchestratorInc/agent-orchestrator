@@ -6,6 +6,7 @@ CREATE TABLE orchestrator_routine_runs (
     last_run_at TIMESTAMP,
     last_fingerprint TEXT NOT NULL DEFAULT '',
     last_result TEXT NOT NULL CHECK (last_result IN ('woke', 'skipped_unchanged', 'held_paused', 'failed')),
+    worker_session_id TEXT NOT NULL DEFAULT '',
     updated_at TIMESTAMP NOT NULL
 );
 

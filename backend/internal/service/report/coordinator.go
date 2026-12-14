@@ -666,6 +666,7 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 		if lookupErr == nil && found {
 			reports[i].SessionDisplayName = strings.TrimSpace(session.DisplayName)
 			reports[i].FromSubagent = session.Kind == domain.KindSubagent
+			reports[i].SessionHidden = session.RequestedOutput == domain.RequestedOutputRoutine
 		}
 	}
 	batchID := ""
@@ -1008,6 +1009,9 @@ func reportDisplayNameOrID(r domain.ReportRecord) string {
 // reportSessionLink is the markdown attribution a standalone report shows.
 // Piggybacked copies stay inside the hidden user-message envelope.
 func reportSessionLink(r domain.ReportRecord) string {
+	if r.SessionHidden {
+		return reportDisplayNameOrID(r) + " (hidden routine worker " + string(r.SessionID) + ")"
+	}
 	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(reportDisplayNameOrID(r))
 	href := "ao://sessions/" + url.PathEscape(string(cmp.Or(r.ProjectID, domain.StandaloneLinkProject))) + "/" + url.PathEscape(string(r.SessionID))
 	return "[" + label + "](" + href + ")"

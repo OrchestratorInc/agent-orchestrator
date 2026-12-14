@@ -6,7 +6,7 @@ brief. Add, change or remove routines only when the user asks.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--only-if-changed=false] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed=false] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ```
@@ -16,11 +16,22 @@ day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`. A
 routine runs at most once every 15 minutes. The instruction is up to 1000
 characters.
 
-## When it wakes
+## Who runs it
 
-- At each scheduled time the orchestrator gets
-  `Routine '<name>' is due: <instruction>`, followed by any waiting reports.
-  Routines due at the same time share one message.
+- `--run-as worker` (the default): Orchestrator starts a hidden worker in a
+  fresh checkout of the project's repositories, with the instruction as its
+  task. The user never sees it. Its `ao report --done` note wakes the
+  orchestrator with the result; read the rest of its conversation with
+  `session_read` before it is removed, about an hour after the result is
+  delivered. If it asks for an approval or an answer, the orchestrator is woken
+  to give one with `pending_list` and `pending_respond`. A worker that has not
+  reported after 6 hours is stopped and the orchestrator is told.
+- `--run-as orchestrator`: the orchestrator gets
+  `Routine '<name>' is due: <instruction>`, followed by any waiting reports,
+  and does it in its own turn. Routines due at the same time share one message.
+
+## When it runs
+
 - With `--only-if-changed` (the default) a run is skipped when nothing changed
   since the last run: no new report, no worker's latest report changed, and
   the open follow-ups are the same.

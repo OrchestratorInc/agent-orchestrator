@@ -26,6 +26,7 @@ type HealthStore interface {
 	ListWorkerTurns(ctx context.Context) (map[domain.SessionID]domain.WorkerTurn, error)
 	CreateReport(ctx context.Context, rec domain.ReportRecord) (domain.ReportRecord, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
+	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	NextFollowUpDueAt(ctx context.Context) (time.Time, bool, error)
@@ -53,6 +54,9 @@ type HealthLoop struct {
 	// wasPaused holds projects seen paused whose unpause wake has not gone out.
 	wasPaused map[domain.ProjectID]bool
 	poke      chan struct{}
+	workers   RoutineWorkers
+	// told holds, per routine worker, the waiting spell the orchestrator was woken for.
+	told map[domain.SessionID]time.Time
 }
 
 // NewHealthLoop constructs a HealthLoop. now defaults to time.Now; logger to slog.Default.
@@ -63,7 +67,7 @@ func NewHealthLoop(store HealthStore, handle func(context.Context, domain.Orches
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, loc: time.Local, logger: logger, wasPaused: map[domain.ProjectID]bool{}, poke: make(chan struct{}, 1)}
+	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, loc: time.Local, logger: logger, wasPaused: map[domain.ProjectID]bool{}, poke: make(chan struct{}, 1), told: map[domain.SessionID]time.Time{}}
 }
 
 // SetLocation sets the time zone routine schedules are read in; the default is the machine's.
@@ -183,7 +187,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	for id := range h.wasPaused {
 		keep[id] = true
 	}
-	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t))
+	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t))
 }
 
 // sweepRideAlong retires waiting checkpoints no wake picked up within a day, except in projects in keep.
@@ -320,7 +324,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	}
 	working := map[domain.ProjectID]bool{}
 	for _, rec := range t.sessions {
-		if rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation &&
+		if rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation && rec.RequestedOutput != domain.RequestedOutputRoutine &&
 			(rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
 			working[rec.ProjectID] = true
 		}

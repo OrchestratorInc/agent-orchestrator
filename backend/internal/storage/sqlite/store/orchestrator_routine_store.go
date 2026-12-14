@@ -18,7 +18,8 @@ func (s *Store) ListOrchestratorRoutineRuns(ctx context.Context) ([]domain.Orche
 	for i, row := range rows {
 		out[i] = domain.OrchestratorRoutineRun{
 			RoutineID: row.RoutineID, ProjectID: domain.ProjectID(row.ProjectID), LastRunAt: nullTimeToTime(row.LastRunAt),
-			LastFingerprint: row.LastFingerprint, LastResult: domain.RoutineRunResult(row.LastResult), UpdatedAt: row.UpdatedAt,
+			LastFingerprint: row.LastFingerprint, LastResult: domain.RoutineRunResult(row.LastResult),
+			WorkerSessionID: domain.SessionID(row.WorkerSessionID), UpdatedAt: row.UpdatedAt,
 		}
 	}
 	return out, nil
@@ -30,7 +31,8 @@ func (s *Store) PutOrchestratorRoutineRun(ctx context.Context, run domain.Orches
 	defer s.writeMu.Unlock()
 	err := s.qw.PutOrchestratorRoutineRun(ctx, gen.PutOrchestratorRoutineRunParams{
 		RoutineID: run.RoutineID, ProjectID: string(run.ProjectID), LastRunAt: nullTime(run.LastRunAt.UTC()),
-		LastFingerprint: run.LastFingerprint, LastResult: string(run.LastResult), UpdatedAt: run.UpdatedAt.UTC(),
+		LastFingerprint: run.LastFingerprint, LastResult: string(run.LastResult), WorkerSessionID: string(run.WorkerSessionID),
+		UpdatedAt: run.UpdatedAt.UTC(),
 	})
 	if err != nil {
 		return errors.Errorf("save run of routine %s: %w", run.RoutineID, err)

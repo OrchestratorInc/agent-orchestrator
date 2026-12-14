@@ -120,16 +120,18 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		return nil
 	}
 	now := f.now().UTC()
+	routineResult := false
 	if self.TargetSessionID == "" {
 		config, err := f.projectConfig(ctx, self.ProjectID)
 		if err != nil {
 			return err
 		}
+		routineResult = (event.Kind == domain.OrchestratorEventDone || event.Kind == domain.OrchestratorEventSilent) && f.fromRoutineWorker(ctx, self)
 		if config.Paused {
 			if absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
 				return err
 			}
-			err := f.hold(ctx, self, earlier, event.Kind, config, now)
+			err := f.hold(ctx, self, earlier, event.Kind, config, routineResult, now)
 			f.waker.Wake()
 			return err
 		}
@@ -142,6 +144,11 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		return err
 	}
 	if absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
+		return err
+	}
+	if routineResult {
+		_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "a routine worker's result wakes now", now)
+		f.waker.Wake()
 		return err
 	}
 	if held, err := f.holdStuckRepeat(ctx, self, earlier, event.Kind, now); err != nil || held {
@@ -261,13 +268,13 @@ func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, now 
 }
 
 // hold keeps a report of a paused project for the unpause wake; watches it matches fire then.
-func (f *Filter) hold(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, config domain.ProjectConfig, now time.Time) error {
+func (f *Filter) hold(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, config domain.ProjectConfig, routineResult bool, now time.Time) error {
 	watched, err := f.matchesWatch(ctx, self)
 	if err != nil {
 		return err
 	}
 	switch {
-	case watched, kind == domain.OrchestratorEventNeedsInput, kind == domain.OrchestratorEventStuck, kind == domain.OrchestratorEventDone,
+	case watched, routineResult, kind == domain.OrchestratorEventNeedsInput, kind == domain.OrchestratorEventStuck, kind == domain.OrchestratorEventDone,
 		kind == domain.OrchestratorEventSilent && config.SilentWorkers.WithDefault() == domain.SilentWorkersWake:
 		if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportHeldPaused, domain.ReportHeldUntil); err != nil {
 			return err
@@ -281,6 +288,11 @@ func (f *Filter) hold(ctx context.Context, self domain.ReportRecord, earlier []d
 		return nil
 	}
 	return f.retireSuperseded(ctx, self, earlier, now)
+}
+
+func (f *Filter) fromRoutineWorker(ctx context.Context, rec domain.ReportRecord) bool {
+	session, ok, err := f.store.GetSession(ctx, rec.SessionID)
+	return err == nil && ok && session.RequestedOutput == domain.RequestedOutputRoutine
 }
 
 func (f *Filter) matchesWatch(ctx context.Context, self domain.ReportRecord) (bool, error) {
@@ -388,6 +400,18 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 			return "", errors.Errorf("decode scheduled.tick event: %w", err)
 		}
 		return routinesText(p.Routines), nil
+	case domain.OrchestratorEventRoutineWorker:
+		var p domain.RoutineWorkerPayload
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return "", errors.Errorf("decode routine.worker event: %w", err)
+		}
+		worker := fmt.Sprintf("%s (hidden routine worker %s)", p.Name, p.SessionID)
+		if p.Reason == domain.RoutineWorkerTimedOut {
+			return fmt.Sprintf("%s has not reported within %s and is being stopped. Read what it did with session_read before it is removed in about an hour.",
+				worker, shortDuration(RoutineWorkerTimeout)), nil
+		}
+		return fmt.Sprintf("%s is waiting for an approval or an answer, and the user cannot see it. Read the request with pending_list (sessionId %s) and answer it with pending_respond, or stop the worker with session_stop.",
+			worker, p.SessionID), nil
 	case domain.OrchestratorEventUnpaused:
 		var p domain.UnpausedPayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
@@ -477,8 +501,12 @@ func (f *Filter) timedOutText(ctx context.Context, projectID domain.ProjectID, p
 
 func (f *Filter) sessionLink(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) string {
 	label := string(id)
-	if rec, ok, err := f.store.GetSession(ctx, id); err == nil && ok && strings.TrimSpace(rec.DisplayName) != "" {
+	rec, ok, err := f.store.GetSession(ctx, id)
+	if err == nil && ok && strings.TrimSpace(rec.DisplayName) != "" {
 		label = strings.TrimSpace(rec.DisplayName)
+	}
+	if err == nil && ok && rec.RequestedOutput == domain.RequestedOutputRoutine {
+		return label + " (hidden routine worker " + string(id) + ")"
 	}
 	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(label)
 	return "[" + label + "](ao://sessions/" + url.PathEscape(string(projectID)) + "/" + url.PathEscape(string(id)) + ")"

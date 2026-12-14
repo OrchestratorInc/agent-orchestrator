@@ -12009,6 +12009,7 @@ export interface components {
             instruction: string;
             name: string;
             onlyIfChanged?: null | boolean;
+            runAs?: string;
             schedule: string;
         };
         PRAttachmentAccessResponse: {

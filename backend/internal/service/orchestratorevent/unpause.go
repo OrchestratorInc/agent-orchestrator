@@ -99,16 +99,24 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	if err != nil {
 		return err
 	}
-	var waking []dueRoutine
+	var waking, workers []dueRoutine
 	for _, d := range routines {
-		if !d.changed {
+		switch {
+		case !d.changed:
 			if err := h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t); err != nil {
 				return err
 			}
-			continue
+		case h.runsAsWorker(d.routine):
+			workers = append(workers, d)
+		default:
+			waking = append(waking, d)
+			payload.Routines = append(payload.Routines, d.due)
 		}
-		waking = append(waking, d)
-		payload.Routines = append(payload.Routines, d.due)
+	}
+	if len(workers) > 0 {
+		if err := h.startRoutineWorkers(ctx, projectID, workers, t); err != nil {
+			return err
+		}
 	}
 	if payload.Empty() {
 		delete(h.wasPaused, projectID)
