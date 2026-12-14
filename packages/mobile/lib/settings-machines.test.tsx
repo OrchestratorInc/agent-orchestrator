@@ -77,6 +77,7 @@ vi.mock("./emulatedMachines", () => ({
 }));
 vi.mock("./experiments", () => ({ useExperiment: () => fixtures.modelPicker, setExperiment: fixtures.setExperiment }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));

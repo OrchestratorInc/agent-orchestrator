@@ -56,7 +56,11 @@ func (s *Service) CachedReadiness(ctx context.Context) (Readiness, error) {
 // EnsureReadiness waits for the checks required by purpose. Empty agentIDs
 // selects all supported harnesses.
 func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (Readiness, error) {
-	items, err := s.readiness.Ensure(ctx, agentIDs, purpose)
+	return s.ensureReadiness(ctx, agentIDs, purpose, readinessInvalidateAll)
+}
+
+func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	items, err := s.readiness.ensure(ctx, agentIDs, purpose, requested)
 	if err != nil {
 		var unsupported unsupportedAgentError
 		if errors.As(err, &unsupported) {
@@ -104,12 +108,16 @@ func (s *Service) InvalidateAgentInstallation(agentID string) {
 
 // InvalidateAgentAuthentication marks an agent's authentication observation stale.
 func (s *Service) InvalidateAgentAuthentication(agentID string) {
+	s.invalidateAgentAuthentication(s.readiness.ctx, agentID, readinessInvalidateAuthentication)
+}
+
+func (s *Service) invalidateAgentAuthentication(ctx context.Context, agentID string, mode readinessInvalidation) {
 	if item, ok := s.agent(agentID); ok {
 		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {
 			cache.InvalidateAuthCache()
 		}
 	}
-	s.readiness.Invalidate(agentID, readinessInvalidateAuthentication)
+	s.readiness.invalidate(ctx, agentID, mode)
 	s.InvalidateModelCatalogs(agentID)
 	if agentID == string(domain.HarnessCodex) && s.codexAccounts != nil {
 		if accountID := s.codexAccounts.activeAccountID(); accountID != "" {
@@ -252,12 +260,15 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 	if agentID == string(domain.HarnessCodex) {
 		s.reconcileCodexDeviceCredentialForRecheck(ctx)
 	}
-	s.InvalidateAgentAuthentication(agentID)
-	readiness, err := s.EnsureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch)
+	s.invalidateAgentAuthentication(ctx, agentID, readinessRecheckAuthentication)
+	readiness, err := s.ensureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll|readinessRecheckAuthentication)
 	if err != nil {
 		return ProbeResult{}, err
 	}
 	snapshot := readiness.Agents[0]
+	if agentID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
+		snapshot.Authentication.State = domain.AgentAuthenticationUnknown
+	}
 	return ProbeResult{
 		Agent: readinessInfo(snapshot), Supported: true,
 		// Compatibility clients historically interpreted false as definitely

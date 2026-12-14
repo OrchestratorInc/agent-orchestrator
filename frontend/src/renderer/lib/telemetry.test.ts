@@ -686,6 +686,15 @@ describe("telemetry sanitizers", () => {
 		).toEqual({ opens_orchestrator: true });
 	});
 
+	it("keeps only the boolean and known source of an archive-on-merge change", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal", project_id: "secret" }),
+		).toEqual({ enabled: false, source: "notice_modal" });
+		expect(await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: "true", source: "cmdk" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: true })).toEqual({ channel: "renderer", archive_on_merge: true });
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
+	});
+
 	it("keeps only bounded session-state fallback diagnostics", async () => {
 		expect(
 			await sanitizeRendererProperties("ao.renderer.session_state_unknown", {

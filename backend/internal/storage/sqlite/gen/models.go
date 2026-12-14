@@ -198,6 +198,7 @@ type AppSetting struct {
 	BotsExperience       bool
 	Canvas               bool
 	ClaudeInChrome       string
+	ArchiveOnMerge       bool
 }
 
 type Automation struct {
@@ -736,6 +737,7 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	DeliveredTurnID        string
 }
 
 type ReportOutput struct {

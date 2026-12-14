@@ -201,7 +201,7 @@ $ ao call session.get --input '{"sessionId":"notes-app-1"}'
 | --- | --- |
 | Hand a task to the project's orchestrator, which plans it and starts workers | `ao task start "<brief>" --project P --wait` |
 | Hand a task to one worker | `ao task start "<brief>" --project P --worker --wait` |
-| Follow a task | `ao task status <task-id>` once, or `ao task wait <task-id>` |
+| Follow a task | `ao task status <task-id>` once, or `ao task wait <task-id> --until done` for its result |
 | Start a session and choose its agent, model, branch and name | `ao spawn --project P --name "<name>" --prompt "<text>"` |
 | Wait until a session stops working | `ao session wait <id>...` |
 | Message a session and wait for its reply | `ao send --session <id> --message "<text>" --wait --json` |
@@ -213,9 +213,11 @@ $ ao call session.get --input '{"sessionId":"notes-app-1"}'
 `ao task start` prints a task id. It is the session id, or `<session-id>:<turn-id>`
 when the task went to a session that already had turns. `--wait` (and
 `ao task wait`) waits up to `--timeout` (default 2 minutes) until the task has
-started, failed, or needs the person. It does not wait for the task to finish.
-`ao task status` reads the state once; the task is `done` when the agent's turn
-and every worker it started have finished. A terminal orchestrator does not
+started, failed, or needs the person. `ao task wait <task-id> --until done`
+waits (default 30 minutes) until the task finished and prints the orchestrator's
+final reply. `ao task status` reads the state once; the task is `done` when the
+agent's turn and every worker it started have finished, their reports have reached
+the orchestrator, and the turns those reports started have finished too. A terminal orchestrator does not
 report the workers it started, so its `done` covers only its own turn. Before
 dependent work, check its workers with `ao session ls -p P --include-terminated`.
 
@@ -727,7 +729,7 @@ the report. Re-running skips rows that already exist.
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
-| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
+| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`), `GET /api/v1/reports?projectId=&sessionId=` and `GET /api/v1/sessions/{id}/background-tasks`; a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
