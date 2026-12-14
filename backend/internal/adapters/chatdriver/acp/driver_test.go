@@ -4988,6 +4988,39 @@ func TestACPDriverSplitsAVariantOnTheModernModelSelector(t *testing.T) {
 	}
 }
 
+func TestACPDriverKeepsSuffixBesideAnOptionalSavedEffort(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "p/m", "p/m"),
+		selectConfigOption("effort", "Effort", "thought_level", "default", "default", "low", "high"),
+	}}
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model}, {ID: "effort", Value: "low", Optional: true}}
+		},
+		SplitModelVariant: func(model string) (string, SessionOption, bool) {
+			base, variant, ok := strings.Cut(model, "#")
+			return base, SessionOption{ID: "effort", Value: variant, Optional: true}, ok
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "p/m#high"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if got := agent.options["effort"]; got != "high" {
+		t.Fatalf("effort applied = %q, want the suffix applied last (options %#v)", got, agent.options)
+	}
+}
+
 func TestACPDriverExplicitEffortOutranksModelSuffix(t *testing.T) {
 	for _, test := range []struct {
 		name, effort, want string
