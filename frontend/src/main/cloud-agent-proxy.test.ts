@@ -127,6 +127,21 @@ describe("cloud agent proxy", () => {
 		await expect(proxy.agentBrowserUrl(baseUrl, "../x", "ses-1")).rejects.toThrow(/invalid/);
 	});
 
+	it("asked for a page, gives the agent browser only while it shows one", async () => {
+		const tabs = { value: "[]" };
+		const { baseUrl } = await startCp();
+		cp!.removeAllListeners("request");
+		cp!.on("request", (_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(`{"tabs":${tabs.value}}`);
+		});
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).not.toBe("");
+		tabs.value = `[{"id":"T1"}]`;
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).not.toBe("");
+	});
+
 	it("sends the bearer only to the configured control plane", async () => {
 		const other = await startCp();
 		const otherServer = cp;
