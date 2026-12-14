@@ -114,3 +114,63 @@ func TestShareLinksApplyAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestShareLinksWrites(t *testing.T) {
+	dir := t.TempDir()
+	links := NewShareLinks(dir, "https://cp.test")
+	path := ShareRecordKey("https://cp.test", "sess-1", "report.html")
+	byID := ArtifactRecordKey("https://cp.test", "sess-1", "art-1")
+	if err := links.Set(path, ShareRecord{ShareID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ShareLinksFile))
+	if err != nil || string(raw) != `{"[\"https://cp.test\",\"sess-1\",\"report.html\"]":"a"}` {
+		t.Fatalf("file = %s, %v; a record with only its link is the link's ID, as the desktop writes it", raw, err)
+	}
+	if err := links.Adopt(byID, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Set(byID, ShareRecord{ShareID: "a", Fingerprint: "1:2", URL: "https://share.test/a", Access: ShareAccessAnyone, PageFiles: map[string]string{"img.png": "img.png\n3:4"}}); err != nil {
+		t.Fatal(err)
+	}
+	files := []domain.SessionArtifactFile{{ID: "art-1", Path: "renamed.html"}}
+	links.Apply("sess-1", files)
+	if files[0].ShareURL != "https://share.test/a" || files[0].ShareAccess != ShareAccessAnyone {
+		t.Fatalf("applied %+v", files[0])
+	}
+
+	_, before := links.Records()
+	if err := links.SetAccess("a", ShareAccessRestricted); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Sync("https://cp.test", nil, before); err != nil {
+		t.Fatal(err)
+	}
+	if record, _ := links.Record(byID); record.URL == "" || record.Access != ShareAccessRestricted {
+		t.Fatalf("a list requested before the access change undid it: %+v", record)
+	}
+	_, now := links.Records()
+	if err := links.Sync("https://cp.test", []ShareLinkState{{ShareID: "a", URL: "https://share.test/a2", Access: ShareAccessAnyone}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if record, _ := links.Record(byID); record.URL != "https://share.test/a2" || record.Access != ShareAccessAnyone || record.Fingerprint != "1:2" {
+		t.Fatalf("after sync %+v", record)
+	}
+
+	reread := NewShareLinks(dir, "https://cp.test")
+	if record, ok := reread.Record(byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" {
+		t.Fatalf("reread %+v %v", record, ok)
+	}
+	if err := links.Forget("a"); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := reread.Records(); len(records) != 0 {
+		t.Fatalf("after forget %v", records)
+	}
+	if err := links.Set(`["https://cp.test","sess-1"]`, ShareRecord{ShareID: "b"}); err == nil {
+		t.Fatal("a key without a path or artifact was accepted")
+	}
+	if err := links.Set(path, ShareRecord{ShareID: "b", URL: "javascript:alert(1)"}); err == nil {
+		t.Fatal("a record with a script URL was accepted")
+	}
+}

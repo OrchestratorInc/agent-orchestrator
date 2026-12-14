@@ -266,3 +266,27 @@ func planPageFiles(pageRelative, page string) (lookups []pageLookup, skipped []S
 func inFolder(folder, relative string) bool {
 	return folder == "." || strings.HasPrefix(relative, folder+"/")
 }
+
+// PageFile is one file an HTML page uses that may go with it: Served is
+// where its link serves it, Relative its path in the session's artifacts.
+type PageFile struct {
+	Served   string
+	Relative string
+}
+
+// PageFiles lists, in the page's order, the files the page at pageRelative
+// uses that may go with it, and what it uses that cannot. Each must still be
+// found inside the page's folder (InPageFolder).
+func PageFiles(pageRelative, page string) ([]PageFile, []Skip) {
+	lookups, skipped := planPageFiles(pageRelative, page)
+	files := make([]PageFile, len(lookups))
+	for i, lookup := range lookups {
+		files[i] = PageFile{Served: lookup.served, Relative: lookup.relative}
+	}
+	return files, skipped
+}
+
+// InPageFolder reports whether relative is inside the folder of the page at pageRelative.
+func InPageFolder(pageRelative, relative string) bool {
+	return inFolder(path.Dir(pageRelative), relative)
+}

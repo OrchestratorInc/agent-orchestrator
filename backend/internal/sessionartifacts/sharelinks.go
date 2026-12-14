@@ -1,7 +1,10 @@
 package sessionartifacts
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -9,21 +12,85 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// ShareLinksFile is where the desktop records the links it published.
+// ShareLinksFile records which share link each artifact file was published
+// to. The daemon is its only writer: the desktop and the ao CLI change it
+// through the daemon's share-links routes.
 const ShareLinksFile = "share-links.json"
 
-// ShareLinks reads the public links of published artifacts.
+// ErrInvalidShareRecord reports a record, key or change the share record cannot hold.
+var ErrInvalidShareRecord = errors.New("invalid share record")
+
+// Who a share link opens for.
+const (
+	ShareAccessAnyone     = "anyone"
+	ShareAccessRestricted = "restricted"
+)
+
+// ShareRecord is one file's record: the link it was published to, and what
+// it held then. Fingerprint is the file's version when published (a local
+// file's "<size>:<mtime ms>", a cloud file's SHA-256); PageFiles, for an
+// HTML page, maps each file it used to its version then, "" for one missing.
+type ShareRecord struct {
+	ShareID     string            `json:"shareId"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Access      string            `json:"access,omitempty"`
+	PageFiles   map[string]string `json:"pageFiles,omitempty"`
+}
+
+type shareRecordFields ShareRecord
+
+// UnmarshalJSON reads a record, or the bare link ID an older desktop wrote.
+func (r *ShareRecord) UnmarshalJSON(data []byte) error {
+	var id string
+	if json.Unmarshal(data, &id) == nil {
+		*r = ShareRecord{ShareID: id}
+		return nil
+	}
+	var fields shareRecordFields
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*r = ShareRecord(fields)
+	return nil
+}
+
+// MarshalJSON writes a record holding only its link ID as that ID, as the desktop does.
+func (r ShareRecord) MarshalJSON() ([]byte, error) {
+	if r.Fingerprint == "" && r.URL == "" && r.Access == "" && len(r.PageFiles) == 0 {
+		return json.Marshal(r.ShareID)
+	}
+	return json.Marshal(shareRecordFields(r))
+}
+
+func (r ShareRecord) valid() bool {
+	return r.ShareID != "" && (r.URL == "" || isWebURL(r.URL)) &&
+		(r.Access == "" || r.Access == ShareAccessAnyone || r.Access == ShareAccessRestricted)
+}
+
+// ShareLinkState is a link as the person's list has it now: active links only.
+type ShareLinkState struct {
+	ShareID string `json:"shareId"`
+	URL     string `json:"url"`
+	Access  string `json:"access,omitempty"`
+}
+
+// ShareLinks keeps the record of published artifact files.
 type ShareLinks struct {
 	path    string
 	baseURL string
 
-	mu      sync.Mutex
-	loaded  bool
-	size    int64
-	modTime time.Time
-	urls    map[domain.SessionID]sessionShareLinks
+	mu        sync.Mutex
+	loaded    bool
+	size      int64
+	modTime   time.Time
+	records   map[string]ShareRecord
+	urls      map[domain.SessionID]sessionShareLinks
+	writes    uint64
+	writtenAt map[string]uint64
 }
 
 // sessionShareLinks are one session's links, by artifact ID and, for records
@@ -39,9 +106,39 @@ type shareLink struct {
 	access string
 }
 
-// NewShareLinks reads dataDir's share links for one control plane.
+// NewShareLinks keeps dataDir's share links; Apply serves those of one control plane.
 func NewShareLinks(dataDir, controlPlaneURL string) *ShareLinks {
-	return &ShareLinks{path: filepath.Join(dataDir, ShareLinksFile), baseURL: controlPlaneURL}
+	return &ShareLinks{path: filepath.Join(dataDir, ShareLinksFile), baseURL: controlPlaneURL, writtenAt: map[string]uint64{}}
+}
+
+// ShareRecordKey names one file's record by its control plane, session and path.
+func ShareRecordKey(baseURL, sessionID, relativePath string) string {
+	return recordKey(baseURL, sessionID, relativePath)
+}
+
+// ArtifactRecordKey names one artifact's record by its control plane, session
+// and ID, which survives a rename; the empty third part keeps it apart from every path key.
+func ArtifactRecordKey(baseURL, sessionID, artifactID string) string {
+	return recordKey(baseURL, sessionID, "", artifactID)
+}
+
+func recordKey(parts ...string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(parts)
+	return string(bytes.TrimRight(b.Bytes(), "\n"))
+}
+
+func parseRecordKey(key string) ([]string, bool) {
+	var parts []string
+	if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 3 || len(parts) > 4 || parts[0] == "" || parts[1] == "" {
+		return nil, false
+	}
+	if len(parts) == 4 && (parts[2] != "" || parts[3] == "") || len(parts) == 3 && parts[2] == "" {
+		return nil, false
+	}
+	return parts, true
 }
 
 // Apply sets ShareURL, and ShareAccess where recorded, on each file that has a link.
@@ -49,7 +146,10 @@ func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFi
 	if l == nil || l.baseURL == "" || len(files) == 0 {
 		return
 	}
-	urls := l.load()[id]
+	l.mu.Lock()
+	l.loadLocked()
+	urls := l.urls[id]
+	l.mu.Unlock()
 	for i := range files {
 		link, ok := urls.byID[files[i].ID]
 		if !ok || files[i].ID == "" {
@@ -59,44 +159,222 @@ func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFi
 	}
 }
 
-func (l *ShareLinks) load() map[domain.SessionID]sessionShareLinks {
+// Records returns every record by key, and the current write generation.
+func (l *ShareLinks) Records() (map[string]ShareRecord, uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	info, err := os.Stat(l.path)
-	if err != nil {
-		l.loaded, l.urls = false, nil
+	l.loadLocked()
+	return maps.Clone(l.records), l.writes
+}
+
+// Record returns the record at key.
+func (l *ShareLinks) Record(key string) (ShareRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	record, ok := l.records[key]
+	return record, ok
+}
+
+// Set records that the file at key was published to record's link.
+func (l *ShareLinks) Set(key string, record ShareRecord) error {
+	if _, ok := parseRecordKey(key); !ok {
+		return errors.Errorf("%w: not a share record key", ErrInvalidShareRecord)
+	}
+	if !record.valid() {
+		return errors.Errorf("%w: not a share record", ErrInvalidShareRecord)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	l.written(record.ShareID)
+	l.records[key] = record
+	return l.saveLocked()
+}
+
+// SetAccess records who a link opens for now, on every record of it.
+func (l *ShareLinks) SetAccess(shareID, access string) error {
+	if shareID == "" || access != ShareAccessAnyone && access != ShareAccessRestricted {
+		return errors.Errorf("%w: not who a link opens for", ErrInvalidShareRecord)
+	}
+	return l.update(shareID, func(key string, record ShareRecord) (ShareRecord, bool) {
+		if record.ShareID != shareID || record.Access == access {
+			return record, false
+		}
+		record.Access = access
+		return record, true
+	})
+}
+
+// Forget drops every record of a link, after it is unpublished.
+func (l *ShareLinks) Forget(shareID string) error {
+	if shareID == "" {
+		return errors.Errorf("%w: not a share link", ErrInvalidShareRecord)
+	}
+	return l.update(shareID, func(key string, record ShareRecord) (ShareRecord, bool) {
+		if record.ShareID != shareID {
+			return record, false
+		}
+		delete(l.records, key)
+		return record, false
+	})
+}
+
+// Adopt moves the record at from to to, unless to already has one.
+func (l *ShareLinks) Adopt(to, from string) error {
+	if _, ok := parseRecordKey(to); !ok {
+		return errors.Errorf("%w: not a share record key", ErrInvalidShareRecord)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	record, ok := l.records[from]
+	if to == from || !ok {
 		return nil
 	}
+	if _, taken := l.records[to]; taken {
+		return nil
+	}
+	l.records[to] = record
+	delete(l.records, from)
+	return l.saveLocked()
+}
+
+// Sync brings the records of baseURL's links up to date with the person's
+// list of active links. A link written after generation since is left as
+// written: the list was requested before that write.
+func (l *ShareLinks) Sync(baseURL string, active []ShareLinkState, since uint64) error {
+	byID := make(map[string]ShareLinkState, len(active))
+	for _, link := range active {
+		if link.ShareID != "" && isWebURL(link.URL) {
+			byID[link.ShareID] = link
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	changed := false
+	for key, record := range l.records {
+		parts, ok := parseRecordKey(key)
+		if !ok || parts[0] != baseURL || l.writtenAt[record.ShareID] > since {
+			continue
+		}
+		link := byID[record.ShareID]
+		if record.URL == link.URL && record.Access == link.Access {
+			continue
+		}
+		record.URL, record.Access = link.URL, link.Access
+		l.records[key] = record
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return l.saveLocked()
+}
+
+func (l *ShareLinks) update(shareID string, change func(key string, record ShareRecord) (ShareRecord, bool)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	l.written(shareID)
+	before := len(l.records)
+	changed := false
+	for key, record := range l.records {
+		if next, ok := change(key, record); ok {
+			l.records[key] = next
+			changed = true
+		}
+	}
+	if !changed && len(l.records) == before {
+		return nil
+	}
+	return l.saveLocked()
+}
+
+func (l *ShareLinks) written(shareID string) {
+	l.writes++
+	l.writtenAt[shareID] = l.writes
+}
+
+func (l *ShareLinks) loadLocked() {
+	info, err := os.Stat(l.path)
+	if err != nil {
+		l.loaded, l.size, l.modTime = false, 0, time.Time{}
+		l.setRecordsLocked(map[string]ShareRecord{})
+		return
+	}
 	if l.loaded && info.Size() == l.size && info.ModTime().Equal(l.modTime) {
-		return l.urls
+		return
 	}
 	data, err := os.ReadFile(l.path)
 	if err != nil {
-		l.loaded, l.urls = false, nil
-		return nil
+		l.loaded = false
+		l.setRecordsLocked(map[string]ShareRecord{})
+		return
 	}
 	l.loaded, l.size, l.modTime = true, info.Size(), info.ModTime()
-	l.urls = parseShareLinks(data, l.baseURL)
-	return l.urls
+	l.setRecordsLocked(parseShareRecords(data))
 }
 
-func parseShareLinks(data []byte, baseURL string) map[domain.SessionID]sessionShareLinks {
-	var records map[string]json.RawMessage
-	if json.Unmarshal(data, &records) != nil {
-		return nil
+func (l *ShareLinks) saveLocked() error {
+	data, err := json.Marshal(l.records)
+	if err != nil {
+		return err
 	}
-	urls := map[domain.SessionID]sessionShareLinks{}
-	for key, raw := range records {
-		// [baseURL, session, path] or [baseURL, session, "", artifact ID].
-		var parts []string
-		if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 3 || len(parts) > 4 || parts[0] != baseURL {
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		return err
+	}
+	temporary := fmt.Sprintf("%s.%d.tmp", l.path, os.Getpid())
+	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, l.path); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	l.setRecordsLocked(l.records)
+	if info, err := os.Stat(l.path); err == nil {
+		l.loaded, l.size, l.modTime = true, info.Size(), info.ModTime()
+	}
+	return nil
+}
+
+func (l *ShareLinks) setRecordsLocked(records map[string]ShareRecord) {
+	l.records = records
+	l.urls = shareURLs(records, l.baseURL)
+}
+
+func parseShareRecords(data []byte) map[string]ShareRecord {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
+		return map[string]ShareRecord{}
+	}
+	records := make(map[string]ShareRecord, len(raw))
+	for key, value := range raw {
+		var record ShareRecord
+		if json.Unmarshal(value, &record) != nil || record.ShareID == "" {
 			continue
 		}
-		var record struct {
-			URL    string `json:"url"`
-			Access string `json:"access"`
+		if record.URL != "" && !isWebURL(record.URL) {
+			record.URL = ""
 		}
-		if json.Unmarshal(raw, &record) != nil || !isWebURL(record.URL) {
+		if record.Access != ShareAccessAnyone && record.Access != ShareAccessRestricted {
+			record.Access = ""
+		}
+		records[key] = record
+	}
+	return records
+}
+
+func shareURLs(records map[string]ShareRecord, baseURL string) map[domain.SessionID]sessionShareLinks {
+	urls := map[domain.SessionID]sessionShareLinks{}
+	if baseURL == "" {
+		return urls
+	}
+	for key, record := range records {
+		parts, ok := parseRecordKey(key)
+		if !ok || parts[0] != baseURL || record.URL == "" {
 			continue
 		}
 		id := domain.SessionID(parts[1])
@@ -105,14 +383,10 @@ func parseShareLinks(data []byte, baseURL string) map[domain.SessionID]sessionSh
 			links = sessionShareLinks{byID: map[string]shareLink{}, byPath: map[string]shareLink{}}
 			urls[id] = links
 		}
-		link := shareLink{url: record.URL}
-		if record.Access == "restricted" || record.Access == "anyone" {
-			link.access = record.Access
-		}
-		switch {
-		case len(parts) == 4 && parts[2] == "" && parts[3] != "":
+		link := shareLink{url: record.URL, access: record.Access}
+		if len(parts) == 4 {
 			links.byID[parts[3]] = link
-		case len(parts) == 3:
+		} else {
 			links.byPath[parts[2]] = link
 		}
 	}

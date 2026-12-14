@@ -223,7 +223,7 @@ import {
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
-import { ShareLinkRecords } from "./main/cloud-share-links";
+import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
@@ -4748,6 +4748,18 @@ registerCloudArtifactIpc({
 // Copies made for "Show in" pile up under ~/.ao/cloud-artifacts; drop stale ones.
 void pruneCloudArtifactFolders().catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
 
+async function requestDaemonJson(method: string, apiPath: string, body?: unknown): Promise<unknown> {
+	if (daemonStatus.state !== "ready") throw new Error("The daemon is not ready.");
+	const response = await fetch(`http://127.0.0.1:${daemonStatus.port}${apiPath}`, {
+		method,
+		headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+		signal: AbortSignal.timeout(10_000),
+	});
+	if (!response.ok) throw new Error(`The daemon answered ${response.status} to ${method} ${apiPath}.`);
+	return response.status === 204 ? undefined : response.json();
+}
+
 // Share links: publishing reads the file and holds the token here, in the main
 // process; the renderer asks for it when the person presses Publish.
 const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
@@ -4758,7 +4770,7 @@ registerCloudShareIpc({
 	snapshotDir: () => shareSnapshotDir,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
 	fetch: (url, init) => net.fetch(url, init),
-	records: new ShareLinkRecords(path.join(desktopDataDir, "share-links.json")),
+	records: new DaemonShareLinkRecords(requestDaemonJson),
 	// A remote host's file is read through its loopback proxy, which adds the
 	// host's credential; Node's fetch sends no Origin, as the proxy requires.
 	hostApiBase: (hostId) => remoteRegistry.apiBase(hostId),

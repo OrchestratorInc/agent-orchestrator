@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,9 +125,13 @@ type View struct {
 	Fingerprint string
 	Files       []FileView
 	Skipped     []Skip
-	SentBytes   int64
-	TotalBytes  int64
-	Uploads     []UploadView
+	// PageVersions maps each file an HTML page uses, by the path the page
+	// names it by, to its version as the desktop's share record keeps it:
+	// "<resolved path>\n<fingerprint>", or "" for one missing.
+	PageVersions map[string]string
+	SentBytes    int64
+	TotalBytes   int64
+	Uploads      []UploadView
 }
 
 // PartHash is one part's SHA-256, for presigning it.
@@ -174,6 +179,7 @@ type snapshot struct {
 	main        *file
 	pageFiles   []*file
 	skipped     []Skip
+	versions    map[string]string
 	lastUsed    time.Time
 	sending     int
 	ctx         context.Context
@@ -286,6 +292,7 @@ func (s *Store) fill(ctx context.Context, snap *snapshot, artifactDir, relPath s
 func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, page string) error {
 	folder := path.Dir(snap.path)
 	lookups, skipped := planPageFiles(snap.path, page)
+	snap.versions = map[string]string{}
 	total := snap.main.size
 	for index, lookup := range lookups {
 		if err := ctx.Err(); err != nil {
@@ -299,6 +306,7 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		switch {
 		case errors.Is(err, ErrNotFound):
 			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipMissing})
+			snap.versions[lookup.relative] = ""
 			continue
 		case errors.Is(err, ErrInvalid):
 			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipOutside})
@@ -323,6 +331,7 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		}
 		copied.served = lookup.served
 		copied.artifactPath = relative
+		snap.versions[lookup.relative] = fmt.Sprintf("%s\n%d:%d", relative, info.Size(), info.ModTime().UnixMilli())
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
 	}
@@ -711,14 +720,15 @@ func (snap *snapshot) fileLocked(key string) *file {
 
 func (snap *snapshot) viewLocked() View {
 	view := View{
-		ID:          snap.id,
-		SessionID:   snap.sessionID,
-		Path:        snap.path,
-		Name:        snap.name,
-		Size:        snap.main.size,
-		SHA256:      snap.main.sha256,
-		Fingerprint: snap.fingerprint,
-		Skipped:     append([]Skip(nil), snap.skipped...),
+		ID:           snap.id,
+		SessionID:    snap.sessionID,
+		Path:         snap.path,
+		Name:         snap.name,
+		Size:         snap.main.size,
+		SHA256:       snap.main.sha256,
+		Fingerprint:  snap.fingerprint,
+		Skipped:      append([]Skip(nil), snap.skipped...),
+		PageVersions: maps.Clone(snap.versions),
 	}
 	for _, f := range append([]*file{snap.main}, snap.pageFiles...) {
 		view.TotalBytes += f.size
