@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as agentAuth from "../../hooks/useAgentAuth";
 import * as readiness from "../../hooks/useAgentReadinessQuery";
@@ -246,12 +246,15 @@ describe("FirstRunOnboarding flow", () => {
 		const view = renderOnboarding(client);
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		// One agent ready: nothing to choose.
-		expect(screen.queryByRole("combobox")).toBeNull();
+		expect(screen.queryByTestId("onboarding-default-agent")).toBeNull();
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		fireEvent.focus(window);
-		// The agent stored from an earlier run is picked once it is ready.
-		await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("OpenCode 2"));
+		// The agent stored from an earlier run is the default once it is ready.
+		const openCodeRow = async () => (await screen.findByText("OpenCode 2")).closest("li")!;
+		await waitFor(async () => expect(within(await openCodeRow()).getByTestId("onboarding-default-agent")).toBeInTheDocument());
+		fireEvent.click(screen.getByRole("button", { name: "Make Codex the default" }));
+		expect(within(await openCodeRow()).getByRole("button", { name: "Make OpenCode 2 the default" })).toBeInTheDocument();
 		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
 			body: { agentIds: ["opencode-v2"], purpose: "display" },
 		});
@@ -259,7 +262,7 @@ describe("FirstRunOnboarding flow", () => {
 		fireEvent.blur(window);
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
-		await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+		await waitFor(() => expect(screen.queryByTestId("onboarding-default-agent")).toBeNull());
 		view.unmount();
 		fireEvent.focus(window);
 		expect(ensure).toHaveBeenCalledTimes(2);
