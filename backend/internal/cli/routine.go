@@ -36,7 +36,7 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	}
 
 	var addJSON, onlyIfChanged bool
-	var name, schedule, runAs string
+	var name, schedule, runAs, catchUp string
 	add := &cobra.Command{
 		Use:     "add <project> <instruction>",
 		Short:   "Add a routine",
@@ -48,6 +48,10 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
 				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
 				RunAs:       strings.TrimSpace(runAs),
+				CatchUp:     strings.TrimSpace(catchUp),
+			}
+			if err := domain.ValidateRoutineCatchUp(r.CatchUp); err != nil {
+				return usageError{err}
 			}
 			if r.RunAs != string(domain.RoutineRunAsWorker) && r.RunAs != string(domain.RoutineRunAsOrchestrator) {
 				return usageError{fmt.Errorf("usage: --run-as must be %s or %s", domain.RoutineRunAsWorker, domain.RoutineRunAsOrchestrator)}
@@ -79,6 +83,7 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
 	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
+	add.Flags().StringVar(&catchUp, "catch-up", domain.RoutineCatchUpNext, "How late a run missed while Orchestrator was off may still happen, such as 2h for a reminder; next (the default) means until the next scheduled time")
 	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", true, "Skip a run when nothing in the project changed since the last one")
 	ctx.bindJSON(add, &addJSON)
 
@@ -201,14 +206,18 @@ func writeRoutineTable(w io.Writer, entries []routineListEntry) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tPROJECT\tNAME\tSCHEDULE\tRUN AS\tONLY IF CHANGED\tINSTRUCTION")
+	_, _ = fmt.Fprintln(tw, "ID\tPROJECT\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
 	for _, e := range entries {
 		onlyIfChanged := e.OnlyIfChanged == nil || *e.OnlyIfChanged
 		runAs := e.RunAs
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, e.Schedule, runAs, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
+		catchUp := e.CatchUp
+		if catchUp == "" {
+			catchUp = domain.RoutineCatchUpNext
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, domain.DescribeCron(e.Schedule), runAs, catchUp, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
 	}
 	return tw.Flush()
 }

@@ -72,6 +72,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -218,6 +219,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	routines      *controllers.RoutinesController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
@@ -308,6 +310,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		routines:      &controllers.RoutinesController{Svc: deps.Routines},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -541,6 +544,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.routines.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)

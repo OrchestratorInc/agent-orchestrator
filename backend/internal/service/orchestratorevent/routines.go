@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -19,6 +20,10 @@ type dueRoutine struct {
 	changed     bool
 	// worker is the routine worker this run started.
 	worker domain.SessionID
+	// missed counts the scheduled times this run stands for that will never run.
+	missed int64
+	// expired is a run past its catch-up window: it is recorded as missed, not run.
+	expired bool
 }
 
 func (h *HealthLoop) routineRuns(ctx context.Context) (map[string]domain.OrchestratorRoutineRun, error) {
@@ -53,9 +58,21 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		if since.IsZero() {
 			since = t.now.Add(-HealthInterval)
 		}
-		dueAt, ok := schedule.Latest(since.In(h.loc), t.now.In(h.loc))
-		if !ok {
+		dueAt, slots := schedule.Slots(since.In(h.loc), t.now.In(h.loc))
+		if slots == 0 {
 			continue
+		}
+		d := dueRoutine{
+			routine: r, run: run, missed: int64(slots - 1),
+			due: domain.RoutineDue{RoutineID: r.ID, Name: r.Name, Instruction: r.Instruction, DueAt: dueAt.UTC(), ScheduledFor: h.scheduledText(dueAt, t.now)},
+		}
+		if window, fixed := r.CatchUpWindow(); fixed && t.now.Sub(dueAt) > window {
+			d.missed, d.expired = int64(slots), true
+			due = append(due, d)
+			continue
+		}
+		if t.now.Sub(dueAt) > domain.RoutineLateAfter {
+			d.due.LateBecause = domain.RoutineLateNotRunning
 		}
 		if fingerprint == "" {
 			if fingerprint, err = h.fingerprint(ctx, projectID, t); err != nil {
@@ -70,12 +87,25 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 			}
 			changed = len(ids) > 0
 		}
-		due = append(due, dueRoutine{
-			routine: r, run: run, fingerprint: fingerprint, changed: changed,
-			due: domain.RoutineDue{RoutineID: r.ID, Name: r.Name, Instruction: r.Instruction, DueAt: dueAt.UTC()},
-		})
+		d.fingerprint, d.changed = fingerprint, changed
+		due = append(due, d)
 	}
 	return due, errors.Join(errs...)
+}
+
+// scheduledText writes a run's time as the user reads it, with the day when it is not today.
+func (h *HealthLoop) scheduledText(at, now time.Time) string {
+	local, today := at.In(h.loc), now.In(h.loc)
+	if local.YearDay() == today.YearDay() && local.Year() == today.Year() {
+		return domain.ClockText(local)
+	}
+	return local.Format("Mon 2 Jan") + ", " + domain.ClockText(local)
+}
+
+// recordMissed records a run past its catch-up window.
+func (h *HealthLoop) recordMissed(ctx context.Context, d dueRoutine, projectID domain.ProjectID, t *tickState) error {
+	h.logger.Info("routine run missed: past its catch-up window", "routine", d.routine.ID, "project", projectID, "scheduledFor", d.due.DueAt, "catchUp", d.routine.CatchUp, "missed", d.missed)
+	return h.recordRoutine(ctx, d, projectID, domain.RoutineRunMissed, t)
 }
 
 // fingerprint sums the project state a routine's onlyIfChanged compares: each worker's latest report and the open follow-ups.
@@ -115,9 +145,15 @@ func (h *HealthLoop) recordRoutine(ctx context.Context, d dueRoutine, projectID 
 	if d.worker != "" {
 		run.WorkerSessionID = d.worker
 	}
-	if result == domain.RoutineRunWoke || result == domain.RoutineRunSkippedUnchanged {
+	switch result {
+	case domain.RoutineRunWoke, domain.RoutineRunSkippedUnchanged:
+		run.LastRunAt, run.LastFingerprint = t.now, d.fingerprint
+		run.MissedCount = d.run.MissedCount + d.missed
+	case domain.RoutineRunMissed:
 		run.LastRunAt = t.now
-		run.LastFingerprint = d.fingerprint
+		run.MissedCount = d.run.MissedCount + d.missed
+	default:
+		run.MissedCount = d.run.MissedCount
 	}
 	if err := h.store.PutOrchestratorRoutineRun(ctx, run); err != nil {
 		return err
@@ -140,10 +176,13 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 		var wake, workers []dueRoutine
 		for _, d := range due {
 			switch {
+			case d.expired:
+				errs = append(errs, h.recordMissed(ctx, d, projectID, t))
 			case t.paused[projectID]:
 				if d.run.LastResult != domain.RoutineRunHeldPaused {
 					errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunHeldPaused, t))
 				}
+			case !t.inTurn[projectID] && t.now.Before(d.due.DueAt.Add(domain.WakeGatherWindow)):
 			case !d.changed:
 				errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t))
 			case h.runsAsWorker(d.routine):

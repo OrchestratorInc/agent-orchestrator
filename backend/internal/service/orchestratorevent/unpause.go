@@ -101,7 +101,14 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	}
 	var waking, workers []dueRoutine
 	for _, d := range routines {
+		if d.due.LateBecause != "" {
+			d.due.LateBecause = domain.RoutineLatePaused
+		}
 		switch {
+		case d.expired:
+			if err := h.recordMissed(ctx, d, projectID, t); err != nil {
+				return err
+			}
 		case !d.changed:
 			if err := h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t); err != nil {
 				return err

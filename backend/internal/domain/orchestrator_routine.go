@@ -18,8 +18,46 @@ type OrchestratorRoutine struct {
 	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means true.
 	OnlyIfChanged *bool `json:"onlyIfChanged,omitempty"`
 	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
-	RunAs     RoutineRunAs `json:"runAs,omitempty"`
-	CreatedAt time.Time    `json:"createdAt,omitzero"`
+	RunAs RoutineRunAs `json:"runAs,omitempty"`
+	// CatchUp is how late a missed run may still happen, such as "2h"; empty or "next" means until the next scheduled time.
+	CatchUp   string    `json:"catchUp,omitempty"`
+	CreatedAt time.Time `json:"createdAt,omitzero"`
+}
+
+// RoutineCatchUpNext lets a missed run happen any time before the next scheduled one.
+const RoutineCatchUpNext = "next"
+
+// Catch-up window bounds.
+const (
+	MinRoutineCatchUp = time.Minute
+	MaxRoutineCatchUp = 7 * 24 * time.Hour
+)
+
+// RoutineLateAfter is how far past its time a run is said to be late.
+const RoutineLateAfter = 5 * time.Minute
+
+// CatchUpWindow returns the fixed window a missed run may still happen in, or false when it may happen until the next scheduled time.
+func (r OrchestratorRoutine) CatchUpWindow() (time.Duration, bool) {
+	if r.CatchUp == "" || r.CatchUp == RoutineCatchUpNext {
+		return 0, false
+	}
+	d, err := time.ParseDuration(r.CatchUp)
+	if err != nil {
+		return 0, false
+	}
+	return d, true
+}
+
+// ValidateRoutineCatchUp checks a catch-up window: "next", or a duration from a minute to a week.
+func ValidateRoutineCatchUp(value string) error {
+	if value == "" || value == RoutineCatchUpNext {
+		return nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < MinRoutineCatchUp || d > MaxRoutineCatchUp {
+		return errors.Errorf("catch-up %q must be %q or a duration from %s to %s, such as 2h", value, RoutineCatchUpNext, MinRoutineCatchUp, MaxRoutineCatchUp)
+	}
+	return nil
 }
 
 // RoutineRunAs is who runs a routine's instruction.
@@ -95,6 +133,9 @@ func ValidateRoutines(routines []OrchestratorRoutine) error {
 		if runAs := r.RunAs; runAs != "" && runAs != RoutineRunAsWorker && runAs != RoutineRunAsOrchestrator {
 			return errors.Errorf("routines[%d].runAs: must be %q or %q, not %q", i, RoutineRunAsWorker, RoutineRunAsOrchestrator, runAs)
 		}
+		if err := ValidateRoutineCatchUp(r.CatchUp); err != nil {
+			return errors.Errorf("routines[%d].catchUp: %w", i, err)
+		}
 		if err := ValidateRoutineSchedule(r.Schedule); err != nil {
 			return errors.Errorf("routines[%d].schedule: %w", i, err)
 		}
@@ -111,6 +152,8 @@ const (
 	RoutineRunSkippedUnchanged RoutineRunResult = "skipped_unchanged"
 	RoutineRunHeldPaused       RoutineRunResult = "held_paused"
 	RoutineRunFailed           RoutineRunResult = "failed"
+	// RoutineRunMissed is a run whose catch-up window had passed when Orchestrator could start it.
+	RoutineRunMissed RoutineRunResult = "missed"
 )
 
 // OrchestratorRoutineRun is the runtime state of one routine.
@@ -122,5 +165,7 @@ type OrchestratorRoutineRun struct {
 	LastResult      RoutineRunResult
 	// WorkerSessionID is the hidden worker of the latest worker run, until it is removed.
 	WorkerSessionID SessionID
-	UpdatedAt       time.Time
+	// MissedCount counts the scheduled times that never ran: collapsed into a catch-up run, or past their window.
+	MissedCount int64
+	UpdatedAt   time.Time
 }

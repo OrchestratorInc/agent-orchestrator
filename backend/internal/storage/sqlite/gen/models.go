@@ -607,6 +607,7 @@ type OrchestratorRoutineRun struct {
 	LastFingerprint string
 	LastResult      string
 	WorkerSessionID string
+	MissedCount     int64
 	UpdatedAt       time.Time
 }
 

@@ -145,6 +145,17 @@ func (c CronSchedule) Latest(since, now time.Time) (time.Time, bool) {
 	return latest, !latest.IsZero()
 }
 
+// Slots returns the newest time after since and at or before now that the schedule names, and how many such times there are.
+func (c CronSchedule) Slots(since, now time.Time) (time.Time, int) {
+	var latest time.Time
+	n := 0
+	for t := c.Next(since); !t.IsZero() && !t.After(now); t = c.Next(t) {
+		latest = t
+		n++
+	}
+	return latest, n
+}
+
 // MinGap is the shortest time between two runs over the next thousand runs from start.
 func (c CronSchedule) MinGap(start time.Time) (time.Duration, bool) {
 	prev := c.Next(start)

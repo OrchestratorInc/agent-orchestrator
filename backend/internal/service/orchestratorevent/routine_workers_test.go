@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -16,7 +15,7 @@ type fakeRoutineWorkers struct {
 	removed []domain.SessionID
 }
 
-func (w *fakeRoutineWorkers) Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, _ time.Time) (domain.SessionID, error) {
+func (w *fakeRoutineWorkers) Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, _ domain.RoutineDue) (domain.SessionID, error) {
 	rec, err := w.f.store.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
 		ParentSessionID: orchestratorID, RequestedOutput: domain.RequestedOutputRoutine, DisplayName: "Routine: " + r.Name,

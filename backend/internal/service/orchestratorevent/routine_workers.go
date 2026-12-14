@@ -18,7 +18,7 @@ const (
 
 // RoutineWorkers starts, stops and removes the hidden workers routines run in.
 type RoutineWorkers interface {
-	Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, dueAt time.Time) (domain.SessionID, error)
+	Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, due domain.RoutineDue) (domain.SessionID, error)
 	Stop(ctx context.Context, id domain.SessionID) error
 	Remove(ctx context.Context, id domain.SessionID) error
 }
@@ -70,7 +70,7 @@ func (h *HealthLoop) startRoutineWorkers(ctx context.Context, projectID domain.P
 			errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunWoke, t))
 			continue
 		}
-		id, err := h.workers.Start(ctx, projectID, orchestrator, d.routine, d.due.DueAt)
+		id, err := h.workers.Start(ctx, projectID, orchestrator, d.routine, d.due)
 		if err != nil {
 			errs = append(errs, errors.Errorf("routine %s worker: %w", d.routine.ID, err), h.recordRoutine(ctx, d, projectID, domain.RoutineRunFailed, t))
 			continue

@@ -136,6 +136,49 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 	);
 }
 
+/** A routine's time: the time of day when it is today, else the weekday too. */
+export function routineTimeText(iso: string, now = new Date()): string {
+	const at = new Date(iso);
+	const sameDay = at.toDateString() === now.toDateString();
+	return new Intl.DateTimeFormat(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(at);
+}
+
+const LAST_RUN_KEYS = {
+	woke: "projectBots.routines.lastRan",
+	skipped_unchanged: "projectBots.routines.skipped",
+	held_paused: "projectBots.routines.held",
+	failed: "projectBots.routines.failed",
+	missed: "projectBots.routines.missed",
+} as const;
+
+/** A project orchestrator's routines, once it has any: what each does, when it runs next, and how its last run went. */
+function RoutinesSection() {
+	const { t } = useTranslation();
+	const routines = useBotOps().routines?.data;
+	if (!routines?.length) return null;
+	return (
+		<Section id="bot-panel-routines" title={t("projectBots.routines.title")}>
+			<ul className={cn(CARD, "flex flex-col divide-y divide-border")} aria-label={t("projectBots.routines.title")}>
+				{routines.map((routine) => {
+					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
+					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
+					return (
+						<li key={routine.id} className="flex min-w-0 flex-col gap-0.5 px-3 py-2" title={routine.instruction}>
+							<span className="truncate text-sm text-foreground">{routine.name}</span>
+							<span className="text-xs text-muted-foreground">
+								{routine.scheduleText}
+								{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
+							</span>
+							{routine.runAs === "worker" ? <span className="text-xs text-muted-foreground">{t("projectBots.routines.worker")}</span> : null}
+							{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+						</li>
+					);
+				})}
+			</ul>
+		</Section>
+	);
+}
+
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top, with no character name under it (the look opens the character
@@ -161,6 +204,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 				/>
 				<NameField bot={bot} />
 			</div>
+			<RoutinesSection />
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.data?.length || sessions.failed ? (
 				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
