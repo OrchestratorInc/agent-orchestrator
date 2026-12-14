@@ -191,12 +191,12 @@ func TestConfigSavesKeepFieldsThisVersionDoesNotKnow(t *testing.T) {
 		t.Fatalf("identity edit not saved: %v", identity)
 	}
 
-	if _, err := s.UpdateProjectSettings(ctx, "web", "web", domain.ProjectConfig{AgentRules: "new"}); err != nil {
+	if _, err := s.UpdateProjectSettings(ctx, "web", "web", domain.ProjectConfig{DefaultBranch: "develop", AgentRules: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	keepsUnknown("a V1 settings save")
-	if got := stored(); got["agentRules"] != "new" {
-		t.Fatalf("V1 settings save not saved: %v", got)
+	if got := stored(); got["defaultBranch"] != "develop" || got["agentRules"] != "old" {
+		t.Fatalf("V1 settings save = %v, want defaultBranch develop and the stored agentRules kept", got)
 	}
 }
 
