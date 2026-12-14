@@ -3139,7 +3139,6 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 
 			{command && showCommand ? (
 				<div data-command-line="" className="group/cmdline flex min-w-0 items-center">
-					{/* One line; the title and copy button carry the full command. */}
 					<pre data-no-swipe-nav="" title={command} className="m-0 min-w-0 truncate font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
@@ -3147,7 +3146,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 					{/* Instant reveal: animating the width would re-lay out the command every frame. */}
 					<span
 						data-command-copy=""
-						className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100"
+						className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100 [@media(hover:none)]:w-7 [@media(hover:none)]:opacity-100"
 					>
 						<CopyButton compact size="icon-xs" text={command} label="Copy command" className="shrink-0 [&_svg]:size-icon-xs" />
 					</span>
