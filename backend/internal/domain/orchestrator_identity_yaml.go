@@ -3,8 +3,10 @@ package domain
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -33,8 +35,8 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 	addScalar(doc, "identity_revision", project.IdentityRevision)
 	addScalar(doc, "display_name", project.DisplayName)
 	addScalar(doc, "kind", string(project.Kind.WithDefault()))
-	if project.RepoOriginURL != "" {
-		addScalar(doc, "repo_origin_url", project.RepoOriginURL)
+	if origin := redactRepoURL(project.RepoOriginURL); origin != "" {
+		addScalar(doc, "repo_origin_url", origin)
 	}
 
 	settings := project.Config
@@ -59,8 +61,8 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		entry := mappingNode()
 		addScalar(entry, "name", repo.Name)
 		addScalar(entry, "relative_path", repo.RelativePath)
-		if repo.RepoOriginURL != "" {
-			addScalar(entry, "repo_origin_url", repo.RepoOriginURL)
+		if origin := redactRepoURL(repo.RepoOriginURL); origin != "" {
+			addScalar(entry, "repo_origin_url", origin)
 		}
 		if repo.DefaultBranch != "" {
 			addScalar(entry, "default_branch", repo.DefaultBranch)
@@ -94,6 +96,22 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		return nil, errors.Errorf("encode orchestrator identity: %w", err)
 	}
 	return out.Bytes(), nil
+}
+
+// redactRepoURL drops credentials, query and fragment, since the identity reaches the model prompt.
+func redactRepoURL(raw string) string {
+	if raw == "" || !strings.Contains(raw, "://") {
+		return raw // scp-style user@host:path cannot carry a password
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if _, hasPassword := u.User.Password(); hasPassword || (u.Scheme != "ssh" && u.Scheme != "git+ssh") {
+		u.User = nil
+	}
+	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
+	return u.String()
 }
 
 func jsonAsYAML(v any) (*yaml.Node, error) {

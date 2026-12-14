@@ -373,3 +373,47 @@ func TestOrchestratorIdentityYAMLIsStable(t *testing.T) {
 		t.Errorf("no repos should leave workspace_repos out:\n%s", first)
 	}
 }
+
+func TestOrchestratorIdentityYAMLRedactsRepoURLCredentials(t *testing.T) {
+	project := ProjectRecord{
+		ID: "shop", DisplayName: "Shop",
+		RepoOriginURL: "https://user:main-secret@github.com/acme/shop.git?token=q-secret#frag",
+	}
+	repos := []WorkspaceRepoRecord{{
+		Name: "web", RelativePath: "web",
+		RepoOriginURL: "https://x-access-token:child-secret@github.com/acme/web.git",
+	}}
+	out, err := OrchestratorIdentityYAML(project, repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, leaked := range []string{"main-secret", "child-secret", "q-secret", "x-access-token", "user:", "frag"} {
+		if strings.Contains(text, leaked) {
+			t.Errorf("identity contains %q:\n%s", leaked, text)
+		}
+	}
+	for _, want := range []string{"https://github.com/acme/shop.git", "https://github.com/acme/web.git"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("identity is missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestRedactRepoURL(t *testing.T) {
+	cases := map[string]string{
+		"":                                       "",
+		"https://github.com/acme/shop":           "https://github.com/acme/shop",
+		"https://ghp_token@github.com/acme/shop": "https://github.com/acme/shop",
+		"https://u:p@host/acme/shop.git?x=1#y":   "https://host/acme/shop.git",
+		"ssh://git@github.com/acme/shop.git":     "ssh://git@github.com/acme/shop.git",
+		"ssh://git:pw@github.com/acme/shop.git":  "ssh://github.com/acme/shop.git",
+		"git@github.com:acme/shop.git":           "git@github.com:acme/shop.git",
+		"https://host/%zz":                       "",
+	}
+	for in, want := range cases {
+		if got := redactRepoURL(in); got != want {
+			t.Errorf("redactRepoURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
