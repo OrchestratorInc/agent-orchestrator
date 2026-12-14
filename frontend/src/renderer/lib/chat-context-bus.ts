@@ -16,7 +16,7 @@ export type ChatDesktopAnnotation = {
 	/** Structured coordinate reference and user comment appended to the chat draft. */
 	text: string;
 };
-type DesktopAnnotationListener = (annotation: ChatDesktopAnnotation) => boolean | void;
+type DesktopAnnotationListener = (annotation: ChatDesktopAnnotation) => boolean | void | Promise<boolean | void>;
 type RevealListener = () => void;
 
 const composers = new Map<string, Set<ReferenceListener>>();
@@ -80,12 +80,20 @@ export function subscribeChatComposerDesktopAnnotation(sessionId: string, listen
 }
 
 /** Delivers a Cloud Desktop region crop and comment to the session's Chat composer. */
-export function sendDesktopAnnotationToChat(sessionId: string, annotation: ChatDesktopAnnotation): boolean {
-	return deliver(desktopAnnotationComposers, sessionId, annotation);
+export async function sendDesktopAnnotationToChat(sessionId: string, annotation: ChatDesktopAnnotation): Promise<boolean> {
+	const listeners = desktopAnnotationComposers.get(sessionId);
+	if (!listeners?.size) return false;
+	let accepted = false;
+	for (const listener of [...listeners]) {
+		const result = await listener(annotation);
+		accepted = result !== false || accepted;
+	}
+	if (accepted) for (const reveal of revealers.get(sessionId) ?? []) reveal();
+	return accepted;
 }
 
 /** Adds a Cloud Desktop region selection + comment to the session's Chat composer draft. */
-export function useAddDesktopAnnotationToChat(sessionId: string, hostId?: string): ((annotation: ChatDesktopAnnotation) => boolean) | undefined {
+export function useAddDesktopAnnotationToChat(sessionId: string, hostId?: string): ((annotation: ChatDesktopAnnotation) => Promise<boolean>) | undefined {
 	const key = sessionUiKey(sessionId, hostId);
 	const getSnapshot = useCallback(() => (desktopAnnotationComposers.get(key)?.size ?? 0) > 0, [key]);
 	const available = useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);

@@ -187,6 +187,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const [selectionRect, setSelectionRect] = useState<DesktopRegionRect | null>(null);
 	const [pendingSelection, setPendingSelection] = useState<{ rect: DesktopRegionRect; file?: File; previewUrl?: string } | null>(null);
 	const [commentText, setCommentText] = useState("");
+	const [attaching, setAttaching] = useState(false);
 	const [attachFeedback, setAttachFeedback] = useState<string | null>(null);
 
 	const sendMessage = useCallback((msg: Record<string, unknown>) => {
@@ -635,14 +636,21 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (!holding) canvasRef.current?.focus();
 	};
 
-	const handleAttachSelection = () => {
-		if (!pendingSelection || !addDesktopAnnotationToChat) return;
+	const handleAttachSelection = async () => {
+		if (!pendingSelection || !addDesktopAnnotationToChat || attaching) return;
+		const gen = selectionGenRef.current;
 		const text = formatCloudDesktopAnnotation(pendingSelection.rect, dimensions, commentText);
-		const accepted = addDesktopAnnotationToChat({ file: pendingSelection.file, text });
-		if (accepted) {
-			clearSelection();
-			setSelecting(false);
-			setAttachFeedback(t("cloudDesktop.annotate.attached"));
+		setAttaching(true);
+		try {
+			const accepted = await addDesktopAnnotationToChat({ file: pendingSelection.file, text });
+			if (selectionGenRef.current !== gen) return;
+			if (accepted) {
+				clearSelection();
+				setSelecting(false);
+				setAttachFeedback(t("cloudDesktop.annotate.attached"));
+			}
+		} finally {
+			setAttaching(false);
 		}
 	};
 
@@ -652,7 +660,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			clearSelection();
 		} else if (event.key === "Enter" && !event.shiftKey) {
 			event.preventDefault();
-			handleAttachSelection();
+			void handleAttachSelection();
 		}
 	};
 
@@ -965,8 +973,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 						</Button>
 						<Button
 							data-testid="cloud-desktop-attach-btn"
-							disabled={!addDesktopAnnotationToChat}
-							onClick={handleAttachSelection}
+							disabled={!addDesktopAnnotationToChat || attaching}
+							onClick={() => void handleAttachSelection()}
 							size="sm"
 							type="button"
 							variant="primary"
