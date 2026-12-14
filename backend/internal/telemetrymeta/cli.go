@@ -36,6 +36,7 @@ var routineInternalCLICommands = []string{
 	"ao unreal-provider",
 	"ao codex-login",
 	"ao claude-login",
+	"ao opencode-v2-auth",
 }
 
 // CLIActorType infers the actor for legacy loopback CLI telemetry requests that
@@ -201,6 +202,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao preview stop":                           {},
 	"ao project":                                {},
 	"ao project add":                            {},
+	"ao project move":                           {},
 	"ao project rm":                             {},
 	"ao project set-config":                     {},
 	"ao hosts":                                  {},
@@ -242,6 +244,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao session fork":         {},
 	"ao session interrupt":    {},
 	"ao session kill":         {},
+	"ao session move":         {},
 	"ao session rename":       {},
 	"ao session resume-agent": {},
 	"ao session restore":      {},

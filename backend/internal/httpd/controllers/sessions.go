@@ -308,6 +308,22 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/transfer", c.transferState)
+	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
+	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
+	r.Put("/sessions/transfer/{transferId}/archive", c.putTransferArchive)
+	r.Post("/sessions/transfer/{transferId}/cancel", c.cancelReceive)
+	r.Post("/sessions/transfer/receive", c.receiveTransfer)
+	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
+	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)
+	r.Post("/sessions/{sessionId}/move", c.startHostMove)
+	r.Get("/sessions/{sessionId}/move", c.getHostMove)
+	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
+	r.Post("/sessions/{sessionId}/move-request", c.requestMove)
+	r.Get("/sessions/{sessionId}/move-request", c.getMoveRequest)
+	r.Delete("/sessions/{sessionId}/move-request", c.clearMoveRequest)
+	r.Post("/projects/{id}/move", c.startProjectMove)
+	r.Get("/projects/{id}/move", c.getProjectMove)
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
@@ -361,7 +377,8 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
+	// Every client polls this list; one that has not changed costs a 304.
+	writeJSONWithETag(w, r, ListSessionsResponse{
 		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),

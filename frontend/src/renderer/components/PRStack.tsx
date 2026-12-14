@@ -17,6 +17,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { prStateIcon } from "./PRPills";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 
 export type PRStackSectionData = {
 	info: PRStackInfo;
@@ -75,7 +76,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
-				<button className={linkClass} onClick={open} type="button"><LayerName layer={layer} /></button>
+				<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
 			) : layer.url ? (
 				<AppLink className={linkClass} href={layer.url} noHoverPreview rel="noopener noreferrer" target="_blank"><LayerName layer={layer} /></AppLink>
 			) : (
@@ -264,10 +265,10 @@ export function PRStackSection({ hostId, pr, section, session }: {
 			{add.error instanceof Error ? <p className="m-0 text-xs leading-normal text-error" role="status">{add.error.message}</p> : null}
 			{section.canStartTask ? (
 				<>
-					<button className={cn(rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
+					<Pressable className={cn("text-center", rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
 						<Plus aria-hidden="true" className={markClass} />
 						{t("pr.stack.newTask")}
-					</button>
+					</Pressable>
 					<StackTaskDialog hostId={hostId} onOpenChange={setComposing} open={composing} pr={pr} session={session} />
 				</>
 			) : null}

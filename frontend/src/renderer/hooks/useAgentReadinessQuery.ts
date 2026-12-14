@@ -65,17 +65,13 @@ export const agentReadinessQueryOptions = {
 // a daemon that accepted the request and stopped answering.
 const PROJECT_AGENT_DEFAULTS_DEADLINE_MS = 5000;
 
-// The readiness snapshot ranked for a project's default agents: the one the
-// renderer already holds, or one fetch when it holds none. When it hasn't
-// confirmed the agent AO prefers most, or hasn't found any agent installed (the
-// cache never expires, so one may have been installed since), it waits for the
-// daemon's checks (joining any already running) first. Null when it could not
-// be loaded.
+// A launch can seed the renderer cache with a single agent. Selection needs the full host snapshot.
 async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: string): Promise<AgentReadinessSnapshot[] | null> {
 	let agents: AgentReadinessSnapshot[];
 	try {
-		agents = (await queryClient.ensureQueryData({
+		agents = (await queryClient.fetchQuery({
 			...agentReadinessQueryOptions,
+			staleTime: 0,
 			queryKey: agentReadinessQueryKeyForHost(hostId),
 			queryFn: () => fetchAgentReadiness(hostId),
 		})).agents;
@@ -83,7 +79,11 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 		return null;
 	}
 	const noInstalled = !hasInstalledAgent(agents);
-	if (preferredAgentNeedsChecks(agents) || noInstalled) {
+	const checkAll = preferredAgentNeedsChecks(agents) || noInstalled;
+	const chosen = hostId ? null : readProjectDefaults();
+	const checkOpenCode = [chosen?.workerAgent, chosen?.orchestratorAgent, defaultProjectAgents(agents).workerAgent].includes("opencode-v2")
+		&& agents.some((agent) => agent.id === "opencode-v2" && agent.installation.state === "installed");
+	if (checkAll || checkOpenCode) {
 		try {
 			// When the daemon already checked agents and cached them as not_installed or
 			// unauthorized, display ensure returns that cache for 5 min. Force a refresh
@@ -101,7 +101,8 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 					agents = refreshed.agents;
 				}
 			} else {
-				const checked = await ensureAgentReadiness([], "display", hostId);
+				const ids = checkAll ? agents.map((agent) => agent.id) : ["opencode-v2"];
+				const checked = await ensureAgentReadiness(ids, "display", hostId);
 				cacheAgentReadiness(queryClient, checked, hostId);
 				agents = mergeAgentReadiness({ agents }, checked).agents;
 			}

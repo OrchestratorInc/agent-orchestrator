@@ -1,9 +1,11 @@
+import type { EffortGaugeToggles } from "../effort-gauge";
 import type { EffortChoice } from "../modelEffort";
 import type { EffortSliderSwitch } from "../useEffortSlider";
 import type { PermissionChoice } from "../permission-picker";
 import type { ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import type { AgentSwitchMenu } from "./useAgentSwitchMenu";
 import type { PendingAgentSwitch } from "../agentSwitch";
+import type { ApprovalMode } from "./types";
 
 export type ChatTurnSettingsControlProps = {
 	snapshot: ConversationSnapshot;
@@ -14,10 +16,12 @@ export type ChatTurnSettingsControlProps = {
 	onOption(id: string, value: { value: string } | { enabled: boolean }): Promise<ChatConfigOption[]>;
 	/**
 	 * The effort's speedometer: the levels lit to the chosen one, and the
-	 * switch of the composer's slider, which it opens and closes. None for a
-	 * model that takes no effort.
+	 * switch of the composer's slider, which it opens and closes. None, or no
+	 * choices, for a model that takes no effort, unless the slider carries a
+	 * switch (`toggles`: Fast mode, Ultracode, shown on the gauge while on),
+	 * which still needs the gauge.
 	 */
-	effort?: { choices: readonly EffortChoice[]; slider: EffortSliderSwitch };
+	effort?: { choices: readonly EffortChoice[]; slider: EffortSliderSwitch; toggles?: EffortGaugeToggles };
 	/**
 	 * The permission mode's button: the modes, the one in force lit, and the
 	 * switch of the picker it opens over the composer. None, or no choices,
@@ -33,6 +37,8 @@ export type ChatTurnSettingsControlProps = {
 	 */
 	otherAgents?: AgentSwitchMenu & {
 		pending?: PendingAgentSwitch;
+		/** The permission modes the pending agent runs in, once read (useSwitchPermissionModes). */
+		pendingPermissionModes?: readonly ApprovalMode[];
 		/** The agent is working; a switch waits until it is idle. */
 		disabled?: boolean;
 		onPick(pick: PendingAgentSwitch | undefined): void;

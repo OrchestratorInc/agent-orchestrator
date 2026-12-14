@@ -611,11 +611,15 @@ var catalog = []catalogTool{
 		desc: "Waits until every listed session stops working: it is idle, needs input, has exited, or failed to start. " +
 			"Use it instead of polling session_list. A timeout does not stop the sessions: timedOut is true and you can call it again. " +
 			"It follows a Chat session's turns exactly; for a Terminal session it reads activity, so check the result with session_read. " +
-			"A session that needs input is in the answer with status needs_input: read pending_list for it.",
+			"A session that needs input is in the answer with status needs_input: read pending_list for it. " +
+			"Use until \"done\" after you give a Chat session a task, to wait until the task is really finished: its turn, the workers it started, " +
+			"their reports to it and its answers to them, and background tasks. Each session then has taskStatus (done, failed or needs_input when the wait ends), " +
+			"reason, fix, and reply: the session's final answer when done.",
 		props: map[string]any{
 			"sessionIds": map[string]any{"type": "array", "minItems": 1, "maxItems": maxWaitSessions, "items": map[string]any{"type": "string"},
 				"description": "Sessions to wait for."},
 			"timeoutSec": intProp("Seconds to wait. Defaults to 50; 110 is the most one call can wait.", 1, maxWaitSeconds),
+			"until":      enumProp("settled (default): the session stops working. done: its latest task and the workers it started are finished, failed or need input.", "settled", "done"),
 		},
 		required: []string{"sessionIds"},
 		call:     callSessionWait,
@@ -740,6 +744,17 @@ var catalog = []catalogTool{
 		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
 		call:        callPendingRespond,
 	},
+	ownSession(routed("session_move", "Ask to move this session to another computer",
+		"Asks the user to move THIS session to another of their computers, with its branch, uncommitted work and conversation. "+
+			"The user picks the computer in a card and accepts; nothing moves until then, and the move waits for your turn to end. "+
+			"Call this instead of asking in chat, then end your turn. When the user is leaving, stop at a safe point first. "+
+			"To run a task on another computer and report back here, do not move: start a session there with ao task start --host.", true,
+		map[string]any{
+			"host":   stringProp("The computer the user named, if any."),
+			"reason": stringProp("One line the user reads on the card."),
+		}, nil,
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/move-request",
+			pick: func(map[string]any) any { return map[string]any{"state": "proposed"} }})),
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
 		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
 		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},
