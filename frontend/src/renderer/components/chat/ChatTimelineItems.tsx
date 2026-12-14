@@ -25,7 +25,7 @@ import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
-import { useChatArtifactFiles, useChatSessionId } from "./chat-image-source";
+import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
@@ -183,6 +183,7 @@ import {
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -2412,15 +2413,19 @@ export const ActivityRow = memo(function ActivityRow({
 	// A call already in the chat when it opened, or scrolled back into view, is
 	// drawn in place; only a call that arrives fades in.
 	const entering = useChatEntrance(`row:${activity.id}`, activity.sequence);
+	const chatCloud = useChatArtifactFiles()?.cloud;
+	const remoteHost = useChatRemoteHost();
+	const renderSource = chatCloud?.orgId && !remoteHost ? "cloud" : "daemon";
 	const toolActivity =
 		activity.activityKind === "command" ||
 		activity.activityKind === "file_change" ||
 		activity.activityKind === "mcp_tool" ||
 		activity.activityKind === "auto_review" ||
 		activity.activityKind === "ao_action";
-	// AO records pages as system rows; a page named by any other row (a cloud
-	// session's, say) is not one this daemon serves.
-	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail) : undefined;
+	// AO records pages as system rows; a page named by any other row is not
+	// one this daemon serves. A cloud session's chat frames its control plane's
+	// pages instead, and no other chat does.
+	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
@@ -2429,7 +2434,8 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
-	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
+	// A worker the daemon recorded starting reads as it does under a reply: its row, not the record's details.
+	else if (activity.activityKind === "ao_action") content = spawnedWorker(activity) ? <SpawnedStepRow activity={activity} /> : <AOActionRow activity={activity} />;
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;
 	else if (activity.detail?.event === "auth.reauth_required") content = <ReauthRow activity={activity} />;
@@ -2499,6 +2505,13 @@ export function ActivityTransition({
 			{children}
 		</MotionElement>
 	);
+}
+
+/** A recorded spawn among a turn's steps: the worker's row, with its own arrow only where no thread curves into it. */
+function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
+	const insideRail = useContext(InsideActivityRail);
+	const spawn = spawnedWorker(activity);
+	return spawn ? <SpawnedAgentRow as="div" spawn={spawn} arrow={!insideRail} /> : null;
 }
 
 function AOActionRow({ activity }: { activity: ConversationActivity }) {

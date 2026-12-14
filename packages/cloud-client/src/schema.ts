@@ -1810,6 +1810,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        /** @description Serves one HTML page the session's agent showed in its chat (ao render, or its html_render tool), to anyone who may read the session. The page is AO's theme and bootstrap ahead of the agent's own markup, as the desktop daemon serves a local session's render, under the same Content-Security-Policy sandbox without allow-same-origin (scripts run on an opaque origin; no popups, top navigation or workers). The page's thread row is a chat.activity event whose activity has kind system, id render:<renderId> and detail {event: "render", render: {id, title, height, path}}, path naming this route. A frame cannot send a bearer header: frame the URL createSessionRenderAccess returns instead. */
+        get: operations["getSessionRender"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns a short-lived URL path that serves this one render without a bearer header, for a sandboxed frame or WebView (getSessionRenderPage). It names only this page, so a page that reads its own URL learns nothing it could not already read. It lasts ten minutes and stops working when the caller loses read access to the session; request a new one before expiresAt. 404 render_not_found when the session has no such render. */
+        post: operations["createSessionRenderAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access": {
         parameters: {
             query?: never;
@@ -3024,6 +3068,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/render-pages/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one chat render through its access path.
+         * @description Serves the render a createSessionRenderAccess token names, exactly as getSessionRender does, with the same Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff and Referrer-Policy no-referrer. A frame that loads an expired or invalid token gets a short sandboxed HTML page saying so, with status 401; anything else gets 401 render_access_invalid.
+         */
+        get: operations["getSessionRenderPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/artifact-files/{token}/{path}": {
         parameters: {
             query?: never;
@@ -3716,6 +3780,36 @@ export interface paths {
          *     updatedAt. Requires `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Shows an HTML page in the worker's own session's chat thread, in the
+         *     turn the agent is running, above its reply: what ao render and the
+         *     html_render tool of `ao mcp` call in a Cloud sandbox. The page is
+         *     stored as sent (the CLI has already inlined the agent's local images)
+         *     and served by getSessionRender. The control plane appends a
+         *     chat.activity event for the running turn whose activity is
+         *     {id: "render:<renderId>", kind: "system", status: "completed",
+         *     summary: title, detail: {event: "render", render: {id, title, height,
+         *     path}}}, the row shape the desktop daemon records for a local render,
+         *     so clients draw both alike. 409 render_no_active_turn when no turn of
+         *     the session is running on this worker; 400 render_invalid for an
+         *     empty page, a missing title or an out-of-range height; 413
+         *     render_too_large past 25 MiB. Requires `worker:connect`.
+         *      */
+        post: operations["publishWorkerRender"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5287,9 +5381,9 @@ export interface components {
         };
         /** @description What an organization may use and how it is billed. The control plane is the source of truth; clients shape their UI from it and the server enforces the same rules on create. */
         Offering: {
-            /** @description Sandbox providers the organization may use: coder and freestyle when the deployment offers them, and any other offered provider the capability gate allows. Freestyle sessions are billed; Coder sessions are billed unless the organization holds the coder capability. */
+            /** @description Sandbox providers the organization may use: coder and the Cloud VM when the deployment offers them, and any other offered provider the capability gate allows. The Cloud VM is listed once, as the provider new sessions run on: boat, or freestyle on a deployment that has not moved to boat; sessions created earlier may still report freestyle. Cloud VM sessions are billed; Coder sessions are billed unless the organization holds the coder capability. */
             providers: string[];
-            /** @description Provider a session gets when none is chosen. With more than one provider, the organization's own choice (PUT /orgs/{orgId}/sandbox-provider) comes first. Then coder for an organization with the coder capability, freestyle for everyone else, then the deployment default when offered, then the first provider, then empty (no cloud sessions). A new project records this provider, so changing it later moves no existing project. */
+            /** @description Provider a session gets when none is chosen. With more than one provider, the organization's own choice (PUT /orgs/{orgId}/sandbox-provider) comes first. Then coder for an organization with the coder capability, the Cloud VM (boat, or freestyle) for everyone else, then the deployment default when offered, then the first provider, then empty (no cloud sessions). A new project records this provider, so changing it later moves no existing project. */
             defaultProvider: string;
             /** @description The organization's compute connection that is its default cloud sandbox (bring-your-own compute), or null: none set, the connection deleted, or bring-your-own compute not offered. defaultProvider stays the built-in default (never byo), which sessions fall back to. Always sent by a control plane that can make a connection the default; absent from older ones. */
             defaultComputeConnectionId?: string | null;
@@ -5303,7 +5397,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5829,7 +5923,7 @@ export interface components {
             /** @description The step's own time limit in whole minutes; absent is the default, 30 for a Setup step and 10 for a Cleanup step. Accepted on input only: a step with a limit is stored as a plain command led by the shell comment line "# ao-timeout: <N>m", so releases that predate per-step limits keep and run it (with their default limit). */
             timeoutMinutes?: number;
         };
-        /** @description A project's Setup (postCreate) or Cleanup (preRemove) shell commands, the same settings a local project has. Setup commands run in order with sh -c in the session's working directory after its checkout and before the coding agent starts, once per session, each within its time limit (30 minutes unless the step sets timeoutMinutes, 1 to 120); a failing step keeps the agent from starting until the session is reopened. Cleanup commands run in order before the session's workspace is deleted (Coder, Freestyle and Docker), best effort, each within its time limit (10 minutes unless the step sets timeoutMinutes) and the whole run within the sum of them (at least 10 minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND, AO_SESSION_BRANCH, AO_WORKSPACE_DIR, AO_WORKTREE_PATH, AO_SOURCE_TREE_PATH, AO_REPOSITORY_URL, AO_PROJECT_ID and AO_PROJECT_NAME. An empty array clears them. A stored step of the form "(\ncd -- '../<folder>' || exit 1\n<command>\n)" runs in that additional repository's folder, which must be one of the project's repositories. A stored step whose first line is "# ao-timeout: <N>m" runs with a time limit of N minutes (1 to 120). Only organization owners and admins may set them. */
+        /** @description A project's Setup (postCreate) or Cleanup (preRemove) shell commands, the same settings a local project has. Setup commands run in order with sh -c in the session's working directory after its checkout and before the coding agent starts, once per session, each within its time limit (30 minutes unless the step sets timeoutMinutes, 1 to 120); a failing step keeps the agent from starting until the session is reopened. Cleanup commands run in order before the session's workspace is deleted (Coder, boat, Freestyle and Docker), best effort, each within its time limit (10 minutes unless the step sets timeoutMinutes) and the whole run within the sum of them (at least 10 minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND, AO_SESSION_BRANCH, AO_WORKSPACE_DIR, AO_WORKTREE_PATH, AO_SOURCE_TREE_PATH, AO_REPOSITORY_URL, AO_PROJECT_ID and AO_PROJECT_NAME. An empty array clears them. A stored step of the form "(\ncd -- '../<folder>' || exit 1\n<command>\n)" runs in that additional repository's folder, which must be one of the project's repositories. A stored step whose first line is "# ao-timeout: <N>m" runs with a time limit of N minutes (1 to 120). Only organization owners and admins may set them. */
         ProjectScriptCommands: (string | components["schemas"]["ProjectScriptStep"])[];
         /** @description Coder dev-kit settings inherited by every Coder session of the project. */
         ProjectCoderConfig: {
@@ -5983,7 +6077,7 @@ export interface components {
         /** @description The compute connection the project's new sessions run on when the client picks none: the desktop offers it first in its compute picker and sends it as the create's computeConnectionId, and an orchestrator is created on it. Null or absent is AO Cloud. Written only when offering.features lists byo_compute (422 validation_error otherwise); a write that names a connection the organization does not have is 422 validation_error. Removing the connection sets it back to null. */
         ProjectDefaultComputeConnectionId: string | null;
         /**
-         * @description Where the orchestrator of a project whose sessions run on Coder runs. freestyle, the default and the same as absent, runs it on an instant VM; coder runs it on the organization's Coder exactly as the project's workers run (the project's template and the organization's own Coder deployment and workspace rules). The project's workers run on Coder either way. Setting coder needs a project whose sessions run on Coder and an organization whose offering lists orchestrator-on-coder; otherwise the write is refused with 422 provider_unavailable. It is read when an orchestrator session is created, so an orchestrator that is running, paused or restored stays where it was created. When the organization can no longer run orchestrators on Coder, a new orchestrator runs on an instant VM. It has no effect on a project on any other provider, or on a deployment without instant VMs, where the orchestrator of a Coder project already runs on Coder.
+         * @description Where the orchestrator of a project whose sessions run on Coder runs. freestyle, the default and the same as absent, runs it on the Cloud VM (an instant VM on boat, or on Freestyle on a deployment that has not moved to boat); coder runs it on the organization's Coder exactly as the project's workers run (the project's template and the organization's own Coder deployment and workspace rules). The project's workers run on Coder either way. Setting coder needs a project whose sessions run on Coder and an organization whose offering lists orchestrator-on-coder; otherwise the write is refused with 422 provider_unavailable. It is read when an orchestrator session is created, so an orchestrator that is running, paused or restored stays where it was created. When the organization can no longer run orchestrators on Coder, a new orchestrator runs on an instant VM. It has no effect on a project on any other provider, or on a deployment without instant VMs, where the orchestrator of a Coder project already runs on Coder.
          * @enum {string}
          */
         ProjectOrchestratorSandboxProvider: "freestyle" | "coder";
@@ -7936,6 +8030,26 @@ export interface components {
             filesPrefix: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        SessionRenderAccess: {
+            /** @description Path on this control plane that serves the one render, for example /api/cloud/v1/render-pages/<token>. */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        WorkerRenderInput: {
+            /** @description The page's full HTML, local images already inlined; at most 25 MiB. */
+            html: string;
+            title: string;
+            /** @description First-paint frame height in CSS pixels; 400 when omitted. The frame then fits the page. */
+            height?: number;
+        };
+        WorkerRenderResult: {
+            renderId: string;
+            /** @description The id of the thread row's activity, render:<renderId>. */
+            activityId: string;
+            /** @description The page's getSessionRender path. */
+            path: string;
         };
         ArtifactShare: {
             /** Format: uuid */
@@ -10130,6 +10244,10 @@ export interface components {
         OrgId: string;
         ProjectId: string;
         SessionId: string;
+        /** @description A chat render's id, from its thread row (render.id). */
+        RenderId: string;
+        /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+        RenderSource: "1";
         /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
         WorkspaceRepository: string;
         TurnId: string;
@@ -14111,6 +14229,71 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionRender: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionRenderAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page's access path. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRenderAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     createSessionArtifactAccess: {
         parameters: {
             query?: never;
@@ -16185,6 +16368,51 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionRenderPage: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access token is invalid or expired (render_access_invalid). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSessionArtifactFile: {
         parameters: {
             query?: never;
@@ -17465,6 +17693,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerArtifactRegistrationResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    publishWorkerRender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerRenderInput"];
+            };
+        };
+        responses: {
+            /** @description The page is in the thread. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerRenderResult"];
                 };
             };
             401: components["responses"]["WorkerUnauthorized"];
