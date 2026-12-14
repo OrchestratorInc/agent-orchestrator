@@ -219,6 +219,13 @@ describe("palette registry", () => {
 			expect(searchSettings(t, "preview build", [updates], developer)[0]).toMatchObject({ section: "updates", focus: "Feature build" });
 		});
 
+		it("finds Agents by the account the browser sign-in names", () => {
+			const agents = { id: "harness" as const, label: "Agents" };
+			for (const query of ["ChatGPT", "ChatGPT in browser"]) {
+				expect(searchSettings(t, query, [agents], regular)[0]).toMatchObject({ section: "harness", focus: undefined });
+			}
+		});
+
 		it("finds a page the index does not name by its rail label", () => {
 			expect(searchSettings(t, "upgr", [general, { id: "billing", label: "Upgrade" }], regular)[0]).toEqual({ id: "setting:billing", section: "billing", title: "Upgrade", focus: undefined });
 		});

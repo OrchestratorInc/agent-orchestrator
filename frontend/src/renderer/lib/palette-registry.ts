@@ -78,6 +78,8 @@ type SettingsEntry = {
 	section: GlobalSettingsSection;
 	label: MessageKey;
 	keywords: string[];
+	/** Labels the page shows elsewhere, searched in the current language. */
+	keywordLabels?: MessageKey[];
 	/** Shown only where the settings page shows the row. */
 	when?: "developerMode" | "mac" | "notWindows";
 };
@@ -128,7 +130,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
 	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
-	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
+	{ id: "harness", section: "harness", label: "settings.harness", keywords: [], keywordLabels: ["settings.harness.loginUi.methods.browser"] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
 	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
@@ -268,6 +270,7 @@ export function buildSettingsCommands(t: TFunction, visibility: SettingsVisibili
 		const on = Boolean(prefs?.toggles[entry.id as ToggleId]);
 		const choices = CHOICES[entry.id];
 		const choice = prefs && choices;
+		const keywords = [...entry.keywords, ...(entry.keywordLabels ?? []).map((key) => t(key))];
 		return {
 			id: `setting:${entry.id}`,
 			group: "settings",
@@ -275,8 +278,8 @@ export function buildSettingsCommands(t: TFunction, visibility: SettingsVisibili
 			subtitle: isPage ? undefined : pageLabel(entry.section),
 			// A list's option names find the list ("nord" → Color theme ›), not each option.
 			keywords: isPage
-				? [...entry.keywords, ...(SECTION_KEYWORDS[entry.section] ?? [])]
-				: choices ? [...entry.keywords, ...choices.options(t).map((option) => option.label)] : entry.keywords,
+				? [...keywords, ...(SECTION_KEYWORDS[entry.section] ?? [])]
+				: choices ? [...keywords, ...choices.options(t).map((option) => option.label)] : keywords,
 			searchOnly: true,
 			...(toggle ? { toggled: on, keepOpen: true } : {}),
 			...(choice && prefs ? { state: choice.options(t).find((option) => option.value === choice.current(prefs))?.label } : {}),
