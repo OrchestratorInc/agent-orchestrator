@@ -364,8 +364,17 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 	switch agentID {
 	case "opencode", "kilocode", "mimo-code":
 		paths = []string{providerCachePath(agentID, env)}
-		if agentID == "kilocode" {
-			modelConfigs = kiloModelConfigPaths(env)
+		if home := catalogHome(env); agentID == "kilocode" && home != "" {
+			// Project files are per-session worktree content (see repoMayHoldConfig).
+			dirs := []string{filepath.Join(xdgDir(home, env, "XDG_CONFIG_HOME", ".config"), "kilo"), filepath.Join(home, ".kilo"), filepath.Join(home, ".kilocode"), envValue(env, "KILO_CONFIG_DIR")}
+			modelConfigs = []string{filepath.Join(dirs[0], "config.json"), envValue(env, "KILO_CONFIG")}
+			for _, dir := range dirs {
+				for _, name := range []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"} {
+					if dir != "" {
+						modelConfigs = append(modelConfigs, filepath.Join(dir, name))
+					}
+				}
+			}
 		}
 	case "pi", "kimchi":
 		dir := piCatalogDir(agentID, env)
@@ -374,14 +383,17 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 		dir := piCatalogDir(agentID, env)
 		path := filepath.Join(dir, "models.db")
 		paths = []string{path, path + "-wal"}
-		// models.json is migrated to models.yml when neither YAML file exists.
+		// OMP migrates a legacy models.json when neither YAML file exists.
 		modelConfigs = []string{filepath.Join(dir, "models.yml"), filepath.Join(dir, "models.yaml"), filepath.Join(dir, "models.json")}
 	}
-	// User model definitions change the listed models without touching the
-	// provider cache. Hash contents so an identical rewrite keeps the catalog,
-	// and add nothing when none exists so existing fingerprints stay unchanged.
+	var existing []string
+	for _, path := range modelConfigs {
+		if info, err := os.Stat(path); path != "" && err == nil && info.Mode().IsRegular() {
+			existing = append(existing, path)
+		}
+	}
 	var models string
-	if existing := existingPaths(modelConfigs); len(existing) > 0 {
+	if len(existing) > 0 {
 		models = ";models=" + fingerprintConfigPaths(existing)
 	}
 	if agentID == "pi" || agentID == "kimchi" {
@@ -396,46 +408,6 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 		}
 	}
 	return stamp.String() + models
-}
-
-// kiloModelConfigPaths lists the user-level and explicit config files Kilo
-// Code merges (global dir, ~/.kilo and ~/.kilocode, KILO_CONFIG,
-// KILO_CONFIG_DIR). Project files are left out: the launch worktree's content
-// is chosen per session (see repoMayHoldConfig), and the inline
-// KILO_CONFIG_CONTENT is not a file.
-func kiloModelConfigPaths(env map[string]string) []string {
-	home := catalogHome(env)
-	files := []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"}
-	var paths []string
-	add := func(dir string, names ...string) {
-		for _, name := range names {
-			paths = append(paths, filepath.Join(dir, name))
-		}
-	}
-	if configHome := xdgDir(home, env, "XDG_CONFIG_HOME", ".config"); configHome != "" {
-		add(filepath.Join(configHome, "kilo"), append([]string{"config.json"}, files...)...)
-	}
-	if home != "" {
-		add(filepath.Join(home, ".kilo"), files...)
-		add(filepath.Join(home, ".kilocode"), files...)
-	}
-	if custom := envValue(env, "KILO_CONFIG"); custom != "" {
-		paths = append(paths, custom)
-	}
-	if dir := envValue(env, "KILO_CONFIG_DIR"); dir != "" {
-		add(dir, files...)
-	}
-	return paths
-}
-
-func existingPaths(paths []string) []string {
-	var existing []string
-	for _, path := range paths {
-		if _, err := os.Stat(path); err == nil {
-			existing = append(existing, path)
-		}
-	}
-	return existing
 }
 
 // Preserve explicit JSON provider containers even when their model array is empty.

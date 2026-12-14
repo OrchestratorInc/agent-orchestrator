@@ -425,8 +425,6 @@ func TestPiCatalogKeysReplaceSnapshotsWithoutThinkingLevels(t *testing.T) {
 	}
 }
 
-// assertModelConfigStamp edits a model config file the way a user would and
-// checks the catalog fingerprint follows its contents, not its timestamp.
 func assertModelConfigStamp(t *testing.T, agentID, path string, env map[string]string, withModel, withoutModel string) {
 	t.Helper()
 	fingerprint := func() string { return CatalogFingerprint(context.Background(), agentID, "", "", env) }
@@ -478,7 +476,6 @@ func TestOMPCatalogFingerprintTracksModelsConfig(t *testing.T) {
 			env := providerTestEnv(t)
 			env["XDG_CACHE_HOME"] = t.TempDir()
 			dir := piCatalogDir("omp", env)
-			// The provider cache stays put while the user edits model definitions.
 			if err := os.WriteFile(filepath.Join(dir, "models.db"), []byte("cache"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -514,7 +511,6 @@ func TestKiloCatalogFingerprintTracksUserModelConfig(t *testing.T) {
 			env["XDG_CACHE_HOME"] = t.TempDir()
 			env["XDG_CONFIG_HOME"] = t.TempDir()
 			env["KILO_CONFIG"], env["KILO_CONFIG_DIR"] = "", ""
-			// The provider cache stays put while the user edits model definitions.
 			cache := providerCachePath("kilocode", env)
 			if err := os.MkdirAll(filepath.Dir(cache), 0o700); err != nil {
 				t.Fatal(err)
