@@ -195,11 +195,16 @@ async function toFit() {
 	await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
 }
 
-async function showFrame() {
+async function receiveFrame() {
 	await act(async () => {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
 		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 	});
+}
+
+async function showFrame() {
+	await receiveFrame();
+	await act(async () => { frontImage().props.onLoad({}); });
 }
 
 beforeEach(() => {
@@ -548,7 +553,7 @@ describe("live browser gestures", () => {
 		expect(nodes("Image")).toHaveLength(1);
 		expect(gesture("tap").enabled).toBe(false);
 		expect(gesture("pan").enabled).toBe(false);
-		await showFrame();
+		await receiveFrame();
 		expect(gesture("tap").enabled).toBe(true);
 		expect(gesture("pan").enabled).toBe(true);
 	});
@@ -711,6 +716,7 @@ describe("reading a desktop page on the phone", () => {
 			layout(0);
 			client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 		});
+		await act(async () => { frontImage().props.onLoad({}); });
 		await act(async () => layout(600));
 		// At the reading zoom a sideways drag pans the view; at fit it would scroll the page.
 		client().sent.length = 0;
@@ -914,6 +920,28 @@ describe("frames on Android", () => {
 	});
 	const shown = () => frontImage().props.source.uri as string;
 
+	it("waits for a decoded picture before enabling input, even if the first load fails", async () => {
+		await render();
+		await open();
+		const expectWaiting = () => {
+			expect(gesture("tap").enabled).toBe(false);
+			expect(gesture("pan").enabled).toBe(false);
+			expect(nodes("EmptyState")[0].props.title).toBe("Waiting for the desktop browser…");
+			expect(nodes("LoadingBar")[0].props.loading).toBe(false);
+		};
+		await receiveFrame();
+		expectWaiting();
+		await act(async () => { frontImage().props.onError(); });
+		expectWaiting();
+		expect(nodes("Image")).toHaveLength(0);
+		await receiveFrame();
+		expectWaiting();
+		await act(async () => { frontImage().props.onLoad({}); });
+		expect(nodes("EmptyState")).toHaveLength(0);
+		expect(gesture("tap").enabled).toBe(true);
+		expect(gesture("pan").enabled).toBe(true);
+	});
+
 	it("draws frames with no fade-in, which Android plays on every new source", async () => {
 		await render();
 		await open();
@@ -1023,6 +1051,7 @@ describe("transport contract", () => {
 			fake.record.handlers!.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 720, jpeg: new ArrayBuffer(3), crop: { width: 1280, height: 720, imageWidth: 1920, imageHeight: 1080 } } as never);
 		});
 		const [image] = nodes("Image");
+		await act(async () => { image.props.onLoad({}); });
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
 		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });

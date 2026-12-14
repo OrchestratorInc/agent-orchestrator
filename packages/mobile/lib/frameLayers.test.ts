@@ -62,7 +62,10 @@ function check(seed: number, length: number) {
 			expect(isLive(layers), where()).toBe(true);
 		}
 		// (b) Live only while the front shows a frame received in this generation.
-		if (isLive(layers)) expect(received.has(layers.uris[layers.front]!), where()).toBe(true);
+		if (isLive(layers)) {
+			expect(layers.decoded[layers.front], where()).toBe(true);
+			expect(received.has(layers.uris[layers.front]!), where()).toBe(true);
+		}
 		// (c) Once anything has decoded, the front never points at an undecoded layer.
 		if (anyDecoded && layers.uris[layers.front] !== null) expect(layers.decoded[layers.front], where()).toBe(true);
 		// (d) A new frame never cancels a decode in progress behind the front.

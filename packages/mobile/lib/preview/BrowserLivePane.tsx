@@ -125,7 +125,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	const byHand = useRef(false);
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
-	const [frameURI, setFrameURI] = useState<string>();
 	// Two images take turns showing the frame. Changing one <Image>'s source
 	// blanks it on Android until the new bitmap decodes, and fades it in over
 	// 300 ms: at several frames a second the page cycled grey and black. A new
@@ -144,6 +143,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// Input goes to the page only while the frame in front is from the stream
 	// running now (see frameLayers.ts).
 	const frameIsLive = isLive(frameLayers);
+	const hasPicture = frameLayers.decoded[frameLayers.front];
 	const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
 	// The page part of a padded fullscreen frame; the frame's size is that part's.
 	const [frameCrop, setFrameCrop] = useState<BrowserFrame["crop"]>();
@@ -197,7 +197,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	useEffect(() => {
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
-		setFrameURI(undefined);
 		showLayers(emptyFrameLayers);
 	}, [sessionID, showLayers]);
 
@@ -297,7 +296,6 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 						if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
 					}
 					lastSource.current = uri;
-					setFrameURI(uri);
 					showLayers(withFrame(layersRef.current, uri));
 				} catch {
 					setStatus("error");
@@ -447,17 +445,17 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
-	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
+	const interactive = status === "open" && !stale && frameIsLive && !blank;
 	// Read by the keyboard listener, which outlives renders.
 	const keyboardGuard = useRef({ prompting: false, interactive: false, fieldFocused: false });
 	keyboardGuard.current = { prompting, interactive, fieldFocused: Boolean(page?.focusedEditable) };
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
+	const reconnecting = hasPicture && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
-	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
+	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && hasPicture && !frameIsLive && !blank;
 	useEffect(() => {
 		readingScale.value = readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height });
 		frameBox.value = { left: frameRect.left, top: frameRect.top, width: frameRect.width, height: frameRect.height };
@@ -488,13 +486,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	const openedAt = useRef<string | null>(null);
 	const pageKey = `${sessionID}|${shownURL ?? ""}`;
 	useEffect(() => {
-		if (!frameURI || !frameIsLive || viewportSize.width <= 1 || viewportSize.height <= 1 || openedAt.current === pageKey) return;
+		if (!frameIsLive || viewportSize.width <= 1 || viewportSize.height <= 1 || openedAt.current === pageKey) return;
 		openedAt.current = pageKey;
 		const start = readingTopCentre(viewportSize, frameRect, readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height }));
 		zoomScale.value = start.scale;
 		zoomX.value = start.x;
 		zoomY.value = start.y;
-	}, [frameIsLive, frameRect, frameURI, pageKey, viewportSize, zoomScale, zoomX, zoomY]);
+	}, [frameIsLive, frameRect, pageKey, viewportSize, zoomScale, zoomX, zoomY]);
 	// The keyboard opening for a field the person tapped: a zoomed page moves so
 	// that spot stays in sight above it.
 	useEffect(() => {
@@ -651,7 +649,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}>
+						{!blank ? <View style={[styles.frame, frameRect]}>
 							{/* In a fixed order, as the device viewer's: the layer on screen is
 							    raised over the one loading behind it, so no native view moves. */}
 							{([0, 1] as const).map((layer) => {
@@ -677,7 +675,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 			{status === "open" && blank ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{status === "open" && !blank && !hasPicture ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
 				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
