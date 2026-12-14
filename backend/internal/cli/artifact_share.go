@@ -513,7 +513,7 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	if err := c.postJSON(ctx, snapPath+"/share-record", record, nil); err != nil {
 		return shareResult{}, fmt.Errorf("%s is published at %s, but recording it failed: %w", snap.Path, share.url(), err)
 	}
-	result := shareResult{Session: scope.session, Path: snap.Path, URL: share.url(), ShareID: share.ID, Access: share.access(), Replaced: published.Replaced}
+	result := shareResult{Session: scope.session, Path: snap.Path, URL: share.url(), ShareID: share.ID, Access: share.access(), Replaced: shareID != ""}
 	if page {
 		result.PageFiles = &sharedPageFiles{Included: len(tokens), LeftOut: append([]string{}, leftOut...)}
 	}
@@ -694,7 +694,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 	}
 	share := published.Share
 	record := sessionartifacts.ShareRecord{ShareID: share.ID, Fingerprint: target.SHA256, URL: share.url(), Access: share.access()}
-	result := shareResult{Session: scope.session, Path: file, URL: share.url(), ShareID: share.ID, Access: share.access(), Replaced: published.Replaced}
+	result := shareResult{Session: scope.session, Path: file, URL: share.url(), ShareID: share.ID, Access: share.access(), Replaced: shareID != ""}
 	if page && published.PageFiles != nil {
 		for _, missing := range published.PageFiles.Missing {
 			leftOut = append(leftOut, missing+" (missing)")
