@@ -131,6 +131,9 @@ var jsonRPCField = map[string]*regexp.Regexp{
 var internalErrorPrefix = regexp.MustCompile(`(?i)^internal error:\s*`)
 var codexTurnPrefix = regexp.MustCompile(`(?i)^codex turn (?:failed|interrupted):\s*`)
 
+// Sentence reports whether a failure message is a coding agent usage-limit refusal,
+// returning the sentence to show and the parsed limit. Provider prefixes such as
+// "Codex turn failed:" are stripped before matching.
 func Sentence(failure string, failedAt *time.Time) (string, Limit, bool) {
 	raw := strings.TrimSpace(failure)
 	candidates := []string{raw, jsonRPCString(raw, "message"), jsonRPCString(raw, "details")}
