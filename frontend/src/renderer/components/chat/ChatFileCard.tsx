@@ -206,7 +206,7 @@ function renderTokens(tokens: LineToken[]): ReactNode {
 
 const HUNK_RANGE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,\d+)? @@/;
 
-export type ChatDiff = { rows: DiffRow[]; numbered: boolean };
+export type ChatDiff = { rows: DiffRow[]; numbered: boolean; patch?: string };
 
 /**
  * A patch as rows for the card. A patch with real hunk ranges keeps its numbers.
@@ -265,7 +265,8 @@ export function chatDiff(patch: string, status?: string, wholeFile = false): Cha
 function wholeFileDiff(lines: string[], whole: "+" | "-"): ChatDiff {
 	const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 	const range = whole === "+" ? `@@ -0,0 +1,${text.length} @@` : `@@ -1,${text.length} +0,0 @@`;
-	return { rows: parseUnifiedDiff([range, ...text.map((line) => whole + line)].join("\n")), numbered: true };
+	const patch = [range, ...text.map((line) => whole + line)].join("\n");
+	return { rows: parseUnifiedDiff(patch), numbered: true, patch: `${patch}\n` };
 }
 
 export function FileDiffCard({
@@ -368,7 +369,7 @@ export function FileDiffCard({
 			label={label}
 			additions={additions}
 			deletions={deletions}
-			copyText={patch}
+			copyText={diff.patch ?? patch}
 			copyLabel={t("chat.fileCard.copyDiff")}
 			footer={truncated ? (
 				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">{t("chat.fileCard.patchTruncated")}</p>

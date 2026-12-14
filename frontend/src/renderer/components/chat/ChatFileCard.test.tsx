@@ -1,9 +1,10 @@
 import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
 import { chatDiff, fileCardPath, readFileLines } from "./ChatFileCard";
-import type { ConversationActivity } from "../../types/conversation";
+import { aoBridge } from "../../lib/bridge";
+import type { ConversationActivity, FileChangeFile } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
 function render(ui: ReactElement) {
@@ -296,6 +297,24 @@ describe("file cards in the timeline", () => {
 		expect(card?.querySelectorAll('[data-kind="del"]')).toHaveLength(1);
 		expect(card?.querySelectorAll('[data-kind="add"]')).toHaveLength(1);
 		expect(screen.getByRole("button", { name: "Copy diff" })).toBeInTheDocument();
+	});
+
+	it("copies the diff the card shows, for a file sent whole too", () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		const copy = (file: Pick<FileChangeFile, "status" | "patch" | "wholeFile">) => {
+			const view = render(
+				<ActivityRow activity={activity({ activityKind: "file_change", summary: "Edit a.patch", detail: { files: [{ path: `${root}/a.patch`, additions: 1, deletions: 1, ...file }] } })} />,
+			);
+			fireEvent.click(screen.getByRole("button", { name: /a\.patch/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Copy diff" }));
+			view.unmount();
+			return writeText.mock.lastCall?.[0];
+		};
+		expect(copy({ status: "added", patch: "--- x\n@@ -1 +1 @@\n-a\n", wholeFile: true })).toBe("@@ -0,0 +1,3 @@\n+--- x\n+@@ -1 +1 @@\n+-a\n");
+		expect(copy({ status: "deleted", patch: "gone\nfor good", wholeFile: true })).toBe("@@ -1,2 +0,0 @@\n-gone\n-for good\n");
+		expect(copy({ status: "added", patch: "This is a note.\n" })).toBe("@@ -0,0 +1,1 @@\n+This is a note.\n");
+		expect(copy({ status: "modified", patch: "@@ -2 +2,2 @@\n two\n+three\n" })).toBe("@@ -2 +2,2 @@\n two\n+three\n");
+		writeText.mockRestore();
 	});
 
 	it("builds an edit from its old and new text, each text's own newline not a line", () => {
