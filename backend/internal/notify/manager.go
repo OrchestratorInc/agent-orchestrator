@@ -207,5 +207,13 @@ func (m *Manager) publishResolved(ctx context.Context, resolved []domain.Notific
 			return errors.Errorf("notify publish resolved: %w", err)
 		}
 	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	// Resolving also reads the rows, so clients that count unread rows (the
+	// bell, the Dock badge, other computers) reload their counts.
+	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		return errors.Errorf("notify publish read changed: %w", err)
+	}
 	return nil
 }

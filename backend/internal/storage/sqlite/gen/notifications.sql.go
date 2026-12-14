@@ -608,7 +608,8 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, id string) (Notifica
 
 const resolveNotificationBySourceKey = `-- name: ResolveNotificationBySourceKey :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE source_key = ?2
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -660,7 +661,8 @@ func (q *Queries) ResolveNotificationBySourceKey(ctx context.Context, arg Resolv
 
 const resolveOpenBrowserApprovalNotifications = `-- name: ResolveOpenBrowserApprovalNotifications :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE type = 'browser_approval'
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -707,7 +709,8 @@ func (q *Queries) ResolveOpenBrowserApprovalNotifications(ctx context.Context, r
 
 const resolvePRNotificationsByType = `-- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE pr_url = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -759,7 +762,8 @@ func (q *Queries) ResolvePRNotificationsByType(ctx context.Context, arg ResolveP
 
 const resolveSessionNotificationsByType = `-- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE session_id = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -773,6 +777,8 @@ type ResolveSessionNotificationsByTypeParams struct {
 	Type       domain.NotificationType
 }
 
+// Resolving a notification also reads it: once the session got its input or
+// the PR stopped waiting there is nothing left to see, so it leaves the badge.
 func (q *Queries) ResolveSessionNotificationsByType(ctx context.Context, arg ResolveSessionNotificationsByTypeParams) ([]Notification, error) {
 	rows, err := q.db.QueryContext(ctx, resolveSessionNotificationsByType, arg.ResolvedAt, arg.SessionID, arg.Type)
 	if err != nil {

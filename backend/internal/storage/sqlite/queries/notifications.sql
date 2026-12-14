@@ -77,9 +77,12 @@ SET status = 'read'
 WHERE status = 'unread'
   AND dismissed_at IS NULL;
 
+-- Resolving a notification also reads it: once the session got its input or
+-- the PR stopped waiting there is nothing left to see, so it leaves the badge.
 -- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE session_id = sqlc.arg(session_id)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -97,7 +100,8 @@ WHERE session_id = sqlc.arg(session_id)
 
 -- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE pr_url = sqlc.arg(pr_url)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -140,7 +144,8 @@ WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
 -- keyed by its approval id.
 -- name: ResolveNotificationBySourceKey :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE source_key = sqlc.arg(source_key)
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -156,7 +161,8 @@ WHERE source_key = sqlc.arg(source_key)
 -- startup closes every approval row still open.
 -- name: ResolveOpenBrowserApprovalNotifications :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE type = 'browser_approval'
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
