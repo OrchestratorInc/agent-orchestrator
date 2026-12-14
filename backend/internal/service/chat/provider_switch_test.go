@@ -2892,33 +2892,32 @@ func switchAndSend(ctx context.Context, h *harness, id domain.SessionID, request
 	return result.Turn, result.Switched, err
 }
 
-type recordingEnvAugmenter struct{ calls []domain.AgentHarness }
-
-func (r *recordingEnvAugmenter) AugmentAgentRuntimeEnv(harness domain.AgentHarness, env map[string]string) {
-	r.calls = append(r.calls, harness)
-	env["TARGET_RUNTIME_ENV"] = string(harness)
+type recordingTargetEnv struct {
+	harnesses []domain.AgentHarness
 }
 
-// A switch starts from the source agent's launch env. The target must also get
-// its own runtime env, or an agent signed in through AO (Claude Code's saved
+func (r *recordingTargetEnv) PrepareChatEnvForHarness(_ context.Context, _ domain.SessionID, harness domain.AgentHarness, _ domain.SessionControllerOwner) (map[string]string, error) {
+	r.harnesses = append(r.harnesses, harness)
+	return map[string]string{"TARGET_RUNTIME_ENV": string(harness)}, nil
+}
+
+// A switch's target is launched with the env its own agent's policy builds, not
+// the source agent's, or an agent signed in through AO (Claude Code's saved
 // setup token) reads as signed out and the switch fails as CHAT_DRIVER_UNAVAILABLE.
-func TestProviderSwitchGivesTheTargetItsOwnRuntimeEnv(t *testing.T) {
-	h, _, driver := newEditHarness(t, false)
-	augmenter := &recordingEnvAugmenter{}
-	h.svc.SetRuntimeEnvAugmenter(augmenter)
+func TestProviderSwitchLaunchesTheTargetWithItsOwnEnv(t *testing.T) {
+	h, _, driver := newEditHarnessWithControllerEnv(t, false,
+		func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
+			return map[string]string{"SOURCE_POLICY_ENV": "codex"}, nil
+		})
+	h.svc.SetTargetEnvPreparer(&recordingTargetEnv{})
 
 	if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-env",
 	}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
-	target := lastStart(driver)
-	if got := target.Env["TARGET_RUNTIME_ENV"]; got != string(domain.HarnessClaudeCode) {
-		t.Fatalf("target env TARGET_RUNTIME_ENV = %q, want the Claude Code runtime env (calls %v)", got, augmenter.calls)
-	}
-	for _, harness := range augmenter.calls {
-		if harness != domain.HarnessClaudeCode {
-			t.Fatalf("augmented for %q, want only the target", harness)
-		}
+	env := lastStart(driver).Env
+	if env["TARGET_RUNTIME_ENV"] != string(domain.HarnessClaudeCode) || env["SOURCE_POLICY_ENV"] != "" {
+		t.Fatalf("target env = %v, want the target's own env and none of the source's", env)
 	}
 }
