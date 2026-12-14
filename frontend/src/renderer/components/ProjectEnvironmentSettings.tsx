@@ -23,7 +23,7 @@ function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 	const lines = text.split(/\r?\n/);
 	for (let index = 0; index < lines.length; index++) {
 		const invalidLine = index + 1;
-		const line = lines[index].trim();
+		const line = lines[index].trimStart();
 		if (!line || line.startsWith("#")) continue;
 		const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
 		if (!match) return { rows: [], invalidLine };
@@ -31,7 +31,7 @@ function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 		const folded = name.toUpperCase();
 		if (folded.startsWith("AO_") || names.has(folded)) return { rows: [], invalidLine };
 		names.add(folded);
-		let value = match[2].trim();
+		let value = match[2];
 		if (value.startsWith('"') || value.startsWith("'")) {
 			while (!value.includes(value[0], 1) && index + 1 < lines.length) value += `\n${lines[++index]}`;
 			const quoted = /^(['"])([\s\S]*)\1(?:[ \t]*#.*)?\s*$/.exec(value);
