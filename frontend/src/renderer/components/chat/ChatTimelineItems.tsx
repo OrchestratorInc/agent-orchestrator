@@ -3174,13 +3174,14 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 /**
  * A command's copy button, shown while its line is hovered or has keyboard focus. It
  * sits where the command ends: beside a short command, and over the end of a long one,
- * which gives up that much of its line.
+ * which gives up that much of its line. The reveal is instant: hovers don't fade, and
+ * animating the width would lay the truncated command out again on every frame.
  */
 function CommandCopyReveal({ text }: { text: string }) {
 	return (
 		<span
 			data-command-copy=""
-			className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 transition-[width,opacity] duration-normal group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100 motion-reduce:transition-none"
+			className="flex w-0 shrink-0 justify-end overflow-hidden opacity-0 group-hover/cmdline:w-7 group-hover/cmdline:opacity-100 focus-within:w-7 focus-within:opacity-100"
 		>
 			<CopyButton compact size="icon-xs" text={text} label="Copy command" className="shrink-0 [&_svg]:size-icon-xs" />
 		</span>
