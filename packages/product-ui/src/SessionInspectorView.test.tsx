@@ -1356,5 +1356,7 @@ describe("commentTextLines", () => {
     expect(commentTextLines("Guard the null case[^1].")).toEqual(["Guard the null case[^1]."]);
     expect(commentTextLines("Guard it[^1].\n\n```md\nx[^1]\n[^1]: in code\n```")).toEqual(["Guard it[^1].", "x[^1]", "[^1]: in code"]);
     expect(commentTextLines("````md\n```\nx[^1]\n```\n````\n\nGuard it[^1].\n\n[^1]: Seen in #42.")).toEqual(["x[^1]", "Guard it."]);
+    expect(commentTextLines("Use ``[^1]`` and text[^1].\n\n[^1]: note")).toEqual(["Use [^1] and text."]);
+    expect(commentTextLines("[^1]: Seen with:\n\n    ```\n    x()\n    ```\n\nGuard it[^1].")).toEqual(["Guard it."]);
   });
 });

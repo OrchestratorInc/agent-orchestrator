@@ -43,7 +43,7 @@ export function commentTextLines(body: string): string[] {
 
 const fenceOpening = /^ {0,3}(`{3,}|~{3,})/;
 const fenceClosing = /^ {0,3}(`{3,}|~{3,})\s*$/;
-const footnoteDefinition = /^ {0,3}\[\^([^\]\s]+)\]:/;
+const footnoteDefinition = /^ {0,3}\[\^([^[\]\s]+)\]:/;
 
 /** Which lines are code: a fence closes only on its own character, at least as long, with nothing after it. */
 function fencedLines(lines: string[]): boolean[] {
@@ -85,14 +85,29 @@ function withoutDefinedFootnotes(body: string): string {
 		// A definition runs on over blank lines and lines indented under it.
 		if (inDefinition && (!line.trim() || /^(?: {4}|\t)/.test(line))) return [];
 		inDefinition = false;
-		return [line
-			.split(/(`[^`\n]*`)/)
-			.map((part, index) => index % 2 === 1 ? part : part.replace(
-				/[ \t]*(\\?)\[\^([^\]\s]+)\]/g,
-				(reference, escape: string, label: string) => escape || !defined.has(label.toLowerCase()) ? reference : "",
-			))
-			.join("")];
+		return [outsideCodeSpans(line, (text) => text
+			.split(/(\\?\[\^[^[\]\s]+\])/)
+			.reduce((kept, part, at) => at % 2 === 1 && part[0] !== "\\" && defined.has(part.slice(2, -1).toLowerCase()) ? kept.trimEnd() : kept + part, ""))];
 	}).join("\n");
+}
+
+/** Edits a line's text outside code spans, which close on a backtick run as long as the one that opened them. */
+function outsideCodeSpans(line: string, edit: (text: string) => string): string {
+	const parts = line.split(/(`+)/);
+	let result = "";
+	for (let index = 0; index < parts.length; index += 2) {
+		result += edit(parts[index]!);
+		const run = parts[index + 1];
+		if (run === undefined) break;
+		const close = parts.findIndex((part, at) => at > index + 1 && at % 2 === 1 && part === run);
+		if (close < 0) {
+			result += run;
+			continue;
+		}
+		result += parts.slice(index + 1, close + 1).join("");
+		index = close - 1;
+	}
+	return result;
 }
 
 /**
