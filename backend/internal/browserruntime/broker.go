@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -50,7 +51,7 @@ func ReadRuntimeToken(r io.Reader) (string, error) {
 	const maxTokenBytes = 256
 	line, err := bufio.NewReader(io.LimitReader(r, maxTokenBytes+1)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return "", fmt.Errorf("read browser runtime token: %w", err)
+		return "", errors.Errorf("read browser runtime token: %w", err)
 	}
 	token := strings.TrimSpace(line)
 	if token == "" {
@@ -256,7 +257,7 @@ func (b *Broker) ServeConn(ctx context.Context, conn net.Conn) {
 func NewToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate browser runtime token: %w", err)
+		return "", errors.Errorf("generate browser runtime token: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
@@ -307,7 +308,7 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
-		b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
+		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
@@ -351,7 +352,7 @@ func (b *Broker) Serve(ctx context.Context, ln net.Listener) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil //nolint:nilerr // listener closure is the expected shutdown path
 			}
-			return fmt.Errorf("accept browser runtime: %w", err)
+			return errors.Errorf("accept browser runtime: %w", err)
 		}
 		go b.serveConn(ctx, conn)
 	}
@@ -539,7 +540,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	})
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
-		err = fmt.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
 	}
 	if err == nil {
 		frame = append(frame, '\n')
@@ -708,7 +709,7 @@ func (b *Broker) waitForConnection(ctx context.Context) (net.Conn, error) {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
+			return nil, errors.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
 		case <-changed:
 		}
 	}

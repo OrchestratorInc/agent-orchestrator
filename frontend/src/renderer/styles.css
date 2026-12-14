@@ -891,9 +891,16 @@ html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspect
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface and does
- * not darken on hover. */
-html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
+/* Light: the centre panel's selected tab takes the panel's own surface, so it
+ * reads as part of the panel it opens, and does not darken on hover. A mix
+ * toward --secondary lands on the bar's own grey once the tab has no edge.
+ * The browser pop-out's tab row is already that surface, so its selected tab
+ * keeps the mix. */
+html[data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
@@ -8668,7 +8675,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab
 	background-color: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
 }
 
-html[data-new-desktop-ui][data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
+html[data-new-desktop-ui][data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-new-desktop-ui][data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
@@ -8766,8 +8777,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:not(.button-c
  * the plain classic button with its fill as `--accent-9`; primary (near white in dark, near black in
  * light) is its high-contrast form, with the fill as `--accent-12`. Radix's
  * one-step hover colour (`--accent-10`) is the fill 6% towards the contrast
- * end. Destructive is the plain classic button too, on its red. The edge is
- * thinner than Radix's: the inner face sits 1px in (0.5px in dark) instead
+ * end. Destructive is the plain classic button too, on its red. The face is one
+ * flat fill: Radix's top-to-bottom gradients are dropped, so only the edge
+ * rings and bevel lines draw depth, the bright top bevel as one hard line.
+ * The edge is thinner than Radix's: the inner face sits 1px in (0.5px in dark) instead
  * of 2px (1px), and the outer rings are 0.5px instead of 1px. The 1px border
  * is dropped (the classic button draws its edge as an inset ring); heights
  * are fixed, so only the width loses 2px. Every other filled button
@@ -8810,9 +8823,6 @@ html[data-new-desktop-ui] .button-classic {
 	z-index: 0;
 	border-width: 0;
 	background-color: var(--accent-9);
-	background-image:
-		linear-gradient(to bottom, transparent 50%, var(--gray-a4)),
-		linear-gradient(to bottom, transparent 50%, var(--accent-9) 80%);
 	box-shadow:
 		var(--rx-classic-shadow-top),
 		inset 0 0 0 0.5px var(--accent-9),
@@ -8846,18 +8856,11 @@ html[data-new-desktop-ui] .button-classic::after {
 	border: var(--rx-classic-after-inset) solid transparent;
 	background-clip: content-box;
 	background-color: inherit;
-	background-image: linear-gradient(#0000000d, transparent, #ffffff1a);
-	box-shadow: inset 0 2px 3px -1px #fff3;
-}
-
-html[data-new-desktop-ui] .button-classic-contrast::after {
-	background-image: linear-gradient(#00000026, transparent, #ffffff1a);
 }
 
 @media (hover: hover) {
 	html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast):hover:not(:disabled, [aria-disabled="true"])::after {
 		background-color: var(--accent-10);
-		background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
 	}
 
 	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"]) {
@@ -8866,17 +8869,15 @@ html[data-new-desktop-ui] .button-classic-contrast::after {
 
 	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"])::after {
 		background-color: var(--accent-9);
-		background-image: linear-gradient(#0000004d, transparent, #ffffff1a);
 	}
 }
 
 html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast)[data-state="open"]::after {
 	background-color: var(--accent-10);
-	background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
 }
 
 /* Pressed is softer than Radix's: the resting edge stays, the top highlight
- * goes and a light shade settles over the face. The high-contrast primary
+ * goes and the face takes the hover step. The high-contrast primary
  * dims or lifts 4% instead of Radix's contrast filter. */
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
 	box-shadow:
@@ -8886,7 +8887,7 @@ html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [da
 
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"])::after {
 	box-shadow: none;
-	background-image: linear-gradient(#0000000f, transparent 70%);
+	background-color: var(--accent-10);
 }
 
 html[data-new-desktop-ui] .button-classic-contrast:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
@@ -8898,7 +8899,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-classic-contrast:is(
 }
 
 html[data-new-desktop-ui] .button-classic:is(:disabled, [aria-disabled="true"]) {
-	background-image: none;
 	box-shadow: var(--rx-classic-shadow-top), var(--rx-classic-shadow-bottom);
 }
 
@@ -9763,13 +9763,18 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
 /* Dialogs. Every modal is DialogContent (ui/dialog.tsx), which draws one
  * frame from these tokens: a 14px corner, the menus' 5% hairline edge, the
  * menus' lift in translucent dark, and one modal shadow for elevation. The ✕
- * and the footer's buttons sit 12px in and keep the app's control corner, like
- * every other button. The glass New task dialog and the attachment viewer are
- * DialogContent surfaces, not separate frames; Cmd+K is the command palette
+ * and the footer's buttons sit 12px in. The ✕ keeps the app's control corner;
+ * the footer's buttons take the nested control step (8px): 12px in from a
+ * 14px corner, the full control corner reads as round as the dialog. The
+ * glass New task dialog and the attachment viewer are DialogContent
+ * surfaces, not separate frames; Cmd+K is the command palette
  * (ui/command.tsx), not a dialog. */
 html[data-new-desktop-ui] {
 	--dialog-inset: 12px;
 	--radius-dialog: 14px;
+	/* One step under --radius-control, for a control set close inside a
+	 * container whose own corner is near the control's. */
+	--radius-control-nested: var(--radius-md);
 }
 
 /* Per theme, so each outranks that theme's own token block. */
@@ -9784,8 +9789,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) {
 	--radius-settings-dialog-lg: var(--radius-dialog);
 	--color-border-settings-dialog: color-mix(in oklab, var(--foreground) 5%, transparent);
 	--color-border-settings-dialog-header: color-mix(in oklab, var(--foreground) 5%, transparent);
-	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 50%), 0 6px 16px -6px oklch(0 0 0 / 30%);
-	--color-scrim: oklch(0 0 0 / 40%);
+	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 32%), 0 6px 16px -6px oklch(0 0 0 / 18%);
+	--color-scrim: oklch(0 0 0 / 24%);
 }
 
 /* The frame itself is DialogContent's (ui/dialog.tsx), drawn from the tokens
@@ -9880,6 +9885,7 @@ html[data-new-desktop-ui] .dialog-section-footer {
 html[data-new-desktop-ui] :is(.dialog-section-footer, [data-slot="dialog-footer"]) button[class*="h-control-"] {
 	height: var(--size-control-form);
 	padding-inline: 12px;
+	border-radius: var(--radius-control-nested);
 	font-size: var(--text-sm);
 }
 

@@ -67,6 +67,20 @@ describe("createMobileTelemetry", () => {
 		expect(captures[0].props?.$process_person_profile).toBe(false);
 	});
 
+	// One flag per running experiment, so PostHog can split any event by it;
+	// an id the registry doesn't know is never sent.
+	it("marks every event with the experiments running", () => {
+		const { client, captures } = fakeClient();
+		let running = ["sample", "not-registered"];
+		const t = createMobileTelemetry(client, {}, { experiments: () => running });
+		t.capture(MOBILE_EVENTS.paired, { method: "qr" });
+		running = [];
+		t.capture(MOBILE_EVENTS.paired, { method: "qr" });
+		expect(captures[0].props).toMatchObject({ experiment_sample: true });
+		expect(captures[0].props).not.toHaveProperty("experiment_not-registered");
+		expect(Object.keys(captures[1].props ?? {}).filter((key) => key.startsWith("experiment_"))).toEqual([]);
+	});
+
 	it("drops an event named in the build-time kill switch", () => {
 		const { client, captures } = fakeClient();
 		const t = createMobileTelemetry(client, {}, { disabledEvents: [MOBILE_EVENTS.connected] });
