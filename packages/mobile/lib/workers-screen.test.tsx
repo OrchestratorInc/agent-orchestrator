@@ -9,6 +9,7 @@ const fixtures = vi.hoisted(() => {
 	return {
 		platform: "ios",
 		back: new Set<() => boolean>(),
+		focused: true,
 		headerHeight: 155,
 		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
@@ -39,7 +40,7 @@ vi.mock("expo-router", async () => {
 		useRouter: () => fixtures.router,
 		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
-		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
+		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => fixtures.focused ? effect() : undefined, [effect, fixtures.focused]),
 		Stack: {
 			SearchBar: host("StackSearchBar"),
 			Toolbar: Object.assign(host("StackToolbar"), {
@@ -215,6 +216,7 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
 	fixtures.configured = true;
 	fixtures.connection = "open";
 	fixtures.cloud = null;
@@ -370,6 +372,23 @@ describe("Workers filter menu", () => {
 		expect(cancelSearch).toHaveBeenCalledTimes(1);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 		expect(fixtures.back.size).toBe(0);
+	});
+
+	it("leaves Back to a screen pushed over an open Android search", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		const cancelSearch = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "StackSearchBar" ? { focus: vi.fn(), cancelSearch } : null }); });
+		act(() => searchAction().props.onPress());
+		act(() => searchBar()[0].props.onChangeText({ nativeEvent: { text: "pitstop" } }));
+		fixtures.focused = false;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(0);
+		fixtures.focused = true;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(1);
+		expect(cancelSearch).not.toHaveBeenCalled();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("pitstop");
 	});
 
 	it("ends the search when the board is unpaired", () => {

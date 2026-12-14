@@ -1,5 +1,5 @@
-import { Stack } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Stack, useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import { BackHandler, Platform } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
 import { useTheme } from "./ThemeProvider";
@@ -19,7 +19,7 @@ export function useWorkerSearch() {
 	}, []);
 	const onChangeText = useCallback((event: { nativeEvent: { text: string } }) => setQuery(event.nativeEvent.text), []);
 	// rn-screens only takes Back for a search opened from its own icon, not one opened by focus().
-	useEffect(() => {
+	useFocusEffect(useCallback(() => {
 		if (!open || Platform.OS !== "android") return;
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
 			bar.current?.cancelSearch();
@@ -27,7 +27,7 @@ export function useWorkerSearch() {
 			return true;
 		});
 		return () => subscription.remove();
-	}, [open, end]);
+	}, [open, end]));
 	return { query, bar, start, opened, end, onChangeText };
 }
 
