@@ -209,6 +209,10 @@ if (typeof window !== "undefined") {
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
 		},
+		voice: {
+			getSettings: async () => ({ modelId: null, customRepo: null, microphoneId: null, language: null }),
+			setSettings: async (patch: object) => ({ modelId: null, customRepo: null, microphoneId: null, language: null, ...patch }),
+		},
 		app: {
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,

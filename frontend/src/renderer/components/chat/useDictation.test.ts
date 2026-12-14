@@ -4,6 +4,13 @@ import type { DictationMessage } from "../../../shared/dictation";
 import { aoBridge } from "../../lib/bridge";
 import { useDictation } from "./useDictation";
 
+// The macOS helper's transport directly: which engine runs is the router's
+// concern (voice/dictation-transport.test).
+vi.mock("../../voice/dictation-transport", async () => {
+	const { aoBridge: bridge } = await import("../../lib/bridge");
+	return { dictationTransport: bridge.dictation };
+});
+
 describe("useDictation", () => {
 	afterEach(() => vi.restoreAllMocks());
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { aoBridge } from "../../lib/bridge";
+import { dictationTransport } from "../../voice/dictation-transport";
 import {
 	createDictationController,
 	type DictationController,
@@ -19,8 +19,9 @@ type DictationTarget = {
 };
 
 /**
- * Native macOS dictation for one composer. The transcript streams into the
- * composer while the user speaks; microphone levels go straight to the meter
+ * Dictation for one composer: the macOS recognizer, or a downloaded Whisper
+ * model on this computer (see voice/dictation-transport). The transcript
+ * streams into the composer while the user speaks; microphone levels go straight to the meter
  * (see DictationMeter) so they never re-render the composer.
  */
 export function useDictation(target: DictationTarget) {
@@ -29,7 +30,7 @@ export function useDictation(target: DictationTarget) {
 	const targetRef = useRef(target);
 	targetRef.current = target;
 	const controller = useRef<DictationController>(null!);
-	controller.current ??= createDictationController(aoBridge.dictation, {
+	controller.current ??= createDictationController(dictationTransport, {
 		onPhase: setPhase,
 		onText: (text) => targetRef.current.onText(text),
 		onEnd: (keep) => {

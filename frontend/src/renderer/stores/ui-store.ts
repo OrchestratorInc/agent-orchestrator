@@ -66,6 +66,7 @@ export type GlobalSettingsSection =
 	| "compute"
 	| "mobile"
 	| "shortcuts"
+	| "voice"
 	| "browserProfiles"
 	| "computerUse"
 	| "diagnostics"
