@@ -242,6 +242,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						size="sm"
 						variant="secondary"
 						onClick={() => {
+							if (github.busy) github.cancelConnect();
 							setError(undefined);
 							setStep(undefined);
 						}}

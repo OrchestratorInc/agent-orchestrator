@@ -7,7 +7,9 @@ import { useCloudRepoSources } from "./CloudRepoSources";
 
 const createGitHubRepository = vi.fn();
 const connect = vi.fn();
+const cancelConnect = vi.fn();
 let connectError: string | undefined;
+let connecting = false;
 
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { createGitHubRepository } }) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory: async () => "/code/test" } } }));
@@ -17,7 +19,7 @@ vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 	pushFolderToCreatedRepository: vi.fn(),
 }));
 vi.mock("../CloudProjectSetup", () => ({
-	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: false, connect, error: connectError }),
+	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: connecting, connect, cancelConnect, error: connectError }),
 	CloudGitHubConnectCard: ({ connection }: { connection: { connect: () => void } }) => <button type="button" onClick={connection.connect}>Connect repository</button>,
 	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string } }) => (connection.error ? <p>{connection.error}</p> : null),
 }));
@@ -42,6 +44,7 @@ describe("useCloudRepoSources", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		connectError = undefined;
+		connecting = false;
 	});
 
 	it("offers to change the GitHub App's access when it cannot create the folder's repository, as V1 Cloud does", async () => {
@@ -59,6 +62,15 @@ describe("useCloudRepoSources", () => {
 		await uploadFolder();
 		expect(await screen.findByText("GitHub didn't finish connecting.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+	});
+
+	it("cancels a connection still waiting on GitHub when the review is left", async () => {
+		createGitHubRepository.mockRejectedValue(new CloudCpError("The AO GitHub App on acme cannot create repositories.", { status: 422, code: "github_installation_ineligible" }));
+		connecting = true;
+		await uploadFolder();
+		await screen.findByRole("alert");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(cancelConnect).toHaveBeenCalled();
 	});
 
 	it("shows only the message for other refusals", async () => {
