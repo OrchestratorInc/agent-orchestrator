@@ -3460,7 +3460,7 @@ export function CloudSessionChatSurface({
 						<>
 						<ComposerErrorNotice
 							title={appI18n.t("cloud.startupError.title")}
-							message={heldQueueNotice.message}
+							message={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : heldQueueNotice.message}
 							onDismiss={() => setDismissedHeldQueueKey(heldQueueKey)}
 							action={(
 								<Button
