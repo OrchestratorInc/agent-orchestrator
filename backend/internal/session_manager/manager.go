@@ -8095,7 +8095,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Run `ao artifact add <path>` once per deliverable, when it first exists: only registered files show in the session's Artifacts tab, and neither `ao report --artifact` nor a kept render registers one. " +
 		"A later round on the same thread or topic is a revision, not a new deliverable, even when it covers a new detail. Edit or overwrite the existing file, and to retitle it, rename it with `mv` to an unused name. " +
 		comparisons + reviewVisuals + " Details: the `commands/artifact.md` guide.\n\n" +
-		"Saving or attaching a file does not authorize publishing it. Only the user publishes an artifact, with Share in the desktop app; then `ao session get " + string(id) + "` lists its public link."
+		"Saving or attaching a file does not authorize publishing it. Publish an artifact as a share link with `ao artifact share <path>` only when the user asks for a link or the project's rules require one; `ao artifact shares` lists this session's links."
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output

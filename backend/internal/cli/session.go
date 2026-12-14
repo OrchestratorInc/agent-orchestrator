@@ -112,6 +112,7 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
+	ID        string    `json:"id,omitempty"`
 	Path      string    `json:"path"`
 	Name      string    `json:"name,omitempty"`
 	Kind      string    `json:"kind,omitempty"`

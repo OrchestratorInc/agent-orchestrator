@@ -1,7 +1,8 @@
 # ao artifact
 
-Register files in the session's artifact directory as its deliverables, and
-list or download any session's artifacts.
+Register files in the session's artifact directory as its deliverables, list
+or download any session's artifacts, and publish this session's artifacts as
+share links.
 
 ## Syntax
 
@@ -9,6 +10,9 @@ list or download any session's artifacts.
 ao artifact add <path>...
 ao artifact ls <session> [--json]
 ao artifact get <session> <path> [-o FILE | -o -]
+ao artifact share <path> [--access anyone|restricted] [--invite WHO]... [--uninvite WHO]... [--json]
+ao artifact unshare <path> [--json]
+ao artifact shares [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -86,3 +90,33 @@ this machine.
 `ao report --artifact` does not register a file. Neither does keeping a render
 with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
+
+## Share links
+
+Saving or attaching a file does not authorize publishing it. Publish an
+artifact only when the user asks for a link, or the project's rules require one
+(for example a proof page on every fix PR).
+
+```bash
+ao artifact share proof/index.html
+```
+
+- `share` publishes a file in this session's artifacts and prints its link. An
+  HTML page goes with the images and other files it uses from its own folder;
+  the command names any it left out. Sharing the file again updates the same
+  link, so run it after each change you want the link to show.
+- A new link opens for anyone with it. `--access restricted` opens it only for
+  the link's owner and the people it is shared with; `--access anyone` opens it
+  again. `--invite` and `--uninvite` take an email, `team:NAME`, or `workspace`
+  (everyone in the Orchestrator Cloud organization). Inviting sends no email.
+- `unshare` unpublishes the link: it stops opening at once.
+- `shares` lists this session's links: path, link, who it opens for, and who it
+  is shared with.
+
+The links belong to the person signed in with `ao login` on this machine, and
+show in the desktop app's Share menu and in `ao session get`. These commands act
+only on the links of this session's own artifacts. `--host NAME` shares another
+machine's session and `--host cloud` an Orchestrator Cloud session; name the
+session before the path, as in `ao artifact share <session> <path> --host
+cloud`. `--dry-run` checks that you may share without publishing, except with
+`--host cloud`.
