@@ -1208,6 +1208,111 @@ func TestShareCredentialsIgnoresProviderSeedWriteFailure(t *testing.T) {
 	}
 }
 
+func TestShareCredentialsReplacesComplexStaleProviderShapes(t *testing.T) {
+	cases := []struct {
+		name           string
+		staleAOConfig  string
+		wantRemovedSub string
+	}{
+		{
+			name: "multiline_array_starting_with_bracket",
+			staleAOConfig: `[providers."managed:kimi-code"]
+type = "openai"
+headers = [
+["a", "b"],
+]
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/stale"
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+
+` + kimiHooksConfigBlock(),
+			wantRemovedSub: "oauth/stale",
+		},
+		{
+			name: "dotted_keys_under_providers",
+			staleAOConfig: `[providers]
+"managed:kimi-code".type = "openai"
+"managed:kimi-code".oauth.storage = "file"
+"managed:kimi-code".oauth.key = "oauth/stale"
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+
+` + kimiHooksConfigBlock(),
+			wantRemovedSub: "oauth/stale",
+		},
+		{
+			name: "inline_value_under_providers",
+			staleAOConfig: `[providers]
+"managed:kimi-code" = { type = "openai", oauth = { storage = "file", key = "oauth/stale" } }
+
+[models."kimi-code/kimi-for-coding"]
+provider = "managed:kimi-code"
+
+` + kimiHooksConfigBlock(),
+			wantRemovedSub: "oauth/stale",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			userHome := t.TempDir()
+			dataDir := t.TempDir()
+			t.Setenv(kimiCodeHomeEnv, userHome)
+			if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(kimiOAuthUserConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			credentialsDir := filepath.Join(userHome, "credentials")
+			if err := os.MkdirAll(credentialsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(credentialsDir, "kimi-code.json"), []byte(`{"refresh_token":"user-refresh"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			aoHome := kimiCodeHomeDir(dataDir)
+			if err := os.MkdirAll(aoHome, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(aoHome, "config.toml"), []byte(tc.staleAOConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := ShareCredentials(dataDir); err != nil {
+				t.Fatalf("ShareCredentials err = %v", err)
+			}
+
+			data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+			if err != nil {
+				t.Fatalf("read AO config: %v", err)
+			}
+			var parsed map[string]any
+			if err := toml.Unmarshal(data, &parsed); err != nil {
+				t.Fatalf("AO config is invalid TOML: %v\n%s", err, data)
+			}
+			if strings.Contains(string(data), tc.wantRemovedSub) {
+				t.Fatalf("AO config kept stale provider value:\n%s", data)
+			}
+			providers, _ := parsed["providers"].(map[string]any)
+			managed, _ := providers["managed:kimi-code"].(map[string]any)
+			oauth, _ := managed["oauth"].(map[string]any)
+			if got := oauth["key"]; got != "oauth/kimi-code" {
+				t.Fatalf("oauth key = %v, want oauth/kimi-code:\n%s", got, data)
+			}
+			if _, ok := parsed["models"].(map[string]any); !ok {
+				t.Fatalf("AO config lost the models table:\n%s", data)
+			}
+			if got := strings.Count(string(data), kimiHooksSentinelStart); got != 1 {
+				t.Fatalf("managed hook start sentinel count = %d, want 1:\n%s", got, data)
+			}
+		})
+	}
+}
+
 func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *testing.T) {
 	workspace := t.TempDir()
 	userHome := t.TempDir()
