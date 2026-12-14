@@ -195,6 +195,10 @@ describe("matchWorkspaceFilePath", () => {
 		["~/$235/mo", false],
 		["src/routes/$id.tsx", false],
 		["src\\$lib\\a.ts", false],
+		["docs\\$2024\\report.md", false],
+		["C:/build\\$2\\out.txt", false],
+		["~\\$1\\notes.txt", false],
+		["~\\$12.5\\notes.txt", false],
 		["C:\\$Recycle.Bin\\S-1\\notes.txt", false],
 		["\\\\server\\share\\$1\\a.txt", false],
 	])("reads a Markdown-escaped amount apart from a path: %s", (text, escaped) => {

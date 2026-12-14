@@ -1177,6 +1177,8 @@ describe("ChatMarkdown", () => {
 	it.each([
 		["`C:\\$Recycle.Bin\\S-1\\notes.txt`", "C:\\$Recycle.Bin\\S-1\\notes.txt", "C:/$Recycle.Bin/S-1/notes.txt"],
 		["`src/routes/$id.tsx`", "src/routes/$id.tsx", "src/routes/$id.tsx"],
+		["`docs\\$2024\\report.md`", "docs\\$2024\\report.md", "docs/$2024/report.md"],
+		["`C:/build\\$2\\out.txt`", "C:/build\\$2\\out.txt", "C:/build/$2/out.txt"],
 	])("still offers Copy path for a path that names a $ file: %s", async (text, shown, copied) => {
 		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 		try {
