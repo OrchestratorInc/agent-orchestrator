@@ -16,7 +16,9 @@ import { StyleSheet, View } from "react-native";
 import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
 import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
+import { useExperiment } from "./experiments/store";
 import { haptics } from "./haptics";
+import { ModelWheelHost } from "./model-wheel";
 import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
@@ -90,9 +92,10 @@ export function SpawnComposerControls({
 	const close = () => { setOpenMenu(null); setOpenAgent(null); setOlderOpen(null); };
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const pickers = useSpawnPickers({ harness, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
+	const modelPickerOn = useExperiment("model-picker");
+	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
-	const pickerSwitches = useMemo(() => [effortSlider, pickers.permissions.slider], [effortSlider, pickers.permissions.slider]);
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);
 	// Each menu's trigger opens it and closes it again.
 	const triggers = useMenuTriggers();
@@ -160,6 +163,7 @@ export function SpawnComposerControls({
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
 			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
+			{modelPickerOn ? <ModelWheelHost {...pickers.model} busy={busy} /> : null}
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
@@ -183,17 +187,23 @@ export function SpawnComposerControls({
 							// Each agent in its menu opens one level down onto its models.
 							capsule={
 								<ModelCapsuleMenu
-									expanded={openMenu === "harness"}
+									expanded={!modelPickerOn && openMenu === "harness"}
 									onDismiss={triggers.onDismiss("harness", close)}
 									harness={harness}
 									title={agentTitle}
-									onClick={() => { effortSlider.setOpen(false); pickers.permissions.slider.setOpen(false); toggle("harness")(); }}
+									onClick={() => {
+										if (!modelPickerOn) { pickers.closeAllBut("harness"); toggle("harness")(); return; }
+										close();
+										haptics.tap();
+										pickers.closeAllBut("model");
+										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
+									}}
 									enabled={!busy}
 									testTag="spawn-harness"
 									// The capsule shows the model alone; TalkBack hears the agent too, as VoiceOver does.
 									contentDescription={agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`}
 								>
-									{agents.map((agent) => (
+									{modelPickerOn ? null : agents.map((agent) => (
 										<DropdownMenu key={agent.id} expanded={openAgent === agent.id} properties={SUBMENU} onDismissRequest={() => setOpenAgent(null)} color={t.bgElevated}>
 											<DropdownMenu.Trigger>
 												<DropdownMenuItem onClick={() => { setOlderOpen(null); setOpenAgent((current) => current === agent.id ? null : agent.id); }} elementColors={{ textColor: t.textPrimary }} modifiers={[testID(`spawn-model-${agent.id}`)]}>
