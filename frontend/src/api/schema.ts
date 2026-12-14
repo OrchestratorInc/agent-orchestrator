@@ -3257,7 +3257,7 @@ export interface paths {
         };
         /** Fetch one project; discriminates ok vs degraded */
         get: operations["getProject"];
-        /** Atomically replace a project's display name and config */
+        /** Save project settings and display name while retaining inline worker and orchestrator instructions */
         put: operations["updateProjectSettings"];
         post?: never;
         /** Remove a project; stops sessions, cleans workspaces, unregisters */
