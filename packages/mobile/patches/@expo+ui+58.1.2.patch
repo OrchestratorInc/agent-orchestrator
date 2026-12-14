@@ -699,3 +699,29 @@ index dfae852..ac44af5 100644
  
  /**
   * Aligns the view within its container.
+diff --git a/node_modules/@expo/ui/build/jetpack-compose/Host/index.js b/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
+--- a/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
++++ b/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
+@@ -45,6 +45,7 @@
+             hostRef: hostRef,
+             children: /*#__PURE__*/ _jsx(HostNativeView, {
+                 ...restProps,
++                ignoreSafeAreaKeyboardInsets: restProps.ignoreSafeAreaKeyboardInsets ?? !restProps.useViewportSizeMeasurement,
+                 style: fit.style ? [
+                     fit.style,
+                     restProps.style
+diff --git a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
+--- a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
++++ b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
+@@ -215,8 +215,9 @@
+  * Sets the weight for flexible sizing in Row or Column.
+  * Only works when used inside Row or Column.
+  * @param weight - Weight value (relative to siblings).
+- */ export const weight = (weight)=>createModifier('weight', {
+-        weight
++ */ export const weight = (weight, options)=>createModifier('weight', {
++        weight,
++        ...options
+     });
+ /**
+  * Aligns the view within its container.
