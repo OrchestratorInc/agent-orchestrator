@@ -3298,6 +3298,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if sampler, ok := conv.(*samplingConversation); ok {
 		base = sampler.fakeConversation
+	} else if recorder, ok := conv.(*messageRollbackRecorder); ok {
+		base = recorder.fakeConversation
 	}
 	h := &harness{
 		st:       st,

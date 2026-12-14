@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
 import { isCloudAgent } from "./agents";
@@ -31,7 +32,7 @@ const SESSION_STARTING_POLL_MS = 2_000;
 const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
 /** A queued message's request or wait the chat's closing ended: no failure to report. */
-const chatClosed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
+const chatClosed = () => Object.assign(new AoError("CLOUD_CHAT_CLOSED", "The chat closed"), { name: "AbortError" });
 /** Waits `ms`, or less once `signal` aborts. */
 function pause(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
@@ -810,8 +811,8 @@ export function useCloudConversation(input: {
 			throw signal.aborted ? chatClosed() : queuedSteerRefusal(cause);
 		}
 		const outcome = await awaitQueuedOutcome(signal, after, (event) => queuedSteerOutcome(event, turnId));
-		if (!outcome) throw new Error(STEER_UNCONFIRMED);
-		if (outcome.kind === "failed") throw new Error(outcome.message);
+		if (!outcome) throw new AoError("QUEUED_STEER_UNCONFIRMED", STEER_UNCONFIRMED);
+		if (outcome.kind === "failed") throw new AoError("QUEUED_STEER_FAILED", outcome.message);
 	}, [awaitQueuedOutcome, client, orgId, sessionId]);
 
 	const cancelQueuedTurn = useCallback(async (turnId: string) => {
@@ -831,8 +832,8 @@ export function useCloudConversation(input: {
 			return;
 		}
 		const outcome = await awaitQueuedOutcome(signal, heldThrough, (event) => queuedDeleteOutcome(event, turnId));
-		if (outcome === "delivered") throw new Error(ALREADY_DELIVERED);
-		if (!outcome) throw new Error(DELETE_UNCONFIRMED);
+		if (outcome === "delivered") throw new AoError("QUEUED_DELETE_ALREADY_DELIVERED", ALREADY_DELIVERED);
+		if (!outcome) throw new AoError("QUEUED_DELETE_UNCONFIRMED", DELETE_UNCONFIRMED);
 	}, [awaitQueuedOutcome, client, loadEvents, orgId, sessionId]);
 
 	const decide = useCallback(async (requestId: string, decisionId: string) => {
@@ -899,7 +900,7 @@ export function useCloudConversation(input: {
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
 		// Retry never does nothing: with nothing to send it to, it says so.
-		if (!orgId || !session) throw new Error("This session hasn't loaded yet. Try again in a moment.");
+		if (!orgId || !session) throw new AoError("CLOUD_SESSION_NOT_LOADED", "This session hasn't loaded yet. Try again in a moment.");
 		await recoverCloudStartup(client, orgId, session, { signal: checkoutAbort.current.signal });
 		await loadSession();
 	}, [client, loadSession, orgId, session]);

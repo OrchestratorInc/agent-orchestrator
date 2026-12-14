@@ -764,9 +764,15 @@ func TestAsyncErrorChainAndRecordedStack(t *testing.T) {
 	CaptureBackground(context.Background(), errors.New("private"), "chat", "chat_turn", nil)
 	select {
 	case event := <-transport.events:
-		for _, ex := range event.Exception {
-			if ex.Stacktrace != nil {
-				t.Fatalf("reporter stack escaped: %+v", ex.Stacktrace)
+		// A stackless error shows the code that reported it, never the
+		// capture goroutine's own frames.
+		stack := event.Exception[len(event.Exception)-1].Stacktrace
+		if stack == nil || stack.Frames[len(stack.Frames)-1].Function != "TestAsyncErrorChainAndRecordedStack" {
+			t.Fatalf("background stack = %+v, want the reporting caller", stack)
+		}
+		for _, frame := range stack.Frames {
+			if frame.Module == "github.com/getsentry/sentry-go" || strings.HasPrefix(frame.Function, "captureAsync") || strings.HasPrefix(frame.Function, "CaptureBackground") {
+				t.Fatalf("reporter stack escaped: %+v", stack)
 			}
 		}
 	case <-time.After(3 * time.Second):
