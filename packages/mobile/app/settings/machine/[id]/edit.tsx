@@ -111,11 +111,7 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		for (const screen of held) screen?.setOptions({ gestureEnabled: false });
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [holding, navigation]);
-	//
-	// React Navigation 8 holds a removal re-dispatched from here again, so
-	// Discard re-opened this alert and Save looped; leaveThroughHold lets go
-	// first and leaves two frames later. `leaving` drops the hook's own condition
-	// with it, which React Navigation asks for (it warns otherwise).
+	// React Navigation holds a re-dispatched removal again, so let go first.
 	const [leaving, setLeaving] = useState(false);
 	const letGo = usePreventRemove(holding && !leaving, ({ data }) => {
 		const leave = () => {

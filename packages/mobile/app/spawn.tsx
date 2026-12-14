@@ -463,14 +463,7 @@ function SpawnPage() {
 	// A started request can't be called back, so the page holds while it runs.
 	// A ref, not state, so the success path can let go and replace the page in
 	// the same tick.
-	//
-	// React Navigation 8 has no `beforeRemove` event: the page holds while busy,
-	// and a removal that arrives after the request let go (the success path's
-	// replace, in the same tick) leaves through the hold. Dispatching it again
-	// directly would be held again, over and over, until React gave up
-	// ("Maximum update depth exceeded"); see leaveThroughHold. `leaving` drops the
-	// hook's own condition with it, which React Navigation asks for (it warns
-	// otherwise).
+	// React Navigation holds a re-dispatched removal again, so let go first.
 	const holding = useRef(false);
 	const [leaving, setLeaving] = useState(false);
 	const letGo = usePreventRemove(busy && !leaving, ({ data }) => {

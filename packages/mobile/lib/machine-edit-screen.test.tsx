@@ -321,7 +321,6 @@ describe("leaving with unsaved changes", () => {
 		expect(fixtures.letGo).not.toHaveBeenCalled();
 		expect(fixtures.preventRemove.prevent).toBe(true);
 		await act(async () => buttons.find((button: { text: string; style: string }) => button.text === "Discard" && button.style === "destructive").onPress());
-		// React Navigation warns when the hold is let go but still asked for.
 		expect(fixtures.preventRemove.prevent).toBe(false);
 		expect(fixtures.dispatch).toHaveBeenCalledWith(action);
 		// Otherwise React Navigation 8 holds the re-dispatch and asks again.

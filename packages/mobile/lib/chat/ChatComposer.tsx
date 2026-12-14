@@ -1054,7 +1054,6 @@ function Composer({
 	// The field row's layout, read where both go: `pillBase` here, and
 	// `fieldGrowth` for the conversation over the composer.
 	const fieldRow = useAnimatedRef<Animated.View>();
-	// A request card stands in for the whole pill, field row included.
 	const pillShown = !requestCard;
 	const pillShownKept = useSharedValue(pillShown);
 	useEffect(() => { pillShownKept.value = pillShown; }, [pillShownKept, pillShown]);
@@ -1075,10 +1074,7 @@ function Composer({
 		// Not while the keyboard moves: nothing is typed then.
 		const progress = keyboard.progress.value;
 		if (progress > 0 && progress < 1) return;
-		// While a request card stands in for the row, the row isn't rendered, and
-		// measure() would log a warning every frame. Don't call the ref to check:
-		// on the UI thread it is not a function, and the throw takes the whole app
-		// down.
+		// Checked here because calling the ref on the UI thread crashes the app.
 		if (!pillShownKept.value) return;
 		const layout = measure(fieldRow);
 		if (layout) takeFieldRow(layout.y, layout.height);

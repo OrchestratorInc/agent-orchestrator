@@ -21,16 +21,13 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-reanimated", () => {
 	const spring = (): object => new Proxy({}, { get: () => () => spring() });
-	// An animated ref is a callback ref on the JS side. On the UI thread
-	// (Reanimated 4.7) it is a shareable whose `.value` holds the view, not a
-	// function: calling it there throws and takes the app down.
+	// On the UI thread an animated ref holds the view in `.value`; calling it throws.
 	const fieldRow = Object.assign((...args: unknown[]) => {
 		if (args.length > 0) { frames.node = args[0] ?? null; return undefined; }
 		throw new TypeError("fieldRow is not a function (it is undefined)");
 	}, { current: null });
 	Object.defineProperty(fieldRow, "value", { get: () => frames.node });
-	// Reanimated 4.7's native measure(): reads the ref's value, and a view that
-	// isn't rendered (null) logs a warning and gives null.
+	// Native measure() warns and gives null for a view that isn't rendered.
 	const measure = (ref: { value: unknown }) => {
 		if (!ref.value) { frames.unrendered += 1; return null; }
 		frames.measured += 1;
