@@ -3139,8 +3139,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 
 			{command && showCommand ? (
 				<div data-command-line="" className="group/cmdline flex min-w-0 items-center">
-					{/* One line, cut at its end: the title shows the whole command on hover and
-					    the copy button takes all of it, so the line never has to show all of it. */}
+					{/* One line; the title and copy button carry the full command. */}
 					<pre data-no-swipe-nav="" title={command} className="m-0 min-w-0 truncate font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
@@ -3171,12 +3170,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 	);
 }
 
-/**
- * A command's copy button, shown while its line is hovered or has keyboard focus. It
- * sits where the command ends: beside a short command, and over the end of a long one,
- * which gives up that much of its line. The reveal is instant: hovers don't fade, and
- * animating the width would lay the truncated command out again on every frame.
- */
+/** Instant reveal: animating the width would re-lay out the command every frame. */
 function CommandCopyReveal({ text }: { text: string }) {
 	return (
 		<span
