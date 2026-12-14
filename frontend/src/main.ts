@@ -4749,14 +4749,14 @@ registerCloudArtifactIpc({
 void pruneCloudArtifactFolders().catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
 
 async function requestDaemonJson(method: string, apiPath: string, body?: unknown): Promise<unknown> {
-	if (daemonStatus.state !== "ready") throw new Error("The daemon is not ready.");
+	if (daemonStatus.state !== "ready") throw new AoError("DAEMON_UNAVAILABLE", "The daemon is not ready.");
 	const response = await fetch(`http://127.0.0.1:${daemonStatus.port}${apiPath}`, {
 		method,
 		headers: body === undefined ? undefined : { "Content-Type": "application/json" },
 		body: body === undefined ? undefined : JSON.stringify(body),
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (!response.ok) throw new Error(`The daemon answered ${response.status} to ${method} ${apiPath}.`);
+	if (!response.ok) throw new AoError("DAEMON_REQUEST_FAILED", `The daemon answered ${response.status} to ${method} ${apiPath}.`);
 	return response.status === 204 ? undefined : response.json();
 }
 
