@@ -504,7 +504,9 @@ export function createBrowserViewHost(
   // A person's press, key or own load on a page: takes over when it lands on a tab the agent used this turn.
   const personActed = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
     const sessionId = session.sessionId;
-    const taskTab = agentCommandOnTab(session, entry) || (inTurn(sessionId) && session.turnTabIds?.has(entry.tabId) === true);
+    const used = session.turnTabIds?.has(entry.tabId) === true;
+    const ownFront = entry.tabId === session.activeTabId && !entry.openedByAgent && !used;
+    const taskTab = !ownFront && (agentCommandOnTab(session, entry) || (inTurn(sessionId) && used));
     if (control.hold(sessionId)) {
       if (taskTab || session.turnTabIds?.has(entry.tabId) || entry.tabId === session.agentTargetTabId) control.touch(sessionId, entry.tabId);
       return;
