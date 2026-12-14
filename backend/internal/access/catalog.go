@@ -63,6 +63,7 @@ var catalog = []Action{
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
 	onSession("subagent.result", LevelRead, http.MethodGet, "/subagent-result"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
+	onSession("session.task", LevelRead, http.MethodGet, "/task"),
 	onSession("session.background-tasks", LevelRead, http.MethodGet, "/background-tasks"),
 	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
 	onSession("session.prs", LevelRead, http.MethodGet, "/pr"),

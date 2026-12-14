@@ -4,7 +4,8 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" }, StyleSheet: { crea
 vi.mock("./useEffortSlider", () => ({ useEffortSliderSwitch: () => ({}) }));
 
 import type { ChatConfigOption } from "./chat/types";
-import { spawnPermissionChoices } from "./spawnPickers";
+import { spawnPermissionChoices, spawnWheelAgents } from "./spawnPickers";
+import { menuModels } from "./spawnModel";
 
 // Claude Code's own modes, as its chat reports them (real payload).
 const claude: ChatConfigOption[] = [{
@@ -41,5 +42,20 @@ describe("New task's permission choices", () => {
 
 	it("keeps AO's words before the agent has reported its modes in a chat", () => {
 		expect(spawnPermissionChoices("claude-code", modes, "auto").map((choice) => choice.label)).toEqual(modes.map((mode) => mode.label));
+	});
+});
+
+describe("New task's model wheels", () => {
+	it("offers the whole catalog when a family list leaves out the default's own model", () => {
+		const agy = [
+			{ id: "claude-opus-5-5-low", label: "Claude Opus 5.5 (Low)" },
+			{ id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)", isDefault: true },
+			{ id: "claude-sonnet-5-5-low", label: "Claude Sonnet 5.5 (Low)" },
+			{ id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+		];
+		const list = menuModels(agy, "__auto__", Number.POSITIVE_INFINITY, "agy");
+		expect(list.models.map((model) => model.id)).not.toContain("claude-opus-5-5-high");
+		expect(list.total).toBe(list.models.length);
+		expect(spawnWheelAgents([{ id: "agy", label: "AGY" }], { agy: list })[0].catalogTotal).toBe(list.total);
 	});
 });

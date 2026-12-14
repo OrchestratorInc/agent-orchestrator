@@ -1,16 +1,22 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type hibernationSettingsService struct {
@@ -81,6 +87,58 @@ func TestSettingsSkillSharingRequiresBoolean(t *testing.T) {
 		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.sharing != enabled {
 			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.sharing)
 		}
+	}
+}
+
+func (s *skillSharingSettingsService) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{SkillSharing: s.sharing}, nil
+}
+
+func TestLocalSkillsListWhatTheyPackAndKeepUnreadableOnes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	skills := filepath.Join(home, ".claude", "skills")
+	for folder, doc := range map[string]string{
+		"deploy": "---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n",
+		"broken": "no frontmatter",
+	} {
+		if err := os.MkdirAll(filepath.Join(skills, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, folder, "SKILL.md"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(skills, "deploy", ".env"), []byte("TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	(&SettingsController{Svc: &skillSharingSettingsService{}, DataDir: t.TempDir()}).Register(router)
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	var list LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Skills) != 1 ||
+		list.Skills[0].Folder != "deploy" || list.Skills[0].Files != 1 || len(list.Device) != 32 {
+		t.Fatalf("list = %s", w.Body.String())
+	}
+	if len(list.Unreadable) != 1 || list.Unreadable[0].Folder != "broken" {
+		t.Fatalf("unreadable = %+v", list.Unreadable)
+	}
+	var again LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &again) != nil || again.Device != list.Device {
+		t.Fatalf("device changed: %s", w.Body.String())
+	}
+	w := get("/settings/cloud-skills/local/deploy/bundle")
+	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
+	if w.Code != http.StatusOK || err != nil || info.Hash != list.Skills[0].Hash || w.Header().Get(localSkillHashHeader) != info.Hash {
+		t.Fatalf("bundle = %d %v %+v", w.Code, err, info)
+	}
+	if w := get("/settings/cloud-skills/local/broken/bundle"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("broken bundle = %d %s", w.Code, w.Body.String())
 	}
 }
 
