@@ -2275,6 +2275,8 @@ export interface CloudCpSendMessageRequest {
 	content?: Array<{ type: string }>;
 	/** The people and teams the message notifies (at most 20); the agent reads only `text`. */
 	mentions?: CloudCpMentionToken[];
+	/** Continues the turn a Stop interrupted (offering turn-continue); else 409 CONTINUATION_UNAVAILABLE. */
+	continuation?: boolean;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer. */

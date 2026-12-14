@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1003,19 +1003,21 @@ describe("CloudSessionChatSurface", () => {
 			message(4, "theirs", { text: "theirs", authorUserId: "teammate" }),
 			// A thread "Also send to agent" sent: its text is the thread, drawn as its card.
 			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
+			// A Continue: its words are the marker, and the agent also gets the hidden task context.
+			message(6, "continue", { text: "Continue from where you stopped.", continuation: true, authorUserId: "user-1" }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 6, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(4));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(5));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -1132,6 +1134,139 @@ describe("CloudSessionChatSurface", () => {
 		const partial = toSnapshot(session, events.slice(4), undefined, { partial: true });
 		expect(partial.items).toEqual([]);
 		expect(partial.turns.find((turn) => turn.id === "turn-ended")?.state).toBe("cancelled");
+	});
+
+	// Continue after a Stop, as local offers it: only for the latest turn that
+	// ran, once a Stop ended it, and never while a turn runs or is queued.
+	it("offers Continue for the latest stopped turn only", () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const stopped = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.assistant_delta", { turnId: "turn-run", itemId: "a", text: "Looking" }),
+			at(4, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		expect(toSnapshot(session, stopped).continueTurnId).toBe("turn-run");
+		// A message deleted from the queue, or one a Stop ended before it ran, does not count.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "never mind", turnId: "turn-deleted" }),
+			at(6, "chat.turn_interrupted", { turnId: "turn-deleted", attempt: 0, reason: "deleted" }),
+			at(7, "chat.user_message", { text: "swept", turnId: "turn-swept" }),
+			at(8, "chat.turn_interrupted", { turnId: "turn-swept", attempt: 0 }),
+		]).continueTurnId).toBe("turn-run");
+		// A turn running, or a completed or failed one after it.
+		expect(toSnapshot(session, stopped.slice(0, 3)).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped, at(5, "chat.user_message", { text: "next", turnId: "turn-next" })]).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+		]).continueTurnId).toBe("");
+		// The Continue itself reads as a Continued marker, and once it runs nothing is left to continue.
+		const continued = toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-continue", continuation: true, continuationContext: "Interrupted task context (JSON):\n{}" }),
+		]);
+		expect(continued.items.find((item) => item.kind === "message" && item.turnId === "turn-continue")).toMatchObject({ continuation: true, text: "Continue from where you stopped." });
+		expect(continued.continueTurnId).toBe("");
+		// A page that starts inside A, with B queued before A's end, orders turns by their last event: B ran last.
+		expect(toSnapshot(session, [
+			at(5, "chat.user_message", { text: "then this", turnId: "turn-b" }),
+			at(6, "chat.assistant_delta", { turnId: "turn-a", itemId: "a", text: "partial" }),
+			at(7, "chat.turn_interrupted", { turnId: "turn-a", attempt: 1 }),
+			at(8, "chat.turn_started", { turnId: "turn-b", attempt: 1 }),
+			at(9, "chat.turn_completed", { turnId: "turn-b", attempt: 1 }),
+		], undefined, { partial: true }).continueTurnId).toBe("");
+		// A steer of A that failed after B ran does not make A the latest turn again.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+			at(8, "chat.turn_steer_failed", { turnId: "turn-run", clientMessageId: "steer-1", code: "TURN_ENDED" }),
+		]).continueTurnId).toBe("");
+	});
+
+	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const events = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		let queryClient = new QueryClient();
+		const mount = async (features: string[], ended = false) => {
+			cloudSetup.features = features;
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+			cloudMocks.chatProps.mockClear();
+			queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+			return view;
+		};
+		const offered = () => cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn as (() => Promise<unknown>) | undefined;
+
+		(await mount([])).unmount();
+		expect(offered()).toBeUndefined();
+		(await mount(["turn-continue"], true)).unmount();
+		expect(offered()).toBeUndefined();
+
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		await act(async () => { await offered()!(); });
+		await act(async () => { await offered()!(); });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(3);
+		const [first, second, third] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(first.slice(0, 3)).toEqual(["org-1", session.id, expect.objectContaining({ text: "Continue from where you stopped.", continuation: true })]);
+		// A retry of an unanswered Continue keeps its idempotency key, so it cannot continue twice.
+		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
+		// Once accepted, a later Continue of the same Stop (its continuation deleted from the queue) is a new message.
+		expect(third[3].idempotencyKey).not.toBe(second[3].idempotencyKey);
+
+		// An answer lost after the control plane took the Continue: history shows it queued, then the person deletes it.
+		// The next Continue is a new message, not a replay of the deleted one.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		const reread = async (more: ReturnType<typeof at>[]) => {
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [...events, ...more], hasMore: false, nextAfter: events.length + more.length, hasOlder: false, nextBefore: 0 });
+			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", "org-1", session.id] }); });
+		};
+		const queuedContinue = at(4, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-c", continuation: true });
+		await reread([queuedContinue]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe(""));
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+		await act(async () => { await offered()!(); });
+		const [lost, fresh] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(fresh[3].idempotencyKey).not.toBe(lost[3].idempotencyKey);
+
+		// The same when one read holds both the continuation and its deletion (another person deleted it):
+		// the stopped turn never stops being offered, yet the next Continue is still a new message.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.latestSequence).toBe(5));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run");
+		await act(async () => { await offered()!(); });
+		const [lostAgain, freshAgain] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(freshAgain[3].idempotencyKey).not.toBe(lostAgain[3].idempotencyKey);
+
+		// With another agent picked, the next message goes to it: Send, not a Continue to the running agent.
+		cleanup();
+		cloudSetup.agentSwitchHarnesses = ["claude-code", "codex"];
+		cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [{ provider: "claude-code", label: "default", validationState: "valid" }] });
+		await mount(["turn-continue"]);
+		expect(offered()).toEqual(expect.any(Function));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch?.agents.map((agent: { id: string }) => agent.id)).toContain("claude-code"));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet", effort: "high" }));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toMatchObject({ harness: "claude-code" }));
+		expect(offered()).toBeUndefined();
 	});
 
 	// A turn its session's end cut off (an orchestrator's ao kill, a person's
