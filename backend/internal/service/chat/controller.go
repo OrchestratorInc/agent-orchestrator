@@ -2081,9 +2081,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		}
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
-	c.reportLimitResolved(source, resolution)
-
-	return c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
+	turn, err := c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
 		Text:            prompt.Text,
 		Continuation:    prompt.Continuation,
 		Content:         content,
@@ -2091,6 +2089,10 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		AuthoredByUser:  prompt.AuthoredByUser,
 		ClientMessageID: key,
 	}, now, false, nil, nil)
+	if err == nil {
+		c.reportLimitResolved(source, resolution)
+	}
+	return turn, err
 }
 
 // retryPromptContent reconstructs provider-neutral durable prompt blocks and

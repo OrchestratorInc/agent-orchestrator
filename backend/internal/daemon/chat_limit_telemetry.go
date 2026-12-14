@@ -30,7 +30,6 @@ type chatLimitAccounts interface {
 	HandoffTarget(context.Context, domain.SessionID, domain.AgentHarness, string) (string, error)
 }
 
-// chatLimitTelemetry reports usage limits and agent switches as ao.sessions.* events.
 type chatLimitTelemetry struct {
 	sink      ports.EventSink
 	sessions  chatLimitSessions
@@ -44,7 +43,7 @@ type chatLimitTelemetry struct {
 var _ chatsvc.TelemetryObserver = (*chatLimitTelemetry)(nil)
 
 func (t *chatLimitTelemetry) UsageLimited(id domain.SessionID, fact chatsvc.UsageLimitedFact) {
-	go t.report(id, "ao.sessions.usage_limited", ports.TelemetryLevelWarn, func(ctx context.Context, rec domain.SessionRecord, payload map[string]any) {
+	go t.report(context.Background(), id, "ao.sessions.usage_limited", ports.TelemetryLevelWarn, func(ctx context.Context, rec domain.SessionRecord, payload map[string]any) {
 		payload["harness"] = string(fact.Harness)
 		payload["limit_kind"] = fact.Kind
 		payload["reset_known"] = fact.ResetsAt != nil
@@ -70,7 +69,7 @@ func (t *chatLimitTelemetry) UsageLimited(id domain.SessionID, fact chatsvc.Usag
 }
 
 func (t *chatLimitTelemetry) UsageLimitResolved(id domain.SessionID, fact chatsvc.UsageLimitResolvedFact) {
-	go t.report(id, "ao.sessions.usage_limit_resolved", ports.TelemetryLevelInfo, func(_ context.Context, _ domain.SessionRecord, payload map[string]any) {
+	go t.report(context.Background(), id, "ao.sessions.usage_limit_resolved", ports.TelemetryLevelInfo, func(_ context.Context, _ domain.SessionRecord, payload map[string]any) {
 		payload["harness"] = string(fact.Harness)
 		payload["target_harness"] = string(fact.TargetHarness)
 		payload["resolution"] = fact.Resolution
@@ -90,7 +89,7 @@ func (t *chatLimitTelemetry) AgentSwitched(id domain.SessionID, fact chatsvc.Age
 	case chatsvc.AgentSwitchQueued:
 		name = telemetrymeta.AgentSwitchQueuedEvent
 	}
-	go t.report(id, name, level, func(_ context.Context, _ domain.SessionRecord, payload map[string]any) {
+	go t.report(context.Background(), id, name, level, func(_ context.Context, _ domain.SessionRecord, payload map[string]any) {
 		payload["from_harness"] = string(fact.From)
 		payload["to_harness"] = string(fact.To)
 		payload["trigger"] = "manual"
@@ -109,8 +108,8 @@ func (t *chatLimitTelemetry) AgentSwitched(id domain.SessionID, fact chatsvc.Age
 	})
 }
 
-func (t *chatLimitTelemetry) report(id domain.SessionID, name string, level ports.TelemetryLevel, fill func(context.Context, domain.SessionRecord, map[string]any)) {
-	ctx, cancel := context.WithTimeout(context.Background(), chatLimitTelemetryBudget)
+func (t *chatLimitTelemetry) report(ctx context.Context, id domain.SessionID, name string, level ports.TelemetryLevel, fill func(context.Context, domain.SessionRecord, map[string]any)) {
+	ctx, cancel := context.WithTimeout(ctx, chatLimitTelemetryBudget)
 	defer cancel()
 	rec, found, err := t.sessions.GetSession(ctx, id)
 	if err != nil || !found {
@@ -135,8 +134,7 @@ func (t *chatLimitTelemetry) report(id domain.SessionID, name string, level port
 	})
 }
 
-// otherAgentsReady lists the agents, other than the limited one, that are
-// installed and not signed out. Unreal Agent is built in, so always present.
+// Unreal Agent is built in, so it is always present and left out.
 func (t *chatLimitTelemetry) otherAgentsReady(ctx context.Context, limited domain.AgentHarness) ([]string, bool) {
 	if t.readiness == nil {
 		return nil, false

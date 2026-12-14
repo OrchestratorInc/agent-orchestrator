@@ -453,7 +453,6 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"operation":   {},
 		"step":        {},
 	},
-	// An agent's account refused a turn at its usage limit (internal/daemon/chat_limit_telemetry.go).
 	"ao.sessions.usage_limited": {
 		"harness":                {},
 		"model":                  {},
@@ -469,7 +468,6 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"project_telemetry_id":   {},
 		"session_telemetry_id":   {},
 	},
-	// A usage-limited prompt got going again, and how.
 	"ao.sessions.usage_limit_resolved": {
 		"harness":              {},
 		"target_harness":       {},

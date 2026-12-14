@@ -977,12 +977,15 @@ AO Cloud and send none of these.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.usage_limited` | A Chat turn fails because the agent's account refused it at its usage limit | `harness`, `model`, `kind`, `mode`, `limit_kind`, `reset_known`, `reset_in_min`, `prompt_origin`, `other_agents_ready`, `other_agents_ready_ids`, `other_login_ready`, `session_telemetry_id`, `project_telemetry_id` |
-| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again, the first time only | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.usage_limit_resolved` | The limited prompt gets going again, the first time only while the daemon runs | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switch_started` | A session starts moving to another agent | `from_harness`, `to_harness`, `trigger`, `initiated_by`, `mode`, `with_message`, `kind`, `session_telemetry_id`, `project_telemetry_id` |
 | `ao.sessions.agent_switched` | The switch finished and the session runs on the new agent | The same, plus `duration_ms` |
 | `ao.sessions.agent_switch_failed` | The switch was refused or failed; the session stays on its agent | The same, plus `duration_ms` and `error_code` |
 | `ao.sessions.agent_switch_queued` | The switch was sent with a message while the agent was still working, so it waits for that message's turn | The same, plus `duration_ms`. The switch that runs later reports its own started and outcome events with `initiated_by: queued` |
 
+- Each refused turn is reported once while the daemon runs, and only within
+  10 minutes of the refusal, so a history the agent replays later is not
+  counted again.
 - A limit is recognized only from the provider's fixed refusal sentences (the
   same rules AO uses to offer auto-resume). The refusal text is never sent.
   `limit_kind` is `session` (the rolling 5-hour or session window), `weekly`,
@@ -999,8 +1002,9 @@ AO Cloud and send none of these.
   `other_agents_ready_ids` lists their ids, sorted and comma-separated. Unreal
   Agent is left out because it is built in and always present.
   `other_login_ready` is whether the same agent has another saved login with
-  room left that AO could move the session to; it is absent when AO could not
-  read the logins.
+  room left that AO could move the session to. It is `false` both when there
+  is none and when AO could not read the other logins' limits, and absent
+  when AO could not read the logins at all.
 - `resolution` is `switched_agent` (moved to another agent, `target_harness`),
   `switched_login` (AO moved the session to another login of the same agent
   and sent the prompt again), `auto_resumed` (AO sent it again when the limit

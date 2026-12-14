@@ -167,11 +167,11 @@ func jsonRPCString(raw, field string) string {
 func Kind(message string) string {
 	m := strings.ToLower(message)
 	switch {
+	case strings.Contains(m, "seat type") || strings.Contains(m, "disabled by your admin") || strings.Contains(m, "set to $0"):
+		return "plan"
 	case strings.Contains(m, "credits") || strings.Contains(m, "extra usage") || strings.Contains(m, "add funds") ||
 		strings.Contains(m, "prepaid balance") || strings.Contains(m, "out of usage"):
 		return "credits"
-	case strings.Contains(m, "seat type") || strings.Contains(m, "admin") || strings.Contains(m, "set to $0"):
-		return "plan"
 	case strings.Contains(m, "weekly"):
 		return "weekly"
 	case strings.Contains(m, "daily"):

@@ -65,12 +65,12 @@ type TelemetryObserver interface {
 	AgentSwitched(domain.SessionID, AgentSwitchFact)
 }
 
-const maxResolvedLimits = 1024
+const maxReportedTurns = 4096
 
 type chatTelemetry struct {
 	mu       sync.Mutex
 	observer TelemetryObserver
-	resolved map[string]bool
+	reported map[string]bool
 }
 
 // SetTelemetryObserver late-binds where usage limits and agent switches are reported.
@@ -89,21 +89,22 @@ func (t *chatTelemetry) current() TelemetryObserver {
 	return t.observer
 }
 
-// claimResolution reports a limited turn's first resolution only.
-func (t *chatTelemetry) claimResolution(turnID string) bool {
+func (t *chatTelemetry) claim(key string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.resolved[turnID] {
+	if t.reported[key] {
 		return false
 	}
-	if t.resolved == nil || len(t.resolved) >= maxResolvedLimits {
-		t.resolved = make(map[string]bool)
+	if t.reported == nil || len(t.reported) >= maxReportedTurns {
+		t.reported = make(map[string]bool)
 	}
-	t.resolved[turnID] = true
+	t.reported[key] = true
 	return true
 }
 
-// A replayed history settles old turns again; only a fresh refusal is reported.
+func (t *chatTelemetry) claimResolution(turnID string) bool { return t.claim("resolved:" + turnID) }
+
+// A replayed history settles old turns again.
 const freshUsageLimit = 10 * time.Minute
 
 func (c *Controller) reportUsageLimited(ctx context.Context, providerTurnID string) {
@@ -113,7 +114,7 @@ func (c *Controller) reportUsageLimited(ctx context.Context, providerTurnID stri
 	}
 	turn, err := c.store.TurnByProviderID(ctx, c.conversation.ID, providerTurnID)
 	if err != nil || turn.State != domain.TurnStateFailed || turn.UsageLimit == nil || turn.CompletedAt == nil ||
-		c.now().Sub(*turn.CompletedAt) > freshUsageLimit {
+		c.now().Sub(*turn.CompletedAt) > freshUsageLimit || !c.telemetry.claim("limited:"+turn.ID) {
 		return
 	}
 	fact := UsageLimitedFact{Harness: c.harness, Kind: usagelimit.Kind(turn.ErrorMessage), ResetsAt: turn.UsageLimit.ResetsAt, FailedAt: *turn.CompletedAt}
@@ -135,7 +136,6 @@ func (c *Controller) reportLimitResolved(source domain.ConversationTurn, resolut
 	observer.UsageLimitResolved(c.sessionID, fact)
 }
 
-// limitedTurn is the chat's latest turn when it failed at a usage limit.
 func (s *Service) limitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, bool) {
 	store, ok := s.store.(usageLimitStore)
 	if !ok {
@@ -163,11 +163,9 @@ type agentSwitchReport struct {
 
 type queuedSwitchKey struct{}
 
-// beginAgentSwitch reports a switch to another agent starting. A pick for the
-// agent already running is a settings change, not a switch, and is not reported.
 func (s *Service) beginAgentSwitch(ctx context.Context, id domain.SessionID, record domain.SessionRecord, request domain.ProviderSwitchRequest, withMessage bool) *agentSwitchReport {
 	observer := s.telemetry.current()
-	if observer == nil || record.Harness == request.TargetHarness || request.TargetHarness == "" {
+	if observer == nil || record.Harness == request.TargetHarness || !request.TargetHarness.IsKnown() {
 		return nil
 	}
 	report := &agentSwitchReport{observer: observer, id: id, started: time.Now(), telem: &s.telemetry, fact: AgentSwitchFact{
@@ -206,8 +204,6 @@ func (r *agentSwitchReport) finish(err error) {
 	}
 }
 
-// queued reports a switch that waits behind the agent's running turn and
-// starts again, as initiated_by queued, when its message's turn comes.
 func (r *agentSwitchReport) queued() {
 	if r != nil {
 		r.emit(AgentSwitchQueued, "")
@@ -223,7 +219,6 @@ func (r *agentSwitchReport) emit(step, code string) {
 	r.observer.AgentSwitched(r.id, fact)
 }
 
-// agentSwitchErrorCode names why a switch failed without its text.
 func agentSwitchErrorCode(err error) string {
 	var refusal *domain.ProviderSwitchError
 	switch {
