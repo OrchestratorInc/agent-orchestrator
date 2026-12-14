@@ -71,29 +71,12 @@ active installs carry `official_build = true`, then apply that property only to
 dates after the cutover. Historical dates retain the earlier filters.
 PostHog-side filter changes and ingestion drops are separate rollout actions.
 
-## Desktop autocapture (on with usage analytics)
+## Desktop autocapture (off)
 
-While Share usage analytics is on, the desktop app sends a PostHog
-`$autocapture` event for each click, form submit and field change, and a
-`$rageclick` event for repeated rapid clicks on one spot. This is on for every
-install that shares usage analytics; it is not part of the replay rollout below.
-
-Each event describes the element and its ancestors as a DOM path
-(`$elements_chain` or `$elements`): tag names, CSS class names, and each
-element's position among its siblings. Class names are styling classes from
-the app's own code, such as layout and colour utilities or the language label
-of a code block. The event never carries element
-text, attribute values (including `title`, `aria-label`, `id` and `value`),
-typed input, copied text or a clicked link's address.
-
-When the clicked element is a registered control, the event carries that
-control's fixed `data-telemetry-id` as `control_id`, from the same closed list
-as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
-from the closed list of surfaces; a click outside any listed area carries
-none. There is no separate `ao_action` identifier system.
-
-`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
-can be stopped without a release.
+The desktop app does not send PostHog `$autocapture` or `$rageclick` events.
+Click autocapture and rage-click capture are turned off in the renderer's
+PostHog configuration. Named events such as `ao.ui.usage_summary` still record
+use of registered controls by their fixed `data-telemetry-id`.
 
 ## Masked desktop replay (default off)
 
@@ -507,6 +490,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   out) or `expired` (Orchestrator's sign-in service ended the session), and
   `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
   `failed`, or `timed_out`. Neither carries the account's ID or email.
+  `experiment_toggled` is sent when a switch on Settings › Experimental is
+  flipped: `toggle` is `master` (the switch that lists the experiments) or
+  `experiment`, `experiment` is the experiment's id from the app's own list,
+  and `enabled` is the new position. Every phone event also carries
+  `experiment_<id>: true` for each experiment running at the time, so an
+  experiment's effect can be compared with the phones that left it off.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - What state your sessions are in, as counts and durations only: how many
@@ -531,6 +520,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
   (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
   `cmdk`) when you change it. Never a project name, path, or ID
+- Whether worker sessions are archived once all their pull requests merge: a
+  boolean `archive_on_merge` on the daily `ao.app.active` heartbeat once the
+  app has read the setting, and `ao.sessions.archive_on_merge_changed`
+  (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
+  choose in the one-time notice or change it in Settings. Never a session,
+  project, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -969,6 +964,47 @@ New (`historical: false`) PR outcomes add:
 - An ended event claims its session once in local storage after the terminal
   state is durable. Concurrent end paths cannot export duplicate outcomes.
 
+## GitHub feedback latency
+
+AO learns about CI failures, review comments, requested changes and merge
+conflicts by polling the provider, then relays them to the worker. These
+events measure how long that takes. They carry enums, counts and durations
+only: never a pull request URL, repository, branch, author, check name or
+comment text.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.pr_feedback.delivered` | AO writes a CI failure, review comment, changes requested or merge conflict message to a worker (or queues it in a Chat session) | `feedback_kind`, `harness`, `mode`, `trigger`, `event_to_delivered_ms`, `event_to_observed_ms`, `observed_to_sent_ms`, `held_ms`, `hold_reason`, `clock_skew_suspect`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.pr_feedback.picked_up` | A Chat session's agent accepts the turn (or the steer) carrying one of those messages | `feedback_kind`, `harness`, `pickup_ms`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.scm_polls.summarized` | When a poll completes at least 6 hours after the window began. No poll, no summary: a window that spans a pause is reported, longer than 6 hours, by the next poll | `window_ms`, `tick_ms`, `polls`, `slow_polls` (polls that took at least `tick_ms`), `p50_ms`, `p95_ms`, `max_ms` for the polls, and for each kind of provider request made in the window `<stage>_requests`, `<stage>_errors`, `<stage>_p95_ms`, `<stage>_max_ms` |
+| `ao.scm_providers.rate_limited` | A provider rate-limits AO and AO pauses its polling | `provider` (`github` or `gitlab`), `cooldown_ms` |
+
+- `feedback_kind` is `ci_failed`, `review_comment`, `changes_requested` or
+  `merge_conflict`.
+- `event_to_delivered_ms` runs from when the event happened on the provider
+  (the check finished, the comment was written, the review was submitted) to
+  the delivery. `event_to_observed_ms` is the part spent before AO read it,
+  and `observed_to_sent_ms` the part after. A merge conflict has no provider
+  time, so it reports only `observed_to_sent_ms`.
+- `held_ms` and `hold_reason` appear when the message was due but held back:
+  `waiting_input` or `blocked` while the session waited on you, or why the
+  write was refused, such as `busy` or `startup_pending`.
+- `trigger` is what made AO read the pull request: `tick` (the regular poll),
+  `forced_review` (after an AO review was posted), `session_refresh` (after an
+  agent command that probably changed it, such as `git push`) or `other`.
+- `clock_skew_suspect` is true when the provider's clock was ahead of this
+  computer's, so a negative span was reported as 0.
+- `pickup_ms` runs from AO handing the message to the Chat session until the
+  agent's provider accepted the turn or steer carrying it (its send call
+  returned). It includes any time queued behind a running turn and the
+  provider's own accept time. ACP harnesses report no separate acceptance, so
+  for them it ends when AO starts the turn locally. Terminal sessions have no
+  such signal and do not send this event.
+- `<stage>` is one of a fixed set of internal request kinds, such as
+  `fetch_pull_requests` or `fetch_review_threads`
+  (`backend/internal/telemetrymeta/scm.go`). Percentiles come from at most the
+  first 4,096 samples of a window.
+
 ## Automation usage and creation
 
 When desktop product telemetry is enabled, Orchestrator.inc records visits to the
@@ -1120,6 +1156,22 @@ sign-in. Together these events give the sign-in drop-off funnel:
 `sign_in_clicked` → `cloud_signed_in` (`source` `artifact_publish`) →
 `published` → `link_copied`.
 
+How a sign-in started from the app ends, so a browser that never hands it back
+shows up: `ao.renderer.cloud_sign_in_started` when the app opens the browser to
+sign in, and `ao.renderer.cloud_sign_in_failed` when a return link arrived but
+could not sign in, with `reason` `store_unreadable`, `cancelled`, `expired`,
+`unverified`, `network` or `other`, and `source` `browser` (the browser opened
+`ao-app://`) or `paste` (pasted into the app). On Linux only, when a sign-in has
+waited 20 seconds, the app offers to take its return link by hand:
+`ao.renderer.cloud_sign_in_link_prompt_shown`, then
+`ao.renderer.cloud_sign_in_link_submitted` for each link pasted, with `result`
+`completed`, `invalid_link`, `already_used` (a finished sign-in's link while a
+newer one waits) or one of the reasons above. A started sign-in followed by
+neither `cloud_signed_in` nor a `cloud_sign_in_failed` with `source` `browser`
+is a hand-off that never came back (or a sign-in left unfinished); a failure
+with `source` `browser` shows the hand-off worked and the sign-in itself failed.
+`$os` tells where. None of them carries the link, its code or a message.
+
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
@@ -1207,8 +1259,8 @@ above.
   `PROVIDER_OVERLOADED`, `CONTEXT_TOO_LONG`, `MODEL_UNAVAILABLE`,
   `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
   `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
-  failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
-  `MENTION_LIMIT`, `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  failed composer send is one of the app's own reasons (`MENTION_LIMIT`,
+  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
   `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
   `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
   `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
@@ -1221,7 +1273,8 @@ above.
   `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
   `CHAT_RESUME_FAILED`, `CHAT_USAGE_LIMITED`, `CHAT_INTERFACE_TRANSITION`,
   `CHAT_OPEN_ELSEWHERE`,
-  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_EXCERPT_INVALID`,
+  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_ROLLBACK_UNCONFIRMED`,
+  `CHAT_ROLLBACK_DIVERGED`, `CHAT_EXCERPT_INVALID`,
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
@@ -1314,7 +1367,7 @@ be compared: `topbar.new_task` (`new-session`), `sidebar.settings`
 label:
 
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
-  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.project_row`,
+  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
   `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
@@ -1575,7 +1628,8 @@ screenshot. There is no session replay.
   field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  `settings_theme`, `settings_experimental`, `settings_machine`,
+  `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
@@ -2361,6 +2415,25 @@ website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
+Installs that never sign in can still be joined to a website visit, roughly.
+When a visitor who accepted analytics on Orchestrator.inc clicks an installer
+on its download page, the website keeps their website PostHog `distinct_id`
+for six hours, under a keyed hash of their network (the IPv4 address or IPv6
+/64; the address itself is not stored) and the platform and architecture they
+downloaded. Right after it sends `ao.app.first_opened`, a published release
+build with usage analytics on asks
+`https://orchestrator.inc/api/install-match/claim` once, sending only its
+platform (`mac`, `windows` or `linux`) and architecture (`arm64` or `x64`). If
+the same network downloaded the same build in that window, the website hands
+back the stored ID, deletes it, and the app sends
+`ao.app.web_download_matched` with `website_distinct_id`,
+`minutes_since_download` and `match_method: network_build_6h`. Nothing is
+merged into a person: the event is joined to the website's events by ID. Two
+people on one office or carrier network who download the same build within six
+hours can be swapped. Development builds, self-built copies, an install with
+analytics off, a kill-switch entry for the event and any request that fails or
+takes over five seconds send nothing, and the request is never repeated.
+
 AO Cloud itself reports a few server-side events for signed-in users, currently
 `invite.sent` (organization role and a hash of the organization ID, never the
 invitee's email). Event names for pricing, checkout, and subscriptions are
@@ -2690,6 +2763,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
+| (new) | `ao.sessions.archive_on_merge_changed` |
 
 
 ## Questions or corrections

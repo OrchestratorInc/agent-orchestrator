@@ -394,6 +394,16 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText("#7054").closest("[data-chat-message-role]")).toHaveAttribute("data-chat-message-role", "assistant");
 	});
 
+	it("opens a subagent's report in an ordinary chat", async () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."),
+			reply("t1", 2, "Fixed both."),
+		], vi.fn(), [], "worker");
+
+		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
+		expect(screen.getByTestId("worker-update")).toHaveTextContent("Two bugs");
+	});
+
 	it("keeps an answer that asks the user something as the full reply", () => {
 		renderOrchestrator([
 			report("t1", 1, "[needs_input] [iOS pages](ao://sessions/proj/proj-286)\nTunnel or loopback?"),
@@ -683,7 +693,14 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ })[0]!);
-		expect(await screen.findByText("Spawned an agent")).toBeInTheDocument();
+		// The same row it had under the reply, not the record's name, harness and status.
+		const row = await screen.findByTestId("spawned-agent");
+		expect(within(row).getByRole("link", { name: /Fix CI/ })).toBeInTheDocument();
+		expect(within(row).getByText("Terminated")).toBeInTheDocument();
+		expect(row.tagName).toBe("DIV");
+		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
+		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Open session" })).not.toBeInTheDocument();
 	});
 
 	it("keeps an ended worker's row while its turn is still the last", () => {

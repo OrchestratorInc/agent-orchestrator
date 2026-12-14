@@ -22,6 +22,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
+	ArrowRightLeft,
 	CalendarClock,
 	ChevronRight,
 	Copy,
@@ -42,8 +43,8 @@ import {
 	TriangleAlert,
 	User,
 	ArrowLeft,
+	Monitor,
 	MessagesSquare,
-	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -74,6 +75,7 @@ import {
 	type WorkspaceSummary,
 	sortedWorkerSessions,
 	isOrchestratorSession,
+	sessionIsActive,
 	resolveNextNavigationAfterSessionKill,
 	workerSessions,
 	CLOUD_PROJECT_KIND,
@@ -89,13 +91,15 @@ import {
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
-import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
+import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
-import { cloudSessionsQueryKey, sameActivityIgnoringClock, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, sameActivityIgnoringClock, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
+import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
@@ -166,7 +170,8 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
+import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
+import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -181,8 +186,12 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { hostsWithRepo } from "../lib/repo-hosts";
+import { useConnectedHosts } from "../hooks/useHostConnection";
+import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
+import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -442,20 +451,6 @@ const SIDEBAR_SESSIONS_LIMIT = 5;
 const SECTION_SCROLLER_CLASS =
 	"scrollbar-none overflow-y-auto overflow-x-hidden overscroll-contain group-data-[collapsible=icon]:overflow-visible";
 
-/** How many of a group's ordered sessions are pinned: they lead the list. */
-function leadingPinnedCount(sessions: readonly WorkspaceSession[]): number {
-	const index = sessions.findIndex((session) => !isPinnedWorker(session));
-	return index === -1 ? sessions.length : index;
-}
-
-/** A group's saved drag order. When a listed session gains or loses its pin,
- *  it leaves the saved part it was in, so a repin sorts by pin time again. */
-function useGroupOrder(visibleSessions: readonly WorkspaceSession[]) {
-	const [order, setOrder] = useState<GroupOrder>(EMPTY_GROUP_ORDER);
-	useEffect(() => setOrder((current) => pruneGroupOrder(current, visibleSessions)), [visibleSessions]);
-	return [order, setOrder] as const;
-}
-
 /** Caps a sidebar list at `limit` behind Show more/less. The cap lifts on its
  *  own when the active item sits past it, until the user collapses it again. */
 function useShowMoreCap<T extends { id: string }>(
@@ -575,7 +570,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -608,7 +603,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -637,7 +631,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -648,7 +641,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -658,26 +650,11 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
-
-// A marker that asks the user to act now: the agent's question, or the red alert.
-function isUrgentMarker(marker: ReturnType<typeof getSessionRowIndicator>): boolean {
-	return marker === "input" || marker === "attention";
-}
-
-// Rows with a question or the red alert sit above the rest, but only in the
-// default order: once the user has dragged rows into their own order, it wins.
-// Stable, so the order still holds within each group.
-function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): WorkspaceSession[] {
-	if (hasManualOrder) return sessions;
-	const flagged = sessions.filter((session) => isUrgentMarker(getSessionRowIndicator(session)));
-	if (flagged.length === 0 || flagged.length === sessions.length) return sessions;
-	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
-}
 
 // A row flags only what the user has something to do about, a spinner while
 // its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
@@ -1406,15 +1383,6 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={t("pullRequests.title")}
-						/>
-					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
@@ -1809,8 +1777,12 @@ const ProjectItem = memo(function ProjectItem({
 
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [moveTo, setMoveTo] = useState<MoveTarget>();
+	const moveProject = useMoveProject();
 	const [isSpawning, setIsSpawning] = useState(false);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
+	const developerMode = useUiStore((state) => state.developerMode);
+	const canMoveProject = developerMode || workspace.intakeMovePending;
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
@@ -1863,14 +1835,7 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Pinned sessions lead the project's own list; the rest float attention
-	// until the user drags an order of their own.
-	const sessions = useMemo(
-		() => orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0)),
-		[sessionOrder, visibleSessions],
-	);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -1883,7 +1848,7 @@ const ProjectItem = memo(function ProjectItem({
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_PROJECT_SESSION_LIMIT, pinnedCount), selection.activeSessionId);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
@@ -2184,6 +2149,18 @@ const ProjectItem = memo(function ProjectItem({
 					accelerator: "p",
 				}]
 				: []),
+			...(developerMode ? [{
+				kind: "custom" as const,
+				id: "add-to-computer",
+				label: t("shell.addToComputer"),
+				render: () => <AddToComputerMenuItems workspace={workspace} />,
+			}] : []),
+			...(canMoveProject ? [{
+				kind: "custom" as const,
+				id: "move-project",
+				label: t("moveProject.menu"),
+				render: () => <MoveProjectMenuItems workspace={workspace} onPick={setMoveTo} />,
+			}] : []),
 			...(!isStandalone && !isAgent
 				? [
 					{
@@ -2411,7 +2388,7 @@ const ProjectItem = memo(function ProjectItem({
 									data-project-actions=""
 									draggable={false}
 									onClick={(event) => event.stopPropagation()}
-									onPointerDown={(event) => event.stopPropagation()}
+									onPointerDown={stopOwnPointerDown}
 								>
 									{showPinAction ? (
 										<Tooltip>
@@ -2588,6 +2565,7 @@ const ProjectItem = memo(function ProjectItem({
 								// last leaf, so the rail's elbow ends on it.
 								<div className="sidebar-tree-item" data-tree-more="">
 									<ShowMoreRow
+										// oxlint-disable-next-line shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive
 										className={cn("px-2", TREE_ROW_HIT_CLASS)}
 										expanded={showAllSessions}
 										label={
@@ -2625,6 +2603,19 @@ const ProjectItem = memo(function ProjectItem({
 						destructive
 						onConfirm={handleConfirmRemove}
 					/>
+					{canMoveProject && moveTo ? (
+						<ConfirmDialog
+							open
+							onOpenChange={(open) => !open && setMoveTo(undefined)}
+							title={t("moveProject.confirmTitle", { project: workspace.name, host: moveTo.label })}
+							description={t("moveProject.confirmBody")}
+							confirmLabel={t("moveProject.confirm")}
+							onConfirm={() => {
+								setMoveTo(undefined);
+								void moveProject(workspace, moveTo);
+							}}
+						/>
+					) : null}
 				</li>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48">
@@ -2758,10 +2749,7 @@ function ScratchpadSection({
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
 	);
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Projectless pinned sessions lead this list, as a project's lead its own.
-	const sessions = useMemo(() => orderGroupSessions(visibleSessions, sessionOrder), [sessionOrder, visibleSessions]);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
 	useEffect(() => {
@@ -2775,7 +2763,7 @@ function ScratchpadSection({
 		hiddenCount: hiddenSessionCount,
 		showAll,
 		toggleShowAll,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_SESSIONS_LIMIT, pinnedCount), selection.activeSessionId, isCollapsed);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId, isCollapsed);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
@@ -2920,7 +2908,7 @@ function ScratchpadSection({
 					/>
 				) : null}
 				{showArchivedRow ? (
-					<button
+					<Pressable
 						type="button"
 						data-telemetry-id="sidebar.archived_sessions"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
@@ -2931,7 +2919,7 @@ function ScratchpadSection({
 						<Archive aria-hidden="true" className="size-icon-sm shrink-0" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
 						<span className="tabular-nums">{archivedCount}</span>
-					</button>
+					</Pressable>
 				) : null}
 			</SectionBody>
 		</div>
@@ -3607,7 +3595,7 @@ const SessionActions = memo(function SessionActions({
 		<div
 			className="pointer-events-none absolute inset-y-0 right-0 z-chrome"
 			data-session-actions=""
-			onPointerDown={(event) => event.stopPropagation()}
+			onPointerDown={stopOwnPointerDown}
 		>
 			<div
 				className={cn(
@@ -4161,7 +4149,7 @@ function ShowMoreRow({
 	// One button that relabels in place: the label flips in the same frame as
 	// the rows it reveals or hides, and keyboard focus stays on it.
 	return (
-		<button
+		<Pressable
 			aria-label={label}
 			className={cn(
 				SECTION_ROW_CLASS,
@@ -4174,7 +4162,7 @@ function ShowMoreRow({
 		>
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -4528,6 +4516,18 @@ function CreateProjectButton({
 	const consumeFolderDropRequest = useUiStore((state) => state.consumeFolderDropRequest);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const [hostId, setHostId] = useState<string>();
+	// "Add to another computer" picks the host in the same render that opens the
+	// clone source, so the flow never prepares the clone on the previous host.
+	const cloneElsewhere = useUiStore((state) => state.cloneElsewhereRequest);
+	const [cloneNonce, setCloneNonce] = useState(cloneElsewhere?.nonce);
+	if (cloneElsewhere && cloneElsewhere.nonce !== cloneNonce) {
+		setCloneNonce(cloneElsewhere.nonce);
+		setHostId(cloneElsewhere.hostId === LOCAL_HOST ? undefined : cloneElsewhere.hostId);
+	}
+	const cloneSignal = useMemo(
+		() => (cloneElsewhere && cloneElsewhere.nonce === cloneNonce ? { source: "clone" as const, nonce: cloneElsewhere.nonce, remoteUrl: cloneElsewhere.remoteUrl } : null),
+		[cloneElsewhere, cloneNonce],
+	);
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<CreateProjectFlow
@@ -4557,7 +4557,8 @@ function CreateProjectButton({
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
 			onOpenExistingProject={onOpenExistingProject}
 			openSignal={createProjectNonce}
-			sourceSignal={cloudSourceSignal}
+			// The two requests share one nonce sequence, so the newer one wins.
+			sourceSignal={(cloneSignal?.nonce ?? 0) > (cloudSourceSignal?.nonce ?? 0) ? cloneSignal : cloudSourceSignal}
 		>
 			{({ disabled, choosePath, label }) => (
 				<Tooltip>
@@ -4608,5 +4609,76 @@ function CreateProjectListItem() {
 				<TooltipContent side="right">{t("shell.newProject")}</TooltipContent>
 			</Tooltip>
 		</SidebarMenuItem>
+	);
+}
+
+/**
+ * The computers with a project for this repository that this project's live
+ * sessions can move to. One already running an orchestrator cannot take this
+ * project's orchestrator.
+ */
+function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSummary; onPick: (target: MoveTarget) => void }) {
+	const { t } = useTranslation();
+	const kit = useMenuKit();
+	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
+	const live = workspace.sessions.filter(sessionIsActive);
+	if ((!live.length && !workspace.intakeMovePending) || targets.length === 0) return null;
+	const orchestrator = live.some(isOrchestratorSession);
+	return (
+		<kit.Sub>
+			<kit.SubTrigger>
+				<ArrowRightLeft aria-hidden="true" />
+				{t("moveProject.menu")}
+			</kit.SubTrigger>
+			<kit.SubContent className="min-w-40">
+				{targets.map((target) => {
+					const blocked = orchestrator && target.orchestrator;
+					return (
+						<kit.Item key={`${target.hostId}-${target.projectId}`} disabled={blocked} onSelect={() => onPick(target)}>
+							<span className="flex min-w-0 flex-col">
+								<span>{target.label}</span>
+								<span className="max-w-64 text-xs text-muted-foreground">
+									{blocked ? t("moveProject.orchestratorThere", { host: target.label }) : target.projectName}
+								</span>
+							</span>
+						</kit.Item>
+					);
+				})}
+			</kit.SubContent>
+		</kit.Sub>
+	);
+}
+
+/** Clone this project's repository onto a connected computer that does not have it yet. */
+function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) {
+	const { t } = useTranslation();
+	const kit = useMenuKit();
+	const connected = useConnectedHosts();
+	const localQuery = useWorkspaceQuery();
+	const remoteQuery = useRemoteWorkspaces();
+	const local = localQuery.data ?? [];
+	const remote = remoteQuery.data ?? [];
+	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
+	if (!workspace.repoKey || !workspace.repo) return null;
+	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
+	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
+		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
+	));
+	if (candidates.length === 0) return null;
+	const repo = workspace.repo;
+	return (
+		<kit.Sub>
+			<kit.SubTrigger>
+				<Monitor aria-hidden="true" />
+				{t("shell.addToComputer")}
+			</kit.SubTrigger>
+			<kit.SubContent className="min-w-40">
+				{candidates.map((host) => (
+					<kit.Item key={host} onSelect={() => requestCloneElsewhere(host, repo)}>
+						{host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host}
+					</kit.Item>
+				))}
+			</kit.SubContent>
+		</kit.Sub>
 	);
 }

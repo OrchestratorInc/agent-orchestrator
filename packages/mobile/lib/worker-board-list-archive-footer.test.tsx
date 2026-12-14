@@ -16,6 +16,10 @@ vi.mock("react-native", () => ({
 	useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("react-native-reanimated", () => ({ LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("react-native-keyboard-controller", () => ({
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
