@@ -1,4 +1,3 @@
-import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
 import { Stack } from "expo-router";
 import { type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, LayoutAnimation, Platform, StyleSheet, Text, View } from "react-native";
@@ -29,6 +28,7 @@ import { cloudTerminalDisplay, READ_ONLY_COPY } from "./terminalCopy";
 import { TERMINAL_ENHANCE_JS } from "../session/terminalEnhance";
 import { createPaintDetector } from "../session/terminalPaint";
 import type { CloudTerminalKind } from "./types";
+import { XtermJsWebView, type XtermWebViewHandle } from "../terminal/XtermWebView";
 
 // The local terminal's size and glyphs (lib/session/TerminalSessionScreen).
 const FONT_SIZE = 12;
@@ -263,6 +263,8 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 	// Android killed the WebView's renderer: the grid is black for good until
 	// the view is rebuilt.
 	const [viewGone, setViewGone] = useState(false);
+	// The terminal's own xterm.js could not be read: as dead as a crashed renderer.
+	const onTerminalUnavailable = useCallback(() => setViewGone(true), []);
 	// Bumped to rebuild the WebView after its renderer died.
 	const [mount, setMount] = useState(0);
 
@@ -274,7 +276,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 		setViewGone(false);
 	}, [scheme, style, mount]);
 
-	// fressh routes WebView {type:'debug'} messages to logger.log(prefix, message).
+	// The terminal page's {type:'debug'} messages reach logger.log(prefix, message).
 	// The enhance script reports the phone's natural fit (FRESSH_DIMS) and the
 	// scroll-to-top button's visibility (AO_SCROLLTOP) through it.
 	const logger = useMemo(
@@ -484,6 +486,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 					webViewOptions={webViewOptions}
 					logger={logger}
 					onInitialized={onInitialized}
+					onUnavailable={onTerminalUnavailable}
 					// xterm's own replies (device attributes, mouse reports from the
 					// scroll gestures) belong to the PTY too.
 					onData={send}
