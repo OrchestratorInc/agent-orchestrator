@@ -41,6 +41,10 @@ describe("createCloudDesktopProxy", () => {
 			lastAuthHeader = req.headers.authorization;
 			lastPath = req.url;
 			wss.handleUpgrade(req, socket, head, (ws) => {
+				if (req.url?.includes("ses-drop")) {
+					ws.terminate();
+					return;
+				}
 				ws.send(JSON.stringify({ type: "state", owner: "none" }));
 				ws.on("message", (msg) => ws.send(msg));
 			});
@@ -109,6 +113,22 @@ describe("createCloudDesktopProxy", () => {
 			expect(endpoint).not.toBeNull();
 			const res = await fetch(`${endpoint!.httpUrl}/stats`);
 			expect(res.status).toBe(504);
+		} finally {
+			await proxy.close();
+		}
+	});
+
+	it("handles abnormal upstream WebSocket drops (1006) without throwing", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-drop");
+			expect(endpoint).not.toBeNull();
+			const ws = new WebSocket(endpoint!.wsUrl);
+			const closedCode = await new Promise<number>((resolve, reject) => {
+				ws.once("close", (code) => resolve(code));
+				ws.once("error", reject);
+			});
+			expect([1000, 1005, 1006]).toContain(closedCode);
 		} finally {
 			await proxy.close();
 		}

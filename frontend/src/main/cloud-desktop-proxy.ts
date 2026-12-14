@@ -52,6 +52,10 @@ function cpDesktopUrl(target: SessionTarget, tail: string, search = ""): URL {
 	return new URL(`${target.base.origin}${basePath}/api/cloud/v1/orgs/${encodeURIComponent(target.orgId)}/sessions/${encodeURIComponent(target.sessionId)}/desktop/${tail}${search}`);
 }
 
+function isTransmittableCloseCode(code: number): boolean {
+	return (code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999);
+}
+
 function safeEqual(a: string, b: string): boolean {
 	const ab = Buffer.from(a);
 	const bb = Buffer.from(b);
@@ -187,7 +191,11 @@ export function createCloudDesktopProxy(
 			socket.once("close", abandon);
 			upstream.once("close", (code, reason) => {
 				if (client && client.readyState === WebSocket.OPEN) {
-					client.close(code >= 1000 && code <= 4999 ? code : 1000, reason.toString());
+					if (isTransmittableCloseCode(code)) {
+						client.close(code, reason.toString());
+					} else {
+						client.close();
+					}
 				} else {
 					socket.destroy();
 				}
