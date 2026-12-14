@@ -9817,7 +9817,7 @@ describe("SessionInspector modular sidebar", () => {
 
   it("gives the session's changes a tab of their own, beside Files", async () => {
     const onOpenFiles = vi.fn();
-    renderWithQuery(<SessionInspector filesView={<div>workspace file review</div>} onOpenFiles={onOpenFiles} session={session([], { outputType: "pr" })} />);
+    renderWithQuery(<SessionInspector changesTab filesView={<div>workspace file review</div>} onOpenFiles={onOpenFiles} session={session([], { outputType: "pr" })} />);
 
     // The tree's tab does not open (or reset) the review.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
