@@ -88,12 +88,10 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 	}
 }
 
-func TestReviewerSubmitCommandAllowedWithRTKPrefix(t *testing.T) {
+func TestReviewerSubmitCommandRejectsRTKPrefix(t *testing.T) {
+	// A post must stay on the exact submit shape; the rtk prefix is for reads only.
 	post := `printf '%s' '{"event":"COMMENT","body":"ok"}' | rtk gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id'`
-	if !ReviewerSubmitCommandAllowed(post, "w-1") {
-		t.Fatalf("rtk-prefixed review POST should be allowed")
-	}
-	if ReviewerSubmitCommandAllowed(post+"; touch pwned", "w-1") {
-		t.Fatalf("chained command must be denied")
+	if ReviewerCommandAllowed(post, "w-1") {
+		t.Fatalf("rtk-prefixed review POST must be denied")
 	}
 }

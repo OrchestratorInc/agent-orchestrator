@@ -71,7 +71,7 @@ var ReviewerDisallowedTools = []string{
 const reviewerSubmitJSONLiteral = `'[^']*(?:(?:'\\''|'"'"')[^']*)*'`
 
 // Both transports accept only the same two downstream commands.
-const reviewerSubmitCommand = `(?:rtk )?(?:` + ports.ReviewPostCommandPattern +
+const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
 	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + `)`
 
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
