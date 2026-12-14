@@ -185,7 +185,7 @@ const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
-const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
@@ -206,9 +206,9 @@ function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	return isV && event.shiftKey && (event.metaKey || event.ctrlKey);
 }
 
-function pastedTextFileName(text: string, taken: string[]): string {
+export function pastedTextFileName(text: string, taken: string[]): string {
 	const firstLine = text.split("\n").find((line) => line.trim()) ?? "";
-	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "pasted-text";
+	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").trim() || "pasted-text";
 	for (let index = 1; ; index++) {
 		const name = index === 1 ? `${base}.txt` : `${base} ${index}.txt`;
 		if (!taken.includes(name)) return name;
@@ -297,6 +297,7 @@ function restoredDeliveryNotice(delivery: ChatComposerDelivery | undefined, park
 /** A retained server-owned attachment; image bytes stay in durable storage. */
 export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?: string };
 export type ChatComposerHandle = {
+	hasUnsavedText?(): boolean;
 	focus(): void;
 	isEmpty(): boolean;
 	/** Files still being read or prepared, which land in the draft once done. */
@@ -367,6 +368,7 @@ export const ChatComposer = memo(function ChatComposer({
 	elicitation,
 	skills = [],
 	skillsLoading = false,
+	skillsFailed = false,
 	filePathsLoading = false,
 	filePaths = [],
 	filePathsTruncated,
@@ -404,6 +406,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactDescription,
 	compactBlocked,
 	autoFocusKey,
 	autoFocus = true,
@@ -510,6 +513,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * belong to the editor.
 	 */
 	skillsLoading?: boolean;
+	/** The agent's skills could not be read; the `/` menu says so instead of looking empty. */
+	skillsFailed?: boolean;
 	filePathsLoading?: boolean;
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
@@ -609,6 +614,8 @@ export const ChatComposer = memo(function ChatComposer({
 	compacting?: boolean;
 	/** A typed provider refusal from the last compaction attempt. */
 	compactUnavailable?: string;
+	/** The /compact command's description, when compacting is not the agent's own compaction. */
+	compactDescription?: string;
 	/** A running turn must be stopped before its history can be compacted. */
 	compactBlocked?: boolean;
 	/** Changes when the owning chat surface should reclaim composer focus. */
@@ -864,7 +871,6 @@ export const ChatComposer = memo(function ChatComposer({
    if (getChatComposerMutation(draftScope).pending || draft.composer.delivery) return false;
    const files = draft.composer.fileReferences ?? [];
    if(files.some(file => file.path===reference.path && file.side===reference.side && file.line===reference.line && file.endLine===reference.endLine && file.scope===reference.scope && file.commitSha===reference.commitSha && JSON.stringify(file.source)===JSON.stringify(reference.source) && JSON.stringify(file.lines)===JSON.stringify(reference.lines)))return true;
-   if (files.length + (draft.composer.excerpts?.length ?? 0) >= 8) { setSendError({ message: "chat.draft.annotationLimit", code: "ANNOTATION_LIMIT" }); return false; }
    const order = Math.max(Date.now(), ...files.map(item => item.order + 1), ...(draft.composer.excerpts ?? []).map(item => (item.order ?? 0) + 1));
    const result = writeChatFileReferences(draftScope, [...files, { ...reference, order }]);
    composerRevision.current = result.draft.composer.revision;
@@ -1065,7 +1071,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...(offersCompact ? [{
 				name: "compact",
 				displayName: "compact",
-				description: "Summarize earlier history to reclaim context",
+				description: compactDescription ?? "Summarize earlier history to reclaim context",
 				source: "AO",
 			}] : []),
 			...(offersModelCommand ? [{
@@ -1077,7 +1083,7 @@ export const ChatComposer = memo(function ChatComposer({
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactUnavailable, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersModelCommand, onCompact, skills]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
@@ -1288,7 +1294,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const menuOpen = suggestions.length > 0;
 	// Drawn even with nothing to pick while the skills are on their way, so `/` is
 	// never answered with silence. Keyboard handling still follows `menuOpen`.
-	const skillsNote = skillsLoading && trigger?.kind === "skill" && trigger.key !== dismissedKey;
+	const skillsNote = (skillsLoading || skillsFailed) && trigger?.kind === "skill" && trigger.key !== dismissedKey;
 	const filesNote = filePathsLoading && trigger?.kind === "file" && trigger.key !== dismissedKey;
 	const menuShown = menuOpen || skillsNote || filesNote;
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
@@ -2123,6 +2129,7 @@ export const ChatComposer = memo(function ChatComposer({
 		focusRef,
 		() => ({
 			focus: focusEditor,
+			hasUnsavedText: () => Boolean(unsavedText.current),
 			isEmpty: () => !hasDraft,
 			hasPendingAttachments: () => fileAttachments.preparing || fileAttachments.hasPendingReads(),
 			setDraft: (text: string) => {
@@ -2664,7 +2671,7 @@ export const ChatComposer = memo(function ChatComposer({
   }
 		const sizeError = !recoveringDelivery && excerptSizeError(chatReferences);
 		if (sizeError) {
-			setSendError({ message: sizeError, code: sizeError === "chat.draft.annotationLimit" ? "ANNOTATION_LIMIT" : "EXCERPT_TOO_LONG" });
+			setSendError({ message: sizeError, code: "EXCERPT_TOO_LONG" });
 			return;
 		}
 		const requestText = recoveringDelivery
@@ -2995,8 +3002,8 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 		}
-		// The "Loading skills…" note closes the same way a menu does.
-		if (event.key === "Escape" && liveTrigger && ((skillsLoading && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
+		// The skills note closes the same way a menu does.
+		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
 			dismissedKeyRef.current = liveTrigger.key;
@@ -3358,7 +3365,7 @@ export const ChatComposer = memo(function ChatComposer({
 						items={suggestions}
 						highlighted={activeIndex}
 						onPick={pick}
-						loadingNote={skillsNote ? "Loading skills…" : filesNote ? "Loading files…" : undefined}
+						loadingNote={skillsNote ? (skillsLoading ? "Loading skills…" : "Couldn't load this session's skills.") : filesNote ? "Loading files…" : undefined}
 					/>
 				) : null}
 				{artifactPicker && trigger?.kind === "file" && trigger.key !== dismissedKey ? (
@@ -3638,7 +3645,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-label!"
+											className="max-w-none text-label!"
 											onCloseAutoFocus={(event) => {
 												if (!mentionFromAddMenu.current) return;
 												mentionFromAddMenu.current = false;

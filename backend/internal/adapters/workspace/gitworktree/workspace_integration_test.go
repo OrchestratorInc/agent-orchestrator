@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -1523,35 +1522,53 @@ func TestResolveDefaultBranchKeepsSlashBranchOnOriginWithoutMatchingRemote(t *te
 	}
 }
 
-// TestResolveDefaultBranchBoundsStalledRemoteLookup pins the spawn-wedge fix:
-// a remote whose ls-remote never answers must not hang resolution until the
-// caller's outer (request) deadline; the resolver falls back to the cached
-// remote HEAD within its own budget instead.
+// A clone with no cached remote HEAD must try the remote in the foreground,
+// stop at the resolver's budget, and still use the local tracking ref.
 func TestResolveDefaultBranchBoundsStalledRemoteLookup(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
 	repo := setupOriginClone(t, git, tmp)
-	// Shim git so ls-remote stalls well past the budget while every other
-	// call still reaches the real binary.
-	shim := filepath.Join(tmp, "git-stall-shim")
-	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"ls-remote\" ]; then sleep 30 >/dev/null 2>&1; fi\ndone\nexec " + git + " \"$@\"\n"
-	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
-		t.Fatalf("write shim: %v", err)
-	}
-	ws, err := New(Options{Binary: shim, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	runGit(t, git, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
-	start := time.Now()
-	target, err := ws.ResolveDefaultBranch(context.Background(), repo, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*defaultBranchResolutionBudget)
+	defer cancel()
+	lookupErr := make(chan error, 1)
+	run := ws.run
+	ws.run = func(c context.Context, binary string, args ...string) ([]byte, error) {
+		for _, arg := range args {
+			if arg == "ls-remote" {
+				<-c.Done()
+				select {
+				case lookupErr <- c.Err():
+				default:
+				}
+				return nil, c.Err()
+			}
+		}
+		return run(c, binary, args...)
+	}
+
+	target, err := ws.ResolveDefaultBranch(ctx, repo, "")
 	if err != nil {
 		t.Fatalf("resolve default branch: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 9*time.Second {
-		t.Fatalf("resolve took %s; the remote lookup must be bounded by its own budget", elapsed)
+	select {
+	case err := <-lookupErr:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("remote lookup ended with %v, want deadline exceeded", err)
+		}
+	default:
+		t.Fatal("foreground ls-remote did not run to its deadline")
 	}
-	if target.BaseRef != "refs/remotes/origin/main" {
-		t.Fatalf("base ref = %q, want cached refs/remotes/origin/main", target.BaseRef)
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("lookup exhausted the caller's deadline: %v", err)
+	}
+	if target.BaseRef != "refs/remotes/origin/main" || target.Fetched {
+		t.Fatalf("target = %#v, want local origin/main without a fetch", target)
 	}
 }
 

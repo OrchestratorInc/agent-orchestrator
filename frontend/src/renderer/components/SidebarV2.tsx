@@ -76,6 +76,7 @@ import {
 	openPRs,
 	type WorkspaceSession,
 	type WorkspaceSummary,
+	sessionLastMessageTimestamp,
 	sortedWorkerSessions,
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
@@ -183,7 +184,8 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { useSidebarViewStore, type SidebarDensity, type SidebarFolder, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
-import { applyOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
+import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
+import { applyOrder, FLAT_SESSION_ORDER_KEY, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -200,6 +202,7 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
+import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -453,20 +456,6 @@ const SIDEBAR_SESSIONS_LIMIT = 5;
 const SECTION_SCROLLER_CLASS =
 	"scrollbar-none overflow-y-auto overflow-x-hidden overscroll-contain group-data-[collapsible=icon]:overflow-visible";
 
-/** How many of a group's ordered sessions are pinned: they lead the list. */
-function leadingPinnedCount(sessions: readonly WorkspaceSession[]): number {
-	const index = sessions.findIndex((session) => !isPinnedWorker(session));
-	return index === -1 ? sessions.length : index;
-}
-
-/** A group's saved drag order. When a listed session gains or loses its pin,
- *  it leaves the saved part it was in, so a repin sorts by pin time again. */
-function useGroupOrder(visibleSessions: readonly WorkspaceSession[]) {
-	const [order, setOrder] = useState<GroupOrder>(EMPTY_GROUP_ORDER);
-	useEffect(() => setOrder((current) => pruneGroupOrder(current, visibleSessions)), [visibleSessions]);
-	return [order, setOrder] as const;
-}
-
 /** Caps a sidebar list at `limit` behind Show more/less. The cap lifts on its
  *  own when the active item sits past it, until the user collapses it again. */
 function useShowMoreCap<T extends { id: string }>(
@@ -645,21 +634,6 @@ function useSelection() {
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
-
-// A marker that asks the user to act now: the agent's question, or the red alert.
-function isUrgentMarker(marker: ReturnType<typeof getSessionRowIndicator>): boolean {
-	return marker === "input" || marker === "attention";
-}
-
-// Rows with a question or the red alert sit above the rest, but only in the
-// default order: once the user has dragged rows into their own order, it wins.
-// Stable, so the order still holds within each group.
-function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): WorkspaceSession[] {
-	if (hasManualOrder) return sessions;
-	const flagged = sessions.filter((session) => isUrgentMarker(getSessionRowIndicator(session)));
-	if (flagged.length === 0 || flagged.length === sessions.length) return sessions;
-	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
-}
 
 // A row flags only what the user has something to do about, a spinner while
 // its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
@@ -1474,11 +1448,12 @@ export const SidebarV2 = memo(function SidebarV2({
 									<Pressable
 										aria-expanded={open}
 										aria-label={label}
-										className="min-w-0 flex-1 truncate rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+										className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "-ml-1.5 flex h-7 min-w-0 flex-1 items-center rounded-lg pl-1.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring")}
 										onClick={onToggle}
 										type="button"
 									>
-										{label}
+										<NavRowHighlight />
+										<span className="relative z-[1] min-w-0 truncate">{label}</span>
 									</Pressable>
 									<span className="inline-flex shrink-0 items-center [&_button]:text-muted-foreground [&_button:hover]:text-foreground">{trailing}</span>
 								</div>
@@ -1619,10 +1594,9 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 
 			{/* Footer: update rows on top, then the sidebar's one row of buttons:
-			    Search, Automations, Artifacts, Threads, Projects, the Sessions ⋯
-			    menu, and the app menu (account, Settings, Usage, Mobile). No
-			    divider. Bottom spacing stays inside the footer so there is no
-			    empty strip beneath it. */}
+			    the app menu (account, Settings, Usage), then Automations,
+			    Artifacts, Threads, Mobile and Settings. No divider. Bottom spacing
+			    stays inside the footer so there is no empty strip beneath it. */}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1675,17 +1649,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
-projects={workspaceError ? null : (
-								<ProjectsNavMenu
-									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
-									avatars={projectAvatars}
-									compact
-									onOpenProject={openProjectFromMenu}
-									onOpenRemoteProject={onOpenRemoteProject}
-									projects={projectWorkspaces}
-									remoteProjects={remoteProjects}
-								/>
-							)}
+							onOpenSettings={() => selection.goGlobalSettings()}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
 							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
@@ -1958,14 +1922,7 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Pinned sessions lead the project's own list; the rest float attention
-	// until the user drags an order of their own.
-	const sessions = useMemo(
-		() => orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0)),
-		[sessionOrder, visibleSessions],
-	);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -1978,7 +1935,7 @@ const ProjectItem = memo(function ProjectItem({
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_PROJECT_SESSION_LIMIT, pinnedCount), selection.activeSessionId);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
@@ -2320,6 +2277,10 @@ const ProjectItem = memo(function ProjectItem({
 	// A shared project shows its ⋯ menu (the same rows as its right-click
 	// menu) only when it can be left.
 	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
+	// The Detailed Sessions density keeps a project's orchestrator and ⋯ menu
+	// shown at rest; Compact keeps them for hover.
+	const detailedDensity = useSidebarViewStore((state) => state.density === "detailed");
+	const projectActionsVisible = detailedDensity && (showOrchestratorAction || showMenuAction);
 
 
 	return (
@@ -2469,12 +2430,18 @@ const ProjectItem = memo(function ProjectItem({
 									)}
 								</SidebarMenuButton>
 								<SidebarGroupHeader
-									// Reserved only while the actions show: at rest the name has the whole row.
-									actionsReserveClassName={isPinned
+									// Detailed keeps the actions shown, so the name always stops short of them;
+									// otherwise the room is reserved only while they show.
+									/* oxlint-disable shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive */
+									actionsReserveClassName={projectActionsVisible
+										? isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions"
+										: isPinned
 										? "group-hover/group-header:pr-sidebar-project-header-actions-pinned group-focus-within/group-header:pr-sidebar-project-header-actions-pinned [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions-pinned"
 										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
+									/* oxlint-enable shadcn/no-restyle */
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
+									actionsVisible={projectActionsVisible}
 									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
 									count={sessions.length}
@@ -2655,6 +2622,7 @@ const ProjectItem = memo(function ProjectItem({
 								// last leaf, so the rail's elbow ends on it.
 								<div className={tree ? "sidebar-tree-item" : undefined} data-tree-more={tree ? "" : undefined}>
 									<ShowMoreRow
+										// oxlint-disable-next-line shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive
 										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : undefined}
 										expanded={showAllSessions}
 										label={
@@ -2833,12 +2801,13 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{/* New project leads; projects without a listed orchestrator follow. */}
+				{/* New project leads; projects without a listed orchestrator follow.
+				    Its + is the onboarding highlight's add-project target. */}
 				<DropdownMenu>
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} data-ao-target="add-project" size="none" type="button" variant="quiet">
 									<Plus aria-hidden="true" />
 								</Button>
 							</DropdownMenuTrigger>
@@ -2950,6 +2919,7 @@ function SidebarGroupHeader({
 	children,
 	actionsReserveClassName = "pr-1",
 	actionsDisabled = false,
+	actionsVisible = false,
 	buttonClassName,
 	className,
 	...rest
@@ -2970,12 +2940,14 @@ function SidebarGroupHeader({
 	/** Room the name stops short of while the actions show (hover, focus, open menu). */
 	actionsReserveClassName?: string;
 	actionsDisabled?: boolean;
+	/** Keep the actions shown at rest, not only on hover, focus or an open menu. */
+	actionsVisible?: boolean;
 	buttonClassName?: string;
 	className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "children">) {
 	return (
 		<div className={cn("group/group-header relative flex w-full min-w-0 items-center", className)} data-group-row="" {...rest}>
-			<button
+			<Pressable
 				aria-expanded={expanded}
 				aria-label={toggleLabel}
 				className={cn(
@@ -2997,7 +2969,7 @@ function SidebarGroupHeader({
 					{count > 0 ? <span className="tabular-nums">{count}</span> : null}
 					<ChevronDown aria-hidden="true" className={cn("size-icon-sm", !expanded && "-rotate-90")} />
 				</span>
-			</button>
+			</Pressable>
 			{children ? (
 				<div
 					className={cn(
@@ -3005,14 +2977,15 @@ function SidebarGroupHeader({
 						ROW_ACTIONS_CLASS,
 						// Label-sized buttons: 20px, 14px icons.
 						"[&_button]:size-5! [&_svg]:size-icon-sm!",
-						// Shown only while the row is hovered, focused or has its menu open.
-						"opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
+						// Unless kept visible, shown only while the row is hovered, focused or has its menu open.
+						!actionsVisible && "opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
 						actionsDisabled && "pointer-events-none",
 					)}
 					data-project-actions=""
+					data-project-actions-visible={actionsVisible ? "" : undefined}
 					draggable={false}
 					onClick={(event) => event.stopPropagation()}
-					onPointerDown={(event) => event.stopPropagation()}
+					onPointerDown={stopOwnPointerDown}
 				>
 					{children}
 				</div>
@@ -3370,10 +3343,7 @@ function ScratchpadSection({
 		if (activeSessionId && visibleSessions.some((session) => session.id === activeSessionId)) setCollapsed(false);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [activeSessionId]);
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Projectless pinned sessions lead this list, as a project's lead its own.
-	const sessions = useMemo(() => orderGroupSessions(visibleSessions, sessionOrder), [sessionOrder, visibleSessions]);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
 	useEffect(() => {
@@ -3387,7 +3357,7 @@ function ScratchpadSection({
 		hiddenCount: hiddenSessionCount,
 		showAll,
 		toggleShowAll,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_SESSIONS_LIMIT, pinnedCount), selection.activeSessionId, isCollapsed);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId, isCollapsed);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
@@ -3474,7 +3444,7 @@ function ScratchpadSection({
 					/>
 				) : null}
 				{showArchivedRow ? (
-					<button
+					<Pressable
 						type="button"
 						data-telemetry-id="sidebar.archived_sessions"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
@@ -3482,10 +3452,11 @@ function ScratchpadSection({
 						data-scratchpad-archived-row=""
 						onClick={selection.goStandaloneBoard}
 					>
-						<Archive aria-hidden="true" className="size-icon-sm shrink-0" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
-						<span className="tabular-nums">{archivedCount}</span>
-					</button>
+						<NavRowHighlight />
+						<Archive aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
+						<span className="relative z-[1] min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
+						<span className="relative z-[1] tabular-nums">{archivedCount}</span>
+					</Pressable>
 				) : null}
 				</>)}
 			</SectionBody>
@@ -3516,9 +3487,7 @@ function compareListEntries(a: SidebarListEntry, b: SidebarListEntry): number {
 	const pinnedB = isPinnedWorker(b.session);
 	if (pinnedA !== pinnedB) return pinnedA ? -1 : 1;
 	if (pinnedA) return parsedTime(b.session.pinnedAt) - parsedTime(a.session.pinnedAt);
-	const activity = (session: WorkspaceSession) =>
-		parsedTime(session.lastInteractionAt ?? session.lastUserMessageAt ?? session.updatedAt ?? session.createdAt);
-	return activity(b.session) - activity(a.session);
+	return sessionLastMessageTimestamp(b.session) - sessionLastMessageTimestamp(a.session);
 }
 
 /** The project a Detailed row names on its second line. */
@@ -3620,7 +3589,6 @@ function SidebarStripButton({
 }
 
 function SidebarNavStrip({
-	onSearch,
 	automationsActive,
 	onOpenAutomations,
 	artifactsActive,
@@ -3628,12 +3596,10 @@ function SidebarNavStrip({
 	threadsActive,
 	threadsUnread,
 	onOpenThreads,
-	projects,
+	onOpenSettings,
 	devices,
 	leading,
 }: {
-	/** Absent while the command palette is off. */
-	onSearch?: () => void;
 	automationsActive: boolean;
 	onOpenAutomations: () => void;
 	artifactsActive: boolean;
@@ -3642,9 +3608,8 @@ function SidebarNavStrip({
 	threadsUnread: number;
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
-	/** The Projects menu, absent while the projects failed to load. */
-	projects: ReactNode;
-	/** The Devices menu (paired phones, pairing, Stay Awake), just before Projects. */
+	onOpenSettings: () => void;
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before Settings. */
 	devices?: ReactNode;
 	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
@@ -3654,18 +3619,6 @@ function SidebarNavStrip({
 		<div className={FOOTER_BOTTOM_ROW_CLASS} data-sidebar-nav-strip="">
 			{leading}
 			<span className="flex-1" />
-			{onSearch ? (
-				<SidebarStripButton
-					data-telemetry-id="sidebar.search"
-					label={t("shell.search")}
-					// Open after this click, not inside it: mounting the palette while the
-					// tooltip layer tears down from the same pointer sequence dismissed it.
-					onClick={() => queueMicrotask(onSearch)}
-					shortcut="command-palette"
-				>
-					<Search aria-hidden="true" />
-				</SidebarStripButton>
-			) : null}
 			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
 				<CalendarClock aria-hidden="true" />
 			</SidebarStripButton>
@@ -3683,7 +3636,9 @@ function SidebarNavStrip({
 				</SidebarStripButton>
 			) : null}
 			{devices}
-			{projects}
+			<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={onOpenSettings} shortcut="open-settings">
+				<Settings aria-hidden="true" />
+			</SidebarStripButton>
 		</div>
 	);
 }
@@ -3789,10 +3744,7 @@ function ProjectsNavMenu({
 	active,
 	onOpenProject,
 	onOpenRemoteProject,
-	compact = false,
 }: {
-	/** An icon in the nav strip rather than a full row (the icon rail). */
-	compact?: boolean;
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	avatars: ReadonlyMap<string, string>;
@@ -3810,39 +3762,15 @@ function ProjectsNavMenu({
 		<>
 		{opening ? <ProjectOrchestratorOpener key={opening.nonce} workspace={opening.workspace} /> : null}
 		<DropdownMenu>
-			{compact ? (
-				// Tooltip outside the menu trigger, as on the strip's ⋯ button, so the
-				// trigger's own handlers reach the button.
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-current={active ? "page" : undefined}
-								aria-label={t("shell.projects")}
-								className="[&_svg]:size-icon-md"
-								data-active={active ? "true" : undefined}
-								data-ao-target="add-project"
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<LayoutGrid aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent side="top">{t("shell.projects")}</TooltipContent>
-				</Tooltip>
-			) : (
-				<DropdownMenuTrigger asChild>
-					<SidebarTopNavRow
-						active={active}
-						icon={<LayoutGrid aria-hidden="true" />}
-						label={t("shell.projects")}
-						trailing={count > 0 ? String(count) : undefined}
-					/>
-				</DropdownMenuTrigger>
-			)}
-			<DropdownMenuContent align="start" side={compact ? "top" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
+			<DropdownMenuTrigger asChild>
+				<SidebarTopNavRow
+					active={active}
+					icon={<LayoutGrid aria-hidden="true" />}
+					label={t("shell.projects")}
+					trailing={count > 0 ? String(count) : undefined}
+				/>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="start" side="right" className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
 				{projects.map((workspace) => (
 					<ProjectsNavMenuItem
 						key={workspace.id}
@@ -5031,7 +4959,7 @@ const SessionActions = memo(function SessionActions({
 			// Detailed rows keep the time and the hover buttons on the title line.
 			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
 			data-session-actions=""
-			onPointerDown={(event) => event.stopPropagation()}
+			onPointerDown={stopOwnPointerDown}
 		>
 			<div
 				className={cn(
@@ -5470,7 +5398,7 @@ function ShowMoreRow({
 	// One button that relabels in place: the label flips in the same frame as
 	// the rows it reveals or hides, and keyboard focus stays on it.
 	return (
-		<button
+		<Pressable
 			aria-label={label}
 			className={cn(
 				SECTION_ROW_CLASS,
@@ -5483,7 +5411,7 @@ function ShowMoreRow({
 		>
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
-		</button>
+		</Pressable>
 	);
 }
 

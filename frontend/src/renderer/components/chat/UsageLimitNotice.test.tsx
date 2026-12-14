@@ -40,8 +40,10 @@ describe("UsageLimitNotice", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
 		expect(onAutoResumeChange).toHaveBeenLastCalledWith(true);
 
+		expect(screen.getByText(/^Resets at /)).toBeInTheDocument();
+
 		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: true }} onResume={onResume} onAutoResumeChange={onAutoResumeChange} />);
-		expect(screen.getByText(/Auto-resume is scheduled/)).toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent(/^Auto-resume at .+\.$/);
 		expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
 		expect(screen.getAllByRole("button")).toHaveLength(1);
 		fireEvent.click(screen.getByRole("button", { name: "Cancel auto-resume" }));
@@ -51,7 +53,7 @@ describe("UsageLimitNotice", () => {
 		expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Auto-resume at reset" })).toBeEnabled();
 		expect(screen.queryByRole("button", { name: "Cancel auto-resume" })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Auto-resume is scheduled/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-resume (is scheduled|at \d)/)).not.toBeInTheDocument();
 		expect(onResume).not.toHaveBeenCalled();
 	});
 
@@ -66,7 +68,7 @@ describe("UsageLimitNotice", () => {
 		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
 		expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Auto-resume at reset" })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Auto-resume is scheduled/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-resume (is scheduled|at \d)/)).not.toBeInTheDocument();
 		expect(screen.getByRole("status")).toHaveTextContent("Auto-resume is waiting to retry.");
 		expect(onResume).not.toHaveBeenCalled();
 		expect(onAutoResumeChange).not.toHaveBeenCalled();
@@ -84,7 +86,7 @@ describe("UsageLimitNotice", () => {
 
 		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
 		expect(screen.getAllByRole("button")).toHaveLength(1);
-		expect(screen.queryByText(/Auto-resume is scheduled/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-resume (is scheduled|at \d)/)).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
 		expect(onResume).toHaveBeenCalledOnce();
 	});
@@ -100,7 +102,7 @@ describe("UsageLimitNotice", () => {
 		// The user chose to wait.
 		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: true }} onAutoResumeChange={vi.fn()} hint={hint} />);
 		expect(screen.queryByText(/pick another agent/)).not.toBeInTheDocument();
-		expect(screen.getByText(/Auto-resume is scheduled/)).toBeInTheDocument();
+		expect(screen.getByText(/^Auto-resume at /)).toBeInTheDocument();
 
 		// The limit has reset: the notice is gone, and the sentence with it.
 		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onAutoResumeChange={vi.fn()} hint={hint} />);
