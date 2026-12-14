@@ -29,6 +29,7 @@ var routineInternalCLICommands = []string{
 	"ao project ls",
 	"ao project get",
 	"ao orchestrator ls",
+	"ao orchestrator get",
 	"ao subagent ls",
 	"ao hooks",
 	"ao pty-host",
@@ -61,7 +62,8 @@ func CLIActorType(actorType, commandPath string) string {
 	switch normalized {
 	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao cloud advise", "ao cloud suggest",
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
-		"ao routine", "ao routine add", "ao routine list", "ao routine remove":
+		"ao routine", "ao routine add", "ao routine list", "ao routine remove",
+		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove":
 		return "agent"
 	}
 	return "system"
@@ -183,6 +185,9 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao launch":                                 {},
 	"ao orchestrator":                           {},
 	"ao orchestrator done":                      {},
+	"ao orchestrator pause":                     {},
+	"ao orchestrator set-config":                {},
+	"ao orchestrator unpause":                   {},
 	"ao pr":                                     {},
 	"ao pr merge":                               {},
 	"ao pr resolve-comments":                    {},

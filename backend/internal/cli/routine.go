@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -28,19 +27,26 @@ type routineListResult struct {
 }
 
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
+	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
+		"A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
+			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.")
+}
+
+// newRoutineCommandFor builds `routine add|list|remove` for `ao routine` and
+// `ao orchestrator routine`; noun only changes the wording.
+func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "routine",
-		Short: "Wake a project's orchestrator on a schedule (Orchestrator V2)",
-		Long: "A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n" +
-			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.",
+		Short: short,
+		Long:  long,
 	}
 
 	var addJSON, onlyIfChanged bool
 	var name, schedule, runAs, catchUp string
 	add := &cobra.Command{
-		Use:     "add <project> <instruction>",
+		Use:     "add <" + noun + "> <instruction>",
 		Short:   "Add a routine",
-		Example: `  ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" "Summarize what each worker did overnight and what needs me"`,
+		Example: "  " + path + ` add my-` + noun + ` --name "Morning brief" --schedule "0 9 * * *" "Summarize what each worker did overnight and what needs me"`,
 		Args:    usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project := strings.TrimSpace(args[0])
@@ -76,7 +82,7 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 			if addJSON {
 				return writeJSON(cmd.OutOrStdout(), routineListEntry{ProjectID: project, routineConfig: r})
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "added routine %s to project %s\n", r.ID, project)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "added routine %s to %s %s\n", r.ID, noun, project)
 			return err
 		},
 	}
@@ -89,8 +95,8 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 
 	var listJSON bool
 	list := &cobra.Command{
-		Use:   "list [project]",
-		Short: "List routines of one project, or of every project",
+		Use:   "list [" + noun + "]",
+		Short: "List routines of one " + noun + ", or of every " + noun,
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var projects []string
@@ -104,7 +110,7 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 			if listJSON {
 				return writeJSON(cmd.OutOrStdout(), routineListResult{Routines: entries})
 			}
-			return writeRoutineTable(cmd.OutOrStdout(), entries)
+			return writeRoutineTable(cmd.OutOrStdout(), noun, entries)
 		},
 	}
 	ctx.bindJSON(list, &listJSON)
@@ -132,7 +138,7 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.editRoutines(cmd.Context(), project, func(routines []routineConfig) ([]routineConfig, error) {
 				i := slices.IndexFunc(routines, func(r routineConfig) bool { return r.ID == id })
 				if i < 0 {
-					return nil, fmt.Errorf("project %s has no routine %s", project, id)
+					return nil, fmt.Errorf("%s %s has no routine %s", noun, project, id)
 				}
 				return slices.Delete(routines, i, i+1), nil
 			}); err != nil {
@@ -141,11 +147,12 @@ func newRoutineCommand(ctx *commandContext) *cobra.Command {
 			if removeJSON {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"id": id, "projectId": project, "removed": true})
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "removed routine %s from project %s\n", id, project)
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "removed routine %s from %s %s\n", id, noun, project)
 			return err
 		},
 	}
-	remove.Flags().StringVar(&removeProject, "project", "", "Project the routine belongs to (default: find it)")
+	remove.Flags().StringVar(&removeProject, "project", "", "Project the routine belongs to; --orchestrator is an alias (default: find it)")
+	aliasOrchestratorFlag(remove.Flags())
 	ctx.bindJSON(remove, &removeJSON)
 
 	cmd.AddCommand(add, list, remove)
@@ -164,15 +171,12 @@ func (c *commandContext) editRoutines(ctx context.Context, project string, edit 
 	if project == "" {
 		return usageError{errors.New("usage: project id is required")}
 	}
-	cfg, err := c.currentProjectConfig(ctx, project)
-	if err != nil {
+	_, err := c.editProjectConfig(ctx, project, func(cfg *projectConfig) error {
+		routines, err := edit(cfg.Routines)
+		cfg.Routines = routines
 		return err
-	}
-	if cfg.Routines, err = edit(cfg.Routines); err != nil {
-		return err
-	}
-	var res projectResult
-	return c.putJSON(ctx, "projects/"+url.PathEscape(project)+"/config", setConfigRequest{Config: cfg}, &res)
+	})
+	return err
 }
 
 func (c *commandContext) listRoutines(ctx context.Context, projects []string) ([]routineListEntry, error) {
@@ -200,13 +204,13 @@ func (c *commandContext) listRoutines(ctx context.Context, projects []string) ([
 	return entries, nil
 }
 
-func writeRoutineTable(w io.Writer, entries []routineListEntry) error {
+func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) error {
 	if len(entries) == 0 {
 		_, err := fmt.Fprintln(w, "no routines")
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tPROJECT\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
+	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
 	for _, e := range entries {
 		onlyIfChanged := e.OnlyIfChanged == nil || *e.OnlyIfChanged
 		runAs := e.RunAs
