@@ -11,7 +11,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/skillbridge"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 // skillSyncTimeout bounds the copy, so a slow disk delays a launch rather than

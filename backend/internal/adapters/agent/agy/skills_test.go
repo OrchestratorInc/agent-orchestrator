@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/skillbridge"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 func TestTerminalCommandsAddTheBridgedSkillFolder(t *testing.T) {

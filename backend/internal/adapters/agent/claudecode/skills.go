@@ -8,7 +8,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/skillbridge"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 var _ ports.AgentSkillSource = (*Plugin)(nil)

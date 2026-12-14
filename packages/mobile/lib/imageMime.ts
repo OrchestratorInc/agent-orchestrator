@@ -24,7 +24,15 @@ function base64Head(data: string, length: number): number[] {
  * Android re-encodes to JPEG at `quality < 1`, iOS always returns JPEG base64.
  */
 export function sniffImageMimeType(data: string): string | undefined {
-	const b = base64Head(data, 16);
+	return sniffImageHead(base64Head(data, 16));
+}
+
+/** The same, from raw bytes. */
+export function sniffImageBytes(bytes: Uint8Array): string | undefined {
+	return sniffImageHead(Array.from(bytes.subarray(0, 16)));
+}
+
+function sniffImageHead(b: readonly number[]): string | undefined {
 	const ascii = (from: number, to: number) => String.fromCharCode(...b.slice(from, to));
 	if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
 	if (b[0] === 0x89 && ascii(1, 4) === "PNG") return "image/png";

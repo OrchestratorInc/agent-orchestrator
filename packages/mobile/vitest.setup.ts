@@ -20,3 +20,8 @@ vi.mock("expo-keep-awake", () => ({
 	activateKeepAwakeAsync: vi.fn(async () => {}),
 	deactivateKeepAwake: vi.fn(async () => {}),
 }));
+
+// expo-image reaches expo-modules-core native view managers, which do not load under Node.
+vi.mock("expo-image", () => ({
+	Image: "Image",
+}));
