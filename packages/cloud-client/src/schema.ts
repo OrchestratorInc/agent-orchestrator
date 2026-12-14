@@ -18449,6 +18449,24 @@ export interface operations {
             409: components["responses"]["Error"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["Error"];
+            /** @description With host, the machine could not be reached (HOST_UNREACHABLE) or refused the session. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description With host, HOST_OFFLINE. The machine is offline; nothing was started. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     deleteWorkerChild: {

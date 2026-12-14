@@ -8123,6 +8123,20 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "500":
           $ref: "#/components/responses/Error"
+        "502":
+          description: >-
+            With host, the machine could not be reached (HOST_UNREACHABLE) or
+            refused the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: With host, HOST_OFFLINE. The machine is offline; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/cloud/v1/worker/children/{sessionId}:
     parameters:
       - $ref: "#/components/parameters/SessionId"
