@@ -5087,7 +5087,7 @@
 	"remote.shareThisComputerTimeout": "O acesso remoto não foi iniciado. Tente novamente.",
 	"remote.shareThisComputerFailed": "Não foi possível alterar o acesso dos seus dispositivos.",
 	"remote.cloudSessions": "Permitir que sessões do Cloud iniciem trabalho aqui",
-	"remote.cloudSessionsDescription": "Agentes do Orchestrator Cloud nos seus próprios projetos podem iniciar sessões neste computador. Eles usam as contas de agente, o login do git e os arquivos dele.",
+	"remote.cloudSessionsDescription": "Agentes do Orchestrator Cloud nos seus próprios projetos podem iniciar sessões neste computador.",
 	"remote.cloudSessionsFailed": "Não foi possível alterar se as sessões do Cloud podem iniciar trabalho aqui.",
 	"remote.shareThisComputerDescriptionTailscale": "Dispositivos conectados à sua conta podem abrir este computador pelo Tailscale.",
 	"remote.savedHosts": "Hosts salvos",

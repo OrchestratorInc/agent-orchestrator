@@ -4952,7 +4952,7 @@
 	"remote.shareThisComputerTimeout": "リモートアクセスを開始できませんでした。もう一度お試しください。",
 	"remote.shareThisComputerFailed": "デバイスからのアクセスを変更できませんでした。",
 	"remote.cloudSessions": "Cloud セッションがここで作業を開始できるようにする",
-	"remote.cloudSessionsDescription": "自分のプロジェクトの Orchestrator Cloud エージェントが、このコンピューターでセッションを開始できます。このコンピューターのエージェントアカウント、git ログイン、ファイルを使います。",
+	"remote.cloudSessionsDescription": "自分のプロジェクトの Orchestrator Cloud エージェントが、このコンピューターでセッションを開始できます。",
 	"remote.cloudSessionsFailed": "Cloud セッションがここで作業を開始できるかどうかを変更できませんでした。",
 	"remote.shareThisComputerDescriptionTailscale": "アカウントにサインインしているデバイスから、Tailscale 経由でこのコンピューターを開けます。",
 	"remote.savedHosts": "保存済みホスト",

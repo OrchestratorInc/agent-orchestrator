@@ -4934,7 +4934,7 @@
 	"remote.shareThisComputerTimeout": "远程访问未能启动。请重试。",
 	"remote.shareThisComputerFailed": "无法更改设备的访问设置。",
 	"remote.cloudSessions": "允许 Cloud 会话在此处开始工作",
-	"remote.cloudSessionsDescription": "你自己项目中的 Orchestrator Cloud 代理可以在这台电脑上启动会话。它们会使用这台电脑的代理账户、git 登录和文件。",
+	"remote.cloudSessionsDescription": "你自己项目中的 Orchestrator Cloud 代理可以在这台电脑上启动会话。",
 	"remote.cloudSessionsFailed": "无法更改 Cloud 会话是否可以在此处开始工作。",
 	"remote.shareThisComputerDescriptionTailscale": "已登录你账户的设备可以通过 Tailscale 打开这台电脑。",
 	"remote.savedHosts": "已保存的主机",

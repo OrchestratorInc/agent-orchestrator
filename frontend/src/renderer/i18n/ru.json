@@ -5094,7 +5094,7 @@
 	"remote.shareThisComputerTimeout": "Удалённый доступ не запустился. Попробуйте ещё раз.",
 	"remote.shareThisComputerFailed": "Не удалось изменить доступ с ваших устройств.",
 	"remote.cloudSessions": "Разрешить сессиям Cloud запускать работу здесь",
-	"remote.cloudSessionsDescription": "Агенты Orchestrator Cloud в ваших собственных проектах могут запускать сессии на этом компьютере. Они используют его учётные записи агентов, вход в git и файлы.",
+	"remote.cloudSessionsDescription": "Агенты Orchestrator Cloud в ваших собственных проектах могут запускать сессии на этом компьютере.",
 	"remote.cloudSessionsFailed": "Не удалось изменить, могут ли сессии Cloud запускать работу здесь.",
 	"remote.shareThisComputerDescriptionTailscale": "Устройства, на которых выполнен вход в ваш аккаунт, могут открывать этот компьютер через Tailscale.",
 	"remote.savedHosts": "Сохранённые хосты",

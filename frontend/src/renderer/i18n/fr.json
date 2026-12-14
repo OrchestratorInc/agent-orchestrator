@@ -5087,7 +5087,7 @@
 	"remote.shareThisComputerTimeout": "L’accès à distance n’a pas démarré. Réessayez.",
 	"remote.shareThisComputerFailed": "Impossible de modifier l’accès depuis vos appareils.",
 	"remote.cloudSessions": "Laisser les sessions Cloud lancer du travail ici",
-	"remote.cloudSessionsDescription": "Les agents Orchestrator Cloud de vos propres projets peuvent lancer des sessions sur cet ordinateur. Ils utilisent ses comptes d’agent, sa connexion git et ses fichiers.",
+	"remote.cloudSessionsDescription": "Les agents Orchestrator Cloud de vos propres projets peuvent lancer des sessions sur cet ordinateur.",
 	"remote.cloudSessionsFailed": "Impossible de modifier l’autorisation des sessions Cloud à lancer du travail ici.",
 	"remote.shareThisComputerDescriptionTailscale": "Les appareils connectés à votre compte peuvent ouvrir cet ordinateur via Tailscale.",
 	"remote.savedHosts": "Hôtes enregistrés",
