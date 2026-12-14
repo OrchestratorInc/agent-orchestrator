@@ -38,6 +38,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's personal skill library: the skills their Cloud sessions get, whether the library is on, how many skills a session receives whole, and the storage used against the caller's limit. Each skill is the caller's own. A session gets its creator's skills (a child session an orchestrator started gets the orchestrator session's creator's) only while they are on, and only in the creator's personal organization or in an organization listed in orgIds. */
+        get: operations["listPersonalSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skills/{folder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Adds or replaces one personal skill: its folder as a gzipped tar of regular files with SKILL.md (frontmatter name and description) at its root, no links, no .git, and paths inside the folder. X-AO-Skill-SHA256 is the skill's content hash (each file's path, contents and owner execute bit, as the public skillbridge package computes it); a body whose hash differs is refused and not kept. Uploading a skill whose hash is unchanged changes nothing. source says where the skill comes from: laptop for a skill the desktop app syncs from the user's skill folders, with device naming the computer; cloud for one added in Cloud. An upload never replaces a skill from the other source, nor a laptop skill another computer uploaded (skill_source_conflict); delete that one first. */
+        put: operations["putPersonalSkill"];
+        post?: never;
+        /** @description Removes one personal skill. With source, only a skill from that source is removed, and with device too only a laptop skill that computer uploaded: the desktop app's sync passes both, so a skill added in Cloud or by another computer stays (skill_source_conflict). Without source any skill in the folder is removed, as the app's list of Cloud skills does. Sessions drop the skill at their next refresh. */
+        delete: operations["deletePersonalSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns the caller's personal skills in Cloud sessions on or off, sets the organizations besides their personal one whose sessions get them (orgIds, replaced whole; each must be one the caller belongs to), and how many of their most used skills a session receives whole; the rest are placeholders the agent fetches when it needs one. Sessions follow at their next refresh. Turning skills off keeps the stored skills; delete them to remove them. */
+        put: operations["putPersonalSkillSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the caller's personal skills seen outside Cloud, such as by the desktop app, to their counts. Uses decide which skills a session receives whole. Folders that are not in the library are ignored. */
+        post: operations["recordPersonalSkillUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -637,7 +709,7 @@ export interface paths {
         delete: operations["deleteCustomModelConnection"];
         options?: never;
         head?: never;
-        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses and use it again once it is (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, which leaves codex in harnesses for an openai endpoint. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A base URL on another origin is another provider, so the manual models and defaultModelId, which name the old provider's models, are cleared unless the request also sends manualModels or defaultModelId. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses or the connection has no defaultModelId, and use it again once both hold (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
         patch: operations["updateCustomModelConnection"];
         trace?: never;
     };
@@ -673,7 +745,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), recorded for the endpoint, not the model. No check is needed to run a model: Codex runs on an openai endpoint and a client offers it all the connection's models for Codex, and only a check that found no Responses API (false) takes codex out of harnesses. A model the endpoint refuses fails its session's turn with the endpoint's message. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
         post: operations["verifyCustomModel"];
         delete?: never;
         options?: never;
@@ -1231,7 +1303,7 @@ export interface paths {
         /** @description The automation's runs, newest occurrence first. */
         get: operations["listAutomationRuns"];
         put?: never;
-        /** @description Run the automation now, as the caller with their own credential for its harness (422 agent_provider_required without a validated one). Any member may. Refused with 409 AUTOMATION_RUN_ACTIVE while a run is in flight. The control plane does not replay this command for a reused Idempotency-Key: a retry while the run is in flight gets AUTOMATION_RUN_ACTIVE, and one after it finished starts another run. The run starts within seconds; follow it in the run list. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted, and with 409 SESSION_MOVING while a session of the automation's runs is moving to another machine. */
+        /** @description Run the automation now, as the caller with their own credential for its harness (422 agent_provider_required without a validated one). Any member may. An automation whose trigger is call runs only when called (422 AUTOMATION_CALLED). Refused with 409 AUTOMATION_RUN_ACTIVE while a run is in flight. The control plane does not replay this command for a reused Idempotency-Key: a retry while the run is in flight gets AUTOMATION_RUN_ACTIVE, and one after it finished starts another run. The run starts within seconds; follow it in the run list. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted, and with 409 SESSION_MOVING while a session of the automation's runs is moving to another machine. */
         post: operations["runAutomationNow"];
         delete?: never;
         options?: never;
@@ -2331,6 +2403,26 @@ export interface paths {
         };
         /** @description Model and reasoning-effort choices available to this session's agent. */
         get: operations["listChatModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills, which only the owner is shown; for Claude Code a personal skill comes before a repository one of the same name, as Claude Code orders them). Answered by the session's worker. */
+        get: operations["listChatSkills"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3487,6 +3579,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The personal skills of the worker's own session's creator (for a
+         *     child session, the orchestrator session's creator), with which to
+         *     install whole (preload) and which as placeholders. Anyone who may
+         *     write in the session uses them. Empty when the creator has none, has
+         *     them turned off, or the session's organization is neither the
+         *     creator's personal one nor one they listed in orgIds; the worker then
+         *     removes any it installed. Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkills"];
+        /** @description Saves a skill the agent made in the session (`ao skills save`) to its
+         *     creator's library as added in Cloud, under the folder its SKILL.md
+         *     lives in. It adds a skill, or replaces one this same session saved;
+         *     a folder holding a laptop skill or a skill saved elsewhere is
+         *     skill_source_conflict, so code in a sandbox cannot replace the
+         *     owner's skills. Refused where the session does not get the
+         *     creator's skills. The body and other errors are those of
+         *     putPersonalSkill. Requires `worker:connect`.
+         *      */
+        put: operations["putWorkerSkill"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-bundles/{hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One of the session's skills as its gzipped tar, by content hash, for
+         *     a skill installed whole or fetched on demand. A hash that is not one
+         *     of the session creator's skills is 404. The body never changes for a
+         *     hash, so a worker may cache it. Requires `worker:connect`.
+         *      */
+        get: operations["getWorkerSkillBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/skill-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds uses of the session creator's skills seen in the session, such as
+         *     a fetch on demand or a skill the user named. A session counts as at
+         *     most one use of each skill, whatever count it sends. Requires
+         *     `worker:connect`.
+         *      */
+        post: operations["recordWorkerSkillUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/children": {
         parameters: {
             query?: never;
@@ -3791,6 +3958,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/hooks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description An automation's hook address (Automation.hookUrl): each POST asks the automation whose trigger is call to run once, as its runAs, with its prompt's {{body.*}}, {{headers.*}} and {{query.*}} placeholders filled from the request and marked as data. Needs no sign-in; the key in the path, and the signature when the automation has a signing secret, are the check. The body is read as JSON, or as form fields with a JSON payload field read as the body, and may be at most 1 MiB (413). The checks run in order: 404 HOOK_NOT_FOUND for an unknown key, 403 INVALID_SIGNATURE when hookSignatureHeader does not carry the body's HMAC-SHA256 under the signing secret (hex, optionally sha256=, or base64), 409 HOOK_DISABLED while the automation is off; then 200 ignored when a hookFilters line does not match or the prompt fills to nothing, 400 HOOK_PROMPT_TOO_LARGE past 64 KiB, 200 duplicate when the hookDedupeKey value started a run that did not fail in the last 7 days, and 429 QUEUE_FULL while 20 of its runs wait to start. Each accepted call is its own run (trigger call) in its own new session on its own branch, alongside the automation's other runs. A run that finds the organization or its plan full waits and starts once there is room. Offered when offering.features lists automations.call. */
+        post: operations["callAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/public/free-cloud": {
         parameters: {
             query?: never;
@@ -3800,6 +3986,23 @@ export interface paths {
         };
         /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
         get: operations["getPublicFreeCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/public/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The paid plans this deployment sells, with their prices and limits, for a client that is not signed in yet, so it can show the plans before anyone signs in. Needs no sign-in and says nothing about any person or organization: which plan an organization is on, and whether it can start a free trial, is its billing summary once signed in, so no plan here carries trialDays. enabled is false, and plans empty, when the deployment sells no plans. Clients may cache the answer for five minutes. */
+        get: operations["getPublicPlans"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4464,6 +4667,8 @@ export interface components {
             limits?: components["schemas"]["PlanLimits"];
             /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
             trialDays?: number;
+            /** @description Usage credits the plan grants each month it is paid for, monthly or yearly (a yearly plan grants them every month). Absent when the plan includes none, or the deployment does not meter usage credits, and from older control planes. */
+            includedCredits?: number;
             yearly?: components["schemas"]["PlanOfferPrice"];
         };
         /** @description Another price the same plan is sold at, with the same limits: the
@@ -4494,6 +4699,13 @@ export interface components {
             minutesTotal: number;
             /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
             tryCloud?: boolean;
+        };
+        /** @description The deployment's paid plans, as a client that is not signed in sees them. */
+        PublicPlans: {
+            /** @description The deployment sells plans through self-serve billing. */
+            enabled: boolean;
+            /** @description The plans, cheapest first; empty when enabled is false. None carries trialDays. */
+            plans: components["schemas"]["PlanOffer"][];
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -4770,6 +4982,83 @@ export interface components {
             /** @description The caller's sessions, across all organizations, created longer ago than the requested period whose content has not been deleted yet: the sessions the period makes due for deletion. A dry run deletes nothing. */
             sessionsToDelete: number;
         };
+        /**
+         * @description Where a personal skill comes from: laptop, synced by the desktop app from the user's skill folders; cloud, added in Cloud or saved from a session. Neither replaces a skill of the other source.
+         * @enum {string}
+         */
+        PersonalSkillSource: "laptop" | "cloud";
+        PersonalSkill: {
+            /** @description The skill's folder name, which agents install it under. */
+            folder: string;
+            /** @description The name in its SKILL.md frontmatter. */
+            name: string;
+            description: string;
+            source: components["schemas"]["PersonalSkillSource"];
+            /** @description The computer that uploaded a laptop skill. */
+            device: string | null;
+            /** @description The skill's content hash. */
+            hash: string;
+            /**
+             * Format: int64
+             * @description Unpacked size.
+             */
+            bytes: number;
+            files: number;
+            /** Format: int64 */
+            uses: number;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        PersonalSkillLibrary: {
+            /** @description Whether the caller's Cloud sessions get these skills: those in their personal organization and in orgIds. */
+            enabled: boolean;
+            /** @description Organizations besides the caller's personal one whose sessions the caller creates also get these skills. Their members who may write in such a session can use them. */
+            orgIds: string[];
+            /** @description How many skills, most used and then most recently used first, a session receives whole; the rest are placeholders. */
+            preloadCount: number;
+            /**
+             * Format: int64
+             * @description Stored size of the caller's skills, packed.
+             */
+            usedBytes: number;
+            /**
+             * Format: int64
+             * @description The most the caller's skills may take, packed.
+             */
+            limitBytes: number;
+            /** @description The most skills the caller may store. */
+            maxSkills: number;
+            skills: components["schemas"]["PersonalSkill"][];
+        };
+        PutPersonalSkillSettingsInput: {
+            enabled?: boolean;
+            orgIds?: string[];
+            preloadCount?: number;
+        };
+        PersonalSkillUsageInput: {
+            uses: {
+                folder: string;
+                harness?: string;
+                count: number;
+                /** Format: date-time */
+                lastUsedAt: string;
+            }[];
+        };
+        WorkerSkill: {
+            folder: string;
+            name: string;
+            description: string;
+            hash: string;
+            /** Format: int64 */
+            bytes: number;
+            /** @description Install the skill whole. Otherwise install a placeholder with its name and description that tells the agent how to fetch it. */
+            preload: boolean;
+        };
+        WorkerSkillIndex: {
+            skills: components["schemas"]["WorkerSkill"][];
+        };
         CloudHarnessVersions: {
             /** @description The caller administers the organization, so may change the versions. */
             editable: boolean;
@@ -4871,7 +5160,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5633,7 +5922,21 @@ export interface components {
         /** @enum {string} */
         AutomationMode: "standard" | "trusted";
         /**
-         * @description pending, starting and running are in flight. completed means the run's turn finished: the opening turn of the session it started, or the turn its prompt started in the session it continued. skipped means it did not start: the previous run was still going (PREVIOUS_RUN_ACTIVE), the automation was turned off before it started (AUTOMATION_DISABLED), a session of the automation's runs is moving to another machine (SESSION_MOVING: occurrences are skipped until the move finishes or is abandoned), or the organization or plan was full (the create-session refusal's code: SANDBOX_QUOTA_EXCEEDED, SESSION_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED). failed means it started and did not finish, or its start was refused for any other reason. timed_out means it reached maxRuntimeMinutes. When the run reaches completed, failed or timed_out, its session ends with it only while the automation's deleteSessionOnComplete is on; otherwise the session stays (paused while idle) for the next run.
+         * @description schedule runs on rrule; call runs on each accepted POST to hookUrl (callAutomation), and has no schedule.
+         * @enum {string}
+         */
+        AutomationTrigger: "schedule" | "call";
+        AutomationCallResult: {
+            /** @enum {string} */
+            status: "accepted" | "ignored" | "duplicate";
+            /**
+             * Format: uuid
+             * @description The queued run, when accepted.
+             */
+            runId?: string;
+        };
+        /**
+         * @description pending, starting and running are in flight. completed means the run's turn finished: the opening turn of the session it started, or the turn its prompt started in the session it continued. skipped means it did not start: the previous run was still going (PREVIOUS_RUN_ACTIVE), the automation was turned off before it started (AUTOMATION_DISABLED), a session of the automation's runs is moving to another machine (SESSION_MOVING: occurrences are skipped until the move finishes or is abandoned), or the organization or plan was full (the create-session refusal's code: SANDBOX_QUOTA_EXCEEDED, SESSION_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED). A call can run alongside other calls and stays pending until there is room. It is skipped if the automation is off when it tries to start. failed means it started and did not finish, or its start was refused for any other reason. timed_out means it reached maxRuntimeMinutes. When the run reaches completed, failed or timed_out, its session ends with it only while the automation's deleteSessionOnComplete is on; otherwise the session stays (paused while idle). Only scheduled automations can reuse it.
          * @enum {string}
          */
         AutomationRunStatus: "pending" | "starting" | "running" | "completed" | "failed" | "skipped" | "timed_out";
@@ -5644,11 +5947,11 @@ export interface components {
             automationId: string;
             /**
              * Format: date-time
-             * @description The occurrence it ran for; the moment it was asked for, for a manual run.
+             * @description The occurrence it ran for; the moment it was asked for, for a manual run, or called, for a call run.
              */
             scheduledFor: string;
             /** @enum {string} */
-            trigger: "schedule" | "manual";
+            trigger: "schedule" | "manual" | "call";
             /**
              * Format: uuid
              * @description Who asked for a manual run.
@@ -5657,7 +5960,7 @@ export interface components {
             status: components["schemas"]["AutomationRunStatus"];
             /**
              * Format: uuid
-             * @description The session it ran in, once started. With the automation's deleteSessionOnComplete off, runs share one session: a run sends its prompt to the previous run's session when that is not deleted and when it is the session of the person the run runs as, still on the automation's harness and in Chat, and starts a new one otherwise. A session's agent runs on its creator's credential, so another member's Run now, the first run after someone else saved the automation, an agent switch or a move to the terminal starts a new session, and the earlier one ends, since it holds the shared branch. On, the session ends when the run does (completed, failed or timed_out), as deleteSession ends one: its sandbox is deleted and its transcript, artifacts and pull requests stay; it can be restored, and the next run ends a restored one again, since it holds the shared branch.
+             * @description The session it ran in, once started. Each call starts a new session on its own branch, even when earlier sessions remain. The following reuse rules apply only to scheduled automations, including manual runs. With deleteSessionOnComplete off, a run sends its prompt to the previous run's session when that is not deleted and when it is the session of the person the run runs as, still on the automation's harness and in Chat, and starts a new one otherwise. A session's agent runs on its creator's credential, so another member's Run now, the first run after someone else saved the automation, an agent switch or a move to the terminal starts a new session, and the earlier one ends, since it holds the shared branch. On, the session ends when the run does (completed, failed or timed_out), as deleteSession ends one: its sandbox is deleted and its transcript, artifacts and pull requests stay; it can be restored, and the next run ends a restored one again, since it holds the shared branch.
              */
             sessionId?: string;
             attemptCount: number;
@@ -5672,7 +5975,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        /** @description A prompt a project's worker runs on a schedule in AO Cloud. A run's session is a worker of the project, started as runAs, which the project's orchestrator adopts as it adopts any worker. With deleteSessionOnComplete off (the default) the session stays when a run finishes, pauses when idle, and the next run sends its prompt there as a new message, which wakes it; on, the session is deleted when the run finishes and each run starts a new one. All runs share one branch and keep at most one open pull request per repository on it: a run updates the pull request an earlier run left open, and once that is merged or closed the next run moves to a new branch. Run sessions can be shared only to watch, with teams and by link. */
+        /** @description A prompt a project worker runs in Orchestrator Cloud on a schedule or when called. The project orchestrator adopts each worker. Run sessions can be shared only to watch, with teams and by link. Each call starts a fresh session on its own branch, even with deleteSessionOnComplete off. Calls can run concurrently. For scheduled automations, including manual runs, keeping the session (the default) lets the next run continue in it. Deleting the session on completion starts the next run in a fresh session. These runs share a branch and update at most one open pull request per repository until it is merged or closed. The next run then moves to a new branch. */
         Automation: {
             /** Format: uuid */
             id: string;
@@ -5685,22 +5988,33 @@ export interface components {
             reasoningEffort?: string;
             mode: components["schemas"]["AutomationMode"];
             requestedOutput?: components["schemas"]["RequestedOutput"];
-            /** @description The canonical rule, with its DTSTART anchor. */
+            trigger?: components["schemas"]["AutomationTrigger"];
+            /** @description The canonical rule, with its DTSTART anchor; empty when trigger is call. */
             rrule: string;
-            /** @description The IANA timezone the rule runs in. */
+            /** @description The IANA timezone the rule runs in, and its runs' sessions are named in. */
             timezone: string;
+            /** @description Where a POST runs it (callAutomation), when trigger is call; only for a caller who may edit it (canEdit). Anyone holding it can ask for runs, so treat it as a secret. */
+            hookUrl?: string;
+            /** @description Whether calls must carry a signature (the secret itself is never returned). */
+            hookSecretSet?: boolean;
+            /** @description The request header that carries the signature, such as Sentry-Hook-Signature. */
+            hookSignatureHeader?: string;
+            /** @description Lines a call must all match to run, such as body.action=opened, body.level=fatal,error (any of), headers.X-Event!=ping (not), or body.issue (present). */
+            hookFilters?: string[];
+            /** @description Placeholders whose values identify a delivery, such as {{headers.X-GitHub-Delivery}}: a repeat within 7 days is answered duplicate unless its earlier run failed. */
+            hookDedupeKey?: string;
             enabled: boolean;
             /**
              * Format: date-time
-             * @description Absent while disabled.
+             * @description Absent while disabled or when the trigger is call.
              */
             nextRunAt?: string;
             maxRuntimeMinutes: number;
-            /** @description Whether a run's session is deleted when the run finishes. Off, the session stays (paused while idle) and the next run continues in it. */
+            /** @description Whether to delete a run's session when it finishes. When false, the session remains and pauses while idle. Only scheduled automations can continue in it. Each call starts a new session. */
             deleteSessionOnComplete: boolean;
-            /** @description The branch its runs work on. */
+            /** @description The shared branch for a scheduled automation. For a called automation this is the base name for each run's unique branch. */
             branch: string;
-            /** @description Whose credential its scheduled runs use: whoever last changed what it does or when, or turned it on. */
+            /** @description Whose credential its scheduled or called runs use: whoever last changed what it does or when, or turned it on. */
             runAs: {
                 /** Format: uuid */
                 userId: string;
@@ -5723,8 +6037,15 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description Exactly one of rrule and cron. Occurrences must be at least an hour apart. */
+        /** @description Exactly one of rrule and cron, with occurrences at least an hour apart; or trigger call with neither, which runs on each call to its hookUrl (offered when offering.features lists automations.call). A called automation's prompt is at most 64 KiB once filled. */
         CreateAutomationInput: {
+            /** @description schedule when omitted. */
+            trigger?: components["schemas"]["AutomationTrigger"];
+            /** @description Signing secret for HMAC-SHA256 of the body; set together with hookSignatureHeader, and "" with "" removes both. */
+            hookSecret?: string;
+            hookSignatureHeader?: string;
+            hookFilters?: string[];
+            hookDedupeKey?: string;
             /** Format: uuid */
             projectId: string;
             displayName: string;
@@ -5750,8 +6071,13 @@ export interface components {
             /** @default true */
             enabled: boolean;
         };
-        /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. */
+        /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. The trigger does not change: a called automation takes no rrule or cron, and the hook fields only apply to one (422 validation_error otherwise). */
         UpdateAutomationInput: {
+            /** @description Signing secret for HMAC-SHA256 of the body; set together with hookSignatureHeader, and "" with "" removes both. */
+            hookSecret?: string;
+            hookSignatureHeader?: string;
+            hookFilters?: string[];
+            hookDedupeKey?: string;
             displayName?: string;
             /** @description At most 32768 bytes of UTF-8; maxLength counts characters, so a prompt with non-ASCII text can be refused (422 validation_error) under 32768 characters. */
             prompt?: string;
@@ -6561,6 +6887,18 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+        };
+        ChatSkill: {
+            name: string;
+            displayName: string;
+            description?: string;
+            /** @description Short provider-authored placeholder for the command's arguments. */
+            inputHint?: string;
+            /** @description Where the entry comes from. agent: the running agent listed it. repo: the repository's skill. ao: a skill AO installs. user: the session owner's personal skill. */
+            source?: string;
+        };
+        ChatSkillsResponse: {
+            skills: components["schemas"]["ChatSkill"][];
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
@@ -9284,7 +9622,7 @@ export interface components {
             models: components["schemas"]["CustomListedModel"][];
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
-            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai unless capabilities.responses is false. Never cursor. */
             harnesses: components["schemas"]["CloudAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
@@ -9293,7 +9631,7 @@ export interface components {
             updatedAt: string;
         };
         CustomModelCapabilities: {
-            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: false takes codex out of harnesses, and null or true leaves it in. */
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
@@ -9494,6 +9832,10 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The skill's folder name, one path segment. */
+        SkillFolder: string;
+        /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+        SkillDevice: string;
         /** @description The compute connection's ID. */
         ComputeConnectionId: string;
         /** @description The link's public ID, the slug of an ArtifactShare. */
@@ -9627,6 +9969,225 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPersonalSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's skill library. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkill: {
+        parameters: {
+            query: {
+                source: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. The folder holds a skill from the other source, or a laptop skill another computer uploaded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_too_large: the skill is over its own limit. skill_library_full: storing it would take the caller's skills over their limit (details.limitBytes, details.usedBytes) or over maxSkills skills (details.maxSkills). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description invalid_skill: the body is not one skill folder as described (details.reason). checksum_mismatch: its content hash is not X-AO-Skill-SHA256. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePersonalSkill: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["PersonalSkillSource"];
+                /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
+                device?: components["parameters"]["SkillDevice"];
+            };
+            header?: never;
+            path: {
+                /** @description The skill's folder name, one path segment. */
+                folder: components["parameters"]["SkillFolder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill is removed, or there was none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_source_conflict. The skill comes from the other source or another computer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPersonalSkillSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPersonalSkillSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's skill library after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkillLibrary"];
+                };
+            };
+            /** @description invalid_request. preloadCount is out of range, or orgIds names an organization the caller does not belong to. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordPersonalSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description unauthorized. The caller is not signed in. */
             401: {
@@ -14255,6 +14816,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listChatSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills and commands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSkillsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     cancelTurn: {
         parameters: {
             query?: never;
@@ -16285,6 +16870,115 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getWorkerSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerSkillIndex"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putWorkerSkill: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header: {
+                "X-AO-Skill-SHA256": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description The skill as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalSkill"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerSkillBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    recordWorkerSkillUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalSkillUsageInput"];
+            };
+        };
+        responses: {
+            /** @description The uses are counted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
     listWorkerChildren: {
         parameters: {
             query?: {
@@ -16745,6 +17439,45 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    callAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": unknown;
+                "application/x-www-form-urlencoded": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The call was ignored or was a duplicate; no run was queued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCallResult"];
+                };
+            };
+            /** @description A run was queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCallResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getPublicFreeCloud: {
         parameters: {
             query?: never;
@@ -16763,6 +17496,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's plans. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPlans"];
                 };
             };
             default: components["responses"]["Error"];

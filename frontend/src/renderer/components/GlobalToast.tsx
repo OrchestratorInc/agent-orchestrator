@@ -2,7 +2,10 @@ import { useDocumentVisible } from "../lib/document-visibility";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { LoaderCircle } from "@/components/app-icons";
+import { cancelWaitingMove, useMoveStore, type MoveState } from "../lib/move-runner";
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
+import { useMoveStepText } from "./MoveBanner";
 import { type ToastItem, ToastStack } from "./ui/toast-stack";
 
 const TOAST_DISMISS_MS = 3_500;
@@ -15,10 +18,26 @@ export function GlobalToast() {
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
 	// A deck being read (pointed at or open) does not time out meanwhile.
 	const [paused, setPaused] = useState(false);
+	// Moves no open session shows: their progress is a card in the deck instead.
+	const { moves, shown } = useMoveStore();
+	// A move card closed with × stays closed for that move.
+	const [hiddenMoves, setHiddenMoves] = useState<ReadonlySet<string>>(() => new Set());
+	const background = Object.entries(moves).filter(([key, move]) =>
+		(move.phase === "waiting" || move.phase === "moving") && !(shown[key] > 0) && !hiddenMoves.has(key));
 
-	if (toasts.length === 0) return null;
+	if (toasts.length === 0 && background.length === 0) return null;
 
-	const items: ToastItem[] = toasts.map((toast) => ({
+	// Oldest first: a move sits behind the toasts that arrive while it runs.
+	const moveItems: ToastItem[] = background.map(([key, move]) => ({
+		id: `move:${key}`,
+		title: move.title ?? t("moveSession.moving", { host: move.targetLabel }),
+		help: <MoveStep move={move} />,
+		art: { kind: "node", node: <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-status-working" /> },
+		action: move.phase === "waiting" ? { label: t("moveSession.cancelMove"), run: () => cancelWaitingMove(key) } : undefined,
+		onDismiss: () => setHiddenMoves((current) => new Set(current).add(key)),
+	}));
+
+	const items: ToastItem[] = [...moveItems, ...toasts.map((toast): ToastItem => ({
 		id: toast.dedupeKey ?? String(toast.nonce),
 		// A replacement under the same key is a new card in the same place, so a
 		// close still running on the old one can only dismiss the old nonce.
@@ -46,9 +65,10 @@ export function GlobalToast() {
 			: undefined,
 		onDismiss: () => {
 			uiUsage.dismissed("toast");
+			toast.onDismiss?.();
 			dismissGlobalToast(toast.nonce);
 		},
-	}));
+	}))];
 
 	return (
 		<>
@@ -56,10 +76,22 @@ export function GlobalToast() {
 			<ToastStack items={items} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
 				onDismissAll={() => {
 					uiUsage.dismissed("toast");
-					for (const toast of toasts) dismissGlobalToast(toast.nonce);
+					for (const toast of toasts) {
+						toast.onDismiss?.();
+						dismissGlobalToast(toast.nonce);
+					}
+					setHiddenMoves((current) => new Set([...current, ...background.map(([key]) => key)]));
 				}} />
 		</>
 	);
+}
+
+/** Where a move is going and the step it is on. */
+function MoveStep({ move }: { move: MoveState }) {
+	const { t } = useTranslation();
+	const step = useMoveStepText(move);
+	const moving = t("moveSession.moving", { host: move.targetLabel });
+	return <>{move.title ? `${moving} · ${step}` : step}</>;
 }
 
 /** Times one toast out, unless the deck is open. Renders nothing. */

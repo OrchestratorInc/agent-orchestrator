@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalToast } from "./GlobalToast";
+import { showMove, useMoveStore } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
 
 const deck = () => document.querySelector<HTMLElement>("[data-toast-stack]")!;
@@ -9,6 +10,40 @@ describe("GlobalToast", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 		useUiStore.getState().clearGlobalToast();
+	});
+
+	it("shows a move's step in the deck only while no session view shows it", () => {
+		useMoveStore.setState({
+			moves: { "local:web-3": { phase: "moving", targetHostId: "host-b", targetProjectId: "web", targetLabel: "MacBook B", title: "Osprey notes", step: "copy" } },
+			shown: {},
+		});
+		render(<GlobalToast />);
+		expect(deck()).toBeInTheDocument();
+		expect(screen.getByText("Osprey notes")).toBeInTheDocument();
+		expect(screen.getByText("Moving to MacBook B · Copying the work")).toBeInTheDocument();
+		let hide = () => {};
+		act(() => {
+			hide = showMove("local:web-3");
+		});
+		expect(screen.queryByText("Osprey notes")).not.toBeInTheDocument();
+		act(() => hide());
+		useMoveStore.setState({ moves: {}, shown: {} });
+	});
+
+	it("runs a toast's onDismiss when its × closes it, but not when it times out", async () => {
+		vi.useFakeTimers();
+		const closed = vi.fn();
+		const timedOut = vi.fn();
+		useUiStore.getState().showGlobalToast("Closed by hand", undefined, { durationMs: 0, onDismiss: closed });
+		render(<GlobalToast />);
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		await act(async () => { vi.advanceTimersByTime(1_000); });
+		expect(screen.queryByText("Closed by hand")).not.toBeInTheDocument();
+		expect(closed).toHaveBeenCalledOnce();
+		act(() => useUiStore.getState().showGlobalToast("Times out", undefined, { onDismiss: timedOut }));
+		act(() => vi.advanceTimersByTime(10_000));
+		expect(screen.queryByText("Times out")).not.toBeInTheDocument();
+		expect(timedOut).not.toHaveBeenCalled();
 	});
 
 	it("keeps a persistent actionable notice until the user acts", () => {

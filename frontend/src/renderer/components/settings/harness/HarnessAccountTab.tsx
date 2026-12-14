@@ -131,6 +131,13 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		: details.canRelogin || canStartUnknownLogin ? <Button type="button" data-terminal-focus-handoff="true" size="default" variant="secondary" className="min-w-20" disabled={authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? details.canRelogin ? "settings.harness.openSetup" : "settings.harness.setup" : details.canRelogin ? "settings.harness.loginAgain" : "settings.harness.login")}
 		</Button> : null;
+	const authTerminal = rowAuthWorkflow ? <HarnessAuthTerminalPanel
+		workflow={rowAuthWorkflow}
+		hostId={hostId}
+		onClose={onCloseAuth}
+		onRetry={onRetryAuth}
+		onTerminalState={onTerminalState}
+	/> : null;
 	return <div ref={rootRef} className="flex flex-col gap-6">
 		{/* Always mounted, so the change is announced. A bare live region, not
 		    role="status": the tab's own progress statuses stay the only ones. */}
@@ -172,22 +179,15 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			{loginPanel}
 		</HarnessDetailGroup> : null}
 		{savedKeys}
-		{accountProvider ? <AgentAccountsPanel provider={accountProvider} hostId={hostId} loginMethods={authPlan?.methods} customEndpoint={isInstalled ? authPlan?.customEndpoint : undefined} signInBlocked={Boolean(loginPanel || rowAuthWorkflow)} cliLogin={{
+		{accountProvider ? <AgentAccountsPanel provider={accountProvider} hostId={hostId} loginMethods={authPlan?.methods} customEndpoint={isInstalled ? authPlan?.customEndpoint : undefined} signInBlocked={Boolean(loginPanel || rowAuthWorkflow)} cliLoginPanel={loginPanel || rowAuthWorkflow ? <>{loginPanel}{rowAuthWorkflow ? <div className="px-3 py-2.5">{authTerminal}</div> : null}</> : undefined} cliLogin={{
 			disabled: authBusy || authWorkflowActive || details.busy || !authPlan?.available || authPlan.action === "instructions",
 			canLogout: Boolean(authPlan?.logoutCommand),
 			onSignIn: onLogin,
 			onLogout,
 		}} /> : null}
-		{accountProvider && loginPanel ? <HarnessDetailGroup title={t("settings.harness.account")}>{loginPanel}</HarnessDetailGroup> : null}
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
-		{rowAuthWorkflow ? <HarnessAuthTerminalPanel
-			workflow={rowAuthWorkflow}
-			hostId={hostId}
-			onClose={onCloseAuth}
-			onRetry={onRetryAuth}
-			onTerminalState={onTerminalState}
-		/> : null}
+		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 
 		{details.rowError ? <p role="alert" className="text-xs text-error">{details.rowError}</p> : null}
 		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}

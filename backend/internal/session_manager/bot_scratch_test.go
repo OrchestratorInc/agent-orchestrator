@@ -60,7 +60,7 @@ func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
 			t.Errorf("scratch prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
 	}
-	for _, unwanted := range []string{"## Pull Requests for This Session", "## Worktree Git Isolation", "--pr-created", "own branch", "the bot's rules"} {
+	for _, unwanted := range []string{"## Git and PRs/MRs", "`.git/config`", "--pr-created", "own branch", "the bot's rules"} {
 		if strings.Contains(start.SystemPrompt, unwanted) {
 			t.Errorf("scratch prompt has %q:\n%s", unwanted, start.SystemPrompt)
 		}

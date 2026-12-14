@@ -47,11 +47,16 @@ function renderComposer(props: Partial<Parameters<typeof ChatComposer>[0]> = {})
 	return { onSend, view, field: screen.getByLabelText("Message the agent") as HTMLElement };
 }
 
-/** Section headings and row labels, top to bottom, as the menu reads. */
+/** Row labels, top to bottom, as the menu reads. */
 function menuOutline(): string[] {
 	const listbox = screen.getByRole("listbox");
-	return [...listbox.querySelectorAll("[data-suggest-section], [role=option]")].map((node) =>
-		node.hasAttribute("data-suggest-section") ? `# ${node.textContent}` : (node.textContent ?? "").replace(/\s+/g, " ").trim());
+	return [...listbox.querySelectorAll("[role=option]")].map((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim());
+}
+
+/** A bare @ opens the tree; → goes into People, its first entry highlighted. */
+async function openPeople(field: HTMLElement) {
+	await typeInLexicalEditor(field, "check with @");
+	await userEvent.keyboard("{ArrowRight}");
 }
 
 beforeEach(() => {
@@ -85,72 +90,61 @@ describe("the @ menu", () => {
 		const outline = menuOutline();
 		expect(outline.join("\n")).toContain("cart.ts");
 		expect(outline.join("\n")).not.toMatch(/Chen Wei|Checkout|Cara Diaz/);
-		expect(outline.filter((line) => line.startsWith("# "))).not.toContain("# In this session");
 		// Nor does it ask the control plane for people.
 		expect(source.onQuery).not.toHaveBeenCalledWith("c");
 	});
 
-	it("lists the session's people, teams, the workspace's people, then files, in that order", async () => {
+	it("puts People first on a bare @, ahead of Files", async () => {
 		const { field } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "check with @");
 		const outline = menuOutline();
-		expect(outline.filter((line) => line.startsWith("# "))).toEqual([
-			"# In this session",
-			"# Teams",
-			"# People in Northwind",
-			"# Files",
-		]);
-		// Those here now come first and say so; the signed-in person is never offered.
-		expect(outline[1]).toContain("Chen Wei");
-		expect(outline[1]).toContain("Here now");
-		expect(outline[2]).toContain("Ben Ortiz");
-		expect(outline[2]).not.toContain("Here now");
-		expect(outline.join("\n")).not.toContain("Asha Rao");
-		// No team sizes and no "can't open" labels: everyone listed can open the session.
-		expect(outline.filter((line) => !line.startsWith("# ")).join("\n")).not.toMatch(/\d+ (people|person)|can't open/i);
+		expect(outline[0]).toMatch(/^People/);
+		expect(outline[1]).toMatch(/^Files/);
+		expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-expanded", "false");
 	});
 
-	it("names each section for screen readers as a group of its options", async () => {
+	it("lists the session's people, teams, then the workspace's people inside People", async () => {
 		const { field } = renderComposer({ mentions: mentions() });
-		await typeInLexicalEditor(field, "check with @");
-		const listbox = screen.getByRole("listbox");
-		const groups = within(listbox).getAllByRole("group");
-		expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["In this session", "Teams", "People in Northwind", "Files"]);
-		expect(within(within(listbox).getByRole("group", { name: "Teams" })).getAllByRole("option").map((option) => option.textContent)).toEqual([
+		await openPeople(field);
+		const outline = menuOutline();
+		// A back row, then those here now first; the signed-in person is never offered.
+		expect(outline.slice(1)).toEqual([
+			expect.stringContaining("Chen Wei"),
+			expect.stringContaining("Ben Ortiz"),
 			expect.stringContaining("Checkout"),
 			expect.stringContaining("Platform"),
+			expect.stringContaining("Cara Diaz"),
 		]);
+		expect(outline.join("\n")).not.toContain("Asha Rao");
+	});
+
+	it("labels no row: no section headings, no Here now, no team sizes", async () => {
+		const { field } = renderComposer({ mentions: mentions() });
+		await openPeople(field);
+		const listbox = screen.getByRole("listbox");
+		expect(within(listbox).queryAllByRole("group")).toEqual([]);
+		expect(listbox.textContent).not.toMatch(/Here now|In this session|\d+ (people|person)|can't open/i);
 	});
 
 	it("gives a guest only the people in the session, as the control plane answers for one", async () => {
 		const guest = { people: [{ userId: "u-chen", name: "Chen Wei", present: true, inSession: true }], teams: [] };
 		const { field } = renderComposer({ mentions: mentions({ candidates: guest, workspaceName: undefined }) });
-		await typeInLexicalEditor(field, "@");
-		const outline = menuOutline();
-		expect(outline.filter((line) => line.startsWith("# "))).toEqual(["# In this session", "# Files"]);
-		expect(outline.filter((line) => !line.startsWith("# ") && !line.includes("."))).toEqual([expect.stringContaining("Chen Wei")]);
+		await openPeople(field);
+		expect(menuOutline().slice(1)).toEqual([expect.stringContaining("Chen Wei")]);
 	});
 
-	it("offers only the people and teams the control plane returned", async () => {
+	it("leaves People out when the control plane returned no one", async () => {
 		const { field } = renderComposer({ mentions: mentions({ candidates: { people: [], teams: [] } }) });
 		await typeInLexicalEditor(field, "@");
-		expect(menuOutline().filter((line) => line.startsWith("# "))).toEqual(["# Files"]);
+		expect(menuOutline()[0]).toMatch(/^Files/);
+		expect(menuOutline().some((line) => line.startsWith("People"))).toBe(false);
 	});
 
-	it("shows at most five people under In this session", async () => {
+	it("shows at most five of the session's people", async () => {
 		const people = Array.from({ length: 8 }, (_, index) => ({ userId: `u-${index}`, name: `Person ${index}`, present: false, inSession: true }));
 		const { field } = renderComposer({ mentions: mentions({ candidates: { people, teams: [] } }) });
-		await typeInLexicalEditor(field, "@");
-		const outline = menuOutline();
-		const start = outline.indexOf("# In this session");
-		const next = outline.findIndex((line, index) => index > start && line.startsWith("# "));
-		expect(next - start - 1).toBe(5);
-	});
-
-	it("names the workspace generically when its name is unknown", async () => {
-		const { field } = renderComposer({ mentions: mentions({ workspaceName: undefined }) });
-		await typeInLexicalEditor(field, "@");
-		expect(menuOutline()).toContain("# People in this workspace");
+		await openPeople(field);
+		expect(menuOutline().slice(1)).toHaveLength(5);
 	});
 
 	it("narrows people and teams by what follows @, and reports the query", async () => {
@@ -168,7 +162,7 @@ describe("the @ menu", () => {
 		const { field } = renderComposer({ mentions: source });
 		await typeInLexicalEditor(field, "@src/auth/");
 		const outline = menuOutline();
-		expect(outline.some((line) => line.startsWith("# In this session") || line.startsWith("# Teams"))).toBe(false);
+		expect(outline.join("\n")).not.toMatch(/Chen Wei|Ben Ortiz|Checkout|Platform/);
 		await waitFor(() => expect(source.onQuery).toHaveBeenLastCalledWith(undefined));
 	});
 
@@ -183,7 +177,7 @@ describe("the @ menu", () => {
 	it("keeps files only, as before, without a mention source", async () => {
 		const { field } = renderComposer();
 		await typeInLexicalEditor(field, "@");
-		expect(menuOutline().some((line) => line.startsWith("# "))).toBe(false);
+		expect(menuOutline()).toEqual([expect.stringMatching(/^Files/)]);
 	});
 });
 
@@ -205,7 +199,7 @@ describe("mention chips", () => {
 
 	it.each(["{Enter}", "{Tab}"])("inserts the highlighted person's chip with %s", async (key) => {
 		const { field } = renderComposer({ mentions: mentions() });
-		await typeInLexicalEditor(field, "@");
+		await openPeople(field);
 		await userEvent.keyboard("{ArrowDown}");
 		await userEvent.keyboard(key);
 		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Ben Ortiz");
@@ -214,6 +208,7 @@ describe("mention chips", () => {
 	it("inserts a team chip by click; a team is mentioned like a person, with nothing asked", async () => {
 		const { field, onSend } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "@");
+		fireEvent.click(within(screen.getByRole("listbox")).getByText("People"));
 		fireEvent.click(within(screen.getByRole("listbox")).getByText("Platform"));
 		expect(field.querySelector('[data-composer-token="team"]')).toHaveTextContent("Platform");
 		await typeInLexicalEditor(field, "heads up");

@@ -11,7 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/skillbridge"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type skillAgent struct {

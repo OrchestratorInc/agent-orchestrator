@@ -30,15 +30,19 @@ const handshakeTimeout = ports.ChatStartHandshakeLimit
 // protocol bridge or the exact user-installed provider executable resolved by
 // the existing agent plugin.
 type Launch struct {
-	Command string
-	Args    []string
-	Env     map[string]string
+	ShareClaude bool
+	Command     string
+	Args        []string
+	Env         map[string]string
 }
 
 // LaunchConfig is the resolved AO session context a provider binding may use to
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
+	// ResolvedBinary is the executable selected by the native binding. Its
+	// setup commands must use the same installation as the ACP process.
+	ResolvedBinary  string
 	ReconnectOnly   bool
 	SessionID       domain.SessionID
 	DataDir         string
@@ -141,6 +145,14 @@ type Config struct {
 	OptionalDirectories func(LaunchConfig) []string
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
+	// FixedAgentMode identifies a provider whose mode selector changes agents.
+	// Keep the launch-selected agent: switching away discards AO's standing
+	// instructions. Models, effort, and AO's permission policy remain separate.
+	FixedAgentMode bool
+	// EmptyTurnNotice is an optional provider-specific explanation for a normal
+	// turn that completes without visible output. It does not infer a failure or
+	// demand reauthentication from an ambiguous empty response.
+	EmptyTurnNotice string
 	// SplitModelVariant maps a model id the session does not offer onto the base
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
@@ -1108,6 +1120,8 @@ func (d *Driver) initialize(
 	}
 	conv.onAuthRejected = d.cfg.OnAuthRejected
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
+	conv.fixedAgentMode = d.cfg.FixedAgentMode
+	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
@@ -1276,8 +1290,9 @@ func (d *Driver) connectProcess(
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
-				Argv: append([]string{launch.Command}, launch.Args...),
+				ShareClaude: launch.ShareClaude,
+				Env:         processenv.Merge(launch.Env),
+				Argv:        append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},
 	}
@@ -1297,7 +1312,8 @@ func (d *Driver) connectProcess(
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
-		reconnected: transport.Reconnected, acpState: transport.ACPState,
+		shared: transport.SharedClaude, reconnected: transport.Reconnected,
+		acpState: transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {
