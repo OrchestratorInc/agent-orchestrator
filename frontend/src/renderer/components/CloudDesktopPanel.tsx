@@ -967,8 +967,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 							/>
 						) : null}
 						<textarea
-							className="min-h-14 flex-1 resize-none rounded-sm border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-passive focus:border-primary focus:outline-none"
+							className="min-h-14 flex-1 resize-none rounded-sm border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-passive focus:border-primary focus:outline-none disabled:opacity-50"
 							data-testid="cloud-desktop-comment-input"
+							disabled={attaching}
 							onChange={(event) => setCommentText(event.target.value)}
 							onKeyDown={handleCommentKeyDown}
 							placeholder={t("cloudDesktop.annotate.placeholder")}
