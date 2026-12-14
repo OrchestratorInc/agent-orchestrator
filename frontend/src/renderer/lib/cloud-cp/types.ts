@@ -56,7 +56,8 @@ export type CloudCpBillingMode = "self_serve" | "contract" | "off";
 
 /**
  * Which product an organization is on, derived from its allowed providers:
- * coder only is "b2b", freestyle only is "b2c", both is "both", none is "none".
+ * coder only is "b2b", the Cloud VM only (boat, or freestyle) is "b2c", both is
+ * "both", none is "none".
  */
 export type CloudCpOfferingKind = "b2b" | "b2c" | "both" | "none";
 
@@ -667,7 +668,7 @@ export interface CloudCpVerifyCustomModelResponse {
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
- * "freestyle", the default and the same as absent, or "coder".
+ * "freestyle", the default and the same as absent (the Cloud VM: boat), or "coder".
  */
 export type CloudCpOrchestratorSandboxProvider = NonNullable<ProjectConfig["orchestratorSandboxProvider"]>;
 export type CloudCpProjectReviewer = ProjectReviewer;
@@ -2222,6 +2223,8 @@ export interface CloudCpSendMessageRequest {
 	content?: Array<{ type: string }>;
 	/** The people and teams the message notifies (at most 20); the agent reads only `text`. */
 	mentions?: CloudCpMentionToken[];
+	/** Continues the turn a Stop interrupted (offering turn-continue); else 409 CONTINUATION_UNAVAILABLE. */
+	continuation?: boolean;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer. */
@@ -2351,6 +2354,19 @@ export interface CloudCpEditQueuedMessageRequest {
 /** The chat.user_message_edited event the edit appended. */
 export interface CloudCpEditQueuedMessageResponse {
 	event: CloudCpClientEvent;
+}
+
+export interface CloudCpChatBranches {
+	/** "main" until a message is edited. */
+	activeBranchId: string;
+	/** The conversation leaves these turns' events out. */
+	hiddenTurnIds: string[];
+	branchPoints: Array<{ turnId: string; position: number; total: number; previousBranchId?: string; nextBranchId?: string }>;
+}
+
+export interface CloudCpRerunEditedMessageResponse {
+	event: CloudCpClientEvent;
+	branchId: string;
 }
 
 export interface CloudCpChatEventsQuery {
