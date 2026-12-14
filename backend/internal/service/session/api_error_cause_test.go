@@ -44,3 +44,16 @@ func TestSpawnAPIErrorStillMapsUnknownStageErrors(t *testing.T) {
 		t.Fatalf("mapped spawn error = %v", mapped)
 	}
 }
+
+// recordRestored maps the restore's API error again through actionErrorText;
+// its retained cause must not be mapped a second time.
+func TestAPIErrorIsNotMappedAgain(t *testing.T) {
+	first := toAPIError(aoerrors.Errorf("resume chat: %w", ports.ErrChatRecoveryInconclusive))
+	var once, twice *apierr.Error
+	if !errors.As(first, &once) || !errors.As(toAPIError(first), &twice) || twice.Message != once.Message {
+		t.Fatalf("second mapping changed the message: %q -> %q", once.Message, twice.Message)
+	}
+	if got := actionErrorText(first); got != once.Message {
+		t.Fatalf("actionErrorText = %q, want %q", got, once.Message)
+	}
+}

@@ -2331,6 +2331,11 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
+	// An API error keeps its cause, which can match a sentinel again; mapping it
+	// a second time would rewrite the message it already carries.
+	if errors.As(original, new(*apierr.Error)) {
+		return original
+	}
 	return ownership.Preserve(original, withAPICause(mapSessionError(original), original))
 }
 
