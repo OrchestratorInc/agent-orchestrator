@@ -1,5 +1,5 @@
 import Zap from "lucide-react-native/icons/zap";
-import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View, type DimensionValue, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, Pressable } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
@@ -348,7 +348,7 @@ const SliderTrack = memo(function SliderTrack({ trackWidth, laidOut, keys, lit, 
 	/** Ultracode is on: the fill is drawn in desktop's Ultracode gradient. */
 	ultra: boolean;
 	blobX: SharedValue<number>;
-	gesture: ComponentProps<typeof GestureDetector>["gesture"];
+	gesture: ReturnType<typeof Gesture.Pan>;
 	onWidth: (width: number) => void;
 }) {
 	const t = useTheme();
