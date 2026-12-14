@@ -649,6 +649,25 @@ describe("activityToolStep", () => {
 		}))!;
 		expect(text(unrelatedSearch, "done")).toBe("Used browser step");
 
+		const untitledFetchWithQuery = activityToolStep(commandActivity({
+			summary: "Run query_docs",
+			detail: {
+				toolKind: "fetch",
+				input: { query: "react hooks" },
+			},
+		}))!;
+		expect(text(untitledFetchWithQuery, "done")).toBe("Used query docs");
+		expect(untitledFetchWithQuery.icon).toBe("tool");
+
+		const variantFetchWithQuery = activityToolStep(commandActivity({
+			summary: "Run query_docs",
+			detail: {
+				toolKind: "fetch",
+				input: { variant: "WebSearch", query: "react hooks" },
+			},
+		}))!;
+		expect(text(variantFetchWithQuery, "done")).toBe("Searched the web for react hooks");
+
 		const truncated = activityToolStep(commandActivity({
 			summary: "Web search:",
 			detail: {
