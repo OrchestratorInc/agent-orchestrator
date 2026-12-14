@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	findWorkspaceFilePath,
 	isAbsoluteFileReference,
@@ -185,6 +186,19 @@ describe("matchWorkspaceFilePath", () => {
 		expect(explicitWorkspaceFilePath("https://example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("//example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("mailto:dev@example.com")).toBeUndefined();
+	});
+
+	it.each([
+		["~\\$235/mo", true],
+		["\\$235", true],
+		["\\$.50/hr", true],
+		["~/$235/mo", false],
+		["src/routes/$id.tsx", false],
+		["src\\$lib\\a.ts", false],
+		["C:\\$Recycle.Bin\\S-1\\notes.txt", false],
+		["\\\\server\\share\\$1\\a.txt", false],
+	])("reads a Markdown-escaped amount apart from a path: %s", (text, escaped) => {
+		expect(escapesCurrency(text)).toBe(escaped);
 	});
 
 	it("does not match a web url by its path suffix", () => {
