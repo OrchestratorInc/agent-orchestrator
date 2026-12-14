@@ -903,21 +903,29 @@ export function WorkspaceReviewPane({
 									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 								</span>
 							</span>
-							{onOpenFile ? (
-								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+							{/* The text cards' action slots, left empty where this file has no such
+							    action, so the stats columns line up down the whole list. */}
+							<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0">
+								{!prView && onOpenFile ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
+								{onOpenFile ? (
+									<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
+										<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+									</HeaderActionTooltip>
+								) : prView ? <ActionSlot /> : null}
+								{!prView && onOpenFile && canOpenInCenter ? <ActionSlot /> : null}
+								{prView ? null : <ActionSlot className="@max-[25rem]/review:hidden" />}
+								{prView ? null : <ActionSlot className="hidden @max-[25rem]/review:block" />}
+								<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
+									<span className="grid size-6 shrink-0 place-items-center">
+										<Checkbox
+											aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
+											checked={isViewed}
+											className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
+											onCheckedChange={(checked) => markViewed(file, checked === true)}
+										/>
+									</span>
 								</HeaderActionTooltip>
-							) : null}
-							<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
-								<span className="grid size-6 shrink-0 place-items-center">
-									<Checkbox
-										aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
-										checked={isViewed}
-										className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
-										onCheckedChange={(checked) => markViewed(file, checked === true)}
-									/>
-								</span>
-							</HeaderActionTooltip>
+							</div>
 						</div>
 						{!collapsed ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
@@ -1116,13 +1124,14 @@ export function WorkspaceReviewPane({
 												    controls) and the extra lead-in goes, so the file name keeps its
 												    room; the row's own gap still separates it from the stats. */}
 												<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
-													<div className="flex items-center gap-1">
+													{/* `contents`: an empty group (PR view) would still take a gap. */}
+													<div className="contents">
               {!prView && onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
 														{!prView && onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
 															<HeaderActionTooltip label={t("files.editFile")}>
 																<Button aria-label={t("files.editFile")} className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
-														) : null}
+														) : !prView && onOpenFile && target.source?.kind !== "snapshot" ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
 														{!prView && onOpenFile ? (
 															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
 																<Button aria-label={t("files.openFullFileGeneric")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
@@ -1221,6 +1230,11 @@ export function WorkspaceReviewPane({
 			<FileAnnotationSendBar annotation={annotation} surface="review" />
 		</div>
 	);
+}
+
+/** The room of one header action this file doesn't have, so every card's columns line up. */
+function ActionSlot({ className }: { className?: string }) {
+	return <span aria-hidden="true" className={cn("size-control-sm shrink-0", className)} />;
 }
 
 function HeaderActionTooltip({ children, label }: { children: ReactElement; label: string }) {
