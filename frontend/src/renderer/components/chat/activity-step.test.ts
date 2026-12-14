@@ -706,6 +706,11 @@ describe("unwrapShellCommand", () => {
 		expect(unwrapShellCommand("bash -lc 'echo '\\''x'\\'''")).toBe("echo 'x'");
 	});
 
+	it("joins continued lines in a double-quoted Bash script", () => {
+		const script = "printf '%s' 'x\\\ny'";
+		expect(unwrapShellCommand(`bash -c -- "${script}"`)).toBe("printf '%s' 'xy'");
+	});
+
 	it("keeps a wrapper it cannot read whole", () => {
 		expect(unwrapShellCommand("bash -lc 'a' && b")).toBe("bash -lc 'a' && b");
 		expect(unwrapShellCommand('bash -c -- "printf \\"ok\\"')).toBe('bash -c -- "printf \\"ok\\"');

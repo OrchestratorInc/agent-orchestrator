@@ -144,8 +144,6 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 	const raw = detail?.rawCommand?.trim();
 	if (raw) {
 		const script = unwrapShellCommand(raw);
-		// The daemon can unwrap unquoted scripts. Keep the original when a
-		// quoted wrapper cannot be read whole or its normalized text starts with --.
 		if (script !== raw || !command || QUOTED_SHELL_WRAPPER_START.test(raw) || /^--(?:\s|$)/.test(command)) return script;
 	}
 	return command ? unwrapShellCommand(command) : undefined;
@@ -178,7 +176,7 @@ function unwrapQuotedShellScript(text: string, requireTerminator = false): strin
 		return script.replace(/'\\''/g, "'").trim();
 	}
 	if (!/^(?:[^"\\]|\\[\s\S])*$/.test(script)) return undefined;
-	return script.replace(/\\(["\\$`])/g, "$1").trim();
+	return script.replace(/\\(["\\$`\n])/g, (_, escaped: string) => escaped === "\n" ? "" : escaped).trim();
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
