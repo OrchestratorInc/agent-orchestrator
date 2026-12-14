@@ -55,11 +55,11 @@ it.each(["local", "cloud"])("saves a pasted quoted value spanning lines and the 
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	render(<QueryClientProvider client={client}>{boundary === "local" ? <ProjectEnvironmentSettings projectId="p" /> : <CloudProjectEnvironmentSettings projectId="p" cloudOrgId="org" />}</QueryClientProvider>);
 	await userEvent.click(await screen.findByRole("button", { name: "Paste .env" }));
-	fireEvent.change(screen.getByRole("textbox", { name: "Paste .env" }), { target: { value: "LABEL=\"first  \r\n  second\" # note \"quoted\"  \r\nQUOTE='a\n#kept\nb'\nNEXT=ok" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Paste .env" }), { target: { value: "LABEL=\"first \t\r\n  second\" # note \"quoted\"  \r\nQUOTE='a\n#kept\nb'\nNEXT=ok" } });
 	await userEvent.click(screen.getByRole("button", { name: "Add to draft" }));
 	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
-	const pasted = { LABEL: "first  \n  second", QUOTE: "a\n#kept\nb", NEXT: "ok" };
+	const pasted = { LABEL: "first \t\n  second", QUOTE: "a\n#kept\nb", NEXT: "ok" };
 	if (boundary === "local") {
 		await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
 		expect(putMock.mock.calls[0][1].body.config.env).toEqual({ EXISTING: "old", ...pasted });
