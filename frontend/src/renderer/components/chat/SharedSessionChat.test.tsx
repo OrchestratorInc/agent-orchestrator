@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
 import type { WorkspaceSession } from "../../types/workspace";
-import { CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
+import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
 import { RemoteDraft, SharedComposerNotice } from "./SharedComposerNotice";
 
 const mocks = vi.hoisted(() => ({
@@ -221,6 +221,26 @@ describe("shared session chat", () => {
 		await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
 		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
+	});
+
+	it("tries a late Fast share again after it fails", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+			mocks.setSessionChatSettings.mockResolvedValueOnce({ chatSettings: {} }).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ chatSettings: {} });
+			let answer: (value: unknown) => void = () => {};
+			mocks.listUserAgentModels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+			mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+			renderSurface({ ...session, provider: "claude-code" });
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(1));
+			await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2));
+			await act(async () => { vi.advanceTimersByTime(CLOUD_SETTINGS_SHARE_RETRY_MS); });
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(3));
+			expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("shares the worker's model with the session when it replaces the owner's choice", async () => {

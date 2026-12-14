@@ -266,6 +266,8 @@ function savedApprovalMode(value: unknown): ApprovalMode | undefined {
 // A saved approval mode counts only with approvalModeChosen: older builds
 // also saved the shown default this way, and sending it as the user's pick
 // overrode the session's mode (a trusted Chat asked before every command).
+export const CLOUD_SETTINGS_SHARE_RETRY_MS = 5_000;
+
 export function readCloudTurnSettings(key: string): CloudTurnSettings {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -2270,11 +2272,20 @@ export function CloudSessionChatSurface({
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
+	const [fastShareAttempt, setFastShareAttempt] = useState(0);
 	useEffect(() => {
-		if (!fastShareKey || fastSharedRef.current === fastShareKey) return;
+		if (!fastShareKey || fastSharedRef.current === fastShareKey || settingsRef.current.key !== settingsKey) return;
 		fastSharedRef.current = fastShareKey;
-		if (settingsRef.current.key === settingsKey) shareSettingsNow(settingsRef.current.settings);
-	}, [fastShareKey, settingsKey, shareSettingsNow]);
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		shareSettingsNow(settingsRef.current.settings, {
+			onError: () => {
+				if (fastSharedRef.current !== fastShareKey) return;
+				fastSharedRef.current = undefined;
+				retry = setTimeout(() => setFastShareAttempt((attempt) => attempt + 1), CLOUD_SETTINGS_SHARE_RETRY_MS);
+			},
+		});
+		return () => clearTimeout(retry);
+	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
 	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
