@@ -34679,6 +34679,8 @@ components:
           type:
           - "null"
           - boolean
+        runAs:
+          type: string
         schedule:
           type: string
       required:

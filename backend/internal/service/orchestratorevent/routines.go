@@ -17,6 +17,8 @@ type dueRoutine struct {
 	due         domain.RoutineDue
 	fingerprint string
 	changed     bool
+	// worker is the routine worker this run started.
+	worker domain.SessionID
 }
 
 func (h *HealthLoop) routineRuns(ctx context.Context) (map[string]domain.OrchestratorRoutineRun, error) {
@@ -108,7 +110,10 @@ func (h *HealthLoop) fingerprint(ctx context.Context, projectID domain.ProjectID
 func (h *HealthLoop) recordRoutine(ctx context.Context, d dueRoutine, projectID domain.ProjectID, result domain.RoutineRunResult, t *tickState) error {
 	run := domain.OrchestratorRoutineRun{
 		RoutineID: d.routine.ID, ProjectID: projectID, LastRunAt: d.run.LastRunAt, LastFingerprint: d.run.LastFingerprint,
-		LastResult: result, UpdatedAt: t.now,
+		LastResult: result, WorkerSessionID: d.run.WorkerSessionID, UpdatedAt: t.now,
+	}
+	if d.worker != "" {
+		run.WorkerSessionID = d.worker
 	}
 	if result == domain.RoutineRunWoke || result == domain.RoutineRunSkippedUnchanged {
 		run.LastRunAt = t.now
@@ -132,7 +137,7 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		var wake []dueRoutine
+		var wake, workers []dueRoutine
 		for _, d := range due {
 			switch {
 			case t.paused[projectID]:
@@ -141,9 +146,14 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 				}
 			case !d.changed:
 				errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t))
+			case h.runsAsWorker(d.routine):
+				workers = append(workers, d)
 			default:
 				wake = append(wake, d)
 			}
+		}
+		if len(workers) > 0 {
+			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))
 		}
 		if len(wake) == 0 {
 			continue

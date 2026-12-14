@@ -56,6 +56,7 @@ type Manager struct {
 	owner     func(context.Context, domain.SessionID) (domain.SessionID, string)
 	telemetry *notifytelemetry.Recorder
 	onRepeat  func(domain.NotificationRecord)
+	hidden    func(context.Context, domain.SessionID) bool
 }
 
 // Deps configures a Manager.
@@ -71,11 +72,13 @@ type Deps struct {
 	Owner func(context.Context, domain.SessionID) (domain.SessionID, string)
 	// Telemetry emits ao.notifications.sent (channel in_app). Nil sends nothing.
 	Telemetry *notifytelemetry.Recorder
+	// Hidden reports a session the user must not be notified about, such as a routine worker.
+	Hidden func(context.Context, domain.SessionID) bool
 }
 
 // New constructs a write-side notification manager.
 func New(d Deps) *Manager {
-	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID, owner: d.Owner, telemetry: d.Telemetry}
+	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID, owner: d.Owner, telemetry: d.Telemetry, hidden: d.Hidden}
 	if m.barrier == nil {
 		m.barrier = &sync.Mutex{}
 	}
@@ -97,6 +100,9 @@ func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.o
 func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	if m == nil || m.store == nil {
 		return errors.New("notify: store is required")
+	}
+	if intent.SessionID != "" && m.hidden != nil && m.hidden(ctx, intent.SessionID) {
+		return nil
 	}
 	if intent.CreatedAt.IsZero() {
 		intent.CreatedAt = m.clock().UTC()

@@ -44,6 +44,7 @@ const (
 	OrchestratorEventWorkersIdle   OrchestratorEventKind = "workers.idle"
 	OrchestratorEventFollowUpDue   OrchestratorEventKind = "follow_up.due"
 	OrchestratorEventScheduledTick OrchestratorEventKind = "scheduled.tick"
+	OrchestratorEventRoutineWorker OrchestratorEventKind = "routine.worker"
 	OrchestratorEventUnpaused      OrchestratorEventKind = "orchestrator.unpaused"
 )
 
@@ -241,5 +242,29 @@ func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
 	return FollowUpDuePayload{
 		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
 		WatchState: f.MatchState, DueAt: f.DueAt,
+	}
+}
+
+// Reasons a routine.worker event wakes the orchestrator.
+const (
+	RoutineWorkerWaiting  = "waiting"
+	RoutineWorkerTimedOut = "timed_out"
+)
+
+// RoutineWorkerPayload is the payload of a routine.worker event: a hidden routine worker needs the orchestrator.
+type RoutineWorkerPayload struct {
+	SessionID SessionID `json:"sessionId"`
+	Name      string    `json:"name"`
+	Reason    string    `json:"reason"`
+	Since     time.Time `json:"since"`
+}
+
+// RoutineWorkerEvent is the event of a hidden routine worker waiting on an answer, or running too long.
+func RoutineWorkerEvent(projectID ProjectID, p RoutineWorkerPayload, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(p)
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceRoutine, Kind: OrchestratorEventRoutineWorker, ProjectID: projectID,
+		DedupeKey: "routine_worker:" + string(p.SessionID) + ":" + p.Reason + ":" + p.Since.UTC().Format(time.RFC3339Nano),
+		Payload:   payload, OccurredAt: now,
 	}
 }

@@ -16,8 +16,29 @@ type OrchestratorRoutine struct {
 	Schedule    string `json:"schedule"`
 	Instruction string `json:"instruction"`
 	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means true.
-	OnlyIfChanged *bool     `json:"onlyIfChanged,omitempty"`
-	CreatedAt     time.Time `json:"createdAt,omitzero"`
+	OnlyIfChanged *bool `json:"onlyIfChanged,omitempty"`
+	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
+	RunAs     RoutineRunAs `json:"runAs,omitempty"`
+	CreatedAt time.Time    `json:"createdAt,omitzero"`
+}
+
+// RoutineRunAs is who runs a routine's instruction.
+type RoutineRunAs string
+
+// Routine runners.
+const (
+	// RoutineRunAsWorker starts a hidden worker in a fresh checkout; its result wakes the orchestrator.
+	RoutineRunAsWorker RoutineRunAs = "worker"
+	// RoutineRunAsOrchestrator wakes the orchestrator with the instruction.
+	RoutineRunAsOrchestrator RoutineRunAs = "orchestrator"
+)
+
+// WithDefault resolves an empty runner to RoutineRunAsWorker.
+func (r RoutineRunAs) WithDefault() RoutineRunAs {
+	if r == "" {
+		return RoutineRunAsWorker
+	}
+	return r
 }
 
 // MinRoutineInterval is the shortest time allowed between two runs of a routine.
@@ -71,6 +92,9 @@ func ValidateRoutines(routines []OrchestratorRoutine) error {
 		if strings.TrimSpace(r.Instruction) == "" || utf8.RuneCountInString(r.Instruction) > MaxReportTextCharacters {
 			return errors.Errorf("routines[%d].instruction: must be 1 to %d characters", i, MaxReportTextCharacters)
 		}
+		if runAs := r.RunAs; runAs != "" && runAs != RoutineRunAsWorker && runAs != RoutineRunAsOrchestrator {
+			return errors.Errorf("routines[%d].runAs: must be %q or %q, not %q", i, RoutineRunAsWorker, RoutineRunAsOrchestrator, runAs)
+		}
 		if err := ValidateRoutineSchedule(r.Schedule); err != nil {
 			return errors.Errorf("routines[%d].schedule: %w", i, err)
 		}
@@ -96,5 +120,7 @@ type OrchestratorRoutineRun struct {
 	LastRunAt       time.Time
 	LastFingerprint string
 	LastResult      RoutineRunResult
+	// WorkerSessionID is the hidden worker of the latest worker run, until it is removed.
+	WorkerSessionID SessionID
 	UpdatedAt       time.Time
 }

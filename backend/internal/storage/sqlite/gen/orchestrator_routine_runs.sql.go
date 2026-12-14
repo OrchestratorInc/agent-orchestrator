@@ -12,7 +12,7 @@ import (
 )
 
 const listOrchestratorRoutineRuns = `-- name: ListOrchestratorRoutineRuns :many
-SELECT routine_id, project_id, last_run_at, last_fingerprint, last_result, updated_at FROM orchestrator_routine_runs ORDER BY project_id, routine_id
+SELECT routine_id, project_id, last_run_at, last_fingerprint, last_result, worker_session_id, updated_at FROM orchestrator_routine_runs ORDER BY project_id, routine_id
 `
 
 func (q *Queries) ListOrchestratorRoutineRuns(ctx context.Context) ([]OrchestratorRoutineRun, error) {
@@ -30,6 +30,7 @@ func (q *Queries) ListOrchestratorRoutineRuns(ctx context.Context) ([]Orchestrat
 			&i.LastRunAt,
 			&i.LastFingerprint,
 			&i.LastResult,
+			&i.WorkerSessionID,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -46,13 +47,14 @@ func (q *Queries) ListOrchestratorRoutineRuns(ctx context.Context) ([]Orchestrat
 }
 
 const putOrchestratorRoutineRun = `-- name: PutOrchestratorRoutineRun :exec
-INSERT INTO orchestrator_routine_runs (routine_id, project_id, last_run_at, last_fingerprint, last_result, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO orchestrator_routine_runs (routine_id, project_id, last_run_at, last_fingerprint, last_result, worker_session_id, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(routine_id) DO UPDATE SET
     project_id = excluded.project_id,
     last_run_at = excluded.last_run_at,
     last_fingerprint = excluded.last_fingerprint,
     last_result = excluded.last_result,
+    worker_session_id = excluded.worker_session_id,
     updated_at = excluded.updated_at
 `
 
@@ -62,6 +64,7 @@ type PutOrchestratorRoutineRunParams struct {
 	LastRunAt       sql.NullTime
 	LastFingerprint string
 	LastResult      string
+	WorkerSessionID string
 	UpdatedAt       time.Time
 }
 
@@ -72,6 +75,7 @@ func (q *Queries) PutOrchestratorRoutineRun(ctx context.Context, arg PutOrchestr
 		arg.LastRunAt,
 		arg.LastFingerprint,
 		arg.LastResult,
+		arg.WorkerSessionID,
 		arg.UpdatedAt,
 	)
 	return err
