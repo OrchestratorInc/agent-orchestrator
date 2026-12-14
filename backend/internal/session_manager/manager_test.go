@@ -5411,7 +5411,7 @@ func TestKill_WorkspaceProjectDeferredRowDefersRemoval(t *testing.T) {
 	if !st.sessions["mer-1"].IsTerminated {
 		t.Fatal("session should be terminated even when workspace removal is deferred")
 	}
-	want := []string{"Destroy:api", "Destroy:__root__"}
+	want := []string{"Destroy:api"}
 	if got := ws.calls; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
@@ -6514,8 +6514,11 @@ func TestCleanup_WorkspaceProjectMarksRetryRemoveAfterTeardownFailure(t *testing
 	for _, row := range st.worktrees["mer-1"] {
 		states[row.RepoName] = row.State
 	}
-	if states["api"] != "retry_remove" || states[domain.RootWorkspaceRepoName] != "retry_remove" {
-		t.Fatalf("states = %v, want retry_remove rows", states)
+	if states["api"] != "retry_remove" || states[domain.RootWorkspaceRepoName] != "" {
+		t.Fatalf("states = %v, want child queued for retry and root untouched", states)
+	}
+	if got := strings.Join(ws.calls, ","); got != "Destroy:api" {
+		t.Fatalf("calls = %s, want only the failed child teardown", got)
 	}
 }
 
