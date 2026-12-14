@@ -9,7 +9,7 @@ import { readBotSessionAhead } from "../../lib/bot-navigation";
 import { formatTimeTerse } from "../../lib/format-time";
 import { getSessionStatusDotView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
-import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import { Pressable } from "../ui/pressable";
 
 function sessionTitle(session: BotSession) {
@@ -41,10 +41,10 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 	// The bot stays on screen until the session can draw its chat, then the session opens in its place.
 	// Only the last click opens, and only while the user is still where they clicked: a read that
 	// finishes after another click, or after they went to another bot or page, must not take them back.
-	const open = (sessionId: string) => {
+	const open = (sessionId: string, session: WorkspaceSession) => {
 		const click = ++latestClick.current;
 		const from = router.state.location.pathname;
-		void readBotSessionAhead(queryClient, sessionId).then(() => {
+		void readBotSessionAhead(queryClient, sessionId, session).then(() => {
 			if (click === latestClick.current && router.state.location.pathname === from) void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
 		});
 	};
@@ -65,7 +65,7 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 					<li key={session.id}>
 						<Pressable
 							className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "relative flex w-full min-w-0 items-center gap-2.5 text-sm focus-visible:ring-2 focus-visible:ring-ring/60", framed ? "min-h-10 px-3" : "min-h-8 rounded-md px-1.5")}
-							onClick={() => open(session.id)}
+							onClick={() => open(session.id, view)}
 						>
 							<NavRowHighlight />
 							<span aria-hidden="true" className={cn("relative size-2 shrink-0 rounded-full", dot.className, dot.breathe && "animate-pulse motion-reduce:animate-none")} />

@@ -47,9 +47,12 @@ async function readSessionAhead(queryClient: QueryClient, sessionId: string): Pr
 	return queryClient.fetchQuery(options).catch(() => undefined);
 }
 
-/** What a session a bot started needs before it opens from the bot's list: the session view and its chat. */
-export function readBotSessionAhead(queryClient: QueryClient, sessionId: string): Promise<void> {
-	return withinSwitchLimit(Promise.all([loadSessionView(), readChatAhead(queryClient, sessionId)]));
+/**
+ * What a session a bot started needs before it opens from the bot's list: the session view and its chat.
+ * The list's own row decides the chat read, since a new worker reaches that list before the workspace list.
+ */
+export function readBotSessionAhead(queryClient: QueryClient, sessionId: string, session?: WorkspaceSession): Promise<void> {
+	return withinSwitchLimit(Promise.all([loadSessionView(), readChatAhead(queryClient, sessionId, session)]));
 }
 
 /**

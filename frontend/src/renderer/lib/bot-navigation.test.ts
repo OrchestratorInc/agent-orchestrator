@@ -1,10 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { reads, chatRead, botRead, lastRead, sessionRead } = vi.hoisted(() => ({ reads: { chat: true }, chatRead: vi.fn(), botRead: vi.fn(), lastRead: vi.fn(), sessionRead: vi.fn() }));
+const { reads, chatRead, botRead, lastRead, sessionRead } = vi.hoisted(() => ({ reads: { chat: true, listed: true }, chatRead: vi.fn(), botRead: vi.fn(), lastRead: vi.fn(), sessionRead: vi.fn() }));
 
 vi.mock("../hooks/useSwitchHistoryRead", () => ({
-	readsChatHistory: () => reads.chat,
+	readsChatHistory: () => reads.chat && reads.listed,
 	readsSessionChatHistory: (session?: { mode?: string; cloud?: boolean; needsResume?: boolean }) => reads.chat && session?.mode === "chat" && !session.cloud && !session.needsResume,
 }));
 vi.mock("../hooks/useConversation", () => ({
@@ -32,6 +32,7 @@ describe("bot navigation reads", () => {
 	beforeEach(() => {
 		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		reads.chat = true;
+		reads.listed = true;
 		chatRead.mockReset().mockResolvedValue({ messages: [] });
 		botRead.mockReset().mockResolvedValue({ id: "b1", homeSessionId: "home-1" });
 		lastRead.mockReset().mockResolvedValue(null);
@@ -56,6 +57,16 @@ describe("bot navigation reads", () => {
 		await readBotSessionAhead(queryClient, "w1");
 		expect(chatRead).toHaveBeenCalledWith("w1");
 		expect(queryClient.getQueryData(["conversation", "w1"])).toBeDefined();
+	});
+
+	it("reads a new worker's chat from the bot list's row before the workspace list holds it", async () => {
+		// The workspace list has not caught up with the new worker yet.
+		reads.listed = false;
+		await readBotSessionAhead(queryClient, "w3", { id: "w3", mode: "chat" } as never);
+		expect(chatRead).toHaveBeenCalledWith("w3");
+		chatRead.mockClear();
+		await readBotSessionAhead(queryClient, "w4", { id: "w4", mode: "tui" } as never);
+		expect(chatRead).not.toHaveBeenCalled();
 	});
 
 	it("reads nothing for a session with no chat to read, or one already read", async () => {

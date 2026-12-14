@@ -65,7 +65,7 @@ describe("BotSessionList", () => {
 		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
 		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
 		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
-		expect(readAhead).toHaveBeenCalledWith(expect.anything(), "w1");
+		expect(readAhead).toHaveBeenCalledWith(expect.anything(), "w1", expect.objectContaining({ id: "w1" }));
 		expect(navigate).not.toHaveBeenCalled();
 		finish();
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w1" } }));
