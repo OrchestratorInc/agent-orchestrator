@@ -11,6 +11,11 @@ import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./erro
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
+	CloudCpSideChat,
+	CloudCpSideChatEventPage,
+	CloudCpSideChatEvent,
+	CloudCpSideChatMessageRequest,
+	CloudCpSideChatTurn,
 	CloudCpArtifactShareView,
 	CloudCpArtifactComment,
 	CloudCpArtifactCommentEditRequest,
@@ -36,6 +41,8 @@ import type { CloudCpCreditLedger,
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
+	CloudCpChatSkillsResponse,
+	CloudCpPersonalSkillLibrary,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
 	CloudCpComputeConnection,
@@ -128,6 +135,8 @@ import type { CloudCpCreditLedger,
 	CloudCpSteerTurnResponse,
 	CloudCpEditQueuedMessageRequest,
 	CloudCpEditQueuedMessageResponse,
+	CloudCpChatBranches,
+	CloudCpRerunEditedMessageResponse,
 	CloudCpComposerAnswer,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
@@ -155,10 +164,14 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
 	CloudCpRestoreSessionResponse,
+	CloudCpForkSessionResponse,
+	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
 	CloudCpSessionPinResponse,
+	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
+	CloudCpRenderAccessResponse,
 	CloudCpArtifactVersion,
 	CloudCpArtifactVersionSummary,
 	CloudCpChatSearchResponse,
@@ -357,11 +370,22 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
+	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
+	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
+	resumeSessionAgentUsageLimit(orgId: string, sessionId: string, turnId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	createSessionArtifactAccess(
 		orgId: string,
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpArtifactAccessResponse>;
+	/** A short-lived path that serves one of a session's chat renders to a sandboxed frame, without a bearer header. */
+	createSessionRenderAccess(
+		orgId: string,
+		sessionId: string,
+		renderId: string,
+		options?: CloudCpRequestOptions,
+	): Promise<CloudCpRenderAccessResponse>;
 	/** The links other people shared with the signed-in person, by email or team. */
 	listSharedArtifacts(options?: CloudCpRequestOptions): Promise<{ artifacts: CloudCpSharedArtifact[] }>;
 	/** A link's details with a contentUrl that opens its file for the signed-in person; 404 when it does not open for them. */
@@ -662,6 +686,10 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpRestoreSessionResponse>;
+	/** Whether a session can be forked and at which turns, where it came from, and its forks. */
+	getSessionForkOptions(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionForkOptions>;
+	/** Start a new session from this one at a finished turn (the latest when turnId is omitted). 409 with a FORK_* code when it cannot. */
+	forkSession(orgId: string, sessionId: string, body: { turnId?: string }, options?: CloudCpMutationOptions): Promise<CloudCpForkSessionResponse>;
 	/**
 	 * Re-arm startup for a session whose worker never started: resets the
 	 * startup window and retries bootstrap on the existing workspace. 409
@@ -686,6 +714,13 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
+	/** The `/` menu's skills and commands, answered by the session's worker. */
+	listChatSkills(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatSkillsResponse>;
+	listPersonalSkills(options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
+	/** Stores a packed skill (gzipped tar) as one synced from this computer. */
+	/** DELETE /me/skills/{folder}; with source and device, only that computer's laptop skill. */
+	deletePersonalSkill(folder: string, only?: { source: "laptop" | "cloud"; device?: string }, options?: CloudCpRequestOptions): Promise<void>;
+	putPersonalSkillSettings(body: { enabled?: boolean; orgIds?: string[]; preloadCount?: number }, options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
 	/** One review conversation's events (a review whose run has interfaceMode chat). */
@@ -693,6 +728,16 @@ export interface CloudCpClient {
 	/** Queues a message to the reviewer; a conversation that stopped after its verdict starts again. */
 	sendReviewChatMessage(orgId: string, sessionId: string, reviewRunId: string, text: string, options?: CloudCpMutationOptions): Promise<CloudCpSendMessageResponse>;
 	interruptReviewChat(orgId: string, sessionId: string, reviewRunId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's open side chats in a session (their own only). */
+	listSideChats(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ sideChats: CloudCpSideChat[] }>;
+	createSideChat(orgId: string, sessionId: string, body: { label?: string }, options?: CloudCpMutationOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	updateSideChat(orgId: string, sessionId: string, sideChatId: string, body: { label?: string; model?: string; reasoningEffort?: string }, options?: CloudCpRequestOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	closeSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	listSideChatEvents(orgId: string, sessionId: string, sideChatId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpSideChatEventPage>;
+	sendSideChatMessage(orgId: string, sessionId: string, sideChatId: string, body: CloudCpSideChatMessageRequest, options?: CloudCpMutationOptions): Promise<{ turn: CloudCpSideChatTurn; event: CloudCpSideChatEvent }>;
+	interruptSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	cancelSideChatTurn(orgId: string, sessionId: string, sideChatId: string, turnId: string, options?: CloudCpRequestOptions): Promise<void>;
+	decideSideChatApproval(orgId: string, sessionId: string, sideChatId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelTurn(
 		orgId: string,
 		sessionId: string,
@@ -725,6 +770,13 @@ export interface CloudCpClient {
 		body: { composerEpoch?: number },
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSteerTurnResponse>;
+	/** A second retry of the same turn answers the first. */
+	retryTurn(orgId: string, sessionId: string, turnId: string, body: { composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<{ event: CloudCpClientEvent }>;
+	rerunEditedMessage(orgId: string, sessionId: string, turnId: string, body: { text: string; composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<CloudCpRerunEditedMessageResponse>;
+	getChatBranches(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatBranches>;
+	activateChatBranch(orgId: string, sessionId: string, branchId: string, options?: CloudCpRequestOptions): Promise<{ branchId: string; event?: CloudCpClientEvent }>;
+	/** The agent's next turn starts from a condensed record of the conversation. */
+	compactChat(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ event: CloudCpClientEvent }>;
 	/** Take back a message still queued, never stopping a turn that left the queue; 409 TURN_NOT_QUEUED once it has (offering queued-delete). */
 	deleteQueuedMessage(
 		orgId: string,
@@ -1346,8 +1398,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
+		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/resume`, { body: { turnId }, signal: o?.signal }),
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
+		createSessionRenderAccess: (orgId, sessionId, renderId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/renders/${seg(renderId)}/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),
 		// A 403 is about the link (not shared with this person), not a stale org.
 		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
@@ -1613,6 +1671,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/restore`, {
 				signal: o?.signal,
 			}),
+		getSessionForkOptions: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/fork-options`, { signal: o?.signal }),
+		forkSession: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/forks`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
 		retrySessionStartup: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/startup-retry`, {
 				signal: o?.signal,
@@ -1631,6 +1697,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		listChatModels: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
+		listChatSkills: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-skills`, { signal: o?.signal }),
+		listPersonalSkills: (o) => requestJson("GET", "/me/skills", { signal: o?.signal }),
+		deletePersonalSkill: (folder, only, o) =>
+			requestVoid("DELETE", `/me/skills/${seg(folder)}`, { query: { source: only?.source, device: only?.device }, signal: o?.signal }),
+		putPersonalSkillSettings: (body, o) => requestJson("PUT", "/me/skill-settings", { body, signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
 		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>
@@ -1646,6 +1718,35 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		interruptReviewChat: (orgId, sessionId, reviewRunId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat/interrupt`, { signal: o?.signal }),
+		listSideChats: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, { signal: o?.signal }),
+		createSideChat: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		updateSideChat: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { body, signal: o?.signal }),
+		closeSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { signal: o?.signal }),
+		listSideChatEvents: (orgId, sessionId, sideChatId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/events`, {
+				query: { after: query?.after, limit: query?.limit },
+				signal: o?.signal,
+			}),
+		sendSideChatMessage: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/messages`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		interruptSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/interrupt`, { signal: o?.signal }),
+		cancelSideChatTurn: (orgId, sessionId, sideChatId, turnId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/turns/${seg(turnId)}/cancel`, { signal: o?.signal }),
+		decideSideChatApproval: (orgId, sessionId, sideChatId, requestId, decisionId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId }, signal: o?.signal }),
 		cancelTurn: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/cancel`, {
 				signal: o?.signal,
@@ -1667,6 +1768,24 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		retryTurn: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/retry`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		rerunEditedMessage: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/rerun`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		getChatBranches: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches`, { signal: o?.signal }),
+		activateChatBranch: (orgId, sessionId, branchId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches/${seg(branchId)}/activate`, { signal: o?.signal }),
+		compactChat: (orgId, sessionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/compact`, { signal: o?.signal }),
 		deleteQueuedMessage: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/delete`, {
 				signal: o?.signal,

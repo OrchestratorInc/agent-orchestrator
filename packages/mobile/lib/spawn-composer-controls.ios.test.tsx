@@ -5,6 +5,7 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
 	tap: vi.fn(),
+	modelPicker: false,
 }));
 
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
@@ -23,6 +24,11 @@ vi.mock("./effort-slider", async () => {
 });
 vi.mock("expo-asset", () => ({ Asset: { fromModule: vi.fn() } }));
 // The chat's own pickers, tested on their own; here, what New task hands them.
+vi.mock("./experiments/store", () => ({ useExperiment: (id: string) => id === "model-picker" && fixtures.modelPicker }));
+vi.mock("./model-wheel", async () => {
+	const React = await import("react");
+	return { ModelWheelHost: (props: object) => React.createElement("ModelWheelHost", props) };
+});
 vi.mock("./permission-picker", async () => {
 	const React = await import("react");
 	return {
@@ -79,6 +85,7 @@ import { touchTarget } from "./tokens";
 let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
+	fixtures.modelPicker = false;
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -364,5 +371,31 @@ describe("iOS spawn selectors", () => {
 		// The machine and project rows above keep the reader's full setting.
 		const selector = root.findAll((node) => hostType(node) === "VStack")[0];
 		expect(selector.findAll((node) => modifier(node, "dynamicTypeSize") !== undefined)).toHaveLength(0);
+	});
+});
+
+describe("iOS spawn model picker (experimental)", () => {
+	// As in chat: the capsule opens the model wheels over the keyboard, every
+	// agent and its models, the default first and starred; closing them on a
+	// model picks the agent and the model at once.
+	it("opens the chat's model wheels from the capsule, and picks an agent and its model from them", async () => {
+		fixtures.modelPicker = true;
+		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, aider: { models: [], total: 0 } } });
+		const root = await render(props);
+		const wheels = () => root.findByType("ModelWheelHost" as never);
+		expect(wheels().props.slider.isOpen()).toBe(false);
+		await act(async () => identified(root, "spawn-harness").props.onPress());
+		expect(wheels().props.slider.isOpen()).toBe(true);
+		expect(wheels().props.agents.map((agent: { id: string; models: { key: string; label: string }[] }) => [agent.id, agent.models.map((model) => [model.key, model.label])])).toEqual([
+			["codex", [["__auto__", "GPT-6.1-Sol"], ["gpt-5", "GPT-5"], ["gpt-4", "GPT-4"]]],
+			["aider", [["__auto__", "Default model"]]],
+		]);
+		await act(async () => wheels().props.choose("aider", "__auto__"));
+		expect(props.onSelectAgentModel).toHaveBeenCalledWith("aider", "__auto__");
+	});
+
+	it("keeps the menu, and no wheels, while the experiment is off", async () => {
+		const root = await render(baseProps());
+		expect(root.findAllByType("ModelWheelHost" as never)).toHaveLength(0);
 	});
 });

@@ -2,8 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -61,7 +60,7 @@ func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return nil, nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(append(out, exit.Stderr...))))
+			return nil, nil, errors.Errorf("%w: %s", err, strings.TrimSpace(string(append(out, exit.Stderr...))))
 		}
 		return nil, nil, err
 	}
