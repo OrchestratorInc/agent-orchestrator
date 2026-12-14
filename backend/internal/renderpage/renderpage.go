@@ -40,8 +40,9 @@ const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);bac
 	`:root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}`
 
 // recolorMarker marks a page written for a browser's white canvas (see
-// writtenForWhiteCanvas). In dark theme the bootstrap recolors what such a
-// page fixes, so it reads on the theme's dark background.
+// writtenForWhiteCanvas). In dark theme the bootstrap checks the contrast the
+// page actually shows and, when its text cannot be read on the theme's dark
+// background, recolors what the page fixes.
 const recolorMarker = `<style id="ao-recolor"></style>`
 
 // themeVariables are the names a page styles against to follow the theme.

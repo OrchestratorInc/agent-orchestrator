@@ -166,13 +166,14 @@
   }
   // A page written for a browser's white canvas (the daemon marks it with
   // #ao-recolor) fixes dark text and light panels of its own, which cannot be
-  // read on the dark theme. In dark theme every color it fixes is mirrored in
+  // read on the dark theme. In dark theme, when some of its text has too little
+  // contrast on the theme background, every color it fixes is mirrored in
   // lightness, keeping its hue: dark text turns light and light panels turn
-  // dark, on the theme background. Light theme puts the page's colors back.
+  // dark. Light theme puts the page's colors back.
   var recolor = document.getElementById("ao-recolor"), recolorOn = false, recolored = [];
   // What was written into each style, so a value the page changes since is
   // seen as new, and is not overwritten when the page's colors are put back.
-  var recolorWritten = typeof WeakMap === "function" ? new WeakMap() : null, recolorProbe, recolorCanvas;
+  var recolorWritten = typeof WeakMap === "function" ? new WeakMap() : null, recolorCanvas, recolorTokens = {}, recolorTimer;
   var recolorSkip = /^(?:inherit|initial|unset|revert|revert-layer|currentcolor|transparent|none|auto|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i;
   function colorChannels(value) {
     var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)$/.exec(value);
@@ -185,8 +186,12 @@
         recolorCanvas.width = recolorCanvas.height = 1;
       }
       var context = recolorCanvas.getContext("2d", { willReadFrequently: true });
-      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#000";
       context.fillStyle = value;
+      var spelled = context.fillStyle, hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(spelled);
+      if (hex) return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 1];
+      if (spelled !== value && /^rgba?\(/.test(spelled)) return colorChannels(spelled);
+      context.clearRect(0, 0, 1, 1);
       context.fillRect(0, 0, 1, 1);
       var pixel = context.getImageData(0, 0, 1, 1).data;
       return pixel[3] ? [pixel[0], pixel[1], pixel[2], Math.round(pixel[3] / 2.55) / 100] : null;
@@ -210,17 +215,19 @@
     });
     return "rgba(" + rgb.join(", ") + ", " + channels[3] + ")";
   }
-  // Any color the browser accepts, as its mirrored value.
+  // Any color the browser accepts, as its mirrored value. Read through the
+  // canvas, not a styled element, so the page's styles are never recalculated
+  // between writes.
   function mirrorToken(token) {
     if (recolorSkip.test(token)) return null;
-    // Important, so a page rule such as span{color:transparent!important} cannot win.
-    recolorProbe.style.removeProperty("color");
-    recolorProbe.style.setProperty("color", token, "important");
-    return recolorProbe.style.color ? mirrorColor(getComputedStyle(recolorProbe).color) : null;
+    if (Object.prototype.hasOwnProperty.call(recolorTokens, token)) return recolorTokens[token];
+    var next = window.CSS && CSS.supports("color", token) ? mirrorColor(token) : null;
+    recolorTokens[token] = next;
+    return next;
   }
   // Every color stop of a gradient, in whatever form it is written. A url or
   // a string is kept whole, so a file named after a color is not renamed.
-  var gradientToken = /url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^)\\]|\\.)*)\s*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
+  var gradientToken = /url\((?:\s*"(?:[^"\\]|\\.)*"\s*|\s*'(?:[^'\\]|\\.)*'\s*|(?:[^)\\]|\\.)*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
   function mirrorGradient(value) {
     return value.replace(gradientToken, function (token) {
       if (/^(?:url\(|["'])/i.test(token)) return token;
@@ -268,6 +275,58 @@
       try { if (rules[i].styleSheet) mirrorRules(rules[i].styleSheet.cssRules); } catch (e) {}
     }
   }
+  function luminance(c) {
+    var v = [c[0], c[1], c[2]].map(function (x) {
+      x /= 255;
+      return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  // Whether some of the page's text stands on the theme's own background with
+  // too little contrast to read. Text on a background the page paints itself,
+  // such as a dark wrapper or a light card, is left to the page.
+  function needsRecolor() {
+    var canvas = colorChannels(getComputedStyle(document.body).backgroundColor);
+    if (!canvas || !canvas[3]) canvas = colorChannels(getComputedStyle(document.documentElement).backgroundColor);
+    if (!canvas || !canvas[3]) return false;
+    var canvasLight = luminance(canvas), painted = new Map(), checked = 0;
+    function paintsOwn(element) {
+      if (!element || element === document.body || element === document.documentElement) return false;
+      if (painted.has(element)) return painted.get(element);
+      var style = getComputedStyle(element), fill = colorChannels(style.backgroundColor);
+      var own = (fill && fill[3] > 0) || style.backgroundImage !== "none" || paintsOwn(element.parentElement);
+      painted.set(element, own);
+      return own;
+    }
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), node, last;
+    while ((node = walker.nextNode()) && checked < 400) {
+      var element = node.parentElement;
+      if (!element || element === last || !node.data.trim() || /^(?:SCRIPT|STYLE|NOSCRIPT)$/.test(element.tagName)) continue;
+      last = element;
+      if (element instanceof SVGElement || !element.getClientRects().length) continue;
+      checked++;
+      var style = getComputedStyle(element), text = colorChannels(style.color);
+      if (!text || !text[3] || style.visibility !== "visible" || paintsOwn(element)) continue;
+      // Text that is partly transparent shows the background through it.
+      var shown = [0, 1, 2].map(function (i) { return text[i] * text[3] + canvas[i] * (1 - text[3]); });
+      var light = luminance(shown);
+      if ((Math.max(light, canvasLight) + 0.05) / (Math.min(light, canvasLight) + 0.05) < 3) return true;
+    }
+    return false;
+  }
+  function mirrorSheets() {
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      var sheet = document.styleSheets[i], owner = sheet.ownerNode;
+      // AO's own sheets hold the theme, not the page's colors.
+      if (owner && (/^ao-/.test(owner.id || "") || owner.compareDocumentPosition(recolor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      try { mirrorRules(sheet.cssRules); } catch (e) {}
+    }
+  }
+  function mirrorInline(root) {
+    if (root.style) mirrorStyle(root.style);
+    var inline = root.querySelectorAll ? root.querySelectorAll("[style]") : [];
+    for (var j = 0; j < inline.length; j++) mirrorStyle(inline[j].style);
+  }
   function syncRecolor() {
     if (!recolor || !recolorWritten || !document.body) return;
     var dark = getComputedStyle(document.documentElement).colorScheme === "dark";
@@ -283,26 +342,58 @@
         recolorWritten.delete(style);
       });
       recolored = [];
+      if (recolorObserver) recolorObserver.takeRecords();
       return;
     }
+    // Decided before any write, while the page still shows its own colors.
+    if (!recolorOn && !needsRecolor()) return;
     // Runs again as the page loads, for styles that arrived or changed since.
     recolorOn = true;
-    recolorProbe = document.createElement("span");
-    recolorProbe.style.display = "none";
-    document.documentElement.appendChild(recolorProbe);
-    for (var i = 0; i < document.styleSheets.length; i++) {
-      var sheet = document.styleSheets[i], owner = sheet.ownerNode;
-      // AO's own sheets hold the theme, not the page's colors.
-      if (owner && (/^ao-/.test(owner.id || "") || owner.compareDocumentPosition(recolor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      try { mirrorRules(sheet.cssRules); } catch (e) {}
-    }
-    var inline = document.querySelectorAll("[style]");
-    for (var j = 0; j < inline.length; j++) if (inline[j] !== recolorProbe) mirrorStyle(inline[j].style);
-    recolorProbe.remove();
+    mirrorSheets();
+    mirrorInline(document.documentElement);
+    // Drop the records of these writes, so they are not taken for the page's.
+    if (recolorObserver) recolorObserver.takeRecords();
+  }
+  // Content a script adds or restyles after load is recolored too, a little
+  // later, in one pass for everything that changed meanwhile.
+  var recolorObserver, recolorPending = [], recolorAll = false;
+  function flushRecolor() {
+    recolorTimer = undefined;
+    var pending = recolorPending, all = recolorAll;
+    recolorPending = [];
+    recolorAll = false;
+    if (!recolorOn || all) { syncRecolor(); return; }
+    if (getComputedStyle(document.documentElement).colorScheme !== "dark") { syncRecolor(); return; }
+    pending.forEach(function (element) { if (element.isConnected) mirrorInline(element); });
+    recolorObserver.takeRecords();
+  }
+  function queueRecolor(element) {
+    if (element) recolorPending.push(element);
+    else recolorAll = true;
+    if (!recolorTimer) recolorTimer = setTimeout(flushRecolor, 150);
+  }
+  function watchRecolor() {
+    if (recolorObserver || typeof MutationObserver !== "function") return;
+    recolorObserver = new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        if (record.type === "attributes") { queueRecolor(record.target); return; }
+        for (var i = 0; i < record.addedNodes.length; i++) {
+          var added = record.addedNodes[i];
+          if (added.nodeType !== 1) continue;
+          // A new sheet changes rules, not one element.
+          queueRecolor(/^(?:STYLE|LINK)$/.test(added.tagName) || added.querySelector("style,link") ? null : added);
+        }
+      });
+    });
+    recolorObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+    // A linked sheet's rules arrive when it loads.
+    document.addEventListener("load", function (event) {
+      if (event.target && event.target.tagName === "LINK") queueRecolor(null);
+    }, true);
   }
   if (recolor) {
     document.addEventListener("DOMContentLoaded", syncRecolor);
-    window.addEventListener("load", syncRecolor);
+    window.addEventListener("load", function () { syncRecolor(); watchRecolor(); });
     try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncRecolor); } catch (e) {}
   }
   function applyTheme(context) {
